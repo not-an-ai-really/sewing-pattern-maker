@@ -13,6 +13,7 @@ need is a **yardstick** (see "Setting up" below).
 | Tool | What it does |
 |---|---|
 | `tools/wardrobe.py [--only tee shirt pants vest jacket sport_coat] [--check]` | **Made-to-measure wardrobe** from `models/measurements.json` → `out/wardrobe/`: one 1:1 PNG per piece (piece IDs, lettered notches, "STEP n to X" on every sewn edge), cutting layouts on folded fabric with yardage, and an illustrated HTML booklet per garment (materials, cut table, cutting, numbered sewing steps with colour-matched seam diagrams). Start at `out/wardrobe/index.html`. Engine: `tools/drafting.py` (block, sleeves, piece model) + `tools/garments.py` (garments + instructions) |
+| `tools/paper.py [--only shirt ...] [--paper letter\|a4] [--pieces H3 H6]` | **Print-at-home PDF** per garment → `out/wardrobe/<garment>/print/<garment>_letter.pdf`: page 1 = how to print + 100 mm / 4″ test square, page 2 = page map + each piece's pages, then the pattern tiled onto Letter/A4 pages (frame line, page IDs A1 B1 …, neighbour IDs in the margins, triangles to line up). Tape the pages together and cut out on the solid line, like a paper pattern. Vector, exact scale; `--selftest` |
 | `tools/keystone.py gauge --span 1200 --w 1920 --h 1080 --out gauge.png` | **Yardstick gauge sheet**: full-frame, inch rulers on all four edges, a 36″×18″ (or whatever fits) box with its diagonal. Raise/lower the projector until the bottom ruler reads true; the left ruler agreeing means the aspect is right; top = bottom and right = left means no tilt |
 | `tools/keystone.py tile (--span .. \| --corners .. \| --sides ..) --w .. --h .. --out frames/ [--ext jpg] <pngs, folders or *.png>` | Turn pattern PNGs into **frames** (images exactly the projector's size, all at one scale). Pieces bigger than the frame are split into tiles with lettered registration crosses (same marks in neighbouring tiles); every frame carries inch rulers along its bottom and left edge, a caption and a 100 mm bar; auto-rotates 90° when that needs fewer tiles. Reads dpi + piece window from wardrobe PNGs. PNG or JPG |
 | `tools/keystone.py show [--list] [--monitor N] <frames>` | Full-screen viewer for the projector over HDMI: each frame fills the projector display exactly (no zoom/crop/transition/cursor); arrow keys step through. `--list` shows every display's real resolution (the W H to gauge and tile at). Refuses mixed frame sizes |
@@ -25,7 +26,20 @@ need is a **yardstick** (see "Setting up" below).
 | `tools/keystone.py selftest` / `tools/pattern_tool.py selftest` | Headless geometry tests → `HEADLESS PASS` |
 | `tools/make_demo_pattern.py` | Renders `out/demo_pattern.png` (400×300 mm test panel) |
 
-`run_selftest.bat` runs the keystone + pattern self-tests and the wardrobe seam checks.
+`run_selftest.bat` runs the keystone + pattern + paper self-tests and the wardrobe seam checks.
+
+## Printing on paper instead
+
+No projector needed: `python tools\paper.py` writes one PDF per garment into
+`out\wardrobe\<garment>\print\`. Print it at **100% / Actual size** (never "fit to
+page"), portrait, single-sided; measure the test square on page 1 (100 × 100 mm, bar
+4″) before printing the rest. Pages are tiled in rows A1 B1 C1 … then A2 B2 …: cut or
+fold back each page's right and bottom margins on the frame line, lay it over the
+next page so the frame lines and triangles coincide, tape, then cut the pieces out on
+the solid line (seam allowance included; dashes are the stitch line). Page 2 lists
+which pages each piece is on, so a single piece can be printed alone, or use
+`--pieces H3 H6` to make a PDF of just those pieces. Roughly 25–40 Letter pages per
+garment, 70 for the sport coat with its lining; `--paper a4` for A4.
 
 Three ways to tell `keystone.py` how big the light is on the floor; every command takes one:
 

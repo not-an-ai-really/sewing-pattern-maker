@@ -140,17 +140,23 @@ def _edge_label_spots(pc):
     return out
 
 
-def draw_piece(ax, pc, ox, oy):
+def draw_piece(ax, pc, ox, oy, paper=False):
+    """Draw one piece at offset (ox, oy) in mm. Default: projector style (white piece on a
+    black ground, big text). paper=True: black cut line on white paper, text and lines at
+    0.8x / 0.7x for print (paper.py)."""
     T = lambda p: (p[0] + ox, p[1] + oy)
+    ink = "black" if paper else "white"           # cut line
+    k = 0.8 if paper else 1.0                     # text scale
+    lk = 0.7 if paper else 1.0                    # line scale
     ax.add_patch(plt.Polygon([T(p) for p in pc.cutline], closed=True, facecolor="white",
-                             edgecolor="white", lw=_pt_lw(2), zorder=1))
+                             edgecolor=ink, lw=_pt_lw(2), zorder=1))
     seam = [T(p) for p in pc.seam] + [T(pc.seam[0])]
-    ax.plot([q[0] for q in seam], [q[1] for q in seam], color=GREY, lw=_pt_lw(4),
-            ls=(0, (5, 3)), zorder=2)
+    ax.plot([q[0] for q in seam], [q[1] for q in seam], color=(0.3, 0.3, 0.3) if paper else GREY,
+            lw=_pt_lw(4 * lk), ls=(0, (5, 3)), zorder=2)
     for pts, st in pc.lines:
         s = STYLE[st]
         ax.plot([T(p)[0] for p in pts], [T(p)[1] for p in pts], color=s["color"],
-                lw=_pt_lw(s["lw"]), ls=s["ls"], zorder=3)
+                lw=_pt_lw(s["lw"] * lk), ls=s["ls"], zorder=3)
     seam_np = np.array(pc.seam)
     sgn = 1.0 if signed_area(pc.seam) > 0 else -1.0
     bx0, bx1, by0, by1 = pc.bbox
@@ -165,7 +171,7 @@ def draw_piece(ax, pc, ox, oy):
         for k in ((-4.0, 4.0) if double else (0.0,)):
             base = npnt + u * k
             p0, p1 = base - nrm * 4, base + nrm * (sa_here + 1)
-            ax.plot([T(p0)[0], T(p1)[0]], [T(p0)[1], T(p1)[1]], color="black", lw=_pt_lw(5), zorder=4)
+            ax.plot([T(p0)[0], T(p1)[0]], [T(p0)[1], T(p1)[1]], color="black", lw=_pt_lw(5 * lk), zorder=4)
         if letter:
             lp = npnt - nrm * (16 if short >= 90 else 11)
             for _ in range(3):                    # slide along the edge if another letter is there
@@ -173,18 +179,18 @@ def draw_piece(ax, pc, ox, oy):
                     break
                 lp = lp + u * 13
             placed.append(lp)
-            ax.text(*T(lp), letter, color="black", fontsize=24 if short >= 90 else 17,
+            ax.text(*T(lp), letter, color="black", fontsize=(24 if short >= 90 else 17) * k,
                     fontweight="bold", ha="center", va="center", zorder=6,
                     bbox=dict(boxstyle="circle,pad=0.15", facecolor="white", edgecolor="black", lw=1.2))
     for (p, r) in pc.buttons:
-        ax.add_patch(plt.Circle(T(p), r, fill=False, edgecolor="black", lw=_pt_lw(3), zorder=4))
-        ax.plot([T(p)[0] - 3, T(p)[0] + 3], [T(p)[1], T(p)[1]], color="black", lw=_pt_lw(3), zorder=4)
+        ax.add_patch(plt.Circle(T(p), r, fill=False, edgecolor="black", lw=_pt_lw(3 * lk), zorder=4))
+        ax.plot([T(p)[0] - 3, T(p)[0] + 3], [T(p)[1], T(p)[1]], color="black", lw=_pt_lw(3 * lk), zorder=4)
     for (a, b_) in pc.holes:
-        ax.plot([T(a)[0], T(b_)[0]], [T(a)[1], T(b_)[1]], color="black", lw=_pt_lw(5), zorder=4)
+        ax.plot([T(a)[0], T(b_)[0]], [T(a)[1], T(b_)[1]], color="black", lw=_pt_lw(5 * lk), zorder=4)
         d = unit(np.asarray(b_) - np.asarray(a))
         n = np.array([-d[1], d[0]]) * 4
         for e in (a, b_):
-            ax.plot([T(e - n)[0], T(e + n)[0]], [T(e - n)[1], T(e + n)[1]], color="black", lw=_pt_lw(4), zorder=4)
+            ax.plot([T(e - n)[0], T(e + n)[0]], [T(e - n)[1], T(e + n)[1]], color="black", lw=_pt_lw(4 * lk), zorder=4)
     for (a, b_) in pc.fold:
         mid = (np.asarray(a) + np.asarray(b_)) / 2
         ang = _upright(math.degrees(math.atan2(-(b_[1] - a[1]), b_[0] - a[0])))
@@ -192,31 +198,31 @@ def draw_piece(ax, pc, ox, oy):
         n_in = -sgn * np.array([d[1], -d[0]])
         if np.hypot(*(np.asarray(b_) - np.asarray(a))) > 60:
             ax.text(*T(mid + n_in * (18 if short >= 90 else 12)), "PLACE ON FOLD", color="black",
-                    fontsize=20 if short >= 90 else 14, rotation=ang, ha="center", va="center",
+                    fontsize=(20 if short >= 90 else 14) * k, rotation=ang, ha="center", va="center",
                     zorder=5, fontweight="bold")
         ax.plot(*zip(T(np.asarray(a) + n_in * 3), T(np.asarray(b_) + n_in * 3)),
-                color="black", lw=_pt_lw(4), zorder=4)
+                color="black", lw=_pt_lw(4 * lk), zorder=4)
     if pc.grain is not None:
         g0, g1 = pc.grain
         ax.annotate("", xy=T(g1), xytext=T(g0),
                     arrowprops=dict(arrowstyle="<->,head_width=0.5,head_length=0.9", color="black",
-                                    lw=2.6), zorder=5)
+                                    lw=2.6 * lk), zorder=5)
         gm = (np.asarray(g0) + np.asarray(g1)) / 2
         gd = unit(np.asarray(g1) - np.asarray(g0))
         ang = _upright(math.degrees(math.atan2(-gd[1], gd[0])))
-        ax.text(*T(gm + np.array([gd[1], -gd[0]]) * 10), "GRAIN", color="black", fontsize=18,
+        ax.text(*T(gm + np.array([gd[1], -gd[0]]) * 10), "GRAIN", color="black", fontsize=18 * k,
                 rotation=ang, ha="center", va="center", zorder=5)
     for (p, txt, size, r) in pc.texts:
-        ax.text(*T(p), txt, color="black", fontsize=size * TXT, rotation=r, zorder=5,
+        ax.text(*T(p), txt, color="black", fontsize=size * TXT * k, rotation=r, zorder=5,
                 rotation_mode="anchor")
     for xy, ang, txt in _edge_label_spots(pc):
-        ax.text(*T(xy), txt, color=(0.15, 0.15, 0.15), fontsize=17 if short >= 90 else 13,
+        ax.text(*T(xy), txt, color=(0.15, 0.15, 0.15), fontsize=(17 if short >= 90 else 13) * k,
                 rotation=ang, ha="center", va="center", zorder=5, rotation_mode="anchor",
                 style="italic")
     lab = pc.label_at if pc.label_at is not None else np.mean(np.array(pc.seam), axis=0)
     horiz = pc.label_rot == 0
     along, across = _free_span(pc.seam, lab, horiz), _free_span(pc.seam, lab, not horiz)
-    fs = 34 if short >= 200 else (26 if short >= 120 else (18 if short >= 70 else 13))
+    fs = (34 if short >= 200 else (26 if short >= 120 else (18 if short >= 70 else 13))) * k
     lines = ["%s  %s" % (pc.id, pc.name)] + cut_lines(pc.cuts)
     if short < 160 and horiz:
         lines = ["%s  %s" % (pc.id, pc.name), pc.cut_text(short=True)]
@@ -231,10 +237,10 @@ def draw_piece(ax, pc, ox, oy):
         block = 1.15 * 0.353 * fs * (len(lines) + 1)   # height of the ID block, mm
         if horiz:                                      # under the ID block
             off = np.array([0, block / 2 + 12])
-            ifs = _fit_fs(17, pc.info, along, max(0.0, across / 2 - block / 2 - 12), bold=False)
+            ifs = _fit_fs(17 * k, pc.info, along, max(0.0, across / 2 - block / 2 - 12), bold=False)
         else:                                          # narrow piece: further along it instead
             lid = 0.235 * fs * max(len(s) for s in [pc.garment] + lines)
-            ifs = _fit_fs(17, pc.info, max(0.0, along - lid - 28), across, bold=False)
+            ifs = _fit_fs(17 * k, pc.info, max(0.0, along - lid - 28), across, bold=False)
             ilen = 0.21 * ifs * max(len(s) for s in pc.info)
             off = np.array([0, lid / 2 + 14 + ilen / 2])
         ax.text(*T(lab + off), "\n".join(pc.info), color="black", fontsize=ifs, ha="center",
@@ -692,7 +698,16 @@ def write_index(out_root, garments, m_raw, summaries):
              "4&rarr;1 and the diagonal 1&rarr;3), and use <code>--sides \"s12 s23 s34 s41 d13\"</code> instead of "
              "<code>--span SPAN</code> in the gauge and tile commands. This solves the full keystone, so "
              "the rulers come out straight and true even from a tilted projector.</p>"
-             "<p>Changed W x H or the span? Re-run <code>tile</code>; the pattern pieces themselves never change.</p>")
+             "<p>Changed W x H or the span? Re-run <code>tile</code>; the pattern pieces themselves never change.</p>"
+             "<h2 id='paper'>Printing on paper instead</h2>"
+             "<p><code>python tools\\paper.py</code> writes one PDF per garment into "
+             "<code>out\\wardrobe\\&lt;garment&gt;\\print\\</code> (<code>--paper a4</code> for A4, "
+             "<code>--only shirt --pieces H3 H6</code> for a few pieces). Print at <b>100% / Actual size</b>, "
+             "portrait, single-sided, never 'fit to page'; check the 100 mm test square on page 1 before "
+             "printing the rest. Tape the pages together in rows (A1 B1 C1 &hellip; then A2 B2 &hellip;): cut or "
+             "fold back each page's right and bottom margins on the frame line, lay it over the next page so "
+             "the frame lines and triangles coincide, tape. Cut the pieces out on the solid line; page 2 "
+             "lists which pages each piece is on.</p>")
     h.append("</body></html>")
     with open(os.path.join(out_root, "index.html"), "w", encoding="utf-8") as f:
         f.write("\n".join(h))
