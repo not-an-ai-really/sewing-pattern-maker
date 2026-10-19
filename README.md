@@ -102,3 +102,5 @@ flat on the floor** (Jeff, 2026-09-22). Two practical notes:
   per the local fab conventions (see scad-drafting skill).
 - Optional: photo-based corner detection (needs a camera; would replace the
   manual mm measurements).
+#   s e w i n g - p a t t e r n - m a k e r  
+ 
