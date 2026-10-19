@@ -1,0 +1,664 @@
+#!/usr/bin/env python3
+"""
+drafting.py — geometry + pattern-piece model shared by every garment in garments.py.
+
+Coordinates are mm, y DOWN (top of the body = 0). A piece is a closed SEAM line built
+edge by edge; every edge carries its own seam allowance (SA) and a NAME ("side",
+"shoulder", "armhole", ...). The cut line is the seam line offset outward by each edge's
+SA. Edge names are what the sewing instructions refer to ("sew V2 FRONT side to V1 BACK
+side"), what the step diagrams highlight, and what the "STEP n -> sew to ..." labels on
+the printed pattern are attached to.
+
+Cutting is structured, not free text: each piece has a list of (fabric, count, how)
+entries, how in
+    pair    mirror pairs: on folded fabric one placement gives a left + a right
+    two     symmetric piece, cut in twos on folded fabric
+    fold    "place on fold": the fold edge (SA 0) goes on the fabric fold
+    single  single layer, print side up (asymmetric piece used once)
+    bias    single layer at 45 deg to the grain
+so the cutting layouts and the cut tables are generated from the same data.
+"""
+import math
+
+import numpy as np
+
+MM_PER_IN = 25.4
+
+
+# ------------------------------------------------------------------ geometry helpers
+
+def P(x, y):
+    return np.array([float(x), float(y)])
+
+
+def unit(v):
+    v = np.asarray(v, float)
+    return v / np.hypot(v[0], v[1])
+
+
+def cubic(p0, p1, p2, p3, n=24):
+    p0, p1, p2, p3 = map(np.asarray, (p0, p1, p2, p3))
+    t = np.linspace(0.0, 1.0, n + 1)[:, None]
+    u = 1 - t
+    pts = u**3 * p0 + 3 * u**2 * t * p1 + 3 * u * t**2 * p2 + t**3 * p3
+    return [np.array(q) for q in pts]
+
+
+def catmull(pts, n=14):
+    """Catmull-Rom spline THROUGH the given points (endpoints included)."""
+    pts = [np.asarray(p, float) for p in pts]
+    Q = [pts[0]] + pts + [pts[-1]]
+    out = [pts[0]]
+    for i in range(1, len(Q) - 2):
+        p0, p1, p2, p3 = Q[i - 1], Q[i], Q[i + 1], Q[i + 2]
+        for t in np.linspace(0, 1, n + 1)[1:]:
+            out.append(0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t
+                              + (-p0 + 3 * p1 - 3 * p2 + p3) * t ** 3))
+    return out
+
+
+def plen(pts):
+    return float(sum(np.hypot(*(np.asarray(pts[i + 1]) - np.asarray(pts[i])))
+                     for i in range(len(pts) - 1)))
+
+
+def point_at(pts, d):
+    """Point at arc distance d along a polyline (clamped)."""
+    acc = 0.0
+    for i in range(len(pts) - 1):
+        a, b = np.asarray(pts[i]), np.asarray(pts[i + 1])
+        L = float(np.hypot(*(b - a)))
+        if acc + L >= d and L > 0:
+            return a + (b - a) * (d - acc) / L
+        acc += L
+    return np.asarray(pts[-1])
+
+
+def x_at_y(pts, y, last=True):
+    """x where a polyline crosses height y (last or first crossing)."""
+    hits = []
+    for i in range(len(pts) - 1):
+        a, b = pts[i], pts[i + 1]
+        if (a[1] - y) * (b[1] - y) <= 0 and a[1] != b[1]:
+            t = (y - a[1]) / (b[1] - a[1])
+            hits.append(a[0] + t * (b[0] - a[0]))
+    if not hits:
+        raise ValueError("no crossing at y=%.1f" % y)
+    return hits[-1] if last else hits[0]
+
+
+def split_at_y(pts, y):
+    """Split a polyline that runs downward-ish at its LAST crossing of y -> (upper, lower)."""
+    idx = None
+    for i in range(len(pts) - 1):
+        a, b = pts[i], pts[i + 1]
+        if (a[1] - y) * (b[1] - y) <= 0 and a[1] != b[1]:
+            idx = i
+    a, b = pts[idx], pts[idx + 1]
+    t = (y - a[1]) / (b[1] - a[1])
+    m = a + t * (b - a)
+    return list(pts[:idx + 1]) + [m], [m] + list(pts[idx + 1:])
+
+
+def rot(p, c, ang):
+    c_, s_ = math.cos(ang), math.sin(ang)
+    d = np.asarray(p) - c
+    return c + np.array([c_ * d[0] - s_ * d[1], s_ * d[0] + c_ * d[1]])
+
+
+def signed_area(pts):
+    a = 0.0
+    for i in range(len(pts)):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % len(pts)]
+        a += x1 * y2 - x2 * y1
+    return a / 2
+
+
+def _isect(p, u, q, v):
+    cr = u[0] * v[1] - u[1] * v[0]
+    if abs(cr) < 1e-9:
+        return None
+    t = ((q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0]) / cr
+    return p + u * t
+
+
+def offset_outline(pts, sas):
+    """Cut line: offset every seam edge outward by its own seam allowance (mitred, bevelled
+    when the mitre would overshoot)."""
+    n = len(pts)
+    s = 1.0 if signed_area(pts) > 0 else -1.0
+    lines = []
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        u = unit(b - a)
+        nrm = s * np.array([u[1], -u[0]])
+        lines.append((a + nrm * sas[i], b + nrm * sas[i], u))
+    out = []
+    for i in range(n):
+        pa, pb, pu = lines[i - 1]
+        ca, cb, cu = lines[i]
+        x = _isect(pa, pu, ca, cu)
+        lim = 2.5 * max(sas[i - 1], sas[i], 2.0)
+        if x is None or np.hypot(*(x - pts[i])) > lim:
+            if np.hypot(*(pb - ca)) < 0.05:
+                out.append(ca)
+            else:
+                out.extend([pb, ca])
+        else:
+            out.append(x)
+    return out
+
+
+def hline_inside(poly, y, x0, x1):
+    """Segments of the horizontal line y (between x0..x1) that lie inside poly."""
+    xs = []
+    n = len(poly)
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        if (a[1] - y) * (b[1] - y) < 0:
+            xs.append(a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]))
+    xs.sort()
+    lo, hi = min(x0, x1), max(x0, x1)
+    segs = []
+    for i in range(0, len(xs) - 1, 2):
+        a, b = max(xs[i], lo), min(xs[i + 1], hi)
+        if b > a:
+            segs.append((a, b))
+    return segs
+
+
+def rect(x0, y0, w, h):
+    return [P(x0, y0), P(x0 + w, y0), P(x0 + w, y0 + h), P(x0, y0 + h)]
+
+
+def rounded_rect_bottom(w, h, r, n=10):
+    """Finished patch shape, origin top-left, y down, bottom corners rounded."""
+    pts = [P(0, 0), P(w, 0)]
+    pts += cubic(P(w, h - r), P(w, h - 0.45 * r), P(w - 0.45 * r, h), P(w - r, h), n)
+    pts += cubic(P(r, h), P(0.45 * r, h), P(0, h - 0.45 * r), P(0, h - r), n)
+    return pts
+
+
+# ------------------------------------------------------------------ outline builder
+
+class Outline:
+    """Closed seam line built edge by edge; every segment carries its seam allowance and
+    the name of the edge it belongs to."""
+
+    def __init__(self, start):
+        self.pts = [np.asarray(start, float)]
+        self.sa = []
+        self.edges = []
+
+    def to(self, p, sa, edge=None):
+        p = np.asarray(p, float)
+        if np.hypot(*(p - self.pts[-1])) > 0.05:
+            self.pts.append(p)
+            self.sa.append(sa)
+            self.edges.append(edge)
+        return self
+
+    def path(self, pts, sa, edge=None):
+        for p in list(pts)[1:] if np.hypot(*(np.asarray(pts[0]) - self.pts[-1])) < 0.5 else pts:
+            self.to(p, sa, edge)
+        return self
+
+    def close(self, sa, edge=None):
+        """-> (seam points, SA per segment, edge name per segment). If the path already
+        returned to the start, the last segment is the closing one and keeps its SA and
+        name."""
+        if np.hypot(*(self.pts[-1] - self.pts[0])) < 0.05:
+            self.pts.pop()
+        else:
+            self.sa.append(sa)
+            self.edges.append(edge)
+        assert len(self.sa) == len(self.pts) == len(self.edges)
+        return self.pts, self.sa, self.edges
+
+
+class Piece:
+    def __init__(self, garment, name, seam, sa, cuts, edges=None, fold=None, info=None):
+        self.garment = garment
+        self.name = name
+        self.id = None                  # set by Garment.add (V1, V2, ...)
+        self.seam = [np.asarray(p, float) for p in seam]
+        self.sa = list(sa)
+        self.edges = list(edges) if edges is not None else [None] * len(self.sa)
+        self.cuts = list(cuts)          # [(fabric, count, how)]
+        self.fold = fold or []          # [(p0, p1)] fold edges (SA 0)
+        self.info = info or []
+        self.lines = []                 # (pts, style) construction lines
+        self.notches = []               # (seam point, letter or None, double?)
+        self.texts = []                 # (xy, text, size, rot)
+        self.grain = None
+        self.label_at = None
+        self.label_rot = 0
+        self.buttons = []
+        self.holes = []                 # buttonholes as (p0, p1)
+        self.joins = {}                 # edge name -> "STEP n: sew to V1 BACK"
+        self.cutline = offset_outline(self.seam, self.sa)
+
+    @classmethod
+    def build(cls, garment, name, outline, close_sa, cuts, close_edge=None, **kw):
+        pts, sa, edges = outline.close(close_sa, close_edge)
+        return cls(garment, name, pts, sa, cuts, edges=edges, **kw)
+
+    def notch(self, p, letter=None, double=False):
+        self.notches.append((np.asarray(p, float), letter, double))
+        return self
+
+    def transform(self, fn):
+        """Apply a rigid point map to everything drawn on the piece."""
+        self.seam = [fn(p) for p in self.seam]
+        self.notches = [(fn(p), l, d) for p, l, d in self.notches]
+        self.lines = [([fn(p) for p in pts], st) for pts, st in self.lines]
+        self.texts = [(fn(p), t, sz, r) for p, t, sz, r in self.texts]
+        self.buttons = [(fn(p), r) for p, r in self.buttons]
+        self.holes = [(fn(a), fn(b)) for a, b in self.holes]
+        self.fold = [(fn(a), fn(b)) for a, b in self.fold]
+        if self.grain is not None:
+            self.grain = (fn(self.grain[0]), fn(self.grain[1]))
+        if self.label_at is not None:
+            self.label_at = fn(self.label_at)
+        self.cutline = offset_outline(self.seam, self.sa)
+
+    def refresh(self):
+        self.cutline = offset_outline(self.seam, self.sa)
+
+    @property
+    def bbox(self):
+        a = np.array(self.cutline)
+        return a[:, 0].min(), a[:, 0].max(), a[:, 1].min(), a[:, 1].max()
+
+    def edge_runs(self, name):
+        """Contiguous seam polylines of the segments named `name`."""
+        n = len(self.seam)
+        idx = [i for i in range(n) if self.edges[i] == name]
+        runs, cur = [], []
+        # start scanning just after a segment that is NOT this edge, so wrap-around
+        # runs stay in one piece
+        start = next((i for i in range(n) if self.edges[i] != name), 0)
+        for k in range(n):
+            i = (start + 1 + k) % n
+            if self.edges[i] == name:
+                if not cur:
+                    cur = [self.seam[i]]
+                cur.append(self.seam[(i + 1) % n])
+            elif cur:
+                runs.append(cur)
+                cur = []
+        if cur:
+            runs.append(cur)
+        return runs if idx else []
+
+    def edge_len(self, name):
+        return sum(plen(r) for r in self.edge_runs(name))
+
+    def edge_names(self):
+        out = []
+        for e in self.edges:
+            if e and e not in out:
+                out.append(e)
+        return out
+
+    @property
+    def ref(self):
+        return "%s %s" % (self.id, self.name)
+
+    @property
+    def slug(self):
+        return "%s_%s" % (self.id.lower(), self.name.lower().replace(" ", "_").replace("/", "_"))
+
+    def cut_text(self, short=False):
+        return cut_text(self.cuts, short)
+
+
+HOW_TEXT = {"pair": "mirror pair", "two": "", "fold": "on fold",
+            "single": "single layer, print side up", "bias": "on the bias"}
+
+
+def cut_lines(cuts):
+    """One line per fabric, for the label printed on the piece."""
+    out = []
+    for fab, n, how in cuts:
+        extra = {"pair": "mirror pair" if n == 2 else "%d mirror pairs" % (n // 2),
+                 "two": "", "fold": "on fold", "single": "1 layer, print side up",
+                 "bias": "on the bias"}[how]
+        out.append("CUT %d %s%s" % (n, "FABRIC" if fab == "self" else fab.upper(),
+                                     (" (%s)" % extra) if extra else ""))
+    return out
+
+
+def cut_text(cuts, short=False):
+    parts = []
+    for k, (fab, n, how) in enumerate(cuts):
+        what = "" if fab == "self" else " " + fab
+        extra = HOW_TEXT[how]
+        if how == "pair":
+            extra = "%d mirror pair%s" % (n // 2, "" if n == 2 else "s")
+        if short:
+            parts.append("%d%s%s" % (n, what, " " + HOW_TEXT[how] if how == "fold" else ""))
+        else:
+            parts.append("%d%s%s" % (n, what, (" (%s)" % extra) if extra else ""))
+    return "CUT " + " + ".join(parts)
+
+
+# ------------------------------------------------------------------ garment container
+
+class Garment:
+    """Pieces + seam checks + instructions for one garment. Pieces get IDs in the order
+    they are added (prefix + number). Steps are numbered in order; a step's `sew` groups
+    are lists of (piece, edge name) that get sewn together — each group gets one colour
+    in the step diagram, and the edges are labelled "STEP n" on the printed pattern."""
+
+    def __init__(self, key, title, prefix, fabrics, blurb):
+        self.key = key
+        self.title = title
+        self.prefix = prefix
+        self.fabrics = fabrics          # name -> (description, usable width mm or None)
+        self.blurb = blurb
+        self.pieces = []
+        self.checks = []
+        self.steps = []
+        self.notions = []
+        self.finished = []              # (label, mm)
+        self.notes = {}
+        self.prep = []                  # garment-specific "before you sew" lines
+
+    def add(self, pc):
+        pc.id = "%s%d" % (self.prefix, len(self.pieces) + 1)
+        self.pieces.append(pc)
+        return pc
+
+    def check(self, label, a, b, tol):
+        self.checks.append((label, float(a), float(b), float(tol)))
+
+    def check_min(self, label, value, minimum):
+        """Passes when value >= minimum (stored with tol None)."""
+        self.checks.append((label, float(value), float(minimum), None))
+
+    def step(self, title, body, sew=(), show=(), marks=()):
+        n = len(self.steps) + 1
+        groups = [list(g) for g in sew]
+        for g in groups:
+            for pc, e in g:
+                assert e in pc.edges, "%s has no edge %r (has %s)" % (pc.ref, e, pc.edge_names())
+                others = list(dict.fromkeys(o.id for o, _ in g if o is not pc))
+                txt = ("STEP %d to %s" % (n, "+".join(others))) if others else "STEP %d" % n
+                if txt not in pc.joins.setdefault(e, []):
+                    pc.joins[e].append(txt)
+        pieces = []
+        for pc in list(show) + [pc for g in groups for pc, _ in g]:
+            if pc not in pieces:
+                pieces.append(pc)
+        self.steps.append(dict(n=n, title=title, body=list(body) if not isinstance(body, str)
+                               else [body], sew=groups, show=pieces, marks=list(marks)))
+        return n
+
+
+# ------------------------------------------------------------------ body block
+
+GARMENT_BLOCK = {
+    # ease = finished chest minus body chest (mm); waist_ease = minimum finished waist minus
+    # body waist (the side seams flare for a belly when the chest width can't give it);
+    # sd_extra deepens the armhole;
+    # sh_ext extends (+) / narrows (-) the shoulder; sh_drop = shoulder slope; cb_len =
+    # nape to hem.
+    "tee":        dict(ease=90, waist_ease=60, sd_extra=15, neck_extra=12, fnd_extra=22, sh_ext=10,
+                       sh_drop=50, cb_len=780),
+    "shirt":      dict(ease=150, waist_ease=100, sd_extra=20, neck_extra=2, fnd_extra=0, sh_ext=15,
+                       sh_drop=50, cb_len=800),
+    "vest":       dict(ease=100, waist_ease=80, sd_extra=25, neck_extra=6, fnd_extra=10, sh_ext=-5,
+                       sh_drop=55, cb_len=690),
+    "jacket":     dict(ease=200, waist_ease=150, sd_extra=30, neck_extra=8, fnd_extra=0, sh_ext=20,
+                       sh_drop=50, cb_len=760),
+    "sport_coat": dict(ease=130, waist_ease=80, sd_extra=10, neck_extra=5, fnd_extra=0, sh_ext=15,
+                       sh_drop=40, cb_len=800),
+}
+
+
+def body_block(m, g):
+    """Shared torso block (half body). y DOWN; y=0 = high shoulder point (HPS) level.
+    Back: x from CB (0) to side. Front: x from CF (0) to side. Returns key points + curves."""
+    C = m["chest"]
+    Cf = C + g["ease"]
+    sd = C / 8 + 125 + g["sd_extra"]                 # HPS level -> underarm
+    bnw = m["neck"] / 5 - 4 + g["neck_extra"]        # neck width (back = front)
+    fnd = m["neck"] / 5 + 5 + g["fnd_extra"]         # front neck depth
+    hps, nape = P(bnw, 0), P(0, 20)
+    spx = m["shoulder"] / 2 + g["sh_ext"]
+    sp = P(spx, g["sh_drop"])
+    xb, xf = Cf / 4 - 10, Cf / 4 + 10                # side seam 10 mm toward the back
+    ub, uf = P(xb, sd), P(xf, sd)
+    ab = P(spx - 15, 20 + (sd - 20) * 0.5)           # across-back point
+    af = P(spx - 30, sd * 0.62)                      # across-front point
+    d = unit(sp - hps)
+    perp = np.array([-d[1], d[0]])                   # down/inward from the shoulder line
+
+    k = 0.4 * (ab[1] - sp[1])
+    back_arm = cubic(sp, sp + perp * k, P(ab[0], ab[1] - 0.8 * k), ab) + \
+        cubic(ab, P(ab[0], ab[1] + 0.55 * (sd - ab[1])), P(ab[0] + 0.45 * (xb - ab[0]), sd), ub)[1:]
+    kf = 0.4 * (af[1] - sp[1])
+    front_arm = cubic(sp, sp + perp * kf, P(af[0], af[1] - 0.8 * kf), af) + \
+        cubic(af, P(af[0], af[1] + 0.5 * (sd - af[1])), P(af[0] + 0.35 * (xf - af[0]), sd), uf)[1:]
+    back_neck = cubic(hps, P(bnw * 0.9, 15), P(bnw * 0.5, 20), nape)
+    front_neck = cubic(hps, P(bnw, fnd * 0.55), P(bnw * 0.55, fnd), P(0, fnd))
+    wy = 20 + m["nape_waist"]
+    hy = 20 + g["cb_len"]
+    # belly room: extra width per side seam (back AND front piece) at the waist so the
+    # finished waist is at least body waist + waist_ease; side_x(x, y) moves a side-seam
+    # point at height y outward on a straight line from the underarm
+    need_half = (m["waist_body"] + g["waist_ease"]) / 2
+    belly = max(0.0, (need_half - (xb + xf)) / 2)
+    # a belly also needs front LENGTH or the front hem rides up: extra drop at CF
+    front_drop = max(0.0, (m["waist_body"] - C) / 4)
+    return dict(C=C, Cf=Cf, sd=sd, bnw=bnw, fnd=fnd, hps=hps, nape=nape, sp=sp, xb=xb, xf=xf,
+                ub=ub, uf=uf, ab=ab, af=af, back_arm=back_arm, front_arm=front_arm,
+                back_neck=back_neck, front_neck=front_neck, wy=wy, hy=hy, belly=belly,
+                front_drop=front_drop,
+                side_x=lambda x, y: x + belly * max(0.0, y - sd) / (wy - sd),
+                back_ah=plen(back_arm), front_ah=plen(front_arm),
+                ah=plen(back_arm) + plen(front_arm))
+
+
+ARMHOLE_NOTCH_FRAC = 0.45     # armhole notches sit this far up from the underarm (arc)
+
+
+def armhole_notch(b, side):
+    """Body armhole notch matching the sleeve's B (front, single) / C (back, double)
+    notch: same fraction of the armhole arc measured up from the underarm."""
+    arm = b["front_arm"] if side == "front" else b["back_arm"]
+    return point_at(list(reversed(arm)), ARMHOLE_NOTCH_FRAC * plen(arm))
+
+
+# ------------------------------------------------------------------ sleeves
+
+def cap_y(x, B, CH):
+    u = min(1.0, abs(x) / (B / 2))
+    return CH * (1 - math.cos(math.pi * u)) / 2
+
+
+def cap_curve(x0, x1, B, CH, n=60):
+    return [P(x, cap_y(x, B, CH)) for x in np.linspace(x0, x1, n)]
+
+
+def solve_cap(B, target):
+    lo, hi = 20.0, 260.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if plen(cap_curve(-B / 2, B / 2, B, mid, 200)) < target:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def sleeve_base(blk, B, Wc, SL, cap_ease):
+    """One-piece base sleeve: x=0 centre line, front = -x, y DOWN from cap top. Cap height is
+    SOLVED so the cap seam = armhole + cap_ease. Underarm edges straight (bicep -> cuff).
+    Notches: D (top, to the shoulder seam), B (front, single), C (back, double) — B and C
+    sit at the same arc fraction as the body's armhole notches, with the cap ease spread
+    in proportion."""
+    target = blk["ah"] + cap_ease
+    CH = solve_cap(B, target)
+    cap = cap_curve(-B / 2, B / 2, B, CH, 200)
+    share = blk["front_ah"] / blk["ah"]
+    L = plen(cap)
+    top_notch = point_at(cap, L * share)
+    f_notch = point_at(cap, L * share * ARMHOLE_NOTCH_FRAC)
+    b_notch = point_at(cap, L * (1 - (1 - share) * ARMHOLE_NOTCH_FRAC))
+    return dict(B=B, Wc=Wc, SL=SL, CH=CH, cap=cap, cap_len=L, target=target, cap_ease=cap_ease,
+                top_notch=top_notch, f_notch=f_notch, b_notch=b_notch)
+
+
+def one_piece_sleeve(garment, s, sa_cap, sa_seam, hem, cuts, elbow=True, name="SLEEVE"):
+    B, Wc, SL, CH = s["B"], s["Wc"], s["SL"], s["CH"]
+    o = Outline(P(-B / 2, CH))
+    o.path(s["cap"], sa_cap, "cap")
+    o.to(P(Wc / 2, SL), sa_seam, "underarm back")
+    o.to(P(-Wc / 2, SL), hem, "hem")
+    pc = Piece.build(garment, name, o, sa_seam, cuts, close_edge="underarm front")
+    pc.notch(s["top_notch"], "D")
+    pc.notch(s["f_notch"], "B")
+    pc.notch(s["b_notch"], "C", double=True)
+    if elbow:
+        ye = CH + (SL - CH) * 0.45
+        pc.lines.append(([P(-B / 2 + (B - Wc) / 2 * (ye - CH) / (SL - CH), ye),
+                          P(B / 2 - (B - Wc) / 2 * (ye - CH) / (SL - CH), ye)], "ref"))
+        pc.texts.append((P(-40, ye - 8), "ELBOW", 12, 0))
+    pc.lines.append(([P(-B / 2, CH), P(B / 2, CH)], "ref"))
+    pc.texts.append((P(-60, CH - 8), "BICEP %.0f mm" % B, 12, 0))
+    pc.lines.append(([P(-Wc / 2, SL), P(Wc / 2, SL)], "fold"))
+    pc.texts.append((P(-60, SL - 8), "HEM LINE", 12, 0))
+    pc.texts.append((P(-B / 2 + 30, CH + 40), "FRONT", 12, 0))
+    pc.texts.append((P(B / 2 - 90, CH + 40), "BACK", 12, 0))
+    pc.grain = (P(0, CH * 0.6), P(0, SL - 60))
+    pc.label_at = P(0, CH + (SL - CH) * 0.25)
+    ease = s["cap_ease"]
+    pc.info = ["cap seam %.0f mm = armhole %.0f + %.0f ease" % (s["cap_len"], s["cap_len"] - ease, ease)]
+    return pc
+
+
+def two_piece_sleeve(garment, s, sa_cap, sa_seam, hem, cuts, elbow_ease=8.0, vent=True,
+                     names=("TOP SLEEVE", "UNDER SLEEVE")):
+    """Split the straight base sleeve along two forward-curving lines (front seam ~18% in
+    from the front underarm, back seam ~24% in from the back underarm). The under sleeve's
+    two strips are re-joined along the old underarm line by a RIGID rotation (both underarm
+    edges are straight and equal), so every seam keeps its true length. The top sleeve is
+    then spread `elbow_ease` mm at the elbow on the back seam (elbow room + forward pitch),
+    eased in between the double G notches. Notches: D top, F front seam elbow, G back seam
+    (double, ease between), B/C cap notches on whichever piece they fall."""
+    B, Wc, SL, CH = s["B"], s["Wc"], s["SL"], s["CH"]
+    ye = CH + (SL - CH) * 0.45
+    L = lambda y: -B / 2 + (B - Wc) / 2 * (y - CH) / (SL - CH)
+    R = lambda y: -L(y)
+    bow = lambda y: math.sin(math.pi * min(1, max(0, (y - CH) / (SL - CH))))
+    cF = lambda y: L(y) + 0.18 * (R(y) - L(y)) + 10 * bow(y)     # hollow front seam
+    cB = lambda y: R(y) - 0.24 * (R(y) - L(y)) + 8 * bow(y)      # rounded back seam
+    ys = np.linspace(CH, SL, 40)
+    cutF = [P(cF(CH), cap_y(cF(CH), B, CH))] + [P(cF(y), y) for y in ys]
+    cutB = [P(cB(CH), cap_y(cB(CH), B, CH))] + [P(cB(y), y) for y in ys]
+
+    # --- top sleeve (front cut -> cap -> back cut)
+    top_cap = cap_curve(cF(CH), cB(CH), B, CH, 120)
+    top = top_cap + cutB[1:] + [P(cF(SL), SL)] + list(reversed(cutF[1:-1]))
+    hinge = P(cF(ye), ye)
+    w = cB(ye) - cF(ye)
+    ang = elbow_ease / w                       # opens the back edge, swings the cuff forward
+    rr = lambda p: rot(p, hinge, ang) if p[1] > ye + 1e-6 else p
+    top_sp = [rr(p) for p in top]
+    nb = len(top_cap)
+    o = Outline(top_sp[0])
+    o.path(top_sp[:nb], sa_cap, "cap")
+    back_edge = top_sp[nb - 1: nb - 1 + len(cutB)]
+    vent_h, vent_w = 110.0, 35.0
+    yv = SL - vent_h
+    if vent:
+        upper = [p for p in back_edge if p[1] < rot(P(cB(yv), yv), hinge, ang)[1]]
+        o.path(upper, sa_seam, "back seam")
+        v0 = rot(P(cB(yv), yv), hinge, ang)
+        o.to(v0, sa_seam, "back seam")
+        o.to(rot(P(cB(yv) + vent_w, yv + vent_w), hinge, ang), sa_seam, "vent")
+        o.to(rot(P(cB(SL) + vent_w, SL), hinge, ang), sa_seam, "vent")
+        back_len = plen(upper + [v0])
+    else:
+        o.path(back_edge, sa_seam, "back seam")
+        back_len = plen(back_edge)
+    cuff_front = rot(P(cF(SL), SL), hinge, ang)
+    o.to(cuff_front, hem, "hem")
+    front_edge = [rr(p) for p in reversed(cutF[1:])]
+    o.path([cuff_front] + front_edge, sa_seam, "front seam")
+    tp = Piece.build(garment, names[0], o, sa_seam, cuts, close_edge="front seam")
+    tp.notch(s["top_notch"], "D")
+    tp.notch(P(cF(ye), ye), "F")
+    for dy in (-60, 60):
+        y = ye + dy
+        tp.notch(rr(P(cB(y), y)), "G" if dy < 0 else None, double=True)
+    tp.lines.append(([cuff_front, rot(P(cB(SL) + (vent_w if vent else 0), SL), hinge, ang)], "fold"))
+    tp.texts.append((rot(P(-40, SL - 10), hinge, ang), "HEM LINE", 12, 0))
+    if vent:
+        for k in range(4):
+            yb = SL - 30 - k * 20
+            tp.buttons.append((rot(P(cB(yb) - 15, yb), hinge, ang), 7))
+        tp.lines.append(([rot(P(cB(yv), yv), hinge, ang), rot(P(cB(SL), SL), hinge, ang)], "fold"))
+        tp.texts.append((rot(P(cB(SL - 70) + 4, SL - 70), hinge, ang), "VENT FOLD", 10, -90))
+    tp.grain = (P(0, 40), rot(P(-10, SL - 80), hinge, ang))
+    tp.label_at = P(0, CH + (SL - CH) * 0.22)
+    tp.info = ["back seam: ease %.0f mm between the G notches" % elbow_ease]
+
+    # --- under sleeve: back strip in place + front strip rotated onto the underarm line
+    A, A2 = P(-B / 2, CH), P(B / 2, CH)
+    dL = P(-Wc / 2, SL) - A
+    dR = P(Wc / 2, SL) - A2
+    th = math.atan2(dR[1], dR[0]) - math.atan2(dL[1], dL[0])
+    T = lambda p: A2 + (rot(p, A, th) - A)
+    back_cap = cap_curve(cB(CH), B / 2, B, CH, 60)
+    front_cap = [T(p) for p in cap_curve(-B / 2, cF(CH), B, CH, 60)]
+    fcut = [T(p) for p in cutF]
+    o = Outline(back_cap[0])
+    o.path(back_cap, sa_cap, "cap")
+    o.path(front_cap, sa_cap, "cap")
+    o.path(fcut[1:], sa_seam, "front seam")
+    o.to(P(Wc / 2, SL), hem, "hem")
+    o.to(P(cB(SL), SL), hem, "hem")
+    if vent:
+        o.to(P(cB(SL) - vent_w, SL), hem, "hem")
+        o.to(P(cB(yv) - vent_w, yv + vent_w), sa_seam, "vent")
+        o.to(P(cB(yv), yv), sa_seam, "vent")
+        lower = [p for p in reversed(cutB[1:]) if p[1] <= yv]
+        o.path(lower, sa_seam, "back seam")
+        under_back = plen([P(cB(yv), yv)] + lower)
+    else:
+        o.path(list(reversed(cutB[1:])), sa_seam, "back seam")
+        under_back = plen(cutB[1:])
+    us = Piece.build(garment, names[1], o, sa_seam, cuts, close_edge="back seam")
+    us.notch(T(P(cF(ye), ye)), "F")
+    for dy in (-60, 60):
+        us.notch(P(cB(ye + dy), ye + dy), "G" if dy < 0 else None, double=True)
+    # cap notches B / C go on whichever piece's cap they fall
+    if s["f_notch"][0] >= cF(CH):
+        tp.notch(s["f_notch"], "B")
+    else:
+        us.notch(T(s["f_notch"]), "B")
+    if s["b_notch"][0] <= cB(CH):
+        tp.notch(s["b_notch"], "C", double=True)
+    else:
+        us.notch(s["b_notch"], "C", double=True)
+    us.lines.append(([A2, P(Wc / 2, SL)], "ref"))
+    us.texts.append((A2 + P(6, 60), "UNDERARM", 11, -80))
+    us.lines.append(([P(cB(SL) - (vent_w if vent else 0), SL), T(P(cF(SL), SL))], "fold"))
+    us.label_at = P(B / 2, CH + (SL - CH) * 0.3)
+    us.transform(lambda p: rot(p, A2, -th / 2))
+    gx = us.label_at[0] - 70
+    us.grain = (P(gx, CH + 40), P(gx, SL - 80))
+    # seam-length bookkeeping for the checks (seam lines, vents excluded)
+    s.setdefault("two_piece", {})[names[0]] = dict(
+        front_top=plen(front_edge), front_under=plen(fcut[1:]),
+        back_top=back_len, back_under=under_back,
+        cap_total=plen(top_cap) + plen(back_cap) + plen(front_cap))
+    return tp, us
+
+
+def mirror_x(pts):
+    return [P(-p[0], p[1]) for p in pts]

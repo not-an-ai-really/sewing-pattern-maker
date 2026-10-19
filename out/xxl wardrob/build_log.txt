@@ -1,0 +1,70 @@
+=== VEST: 8 pieces
+  [PASS] vest side seam back vs front: 401.3 vs 401.3 (tol 3)
+  [PASS] vest shoulder seam back vs front: 161.3 vs 161.3 (tol 1)
+  [PASS] vest collar neck vs back+front neckline: 255.1 vs 255.1 (tol 2)
+  [PASS] BACK                   PNG  356.1 x  741.4 mm vs drafted  355.8 x  741.2
+  [PASS] FRONT                  PNG  390.9 x  760.2 mm vs drafted  390.8 x  760.0
+  [PASS] STAND COLLAR           PNG  264.4 x   99.6 mm vs drafted  264.2 x   99.3
+  [PASS] FRONT FACING           PNG   95.2 x  676.9 mm vs drafted   95.0 x  676.7
+  [PASS] BACK NECK FACING       PNG  134.1 x  106.4 mm vs drafted  133.9 x  106.2
+  [PASS] LOWER POCKET           PNG  210.3 x  255.3 mm vs drafted  210.0 x  255.0
+  [PASS] POCKET FLAP            PNG  220.2 x   95.2 mm vs drafted  220.0 x   95.0
+  [PASS] CHEST POCKET           PNG  150.1 x  190.2 mm vs drafted  150.0 x  190.0
+  self fabric estimate: 1.91 m (2.1 yd) at 57 in wide
+  finished chest 1370 mm (53.9 in), armhole 648 mm, CB length 690 mm
+=== JACKET: 8 pieces
+  [PASS] jacket side seam back vs front: 466.2 vs 466.2 (tol 4)
+  [PASS] jacket shoulder seam back vs front: 181.6 vs 181.6 (tol 1)
+  [PASS] jacket collar neck vs neckline: 250.5 vs 250.5 (tol 2)
+  [PASS] jacket sleeve cap vs armhole + 15 ease: 681.9 vs 681.9 (tol 2)
+  [PASS] BACK                   PNG  372.6 x  830.8 mm vs drafted  372.5 x  830.8  (+2 sections)
+  [PASS] FRONT                  PNG  432.8 x  854.5 mm vs drafted  432.5 x  854.1  (+2 sections)
+  [PASS] FRONT FACING           PNG  175.5 x  854.5 mm vs drafted  175.4 x  854.1  (+2 sections)
+  [PASS] BACK NECK FACING       PNG  136.9 x  111.0 mm vs drafted  136.8 x  110.8
+  [PASS] COLLAR                 PNG  295.9 x  136.9 mm vs drafted  295.7 x  136.8
+  [PASS] SLEEVE                 PNG  557.8 x  710.2 mm vs drafted  557.6 x  710.0
+  [PASS] LOWER POCKET           PNG  230.1 x  280.2 mm vs drafted  230.0 x  280.0
+  [PASS] CHEST POCKET           PNG  170.2 x  215.1 mm vs drafted  170.0 x  215.0
+  self fabric estimate: 2.83 m (3.1 yd) at 57 in wide
+  finished chest 1470 mm (57.9 in), armhole 667 mm, CB length 760 mm
+=== SPORT_COAT: 12 pieces
+  [PASS] coat back-panel seam: back vs side panel: 567.9 vs 567.3 (tol 5)
+  [PASS] coat front-panel seam: front vs side panel: 567.6 vs 567.0 (tol 5)
+  [PASS] coat shoulder back vs front: 177.2 vs 177.2 (tol 1)
+  [PASS] coat collar neck vs back neck + front neck + gorge: 229.0 vs 229.0 (tol 2)
+  [PASS] coat sleeve cap vs armhole + 35 ease: 666.0 vs 666.0 (tol 2)
+  [PASS] coat 2-pc sleeve front seam top vs under: 470.7 vs 470.7 (tol 1)
+  [PASS] coat 2-pc sleeve back seam top - under = elbow ease 8: 8.0 vs 8.0 (tol 2)
+  [PASS] coat 2-pc cap total vs one-piece cap: 666.0 vs 666.0 (tol 2)
+  [PASS] BACK                   PNG  341.1 x  876.0 mm vs drafted  341.0 x  875.7  (+2 sections)
+  [PASS] SIDE PANEL             PNG  186.4 x  620.3 mm vs drafted  186.3 x  620.0
+  [PASS] FRONT                  PNG  354.8 x  893.1 mm vs drafted  354.8 x  893.1  (+2 sections)
+  [PASS] FRONT FACING           PNG  229.9 x  893.8 mm vs drafted  229.7 x  893.5  (+2 sections)
+  [PASS] COLLAR                 PNG  261.9 x  123.4 mm vs drafted  261.7 x  123.3
+  [PASS] TOP SLEEVE             PNG  320.3 x  728.2 mm vs drafted  320.0 x  728.0
+  [PASS] UNDER SLEEVE           PNG  274.1 x  619.5 mm vs drafted  273.9 x  619.3
+  [PASS] POCKET FLAP            PNG  190.2 x   78.2 mm vs drafted  190.0 x   78.0
+  [PASS] JETTING                PNG  230.4 x   70.4 mm vs drafted  230.0 x   70.0
+  [PASS] CHEST WELT             PNG  125.2 x   70.4 mm vs drafted  125.0 x   70.0
+  [PASS] FLAP POCKET BAG        PNG  220.2 x  480.3 mm vs drafted  220.0 x  480.0
+  [PASS] CHEST POCKET BAG       PNG  155.2 x  350.3 mm vs drafted  155.0 x  350.0
+  self fabric estimate: 2.85 m (3.1 yd) at 57 in wide
+  finished chest 1400 mm (55.1 in), armhole 631 mm, CB length 800 mm
+  finished waist 1198 mm (47.2 in)
+=== PANTS: 10 pieces
+  [PASS] pants side seam front vs back: 1143.2 vs 1137.2 (tol 8)
+  [PASS] pants inseam front vs back (back 0-10 shorter, stretch): 4.9 vs 5.0 (tol 6)
+  [PASS] pants waistband half vs front+back waist: 490.0 vs 490.0 (tol 3)
+  [PASS] FRONT                  PNG  408.9 x 1194.1 mm vs drafted  408.8 x 1194.0  (+2 sections)
+  [PASS] BACK                   PNG  499.4 x 1232.2 mm vs drafted  499.3 x 1232.0  (+2 sections)
+  [PASS] WAISTBAND              PNG  550.2 x  100.3 mm vs drafted  550.0 x  100.0
+  [PASS] FLY FACING             PNG   56.6 x  215.6 mm vs drafted   56.5 x  215.6
+  [PASS] FLY SHIELD             PNG  130.3 x  235.2 mm vs drafted  130.0 x  235.0
+  [PASS] POCKET SIDE PIECE      PNG  177.8 x  245.1 mm vs drafted  177.6 x  245.0
+  [PASS] FRONT POCKET BAG       PNG  237.7 x  377.7 mm vs drafted  237.6 x  377.5
+  [PASS] BACK WELT              PNG  200.2 x   90.2 mm vs drafted  200.0 x   90.0
+  [PASS] BACK POCKET BAG        PNG  200.2 x  440.2 mm vs drafted  200.0 x  440.0
+  [PASS] BELT LOOP STRIP        PNG   68.3 x  720.3 mm vs drafted   68.0 x  720.0
+  self fabric estimate: 2.81 m (3.1 yd) at 57 in wide
+  outseam incl. waistband 1169 mm (46.0 in), finished waist 980 mm
+WARDROBE PASS

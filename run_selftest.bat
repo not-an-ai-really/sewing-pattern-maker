@@ -1,0 +1,17 @@
+@echo off
+rem Headless self-tests (no projector needed):
+rem   1. keystone: homography + inverse warp round-trip, --sides handedness, fit, tiling
+rem   2. pattern_tool: rendered skirt / vest / collar / jacket geometry vs drafted dimensions
+rem   3. wardrobe: seam-length checks for every garment (no files written)
+cd /d "%~dp0"
+echo === keystone selftest ===
+python tools\keystone.py selftest || goto fail
+echo === pattern_tool selftest ===
+python tools\pattern_tool.py selftest || goto fail
+echo === wardrobe seam checks ===
+python tools\wardrobe.py --check || goto fail
+echo ALL SELFTESTS HEADLESS PASS
+exit /b 0
+:fail
+echo HEADLESS FAIL
+exit /b 1

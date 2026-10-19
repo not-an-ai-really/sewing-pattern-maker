@@ -1,0 +1,705 @@
+#!/usr/bin/env python3
+"""
+wardrobe.py — build the made-to-measure wardrobe: projector-ready pattern pieces, cutting
+layouts, and an illustrated cutting + sewing booklet per garment.
+
+    python tools\\wardrobe.py                          # every garment
+    python tools\\wardrobe.py --only shirt pants       # some garments
+    python tools\\wardrobe.py --check                  # seam checks only, no files
+
+Measurements: models\\measurements.json (mm). Output: out\\wardrobe\\ —
+    index.html                       start here: garments, measurements, how to project
+    <garment>\\<garment>.html         the booklet: materials, cut table, cutting layouts,
+                                     numbered steps with diagrams
+    <garment>\\pieces\\*.png           one TRUE 1:1 PNG per piece (100 dpi, inside the 36 in
+                                     inch gauge; dpi + piece window stored in the PNG)
+    <garment>\\layout_<fabric>.png    cutting layout on the folded fabric
+    <garment>\\steps\\step_NN.png      step diagrams
+    build_log.txt                    seam checks + pixel checks
+
+Project the pieces with keystone.py tile (it reads the dpi and piece window from each PNG
+and splits pieces bigger than your projected area into tiles with registration marks).
+Pattern marks: CUT line = white edge; STITCH line = grey dashed; notches = black ticks
+with a LETTER (same letter on two pieces = sew those points together); "STEP n to X" along
+an edge = which booklet step sews that edge, and to which piece.
+"""
+import argparse
+import html
+import io
+import json
+import math
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT = os.path.abspath(os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.path import Path as MplPath
+import numpy as np
+from PIL import Image, PngImagePlugin
+from scipy.signal import fftconvolve
+
+import pattern_tool as pt   # gauge_canvas / draw_inch_rulers / RULER_BAND
+from drafting import unit, signed_area, offset_outline, plen, cut_lines, MM_PER_IN
+from garments import BUILDERS
+
+DPI = 100.0
+GREY = (0.45, 0.45, 0.45)
+SEW_COLOURS = ["#d62728", "#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b",
+               "#e377c2", "#17becf"]
+
+
+# ------------------------------------------------------------------ piece rendering
+
+STYLE = {
+    "ref":    dict(color=GREY, lw=1.5, ls=(0, (2, 3))),
+    "fold":   dict(color="black", lw=1.5, ls=(0, (8, 4))),
+    "cf":     dict(color="black", lw=1.5, ls=(0, (12, 3, 2, 3))),
+    "roll":   dict(color="black", lw=2.0, ls=(0, (12, 3, 2, 3))),
+    "place":  dict(color="black", lw=2.0, ls=(0, (5, 3))),
+    "pocket": dict(color="black", lw=3.0, ls="-"),
+    "slit":   dict(color="black", lw=3.0, ls="-"),
+    "dart":   dict(color="black", lw=2.5, ls="-"),
+    "crease": dict(color="black", lw=1.5, ls=(0, (14, 4))),
+}
+
+
+def _pt_lw(px):
+    return px * 72.0 / DPI
+
+
+def _upright(deg):
+    return deg + 180 if (deg > 90 or deg < -90) else deg
+
+
+def _edge_label_spots(pc):
+    """(xy, angle, text) for every edge that a step sews: midpoint of its longest run,
+    22 mm inside the seam line, parallel to it."""
+    out = []
+    sgn = 1.0 if signed_area(pc.seam) > 0 else -1.0
+    for e, joins in pc.joins.items():
+        runs = pc.edge_runs(e)
+        if not runs:
+            continue
+        run = max(runs, key=plen)
+        L = plen(run)
+        if L < 60:
+            continue
+        acc, mid, tang = 0.0, run[0], np.array([1.0, 0.0])
+        for i in range(len(run) - 1):
+            seg = float(np.hypot(*(run[i + 1] - run[i])))
+            if acc + seg >= L / 2 and seg > 0:
+                t = (L / 2 - acc) / seg
+                mid = run[i] + (run[i + 1] - run[i]) * t
+                tang = unit(run[i + 1] - run[i])
+                break
+            acc += seg
+        n_in = -sgn * np.array([tang[1], -tang[0]])
+        ang = _upright(math.degrees(math.atan2(-tang[1], tang[0])))
+        out.append((mid + n_in * 22, ang, "%s: %s" % (e.upper(), " / ".join(joins))))
+    return out
+
+
+def draw_piece(ax, pc, ox, oy):
+    T = lambda p: (p[0] + ox, p[1] + oy)
+    ax.add_patch(plt.Polygon([T(p) for p in pc.cutline], closed=True, facecolor="white",
+                             edgecolor="white", lw=_pt_lw(2), zorder=1))
+    seam = [T(p) for p in pc.seam] + [T(pc.seam[0])]
+    ax.plot([q[0] for q in seam], [q[1] for q in seam], color=GREY, lw=_pt_lw(2),
+            ls=(0, (6, 4)), zorder=2)
+    for pts, st in pc.lines:
+        s = STYLE[st]
+        ax.plot([T(p)[0] for p in pts], [T(p)[1] for p in pts], color=s["color"],
+                lw=_pt_lw(s["lw"]), ls=s["ls"], zorder=3)
+    seam_np = np.array(pc.seam)
+    sgn = 1.0 if signed_area(pc.seam) > 0 else -1.0
+    for npnt, letter, double in pc.notches:
+        i = int(np.argmin(np.hypot(*(seam_np - npnt).T)))
+        a, b_ = pc.seam[i - 1], pc.seam[(i + 1) % len(pc.seam)]
+        u = unit(b_ - a)
+        nrm = sgn * np.array([u[1], -u[0]])
+        sa_here = max(pc.sa[i], pc.sa[i - 1], 6.0)
+        for k in ((-3.5, 3.5) if double else (0.0,)):
+            base = npnt + u * k
+            p0, p1 = base - nrm * 4, base + nrm * (sa_here + 1)
+            ax.plot([T(p0)[0], T(p1)[0]], [T(p0)[1], T(p1)[1]], color="black", lw=_pt_lw(3), zorder=4)
+        if letter:
+            ax.text(*T(npnt - nrm * 13), letter, color="black", fontsize=15, fontweight="bold",
+                    ha="center", va="center", zorder=6,
+                    bbox=dict(boxstyle="circle,pad=0.15", facecolor="white", edgecolor="black", lw=0.8))
+    for (p, r) in pc.buttons:
+        ax.add_patch(plt.Circle(T(p), r, fill=False, edgecolor="black", lw=_pt_lw(2), zorder=4))
+        ax.plot([T(p)[0] - 3, T(p)[0] + 3], [T(p)[1], T(p)[1]], color="black", lw=_pt_lw(2), zorder=4)
+    for (a, b_) in pc.holes:
+        ax.plot([T(a)[0], T(b_)[0]], [T(a)[1], T(b_)[1]], color="black", lw=_pt_lw(4), zorder=4)
+        d = unit(np.asarray(b_) - np.asarray(a))
+        n = np.array([-d[1], d[0]]) * 4
+        for e in (a, b_):
+            ax.plot([T(e - n)[0], T(e + n)[0]], [T(e - n)[1], T(e + n)[1]], color="black", lw=_pt_lw(3), zorder=4)
+    for (a, b_) in pc.fold:
+        mid = (np.asarray(a) + np.asarray(b_)) / 2
+        ang = _upright(math.degrees(math.atan2(-(b_[1] - a[1]), b_[0] - a[0])))
+        d = unit(np.asarray(b_) - np.asarray(a))
+        n_in = -sgn * np.array([d[1], -d[0]])
+        if np.hypot(*(np.asarray(b_) - np.asarray(a))) > 60:
+            ax.text(*T(mid + n_in * 14), "PLACE ON FOLD", color="black", fontsize=13,
+                    rotation=ang, ha="center", va="center", zorder=5, fontweight="bold")
+        ax.plot(*zip(T(np.asarray(a) + n_in * 3), T(np.asarray(b_) + n_in * 3)),
+                color="black", lw=_pt_lw(3), zorder=4)
+    if pc.grain is not None:
+        g0, g1 = pc.grain
+        ax.annotate("", xy=T(g1), xytext=T(g0),
+                    arrowprops=dict(arrowstyle="<->", color="black", lw=1.6), zorder=5)
+        gm = (np.asarray(g0) + np.asarray(g1)) / 2
+        gd = unit(np.asarray(g1) - np.asarray(g0))
+        ang = _upright(math.degrees(math.atan2(-gd[1], gd[0])))
+        ax.text(*T(gm + np.array([gd[1], -gd[0]]) * 8), "GRAIN", color="black", fontsize=11,
+                rotation=ang, ha="center", va="center", zorder=5)
+    for (p, txt, size, r) in pc.texts:
+        ax.text(*T(p), txt, color="black", fontsize=size, rotation=r, zorder=5,
+                rotation_mode="anchor")
+    for xy, ang, txt in _edge_label_spots(pc):
+        ax.text(*T(xy), txt, color=(0.15, 0.15, 0.15), fontsize=11, rotation=ang, ha="center",
+                va="center", zorder=5, rotation_mode="anchor", style="italic")
+    lab = pc.label_at if pc.label_at is not None else np.mean(np.array(pc.seam), axis=0)
+    bx0, bx1, by0, by1 = pc.bbox
+    short = min(bx1 - bx0, by1 - by0)
+    fs = 20 if short >= 160 else (14 if short >= 90 else 10)
+    lines = ["%s  %s" % (pc.id, pc.name)] + cut_lines(pc.cuts)
+    if short < 160 and pc.label_rot == 0:
+        lines = ["%s  %s" % (pc.id, pc.name), pc.cut_text(short=True)]
+    ax.text(*T(lab), "%s\n%s" % (pc.garment, "\n".join(lines)), color="black", fontsize=fs,
+            fontweight="bold", ha="center", va="center", rotation=pc.label_rot, zorder=6,
+            linespacing=1.15)
+    if pc.info and (pc.label_rot != 0 or (by1 - by0) >= 200):
+        off = np.array([0, 70]) if pc.label_rot == 0 else np.array([-70, 0])
+        ax.text(*T(lab + off), "\n".join(pc.info), color="black", fontsize=12, ha="center",
+                va="top" if pc.label_rot == 0 else "center", rotation=pc.label_rot, zorder=6)
+
+
+def render_piece(pc, out_png):
+    """One piece, TRUE 1:1 at DPI inside the inch gauge. The PNG carries its dpi (pHYs) and
+    the piece window (pattern:content_px) so keystone.py can fit and tile it."""
+    bx0, bx1, by0, by1 = pc.bbox
+    x0, x1, y0, y1 = bx0 - 20, bx1 + 20, by0 - 20, by1 + 20
+    gx0, vtop, gx1, vbottom, sx, sy = pt.gauge_canvas(x0, x1, y0, y1 + 60, invert_y=True)
+    fig, ax = plt.subplots(figsize=((gx1 - gx0) / MM_PER_IN, (vbottom - vtop) / MM_PER_IN), dpi=DPI)
+    fig.subplots_adjust(left=0, bottom=0, right=1, top=1)
+    ax.set_xlim(gx0, gx1)
+    ax.set_ylim(vbottom, vtop)
+    ax.set_aspect("equal")
+    ax.set_facecolor("black")
+    ax.axis("off")
+    clip = plt.Rectangle((x0 + sx, y0 + sy), x1 - x0, y1 - y0 + 60, transform=ax.transData)
+    draw_piece(ax, pc, sx, sy)
+    for art in list(ax.patches) + list(ax.lines) + list(ax.texts):
+        art.set_clip_path(clip)
+    ax.text(x0 + sx, y1 + sy + 30, "%s — %s %s — %s — 1:1 @ %d dpi — cut on the white edge, "
+            "stitch on the grey dashes" % (pc.garment, pc.id, pc.name, pc.cut_text(), DPI),
+            color="white", fontsize=14, va="center")
+    pt.draw_inch_rulers(ax, DPI)
+    mpp = MM_PER_IN / DPI
+    exp_w = int(round((gx1 - gx0) / mpp))
+    exp_h = int(round((vbottom - vtop) / mpp))
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", facecolor="black")
+    plt.close(fig)
+    buf.seek(0)
+    img = Image.open(buf).convert("RGB")
+    if img.size != (exp_w, exp_h):
+        img = img.resize((exp_w, exp_h))
+    col = lambda x: int(round((x + sx - gx0) / mpp))
+    row = lambda y: int(round((y + sy - vtop) / mpp))
+    meta = PngImagePlugin.PngInfo()
+    meta.add_text("pattern:content_px", "%d,%d,%d,%d" % (col(x0), row(y0), col(x1), row(y1 + 60)))
+    meta.add_text("pattern:label", "%s %s" % (pc.id, pc.name))
+    img.save(out_png, dpi=(DPI, DPI), pnginfo=meta)
+    return dict(file=out_png, gx0=gx0, vtop=vtop, sx=sx, sy=sy)
+
+
+def pixel_check(info, pc):
+    """Measure the rendered piece in the PNG (rulers masked) vs the drafted cut line bbox."""
+    mpp = MM_PER_IN / DPI
+    a = np.asarray(Image.open(info["file"]).convert("L"), float)
+    band = int(round(pt.RULER_BAND / mpp))
+    a[:, :band] = 0
+    a[-band:, :] = 0
+    a[:, -6:] = 0
+    a[:6, :] = 0
+    col = lambda x: int(round((x + info["sx"] - info["gx0"]) / mpp))
+    row = lambda y: int(round((y + info["sy"] - info["vtop"]) / mpp))
+    bx0, bx1, by0, by1 = pc.bbox
+    sub = a[max(0, row(by0) - 8):row(by1) + 8, max(0, col(bx0) - 8):col(bx1) + 8] > 200
+    rows = np.where(sub.any(axis=1))[0]
+    cols = np.where(sub.any(axis=0))[0]
+    return (cols.max() - cols.min()) * mpp, (rows.max() - rows.min()) * mpp, bx1 - bx0, by1 - by0
+
+
+# ------------------------------------------------------------------ cutting layouts
+
+RES = 5.0          # layout raster, mm per cell
+GAP = 1            # cells kept clear around each piece
+
+
+def _oriented(pc, how):
+    """Candidate placements of a piece's cut line with the grain along the fabric length
+    (+x). Returns [(poly mm, fold-ok?)]; poly is shifted so its bbox starts at (0, 0).
+    Grain may run either way (no nap); pair/two/fold pieces may also be flipped, since
+    the double layer gives both mirror images anyway."""
+    g0, g1 = pc.grain if pc.grain is not None else ((0, 0), (0, 1))
+    gd = np.asarray(g1, float) - np.asarray(g0, float)
+    base = -math.atan2(gd[1], gd[0]) + (math.radians(45) if how == "bias" else 0.0)
+    cut = np.array(pc.cutline)
+    fold_pts = np.array([q for a, b in pc.fold for q in (a, b)]) if pc.fold else None
+    out = []
+    flips = (1, -1) if how in ("pair", "two", "fold") else (1,)
+    for extra in (0.0, math.pi):
+        c, s = math.cos(base + extra), math.sin(base + extra)
+        Rm = np.array([[c, -s], [s, c]])
+        for fl in flips:
+            F = np.diag([1.0, fl])
+            poly = cut @ Rm.T @ F.T
+            lo = poly.min(axis=0)
+            poly = poly - lo
+            ok = True
+            if how == "fold":
+                fp = fold_pts @ Rm.T @ F.T - lo
+                ok = bool(np.all(np.abs(fp[:, 1]) < 2.0))     # fold edge on y = 0
+            out.append((poly, ok))
+    return out
+
+
+def _raster(poly):
+    w = int(math.ceil(poly[:, 0].max() / RES)) + 1
+    h = int(math.ceil(poly[:, 1].max() / RES)) + 1
+    xs, ys = np.meshgrid((np.arange(w) + 0.5) * RES, (np.arange(h) + 0.5) * RES)
+    m = MplPath(poly).contains_points(np.c_[xs.ravel(), ys.ravel()]).reshape(h, w)
+    big = np.zeros((h + 2 * GAP, w + 2 * GAP), bool)
+    for dy in range(-GAP, GAP + 1):
+        for dx in range(-GAP, GAP + 1):
+            big[GAP + dy:GAP + dy + h, GAP + dx:GAP + dx + w] |= m
+    return big
+
+
+def _pack_once(order, rows, cols):
+    occ = np.zeros((rows, cols), np.float32)
+    placed = []
+    for pc, how in order:
+        best = None
+        for poly, fold_ok in _oriented(pc, how):
+            if not fold_ok:
+                continue
+            msk = _raster(poly)
+            if how == "fold":
+                msk = msk[GAP:]            # the fold edge sits right on the fold
+            h, w = msk.shape
+            if h > rows:
+                continue
+            ov = fftconvolve(occ, msk[::-1, ::-1].astype(np.float32), mode="valid")
+            free = ov < 0.5
+            if how == "fold":
+                free[1:, :] = False
+            cand = np.argwhere(free)
+            if not len(cand):
+                continue
+            # leftmost resulting right edge, then leftmost, then nearest the fold
+            k = np.lexsort((cand[:, 0], cand[:, 1], cand[:, 1] + w))[0]
+            r, c = cand[k]
+            score = (c + w, c, r)
+            if best is None or score < best[0]:
+                best = (score, r, c, msk, poly)
+        if best is None:
+            raise RuntimeError("%s does not fit a %.0f mm wide layout" % (pc.ref, rows * RES))
+        _, r, c, msk, poly = best
+        occ[r:r + msk.shape[0], c:c + msk.shape[1]] += msk
+        # mask cell (GAP, GAP) is the poly's origin; fold masks lost their first GAP rows
+        off = np.array([(c + GAP) * RES, 0.0 if how == "fold" else (r + GAP) * RES])
+        placed.append((pc, how, poly + off))
+    used = np.where(occ.any(axis=0))[0]
+    return placed, ((used.max() + 1) * RES if len(used) else 0.0)
+
+
+def pack(items, width_mm, max_len_mm=12000.0):
+    """Bottom-left raster packing on the folded fabric (width_mm = half the fabric width).
+    items: [(piece, how)]; returns placements [(piece, how, poly_in_fabric_mm)] and the used
+    length (mm). Fold pieces always touch the fold (y = 0). Single-layer pieces go last,
+    into the gaps. A few placement orders are tried and the shortest layout wins."""
+    rows = int(width_mm // RES)
+    cols = int(max_len_mm // RES)
+    area = lambda pc: (pc.bbox[1] - pc.bbox[0]) * (pc.bbox[3] - pc.bbox[2])
+    span = lambda pc: max(pc.bbox[1] - pc.bbox[0], pc.bbox[3] - pc.bbox[2])
+    keys = [lambda it: (it[1] != "fold", -area(it[0])),
+            lambda it: (-area(it[0]),),
+            lambda it: (-span(it[0]),),
+            lambda it: (it[1] == "fold", -area(it[0]))]
+    best = None
+    for key in keys:
+        main = sorted([it for it in items if it[1] in ("pair", "two", "fold")], key=key)
+        rest = sorted([it for it in items if it[1] not in ("pair", "two", "fold")], key=lambda it: -area(it[0]))
+        res = _pack_once(main + rest, rows, cols)
+        if best is None or res[1] < best[1] - 1e-6:
+            best = res
+    return best
+
+
+def layout_fabric(G, fabric):
+    """Placements for one fabric, all on the fabric folded lengthwise. Mirror pairs, twos
+    and fold pieces are cut through both layers; single-layer and bias pieces are packed
+    into the gaps and cut from that area after the remnant is unfolded."""
+    desc, width = G.fabrics[fabric]
+    items = []
+    for pc in G.pieces:
+        for fab, n, how in pc.cuts:
+            if fab != fabric:
+                continue
+            if how in ("pair", "two"):
+                items += [(pc, how)] * (n // 2) + [(pc, "single")] * (n % 2)
+            else:
+                items += [(pc, how)] * n
+    placed, length = pack(items, width / 2)
+    return dict(fabric=fabric, desc=desc, width=width, placed=placed, total=length)
+
+
+def yards(mm):
+    """Length to buy: +10% for straightening, shrinkage and mistakes, rounded up to 1/8 yd."""
+    y = mm * 1.10 / 914.4
+    return math.ceil(y * 8) / 8.0
+
+
+def draw_layout(L, out_png, title):
+    width, length = L["width"] / 2, L["total"]
+    tot_len = length + 260
+    fig, ax = plt.subplots(figsize=(16, max(3.5, 16 * (width + 300) / tot_len)), dpi=100)
+    fig.subplots_adjust(left=0.01, right=0.99, top=0.99, bottom=0.01)
+    ax.set_xlim(-60, tot_len)
+    ax.set_ylim(width + 200, -90)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    ax.text(-50, -55, title, fontsize=13, fontweight="bold", va="center")
+    ax.text(0, -12, "Fabric folded lengthwise, right sides together: fold at the bottom, selvages at "
+            "the top. Layout %.0f mm (%.2f yd) long. Shaded = cut from ONE layer: unfold that "
+            "area after cutting the rest." % (length, length / 914.4), fontsize=10, va="bottom")
+    ax.add_patch(plt.Rectangle((0, 0), length + 40, width, facecolor="#f3efe6", edgecolor="#8a7f6a", lw=1))
+    ax.plot([0, length + 40], [width, width], color="#8a7f6a", lw=2.5)
+    ax.text(length + 50, width, "FOLD", fontsize=9, va="center", color="#5a5040")
+    ax.text(length + 50, 0, "SELVAGES", fontsize=9, va="center", color="#5a5040")
+    for x in np.arange(0, length + 41, 914.4 / 4):
+        big = abs((x / 914.4) - round(x / 914.4)) < 1e-6
+        ax.plot([x, x], [width, width + (40 if big else 18)], color="#8a7f6a", lw=1)
+        if big:
+            ax.text(x, width + 55, "%d yd" % round(x / 914.4), fontsize=8, ha="center", va="top")
+    for pc, how, poly in L["placed"]:
+        pts = np.c_[poly[:, 0], width - poly[:, 1]]        # fold drawn at the bottom
+        single = how in ("single", "bias")
+        ax.add_patch(plt.Polygon(pts, closed=True, facecolor="#d9d2c0" if single else "white",
+                                 edgecolor="#333333", lw=0.8, hatch="//" if how == "bias" else None))
+        c = pts.mean(axis=0)
+        ax.text(c[0], c[1], pc.id + (" (1 layer)" if single else ""), ha="center", va="center",
+                fontsize=8 if np.ptp(pts[:, 0]) > 120 else 6, fontweight="bold")
+    ax.annotate("", xy=(length + 200, width + 120), xytext=(length - 60, width + 120),
+                arrowprops=dict(arrowstyle="<->", color="#8a7f6a", lw=1.2))
+    ax.text(length + 70, width + 150, "grain (= selvage)", fontsize=8, ha="center", color="#5a5040")
+    fig.savefig(out_png, facecolor="white")
+    plt.close(fig)
+
+
+# ------------------------------------------------------------------ step diagrams
+
+def draw_step(G, st, out_png):
+    pieces = st["show"]
+    if not pieces:
+        return None
+    colour = {}
+    legend = []
+    for k, grp in enumerate(st["sew"]):
+        c = SEW_COLOURS[k % len(SEW_COLOURS)]
+        for pc, e in grp:
+            colour.setdefault((pc.id, e), c)
+        legend.append((c, " + ".join("%s %s" % (pc.id, e) for pc, e in grp)))
+    sizes = [(pc.bbox[1] - pc.bbox[0], pc.bbox[3] - pc.bbox[2]) for pc in pieces]
+    hmax = max(h for _, h in sizes)
+    gap = 0.12 * hmax
+    # pieces much smaller than the biggest are drawn enlarged (and say so)
+    enl = [min(3.0, max(1.0, 0.3 * hmax / max(h, w * 0.6))) for w, h in sizes]
+    tot_w = sum(w * e for (w, _), e in zip(sizes, enl)) + gap * (len(pieces) + 1)
+    fig_w = 14.0
+    fig_h = min(9.0, max(3.2, fig_w * (hmax * 1.25) / tot_w + 0.5 + 0.22 * len(legend)))
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h), dpi=90)
+    fig.subplots_adjust(left=0.01, right=0.99, top=0.99, bottom=0.01 + 0.04 * len(legend) * 9 / fig_h)
+    x = gap
+    for pc, (w, h), e in zip(pieces, sizes, enl):
+        bx0, _, by0, _ = pc.bbox
+        T = lambda p, bx0=bx0, by0=by0, x=x, e=e: ((p[0] - bx0) * e + x, (p[1] - by0) * e)
+        cut = [T(p) for p in pc.cutline]
+        ax.add_patch(plt.Polygon(cut, closed=True, facecolor="#f4f1ea", edgecolor="#9a9a9a", lw=0.8))
+        seam = [T(p) for p in pc.seam] + [T(pc.seam[0])]
+        ax.plot(*zip(*seam), color="#555555", lw=0.8, ls=(0, (4, 3)))
+        for pts, sty in pc.lines:
+            ax.plot(*zip(*[T(p) for p in pts]), color="#777777", lw=0.7)
+        for (eid, ename), c in colour.items():
+            if eid != pc.id:
+                continue
+            for run in pc.edge_runs(ename):
+                ax.plot(*zip(*[T(p) for p in run]), color=c, lw=4.0, solid_capstyle="round")
+        sgn = 1.0 if signed_area(pc.seam) > 0 else -1.0
+        seam_np = np.array(pc.seam)
+        for npnt, letter, double in pc.notches:
+            if not letter:
+                continue
+            i = int(np.argmin(np.hypot(*(seam_np - npnt).T)))
+            u = unit(pc.seam[(i + 1) % len(pc.seam)] - pc.seam[i - 1])
+            nrm = sgn * np.array([u[1], -u[0]])
+            ax.text(*T(npnt - nrm * 25 / e), letter, fontsize=8, ha="center", va="center",
+                    fontweight="bold", bbox=dict(boxstyle="circle,pad=0.1", fc="white", ec="black", lw=0.5))
+        ax.text(x + w * e / 2, h * e + 0.05 * hmax, "%s %s%s" % (pc.id, pc.name, "  (enlarged)" if e > 1.01 else ""),
+                ha="center", va="top", fontsize=9, fontweight="bold")
+        x += w * e + gap
+    ax.set_xlim(0, x)
+    ax.set_ylim(hmax * 1.22, -0.03 * hmax)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    for k, (c, txt) in enumerate(legend):
+        fig.text(0.015, 0.012 + 0.04 * (len(legend) - 1 - k) * 9 / fig_h, "━━  " + txt,
+                 color=c, fontsize=9, fontweight="bold")
+    fig.savefig(out_png, facecolor="white")
+    plt.close(fig)
+    return out_png
+
+
+# ------------------------------------------------------------------ booklet (HTML)
+
+CSS = """
+body{font-family:Segoe UI,Helvetica,Arial,sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#222;line-height:1.45}
+h1{margin-bottom:4px} h2{border-bottom:2px solid #333;padding-bottom:4px;margin-top:36px}
+table{border-collapse:collapse;margin:8px 0 16px} td,th{border:1px solid #bbb;padding:4px 8px;text-align:left;vertical-align:top}
+th{background:#eee} .step{border:1px solid #ccc;border-radius:6px;padding:10px 14px;margin:14px 0;page-break-inside:avoid}
+.step h3{margin:2px 0 6px} .num{display:inline-block;background:#222;color:#fff;border-radius:50%;width:28px;height:28px;text-align:center;line-height:28px;margin-right:8px}
+img{max-width:100%} .note{background:#fff8dc;border-left:4px solid #d9b300;padding:8px 12px} code{background:#f2f2f2;padding:1px 4px}
+.small{font-size:90%;color:#555} @media print{.step{break-inside:avoid}}
+"""
+
+
+def _fmt(mm):
+    return "%.0f mm (%.1f in)" % (mm, mm / MM_PER_IN)
+
+
+def _bold_ids(text, ids):
+    out = html.escape(text)
+    for pid in sorted(ids, key=len, reverse=True):
+        out = out.replace(pid + " ", "<b>%s</b> " % pid)
+    return out
+
+
+def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
+    ids = [pc.id for pc in G.pieces]
+    rel = lambda p: os.path.relpath(p, gdir).replace("\\", "/")
+    h = ["<!doctype html><html><head><meta charset='utf-8'><title>%s</title><style>%s</style></head><body>"
+         % (html.escape(G.title), CSS)]
+    h.append("<p class='small'><a href='../index.html'>&larr; wardrobe</a></p>")
+    h.append("<h1>%s</h1><p>%s</p>" % (html.escape(G.title), html.escape(G.blurb)))
+    h.append("<h2>1. Finished measurements</h2><table><tr><th>Measurement</th><th>Finished garment</th></tr>")
+    for lab, v in G.finished:
+        h.append("<tr><td>%s</td><td>%s</td></tr>" % (html.escape(lab), _fmt(v)))
+    h.append("</table><p class='small'>Drafted from <code>models/measurements.json</code>. Values marked "
+             "ESTIMATE there are guesses; replace them with tape measurements and rebuild before "
+             "cutting good fabric.</p>")
+
+    h.append("<h2>2. What to buy</h2><table><tr><th>Fabric</th><th>Width</th><th>Buy</th></tr>")
+    for L in layouts:
+        h.append("<tr><td><b>%s</b>: %s</td><td>%.0f mm (%.0f in)</td><td><b>%.2f m / %s yd</b></td></tr>"
+                 % (L["fabric"], html.escape(L["desc"]), L["width"], L["width"] / MM_PER_IN,
+                    yards(L["total"]) * 0.9144, ("%g" % yards(L["total"]))))
+    for fab, (desc, w) in G.fabrics.items():
+        if w is None:
+            h.append("<tr><td><b>%s</b>: %s</td><td>-</td><td>see notions</td></tr>" % (fab, html.escape(desc)))
+    h.append("</table><p class='small'>Yardage = measured cutting layout + 10%% (straightening, shrinkage, "
+             "a recut), for fabric without a nap or one-way print. Pre-wash washable fabrics first.</p>")
+    h.append("<p><b>Notions</b></p><ul>%s</ul>" % "".join("<li>%s</li>" % html.escape(n) for n in G.notions))
+
+    h.append("<h2>3. Pattern pieces</h2><p>Every piece is one PNG in <code>pieces/</code>. "
+             "<b>Mirror pair</b> = cut through the folded fabric to get a left and a right. "
+             "<b>On fold</b> = put the edge marked PLACE ON FOLD exactly on the fabric fold. "
+             "<b>Single layer, print side up</b> = cut from one layer with the fabric's right side up.</p>")
+    h.append("<table><tr><th>ID</th><th>Piece</th><th>Cut</th><th>Cut size</th><th>File</th></tr>")
+    for pc in G.pieces:
+        bx0, bx1, by0, by1 = pc.bbox
+        h.append("<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%.0f x %.0f mm</td><td><code>%s</code></td></tr>"
+                 % (pc.id, html.escape(pc.name), html.escape(pc.cut_text()[4:]), bx1 - bx0, by1 - by0,
+                    rel(piece_files[pc.id])))
+    h.append("</table>")
+
+    h.append("<h2>4. Reading the pattern</h2><ul>"
+             "<li><b>White edge</b> = cut line. <b>Grey dashes</b> = stitch line. The gap between them is the seam allowance (already included).</li>"
+             "<li><b>Lettered notches</b>: a black tick across the allowance with a letter. The <b>same letter on two pieces means those points meet</b> when you sew. Double tick = a back seam.</li>"
+             "<li><b>Italic edge labels</b> such as <i>SIDE: STEP 9 to %s1</i> tell you which numbered step below sews that edge, and to which piece.</li>"
+             "<li><b>GRAIN</b> arrow: parallel to the selvage. <b>PLACE ON FOLD</b>: on the fabric fold.</li>"
+             "<li>Thick black lines = pocket mouths, slits, darts. Dashed black = placements and fold lines. Circles = buttons; bars = buttonholes.</li>"
+             "<li>Men's closure: buttonholes / overlap on the wearer's <b>LEFT</b>. A front printed with its CF on the left and side seam on the right, right side up, is the wearer's LEFT front.</li></ul>" % G.prefix)
+
+    h.append("<h2>5. Cutting</h2><ol>"
+             "<li>Press the fabric. Fold it lengthwise <b>right sides together</b>, selvages matching, and smooth it on the floor under the projector.</li>"
+             "<li>Lay the pieces out as in the layout below (grain arrows parallel to the selvage, fold pieces on the fold). The layout is to scale.</li>"
+             "<li>Project each piece (see <a href='../index.html#projecting'>projecting</a>), and trace the <b>white edge</b> with chalk or a fabric marker. Trace the notches and interior marks too.</li>"
+             "<li>Cut on the traced line through both layers. Snip each notch 3 mm into the allowance through both layers. For interior marks (pockets, darts, buttonholes), push a pin through both layers at each corner and chalk each layer.</li>"
+             "<li>Shaded pieces in the layout are cut from ONE layer: once the rest is cut, unfold that part of the remnant, lay it right side up, and project/cut them there.</li>"
+             "<li>Label each cut piece on its wrong side with its ID (masking tape works).</li></ol>")
+    for L in layouts:
+        h.append("<h3>%s — %s yd</h3><img src='%s'>" % (html.escape(L["fabric"]), "%g" % yards(L["total"]), rel(L["png"])))
+
+    h.append("<h2>6. Before you sew</h2><ul>%s<li>Right sides together unless a step says otherwise. Backstitch at the start and end of every seam. Press every seam before crossing it with another.</li></ul>"
+             % "".join("<li>%s</li>" % html.escape(p) for p in G.prep))
+
+    h.append("<h2>7. Sewing, step by step</h2><p>The diagram for each step shows the pieces involved. Edges drawn in the <b>same colour are sewn to each other</b>; the legend under the diagram names them.</p>")
+    for st in G.steps:
+        h.append("<div class='step'><h3><span class='num'>%d</span>%s</h3>" % (st["n"], html.escape(st["title"])))
+        if len(st["body"]) == 1:
+            h.append("<p>%s</p>" % _bold_ids(st["body"][0], ids))
+        else:
+            h.append("<ol type='a'>%s</ol>" % "".join("<li>%s</li>" % _bold_ids(t, ids) for t in st["body"]))
+        if steps_png.get(st["n"]):
+            h.append("<img src='%s'>" % rel(steps_png[st["n"]]))
+        h.append("</div>")
+    h.append("</body></html>")
+    out = os.path.join(gdir, "%s.html" % G.key)
+    with open(out, "w", encoding="utf-8") as f:
+        f.write("\n".join(h))
+    return out
+
+
+def write_index(out_root, garments, m_raw, summaries):
+    h = ["<!doctype html><html><head><meta charset='utf-8'><title>Wardrobe</title><style>%s</style></head><body>" % CSS,
+         "<h1>Made-to-measure wardrobe</h1><p>Projector-ready patterns with cutting layouts and step-by-step "
+         "sewing instructions. Open a garment's booklet to start.</p>",
+         "<table><tr><th>Garment</th><th>Pieces</th><th>Steps</th><th>Main fabric</th><th>Booklet</th></tr>"]
+    for G, s in zip(garments, summaries):
+        h.append("<tr><td><b>%s</b><br><span class='small'>%s</span></td><td>%d</td><td>%d</td><td>%s yd</td>"
+                 "<td><a href='%s/%s.html'>%s.html</a></td></tr>"
+                 % (html.escape(G.title), html.escape(G.blurb), len(G.pieces), len(G.steps), s, G.key, G.key, G.key))
+    h.append("</table><p>Suggested order: <b>T-shirt</b> (simplest, knit) &rarr; <b>trousers</b> and <b>shirt</b> "
+             "(check the fit) &rarr; <b>vest</b> &rarr; <b>chore jacket</b> &rarr; <b>sport coat</b> "
+             "(make a muslin first).</p>")
+    h.append("<h2>Measurements used</h2><div class='note'>Values marked ESTIMATE were derived from height, "
+             "weight, pant size and shirt size. Measure them and edit <code>models/measurements.json</code>, then "
+             "run <code>python tools\\wardrobe.py</code> again: every piece, layout and booklet is regenerated.</div>"
+             "<table><tr><th>Measurement</th><th>Value</th><th>Source</th></tr>")
+    for k, v in m_raw.items():
+        if k.startswith("_"):
+            continue
+        note = m_raw.get("_" + k, "")
+        h.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (k, _fmt(float(v)), html.escape(note)))
+    h.append("</table>")
+    h.append("<h2 id='projecting'>Projecting the pieces</h2>"
+             "<p>Best: a laptop on the projector's <b>HDMI</b> input (USB stick or screen-cast "
+             "also work if the picture never zooms, crops or shifts between frames).</p><ol>"
+             "<li>Connect HDMI. In Windows <b>Settings &rarr; Display</b> choose <b>Extend</b>, select the "
+             "projector, leave its resolution at the <i>(Recommended)</i> value and note it, e.g. 1280 x 720. "
+             "Or run <code>python tools\\keystone.py show --list</code>. That is your <b>W H</b> below.</li>"
+             "<li>On the projector: keystone correction to 0, aspect/zoom to auto or full, focus sharp. Stand "
+             "it level-ish 5-6 ft above the floor and don't move it during a session.</li>"
+             "<li><code>python tools\\keystone.py calibrate W H --out out\\calib.png</code>, then show it: "
+             "<code>python tools\\keystone.py show out\\calib.png</code> (Esc closes).</li>"
+             "<li>Tape-measure the 5 lengths between the numbered corner brackets on the floor in mm: sides "
+             "1&rarr;2, 2&rarr;3, 3&rarr;4, 4&rarr;1 and the diagonal 1&rarr;3.</li>"
+             "<li>Check the setup: <code>python tools\\keystone.py verify --sides \"s12 s23 s34 s41 d13\" --w W --h H "
+             "--out out\\verify.png</code>, show it, and measure the projected 200 mm square.</li>"
+             "<li>Make a garment's frames (big pieces are split into tiles automatically):<br>"
+             "<code>python tools\\keystone.py tile --sides \"s12 s23 s34 s41 d13\" --w W --h H --out out\\wardrobe\\shirt\\frames "
+             "out\\wardrobe\\shirt\\pieces</code></li>"
+             "<li>Show them: <code>python tools\\keystone.py show out\\wardrobe\\shirt\\frames</code>. "
+             "Right arrow / Space = next frame, Left = back, Esc = quit. Trace each one. For a piece with "
+             "several tiles: trace tile 1 and chalk its lettered &#10010; marks, slide the fabric until the "
+             "next tile's marks sit on the chalk, trace, repeat.</li>"
+             "<li>Every frame has a 100 mm bar: check it with a ruler now and then.</li></ol>"
+             "<p>Moved the projector or changed W x H? Re-measure the 5 lengths and re-run <code>tile</code>; "
+             "the pattern pieces themselves never change.</p>")
+    h.append("</body></html>")
+    with open(os.path.join(out_root, "index.html"), "w", encoding="utf-8") as f:
+        f.write("\n".join(h))
+
+
+# ------------------------------------------------------------------ main
+
+def load_measurements(path):
+    with open(path) as f:
+        raw = json.load(f)
+    return raw, {k: float(v) for k, v in raw.items() if not k.startswith("_")}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments to build (default all)")
+    ap.add_argument("--measurements", default=os.path.join(PROJECT, "models", "measurements.json"))
+    ap.add_argument("--out", default=os.path.join(PROJECT, "out", "wardrobe"))
+    ap.add_argument("--check", action="store_true", help="seam checks only (no files)")
+    ap.add_argument("--no-steps", action="store_true", help="skip the step diagrams (faster)")
+    args = ap.parse_args()
+    raw, m = load_measurements(args.measurements)
+    names = args.only or list(BUILDERS)
+    all_ok = True
+    log = []
+
+    def say(s):
+        print(s)
+        log.append(s)
+
+    garments, summaries = [], []
+    for gname in names:
+        G = BUILDERS[gname](m)
+        say("=== %s: %d pieces, %d steps" % (G.title.upper(), len(G.pieces), len(G.steps)))
+        for label, a, b, tol in G.checks:
+            ok = (a >= b) if tol is None else abs(a - b) <= tol
+            all_ok &= ok
+            say("  [%s] %s: %.1f vs %s" % ("PASS" if ok else "FAIL", label, a,
+                                           (">= %.1f" % b) if tol is None else "%.1f (tol %.1f)" % (b, tol)))
+        if args.check:
+            continue
+        gdir = os.path.join(args.out, G.key)
+        pdir = os.path.join(gdir, "pieces")
+        os.makedirs(pdir, exist_ok=True)
+        for old in os.listdir(pdir):
+            if old.endswith(".png"):
+                os.remove(os.path.join(pdir, old))
+        piece_files = {}
+        for pc in G.pieces:
+            fn = os.path.join(pdir, "%s.png" % pc.slug)
+            info = render_piece(pc, fn)
+            piece_files[pc.id] = fn
+            w, h, ew, eh = pixel_check(info, pc)
+            ok = abs(w - ew) <= 2.5 and abs(h - eh) <= 2.5
+            all_ok &= ok
+            say("  [%s] %-4s %-22s PNG %6.1f x %6.1f mm vs drafted %6.1f x %6.1f" % (
+                "PASS" if ok else "FAIL", pc.id, pc.name, w, h, ew, eh))
+        layouts = []
+        for fab, (desc, width) in G.fabrics.items():
+            if width is None or not any(c[0] == fab for pc in G.pieces for c in pc.cuts):
+                continue
+            L = layout_fabric(G, fab)
+            L["png"] = os.path.join(gdir, "layout_%s.png" % fab)
+            draw_layout(L, L["png"], "%s — %s (%s, %.0f mm wide)" % (G.title, fab, desc, width))
+            layouts.append(L)
+            say("  layout %-11s %.0f mm -> buy %s yd" % (fab, L["total"], "%g" % yards(L["total"])))
+        steps_png = {}
+        if not args.no_steps:
+            sdir = os.path.join(gdir, "steps")
+            os.makedirs(sdir, exist_ok=True)
+            for st in G.steps:
+                steps_png[st["n"]] = draw_step(G, st, os.path.join(sdir, "step_%02d.png" % st["n"]))
+        out = write_booklet(G, gdir, layouts, steps_png, piece_files, m)
+        say("  booklet %s" % out)
+        garments.append(G)
+        summaries.append("%g" % yards(layouts[0]["total"]) if layouts else "-")
+    if not args.check:
+        if not args.only:      # a partial build must not replace the full index
+            write_index(args.out, garments, raw, summaries)
+        with open(os.path.join(args.out, "build_log.txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join(log + ["WARDROBE %s" % ("PASS" if all_ok else "FAIL")]) + "\n")
+    print("WARDROBE %s" % ("PASS" if all_ok else "FAIL"))
+    return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
