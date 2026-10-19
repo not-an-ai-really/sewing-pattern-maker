@@ -38,8 +38,11 @@ fold back each page's right and bottom margins on the frame line, lay it over th
 next page so the frame lines and triangles coincide, tape, then cut the pieces out on
 the solid line (seam allowance included; dashes are the stitch line). Page 2 lists
 which pages each piece is on, so a single piece can be printed alone, or use
-`--pieces H3 H6` to make a PDF of just those pieces. Roughly 25–40 Letter pages per
-garment, 70 for the sport coat with its lining; `--paper a4` for A4.
+`--pieces H3 H6` to make a PDF of just those pieces. Grid pages with nothing on
+them are left out (page 1 names them and the neighbouring pages' margins say
+"A5: blank, not printed"); `--blanks` keeps them if you want a complete
+rectangle of paper. Roughly 25–40 Letter pages per garment, 60 for the sport
+coat with its lining; `--paper a4` for A4.
 
 Three ways to tell `keystone.py` how big the light is on the floor; every command takes one:
 

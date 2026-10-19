@@ -16,7 +16,8 @@ Output: out\\wardrobe\\<garment>\\print\\<garment>_<paper>.pdf, one PDF per garm
     pages 3..  the tiles, in rows: A1 B1 C1 ... then A2 B2 ... Every page has a frame
                line, its ID in the top-left corner, the IDs of its neighbours in the
                margins and a triangle on each frame edge. Pages with nothing on them
-               are left out.
+               are left out (named on page 1 and in their neighbours' margins; --blanks
+               keeps them, each saying "nothing on this page").
 
 All the pieces of a garment are nested on one virtual sheet (as wide as a few pages) and
 that sheet is cut into page-sized tiles, so a piece that spans several pages continues
@@ -153,12 +154,20 @@ def draw_tile_page(pdf, paper, placed, c, r, cols, rows, tile_w, tile_h, G, pid_
             bbox=dict(boxstyle="square,pad=0.25", facecolor="white", edgecolor=INK, lw=0.8))
     ax.text(fx0 + tile_w - 3, fy0 + tile_h - 3, pid, fontsize=10, ha="right", va="bottom",
             color=(0.35, 0.35, 0.35))
-    nb = lambda cc, rr: page_id(cc, rr) if 0 <= cc < cols and 0 <= rr < rows and page_id(cc, rr) in pid_set else None
+    def nb(cc, rr):
+        if not (0 <= cc < cols and 0 <= rr < rows):
+            return None
+        q = page_id(cc, rr)
+        return "page %s" % q if q in pid_set else "%s: blank, not printed" % q
+
     for txt, x, y, rot in ((nb(c, r - 1), pw / 2, MARGIN / 2, 0), (nb(c, r + 1), pw / 2, ph - MARGIN / 2, 0),
                            (nb(c - 1, r), MARGIN / 2, ph / 2, 90), (nb(c + 1, r), pw - MARGIN / 2, ph / 2, 90)):
         if txt:
-            ax.text(x, y, "page %s" % txt, fontsize=8, ha="center", va="center", rotation=rot,
+            ax.text(x, y, txt, fontsize=8, ha="center", va="center", rotation=rot,
                     color=(0.35, 0.35, 0.35))
+    if not pieces_on_page(placed, c, r, tile_w, tile_h):
+        ax.text(pw / 2, ph / 2, "%s\nnothing on this page" % pid, fontsize=16, ha="center",
+                va="center", color=(0.5, 0.5, 0.5))
     ax.text(pw - MARGIN, MARGIN / 2, "%s  —  %s  %s  —  print at 100%%" % (
         G.title, paper.upper(), pid), fontsize=7, ha="right", va="center", color=(0.35, 0.35, 0.35))
     pdf.savefig(fig)
@@ -209,7 +218,8 @@ def draw_map(ax, x0, y0, w, h, placed, cols, rows, tile_w, tile_h, pids, min_fon
     return rpc * tile_h * s
 
 
-def draw_cover(pdf, paper, G, placed, sheet_w, sheet_h, cols, rows, tile_w, tile_h, pids, per_piece):
+def draw_cover(pdf, paper, G, placed, sheet_w, sheet_h, cols, rows, tile_w, tile_h, pids, per_piece,
+               blanks=()):
     # ---- page 1: how to print, test square, small map
     fig, ax, pw, ph = _page(paper)
     x, y = MARGIN, MARGIN
@@ -219,13 +229,15 @@ def draw_cover(pdf, paper, G, placed, sheet_w, sheet_h, cols, rows, tile_w, tile
     ax.text(x, y, _wrap("%d pieces on %d pattern pages (%d columns x %d rows) + these 2 pages. %s" % (
         len(placed), len(pids), cols, rows, G.blurb), 120), fontsize=7.5, va="top", linespacing=1.3)
     y += 13
+    blank_note = (" Pages with nothing on them are NOT included: %s (the grid simply has a gap "
+                  "there; the pieces around it still line up)." % ", ".join(blanks)) if blanks else ""
     steps = ["PRINT at 100%% / Actual size, %s portrait, single-sided. Turn OFF 'fit to page' "
              "and 'shrink to printable area'. Print this page first." % paper.upper(),
              "CHECK the test square below with a ruler: 100 mm by 100 mm, and the bar is 4 in. If it "
              "is off, fix the printer scaling before printing the rest.",
              "ASSEMBLE in rows: A1 B1 C1 ... then A2 B2 ... For each page, cut or fold back the "
              "RIGHT and BOTTOM margins along the frame line, lay the page over its right / lower "
-             "neighbour so the frame lines and the triangles coincide, and tape.",
+             "neighbour so the frame lines and the triangles coincide, and tape." + blank_note,
              "CUT OUT each piece on the SOLID black line (seam allowance is included). The grey dashes "
              "are the stitching line; lettered notches: same letter on two pieces = those points meet. "
              "Pieces marked PLACE ON FOLD are half pieces: put that edge on the fabric fold.",
@@ -292,7 +304,10 @@ def _wrap(s, n):
 
 # ------------------------------------------------------------------ driver
 
-def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None):
+def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=False):
+    """One PDF for garment G. blanks=True keeps the empty grid pages (each says 'nothing on
+    this page') so the printed stack is a complete rectangle; otherwise they are left out
+    and named on page 1 and in the neighbours' margins."""
     pw, ph = PAPERS[paper]
     tile_w, tile_h = pw - 2 * MARGIN, ph - 2 * MARGIN
     pcs = [pc for pc in G.pieces if pieces is None or pc.id in pieces]
@@ -302,21 +317,25 @@ def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None):
     ncol = cols or max(3, int(math.ceil((widest + 3 * W.GAP * W.RES) / tile_w)))
     placed, sheet_w, sheet_h = shelf_pack(pcs, ncol * tile_w)
     ncols, nrows = page_grid(sheet_w, sheet_h, tile_w, tile_h)
-    pages = [(c, r) for r in range(nrows) for c in range(ncols)
-             if pieces_on_page(placed, c, r, tile_w, tile_h)]
+    grid = [(c, r) for r in range(nrows) for c in range(ncols)]
+    inked = [(c, r) for c, r in grid if pieces_on_page(placed, c, r, tile_w, tile_h)]
+    pages = grid if blanks else inked
     pids = [page_id(c, r) for c, r in pages]
+    blank_ids = [page_id(c, r) for c, r in grid if (c, r) not in inked]
     per_piece = {}
-    for c, r in pages:
+    for c, r in inked:
         for pc in pieces_on_page(placed, c, r, tile_w, tile_h):
             per_piece.setdefault(pc, []).append(page_id(c, r))
     os.makedirs(os.path.dirname(out_pdf), exist_ok=True)
     with PdfPages(out_pdf) as pdf:
-        draw_cover(pdf, paper, G, placed, sheet_w, sheet_h, ncols, nrows, tile_w, tile_h, set(pids), per_piece)
+        draw_cover(pdf, paper, G, placed, sheet_w, sheet_h, ncols, nrows, tile_w, tile_h, set(pids),
+                   per_piece, blanks=() if blanks else blank_ids)
         for c, r in pages:
             draw_tile_page(pdf, paper, placed, c, r, ncols, nrows, tile_w, tile_h, G, set(pids))
         d = pdf.infodict()
         d["Title"] = "%s paper pattern (%s)" % (G.title, paper)
-    return dict(pages=len(pages) + 2, cols=ncols, rows=nrows, sheet=(sheet_w, sheet_h), ids=pids)
+    return dict(pages=len(pages) + 2, cols=ncols, rows=nrows, sheet=(sheet_w, sheet_h), ids=pids,
+                blank=blank_ids)
 
 
 def selftest():
@@ -363,7 +382,10 @@ def main():
     ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments (default all)")
     ap.add_argument("--pieces", nargs="*", help="piece IDs to include, e.g. H3 H6 (default all)")
     ap.add_argument("--paper", choices=list(PAPERS), default="letter")
-    ap.add_argument("--cols", type=int, help="pages across the sheet (default: 2-4, enough for the widest piece)")
+    ap.add_argument("--cols", type=int, help="pages across the sheet (default: 3, more for a wider piece)")
+    ap.add_argument("--blanks", action="store_true",
+                    help="include the empty grid pages too (each says 'nothing on this page'), so the "
+                         "printed stack is a complete rectangle; default: leave them out and name them")
     ap.add_argument("--measurements", default=os.path.join(PROJECT, "models", "measurements.json"))
     ap.add_argument("--out", default=os.path.join(PROJECT, "out", "wardrobe"))
     ap.add_argument("--selftest", action="store_true")
@@ -375,9 +397,11 @@ def main():
         G = BUILDERS[gname](m)
         out = os.path.join(args.out, G.key, "print", "%s_%s%s.pdf" % (
             G.key, args.paper, ("_" + "_".join(args.pieces)) if args.pieces else ""))
-        rep = make_pdf(G, out, args.paper, pieces=args.pieces, cols=args.cols)
-        print("%-16s %3d pages (%d x %d grid, sheet %.0f x %.0f mm) -> %s" % (
-            G.title, rep["pages"], rep["cols"], rep["rows"], rep["sheet"][0], rep["sheet"][1], out))
+        rep = make_pdf(G, out, args.paper, pieces=args.pieces, cols=args.cols, blanks=args.blanks)
+        print("%-16s %3d pages (%d x %d grid, sheet %.0f x %.0f mm%s) -> %s" % (
+            G.title, rep["pages"], rep["cols"], rep["rows"], rep["sheet"][0], rep["sheet"][1],
+            ("; blank, %s: %s" % ("included" if args.blanks else "left out", " ".join(rep["blank"])))
+            if rep["blank"] else "", out))
     print("Print at 100%% (Actual size), %s, portrait. Check the test square on page 1 first." % args.paper.upper())
     return 0
 
