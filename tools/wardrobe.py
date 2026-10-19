@@ -168,8 +168,8 @@ def draw_piece(ax, pc, ox, oy, paper=False):
         u = unit(b_ - a)
         nrm = sgn * np.array([u[1], -u[0]])
         sa_here = max(pc.sa[i], pc.sa[i - 1], 6.0)
-        for k in ((-4.0, 4.0) if double else (0.0,)):
-            base = npnt + u * k
+        for dk in ((-4.0, 4.0) if double else (0.0,)):
+            base = npnt + u * dk
             p0, p1 = base - nrm * 4, base + nrm * (sa_here + 1)
             ax.plot([T(p0)[0], T(p1)[0]], [T(p0)[1], T(p1)[1]], color="black", lw=_pt_lw(5 * lk), zorder=4)
         if letter:
@@ -305,7 +305,14 @@ def pixel_check(info, pc):
     sub = a[max(0, row(by0) - 8):row(by1) + 8, max(0, col(bx0) - 8):col(bx1) + 8] > 200
     rows = np.where(sub.any(axis=1))[0]
     cols = np.where(sub.any(axis=0))[0]
-    return (cols.max() - cols.min()) * mpp, (rows.max() - rows.min()) * mpp, bx1 - bx0, by1 - by0
+    # the ID label must be visible: count black pixels in a 60 x 30 mm window on the label
+    # position (guards against a text-size regression drawing labels at size 0)
+    lab = pc.label_at if pc.label_at is not None else np.mean(np.array(pc.seam), axis=0)
+    hw, hh = (30, 15) if pc.label_rot == 0 else (15, 30)
+    win = a[max(0, row(lab[1] - hh)):row(lab[1] + hh), max(0, col(lab[0] - hw)):col(lab[0] + hw)]
+    label_px = int((win < 60).sum())
+    return ((cols.max() - cols.min()) * mpp, (rows.max() - rows.min()) * mpp, bx1 - bx0, by1 - by0,
+            label_px)
 
 
 # ------------------------------------------------------------------ cutting layouts
@@ -648,8 +655,9 @@ def write_index(out_root, garments, m_raw, summaries):
         h.append("<tr><td><b>%s</b><br><span class='small'>%s</span></td><td>%d</td><td>%d</td><td>%s yd</td>"
                  "<td><a href='%s/%s.html'>%s.html</a></td></tr>"
                  % (html.escape(G.title), html.escape(G.blurb), len(G.pieces), len(G.steps), s, G.key, G.key, G.key))
-    h.append("</table><p>Suggested order: <b>T-shirt</b> (simplest, knit) &rarr; <b>trousers</b> and <b>shirt</b> "
-             "(check the fit) &rarr; <b>vest</b> &rarr; <b>chore jacket</b> &rarr; <b>sport coat</b> "
+    h.append("</table><p>Suggested order: <b>T-shirt</b> and <b>pajamas</b> (simplest) &rarr; <b>shorts</b>, "
+             "<b>trousers</b> and <b>shirt</b> (check the fit) &rarr; <b>vest</b>, <b>summer jacket</b> &rarr; "
+             "<b>chore jacket</b>, <b>work coat</b> &rarr; <b>winter coat</b> (lined) &rarr; <b>sport coat</b> "
              "(make a muslin first).</p>")
     h.append("<h2>Measurements used</h2><div class='note'>Values marked ESTIMATE were derived from height, "
              "weight, pant size and shirt size. Measure them and edit <code>models/measurements.json</code>, then "
@@ -760,11 +768,12 @@ def main():
             fn = os.path.join(pdir, "%s.png" % pc.slug)
             info = render_piece(pc, fn)
             piece_files[pc.id] = fn
-            w, h, ew, eh = pixel_check(info, pc)
-            ok = abs(w - ew) <= 2.5 and abs(h - eh) <= 2.5
+            w, h, ew, eh, label_px = pixel_check(info, pc)
+            ok = abs(w - ew) <= 2.5 and abs(h - eh) <= 2.5 and label_px >= 60
             all_ok &= ok
-            say("  [%s] %-4s %-22s PNG %6.1f x %6.1f mm vs drafted %6.1f x %6.1f" % (
-                "PASS" if ok else "FAIL", pc.id, pc.name, w, h, ew, eh))
+            say("  [%s] %-4s %-22s PNG %6.1f x %6.1f mm vs drafted %6.1f x %6.1f%s" % (
+                "PASS" if ok else "FAIL", pc.id, pc.name, w, h, ew, eh,
+                "" if label_px >= 60 else "  (label not visible: %d px)" % label_px))
         layouts = []
         for fab, (desc, width) in G.fabrics.items():
             if width is None or not any(c[0] == fab for pc in G.pieces for c in pc.cuts):

@@ -1,0 +1,775 @@
+#!/usr/bin/env python3
+"""
+coats.py — more garments for the wardrobe, drafted from the same body block as garments.py:
+
+  winter_coat     hip-length lined winter coat: two-piece hood with a drawcord, zip front
+                  under a snapped storm flap, two flapped patch pockets, full lining
+  summer_jacket   light unlined coach-style jacket: point collar, zip, two welt pockets,
+                  drawcord hem
+  work_coat       duck work coat in the Dickies style: zip under a snapped storm flap,
+                  corduroy point collar, two flapped chest pockets, two big lower pockets
+  work_coat_hood  the same coat with a drawcord hood instead of the collar
+  pajamas         pajama set: camp-collar button top with a chest pocket + pull-on pants
+                  with an elastic/drawstring casing
+
+Shorts are the trouser draft cut off above the knee: see make_pants(inseam=...) in
+garments.py. Every builder registers itself in garments.BUILDERS so wardrobe.py,
+paper.py and keystone.py see it like any other garment.
+"""
+import math
+
+import numpy as np
+
+from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rounded_rect_bottom,
+                      Outline, Piece, Garment, GARMENT_BLOCK, body_block, armhole_notch,
+                      sleeve_base, one_piece_sleeve, MM_PER_IN)
+import garments
+from garments import patch_pocket, rect_piece, stock_zip, inch
+
+GARMENT_BLOCK.update({
+    # ease = finished chest - body chest; coats go over a sweater
+    "winter_coat":   dict(ease=280, waist_ease=200, sd_extra=45, neck_extra=14, fnd_extra=8, sh_ext=25,
+                          sh_drop=50, cb_len=840),
+    "summer_jacket": dict(ease=180, waist_ease=130, sd_extra=25, neck_extra=6, fnd_extra=2, sh_ext=18,
+                          sh_drop=50, cb_len=700),
+    "work_coat":     dict(ease=240, waist_ease=170, sd_extra=35, neck_extra=10, fnd_extra=4, sh_ext=22,
+                          sh_drop=50, cb_len=790),
+    "pajama_top":    dict(ease=220, waist_ease=150, sd_extra=25, neck_extra=8, fnd_extra=10, sh_ext=20,
+                          sh_drop=50, cb_len=780),
+})
+
+
+# ================================================================== shared pieces
+
+def basic_back(G, T, b, SA, NSA, HEM, flare=0.0):
+    """Back on the fold: CB, hem, side, armhole, shoulder, neck. Notches A (waist) and C."""
+    hy, wy, sd, xb = b["hy"], b["wy"], b["sd"], b["xb"]
+    sxb = b["side_x"](xb, hy) + flare
+    o = Outline(b["nape"])
+    o.to(P(0, hy), 0, "cb")
+    o.to(P(sxb, hy), HEM, "hem")
+    o.to(b["ub"], SA, "side")
+    o.path(list(reversed(b["back_arm"])), SA, "armhole")
+    o.to(b["hps"], SA, "shoulder")
+    o.path(b["back_neck"], NSA, "neck")
+    bk = G.add(Piece.build(T, "BACK", o, NSA, [("self", 1, "fold")], fold=[(b["nape"], P(0, hy))]))
+    bk.notch(P(xb + (sxb - xb) * (wy - sd) / (hy - sd), wy), "A")
+    bk.notch(armhole_notch(b, "back"), "C", double=True)
+    bk.lines.append(([P(0, hy), P(sxb, hy)], "fold"))
+    bk.texts.append((P(30, hy - 8), "HEM LINE", 12, 0))
+    bk.lines.append(([P(0, wy), P(xb, wy)], "ref"))
+    bk.texts.append((P(30, wy - 8), "WAIST", 12, 0))
+    bk.grain = (P(150, 120), P(150, hy - 60))
+    bk.label_at = P(xb * 0.55, sd + 70)
+    return bk, sxb
+
+
+def zip_front(G, T, b, SA, NSA, HEM, fd, flare=0.0, cf_sa=15.0):
+    """Front with the zip on the CF (x = 0): cf, hem, side, armhole, shoulder, neck.
+    Notches A, B, N (CF neck). Returns (front, hem_y(x), side x at the hem)."""
+    hy, wy, sd, xf = b["hy"], b["wy"], b["sd"], b["xf"]
+    sxf = b["side_x"](xf, hy) + flare
+    hem_y = lambda x: hy + fd * (1 - x / sxf)
+    o = Outline(P(0, b["fnd"]))
+    o.to(P(0, hem_y(0)), cf_sa, "cf")
+    o.to(P(sxf, hy), HEM, "hem")
+    o.to(b["uf"], SA, "side")
+    o.path(list(reversed(b["front_arm"])), SA, "armhole")
+    o.to(b["hps"], SA, "shoulder")
+    o.path(b["front_neck"], NSA, "neck")
+    fr = G.add(Piece.build(T, "FRONT", o, NSA, [("self", 2, "pair")]))
+    fr.notch(P(xf + (sxf - xf) * (wy - sd) / (hy - sd), wy), "A")
+    fr.notch(armhole_notch(b, "front"), "B")
+    fr.notch(P(0, b["fnd"]), "N")
+    fr.lines.append(([P(0, b["fnd"] + 5), P(0, hem_y(0) - 5)], "cf"))
+    fr.texts.append((P(8, b["fnd"] + 70), "CF / ZIP", 11, -90))
+    fr.lines.append(([P(0, hem_y(0)), P(sxf, hy)], "fold"))
+    fr.texts.append((P(30, hem_y(30) - 8), "HEM LINE", 12, 0))
+    fr.lines.append(([P(0, wy), P(xf, wy)], "ref"))
+    fr.grain = (P(xf * 0.72, 150), P(xf * 0.72, wy + 60))
+    fr.label_at = P(xf * 0.5, b["fnd"] + 130)
+    return fr, hem_y, sxf
+
+
+def facings(G, T, b, hem_y, SA, NSA, HEM, fw=70.0, cf_sa=15.0, depth=90.0):
+    """Front facing (CF to a curved inner edge, up to 40 mm along the shoulder) and a back
+    neck facing on the fold; the two facings' shoulders match (40 mm)."""
+    hy, sd = b["hy"], b["sd"]
+    s40 = b["hps"] + unit(b["sp"] - b["hps"]) * 40
+    inner = catmull([s40, P(fw + 25, sd * 0.45), P(fw, sd + 40), P(fw, hem_y(fw))], 10)
+    o = Outline(P(0, b["fnd"]))
+    o.to(P(0, hem_y(0)), cf_sa, "cf")
+    o.to(inner[-1], HEM, "hem")
+    o.path(list(reversed(inner)), 0, "inner")
+    o.to(b["hps"], SA, "shoulder")
+    o.path(b["front_neck"], NSA, "neck")
+    ff = G.add(Piece.build(T, "FRONT FACING", o, NSA, [("self", 2, "pair"), ("interfacing", 2, "pair")],
+                           info=["inner edge: overlock, no SA"]))
+    ff.notch(P(0, b["fnd"]), "N")
+    ff.grain = (P(fw / 2, b["fnd"] + 60), P(fw / 2, hy - 60))
+    ff.label_at = P(fw / 2, (hy + b["fnd"]) / 2)
+    ff.label_rot = -90
+    inner_b = cubic(s40, s40 + P(-5, 45), P(30, depth), P(0, depth))
+    o = Outline(b["nape"])
+    o.path(list(reversed(b["back_neck"])), NSA, "neck")
+    o.to(s40, SA, "shoulder")
+    o.path(inner_b, 0, "inner")
+    nf = G.add(Piece.build(T, "BACK NECK FACING", o, 0, [("self", 1, "fold"), ("interfacing", 1, "fold")],
+                           close_edge="cb", fold=[(P(0, depth), b["nape"])], info=["inner edge: overlock"]))
+    nf.grain = (P(25, 35), P(25, depth - 10))
+    nf.label_at = P(70, depth * 0.6)
+    return ff, nf, inner
+
+
+def point_collar(G, T, Lb, NL, height=88.0, cuts=None, name="COLLAR", info=None):
+    """One-piece point collar on the fold at CB: neck edge = NL (CB to the collar end),
+    straight along the back neck then curving up to the front; roll line marked."""
+    h = height
+    edge = [P(0, 0), P(Lb, 0)] + cubic(P(Lb, 0), P(Lb + (NL - Lb) * 0.5, 0),
+                                       P(NL - 25, -6), P(NL, -16), 16)[1:]
+    for _ in range(10):
+        k = NL / plen(edge)
+        edge = [P(q[0] * k, q[1]) for q in edge]
+    cp_ = edge[-1] + P(0.36 * h, -1.11 * h)
+    o = Outline(P(0, 0))
+    o.path(edge, 10, "neck")
+    o.to(cp_, 10, "end")
+    o.path(catmull([cp_, P(NL * 0.6, -1.05 * h), P(0, -h)], 12), 10, "outer")
+    col = G.add(Piece.build(T, name, o, 0, cuts or [("self", 2, "fold"), ("interfacing", 1, "fold")],
+                            close_edge="cb", fold=[(P(0, -h), P(0, 0))],
+                            info=info or ["upper collar interfaced"]))
+    col.notch(P(Lb, 0), "E")
+    col.texts.append((P(Lb - 30, -14), "SHOULDER", 11, 0))
+    col.lines.append(([P(0, -0.45 * h), P(NL - 10, -0.45 * h)], "ref"))
+    col.texts.append((P(30, -0.45 * h - 6), "ROLL LINE", 11, 0))
+    col.grain = (P(40, -h + 10), P(40, -10))
+    col.label_at = P(NL * 0.5, -h * 0.25)
+    return col
+
+
+def hood_piece(G, T, name, NLh, Lb, cuts, face_sa=10.0, H=360.0, lean=55.0, info=()):
+    """Half of a two-piece hood (CB seam), y DOWN, CB neck point at the origin. Neck edge =
+    NLh (CB to CF, so the hood meets the zip at CF); E notch at the shoulder seam. Height
+    H above the neck, face edge leaning `lean` mm forward at the top: room for a head plus
+    a hat. The face edge gets a drawcord casing (lined: bagged with the hood lining)."""
+    def neck_curve(Wn):
+        return cubic(P(0, 0), P(Wn * 0.35, 6), P(Wn * 0.75, 28), P(Wn, 36), 24)
+    Wn = NLh
+    for _ in range(40):
+        Wn *= NLh / plen(neck_curve(Wn))
+    neck = neck_curve(Wn)
+    F = neck[-1]
+    K = P(45, -H)
+    Ft = P(Wn + lean, -H + 45)
+    back = cubic(P(0, 0), P(-20, -120), P(-16, -H + 110), K, 24)
+    crown = cubic(K, P(K[0] + 70, -H - 16), P(Ft[0] - 55, -H - 6), Ft, 20)
+    o = Outline(P(0, 0))
+    o.path(back, 10, "cb")
+    o.path(crown, 10, "cb")
+    o.to(F, face_sa, "face")
+    o.path(list(reversed(neck)), 10, "neck")
+    pc = G.add(Piece.build(T, name, o, 10, cuts, close_edge="neck", info=list(info)))
+    pc.notch(point_at(neck, Lb), "E")
+    pc.texts.append((point_at(neck, Lb) + P(-32, -14), "SHOULDER", 11, 0))
+    pc.notch(F, "N")
+    pc.notch(P(0, 0), "V")
+    pc.texts.append((P(6, -40), "CB SEAM", 11, -90))
+    pc.grain = (P(Wn * 0.45, -H + 90), P(Wn * 0.45, -50))
+    pc.label_at = P(Wn * 0.5, -H * 0.5)
+    pc.face_len = float(np.hypot(*(Ft - F)))
+    return pc
+
+
+def storm_flap(G, T, length, fw=70.0, snaps=6, cuts=None):
+    """Double storm flap for the wearer's LEFT front: cut as one 2x fw wide piece folded
+    on the long centre line, snaps down the outer half."""
+    pc = G.add(rect_piece(T, "STORM FLAP", 2 * fw, length, cuts or [("self", 1, "single"), ("interfacing", 1, "single")],
+                          sa=10.0, edges=("top", "outer", "bottom", "zip edge"), vertical=True,
+                          info=["fold on the centre line; zip edge = raw edge, outer = fold"]))
+    pc.lines.append(([P(fw, 0), P(fw, length)], "fold"))
+    pc.texts.append((P(fw + 6, 40), "FOLD", 11, -90))
+    for y in np.linspace(45, length - 45, snaps):
+        pc.buttons.append((P(fw / 2, y), 7))
+    pc.grain = (P(fw * 1.5, 30), P(fw * 1.5, length - 30))
+    pc.label_at = P(fw * 1.5, length * 0.5)
+    pc.label_rot = -90
+    return pc
+
+
+def welt_pocket_set(G, T, n, length=170.0, welt=25.0, bag=400.0, prefix=""):
+    """Single-welt pocket: WELT (self, folded), POCKET FACING (self, shows in the mouth)
+    and POCKET BAG (pocketing, folded in the middle)."""
+    w = G.add(rect_piece(T, prefix + "WELT", length + 10, 2 * welt, [("self", n, "two"), ("interfacing", n, "two")],
+                         info=["fold lengthwise: %.0f mm welt" % welt], fold_line=welt, vertical=False))
+    f = G.add(rect_piece(T, prefix + "POCKET FACING", length + 10, 70, [("self", n, "two")],
+                         info=["shows inside the opening"], vertical=False))
+    bg = G.add(rect_piece(T, prefix + "POCKET BAG", length + 10, bag, [("pocketing", n, "two")],
+                          info=["fold at the middle: %.0f deep" % (bag / 2)], fold_line=bag / 2, vertical=True))
+    return w, f, bg
+
+
+def welt_marks(pc, x0, y, length, label):
+    pc.lines.append(([P(x0, y + 7.5), P(x0 + length, y + 7.5)], "pocket"))
+    pc.lines.append(([P(x0, y - 7.5), P(x0 + length, y - 7.5)], "pocket"))
+    pc.texts.append((P(x0, y + 26), "%s %.0f (welt below, facing above)" % (label, length), 10, 0))
+
+
+def lining_set(G, T, b, sxb, sxf, hem_y, inner, s, SA, NSA, LHEM, names=("BACK LINING", "FRONT LINING", "SLEEVE LINING")):
+    """Full lining: back on the fold with a 20 mm CB pleat, front from the facing's inner
+    edge, sleeve lining. Lining hems are LHEM (shorter than the coat's): the difference
+    becomes the jump pleat."""
+    hy, sd = b["hy"], b["sd"]
+    s40 = inner[0]
+    o = Outline(P(-10, 20))
+    o.to(P(-10, hy), 0, "cb")
+    o.to(P(sxb, hy), LHEM, "hem")
+    o.to(b["ub"], SA, "side")
+    o.path(list(reversed(b["back_arm"])), SA, "armhole")
+    o.to(b["hps"], SA, "shoulder")
+    o.path(b["back_neck"], NSA, "neck")
+    lbk = G.add(Piece.build(T, names[0], o, NSA, [("lining", 1, "fold")], close_edge="neck",
+                            fold=[(P(-10, 20), P(-10, hy))],
+                            info=["CB pleat: fold on the dashed line, tack at neck, waist, hem"]))
+    lbk.lines.append(([P(0, 20), P(0, hy)], "fold"))
+    lbk.notch(armhole_notch(b, "back"), "C", double=True)
+    lbk.grain = (P(150, 120), P(150, hy - 80))
+    lbk.label_at = P(b["xb"] * 0.55, sd + 60)
+    o = Outline(s40)
+    o.to(b["sp"], SA, "shoulder")
+    o.path(b["front_arm"], SA, "armhole")
+    o.to(P(sxf, hy), SA, "side")
+    o.to(inner[-1], LHEM, "hem")
+    o.path(list(reversed(inner)), SA, "facing seam")
+    lfr = G.add(Piece.build(T, names[1], o, SA, [("lining", 2, "pair")], close_edge="facing seam"))
+    lfr.notch(armhole_notch(b, "front"), "B")
+    lfr.grain = (P(b["xf"] * 0.7, 160), P(b["xf"] * 0.7, hy - 100))
+    lfr.label_at = P(b["xf"] * 0.62, hy * 0.55)
+    lsl = G.add(one_piece_sleeve(T, s, SA, SA, LHEM, [("lining", 2, "pair")], elbow=False, name=names[2]))
+    return lbk, lfr, lsl
+
+
+def _common_checks(G, key, bk, fr, ff, nf, s, b, m, g, cap_ease):
+    G.check("%s side seam back vs front" % key, bk.edge_len("side"), fr.edge_len("side"), 4)
+    G.check("%s shoulder seam back vs front" % key, bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
+    G.check("%s sleeve cap vs armhole + %.0f ease" % (key, cap_ease), s["cap_len"], b["ah"] + cap_ease, 2)
+    G.check("%s facing shoulders back vs front" % key, nf.edge_len("shoulder"), ff.edge_len("shoulder"), 1)
+    G.check("%s facing CF vs front CF" % key, ff.edge_len("cf"), fr.edge_len("cf"), 1)
+    G.check_min("%s waist ease (finished - body waist)" % key,
+                2 * (b["side_x"](b["xb"], b["wy"]) + b["side_x"](b["xf"], b["wy"])) - m["waist_body"],
+                g["waist_ease"] - 1)
+
+
+# ================================================================== WINTER COAT
+
+def make_winter_coat(m):
+    g = GARMENT_BLOCK["winter_coat"]
+    b = body_block(m, g)
+    G = Garment("winter_coat", "Winter coat", "W",
+                {"self": ("wool melton, waxed canvas, heavy twill or coated shell", 1450),
+                 "lining": ("quilted lining, flannel-backed satin, or lining + thin batting", 1400),
+                 "interfacing": ("medium fusible interfacing", 1120)},
+                "Hip-length winter coat: two-piece hood with a drawcord, separating zip under a "
+                "snapped storm flap, two flapped patch pockets, one-piece sleeves, fully lined "
+                "(bagged) with a jump-pleat hem.")
+    T = G.title.upper()
+    SA, NSA, HEM, LHEM = 15.0, 10.0, 40.0, 15.0
+    hy, wy, sd = b["hy"], b["wy"], b["sd"]
+    fd = max(20.0, b["front_drop"])
+    bk, sxb = basic_back(G, T, b, SA, NSA, HEM, flare=12.0)
+    fr, hem_y, sxf = zip_front(G, T, b, SA, NSA, HEM, fd, flare=12.0)
+    pw, ph, px, py = 230.0, 250.0, 50.0, wy + 40
+    fin = [q + P(px, py) for q in rounded_rect_bottom(pw, ph, 30)]
+    fr.lines.append((fin + [fin[0]], "place"))
+    fr.lines.append(([P(px - 5, py - 20), P(px + pw + 5, py - 20)], "pocket"))
+    fr.texts.append((P(px + 12, py + 32), "POCKET", 13, 0))
+    fr.texts.append((P(px + 12, py - 28), "FLAP LINE", 11, 0))
+    fr.info = ["storm flap + snaps: wearer's LEFT front", "zip: separating, %s" % "see notions"]
+    ff, nf, inner = facings(G, T, b, hem_y, SA, NSA, HEM, fw=75.0)
+    Lb, Lf = plen(b["back_neck"]), plen(b["front_neck"])
+    hd = hood_piece(G, T, "HOOD", Lb + Lf, Lb, [("self", 2, "pair")], face_sa=10.0,
+                    info=["CB seam; face edge bagged with the hood lining,", "casing 25 mm from the edge"])
+    B = m["bicep"] + 130
+    s = sleeve_base(b, B, 330.0, m["sleeve"] + 20 - g["sh_ext"], 25.0)
+    sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, [("self", 2, "pair")]))
+    flap_len = hem_y(0) - b["fnd"] - 35
+    sf = storm_flap(G, T, flap_len, fw=70.0, snaps=6)
+    lp = G.add(patch_pocket(T, "LOWER POCKET", pw, ph, 30, 40, [("self", 2, "two")]))
+    flp = rounded_rect_bottom(pw + 10, 80, 22)
+    fp = G.add(Piece(T, "POCKET FLAP", flp, [10] * len(flp), [("self", 4, "two"), ("interfacing", 2, "two")],
+                     edges=["top"] + ["edge"] * (len(flp) - 1), info=["2 per flap; one interfaced"]))
+    fp.grain = (P(30, 10), P(30, 70))
+    fp.label_at = P((pw + 10) / 2 + 20, 40)
+    lbk, lfr, lsl = lining_set(G, T, b, sxb, sxf, hem_y, inner, s, SA, NSA, LHEM)
+    hl = hood_piece(G, T, "HOOD LINING", Lb + Lf, Lb, [("lining", 2, "pair")], face_sa=10.0,
+                    info=["same as the hood"])
+
+    _common_checks(G, "coat", bk, fr, ff, nf, s, b, m, g, 25.0)
+    G.check("coat hood neck vs neckline (CB to CF)", hd.edge_len("neck"), bk.edge_len("neck") + fr.edge_len("neck"), 2)
+    G.check("coat hood lining neck vs facing neckline", hl.edge_len("neck"), nf.edge_len("neck") + ff.edge_len("neck"), 2)
+    G.check("coat hood face edge shell vs lining", hd.edge_len("face"), hl.edge_len("face"), 1)
+    G.check("coat lining front: facing seam vs facing inner edge", lfr.edge_len("facing seam"), ff.edge_len("inner"), 2)
+    G.check("coat lining side seams", lbk.edge_len("side"), lfr.edge_len("side"), 4)
+    G.check("coat pocket flap vs pocket width + 10", fp.edge_len("top"), pw + 10, 1)
+    G.check("coat storm flap vs CF (ends 35 above the hem line)", sf.edge_len("zip edge"), fr.edge_len("cf") - 35, 1)
+
+    zl = hem_y(0) - b["fnd"]
+    zin = stock_zip(zl, [22, 24, 26, 28, 30, 32, 36])
+    G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20),
+                  ("sleeve length from shoulder", s["SL"]), ("hood height / depth", 360)]
+    G.notions = ["1 separating zip, %d in, heavy (needs %s)" % (zin, inch(zl)),
+                 "6 heavy snaps (15 mm) for the storm flap, 2 eyelets + 1.2 m drawcord + 2 cord locks for the hood",
+                 "1 m fusible interfacing", "optional: 2 rib-knit storm cuffs; thin batting cut as the lining pieces",
+                 "polyester thread, topstitching thread"]
+    G.prep = ["Seam allowances: 15 mm seams, 10 mm neck / hood / collar, 40 mm coat hems, 15 mm lining hems.",
+              "Press the hems and the facing fold lines before assembly; coating fabrics need a press cloth."]
+    G.step("Interface, mark, pockets",
+           ["Fuse interfacing to both %s, %s, the %s, one of each %s pair, and the whole %s." % (
+               ff.ref, nf.ref, sf.ref, fp.ref, sf.ref),
+            "Make the two %s (fold the top facing in, press the 10 mm allowances under) and edgestitch "
+            "them on the POCKET placement of each %s." % (lp.ref, fr.ref),
+            "Sew the flaps in pairs round the sides and bottom, turn, topstitch, then stitch them on the "
+            "FLAP LINE pointing up, trim, fold down and topstitch 8 mm from the fold."],
+           sew=[[(lp, "edge")], [(fp, "edge")], [(fp, "top")]], show=[fr])
+    G.step("Shell: shoulders, sides, sleeves",
+           ["Sew %s to %s at the shoulders and sides, A notches matching, 15 mm; press open." % (fr.ref, bk.ref),
+            "Sew each %s underarm seam. Ease-stitch the cap between B and C, set the sleeves (D to the shoulder "
+            "seam, B front, C back), easing in the 25 mm; press toward the sleeve." % sl.ref],
+           sew=[[(fr, "shoulder"), (bk, "shoulder")], [(fr, "side"), (bk, "side")],
+                [(sl, "underarm front"), (sl, "underarm back")], [(sl, "cap"), (fr, "armhole"), (bk, "armhole")]])
+    G.step("Hood",
+           ["Sew the two %s halves along the CB seam (back and crown), 10 mm; press open and topstitch "
+            "either side." % hd.ref,
+            "Pin the hood to the coat neckline right sides together: V to the CB, E notches on the shoulder "
+            "seams, N to N at the CF. Sew at 10 mm, clip, press toward the coat."],
+           sew=[[(hd, "cb")], [(hd, "neck"), (fr, "neck"), (bk, "neck")]])
+    G.step("Storm flap and zip",
+           ["Fold %s on its centre line right sides together, sew the top and bottom ends, turn and press; "
+            "topstitch the fold. Lay it on the wearer's LEFT front, raw edges on the CF edge, its top 15 mm "
+            "below the neck seam, and baste at 10 mm." % sf.ref,
+            "Separate the zip. Baste each half face down on a front's CF edge (teeth inward), bottom stop on "
+            "the hem line, with a zipper foot at 10 mm; on the left front it goes over the flap."],
+           sew=[[(sf, "zip edge"), (fr, "cf")]])
+    G.step("Lining unit",
+           ["Sew each %s to a %s along the facing seam, and %s to %s at the shoulders; press toward the "
+            "lining. Sew the lining shoulders, sides, sleeve underarms, and set the %s into the lining. "
+            "Leave a 250 mm gap in one lining sleeve's underarm seam for turning." % (
+                lfr.ref, ff.ref, nf.ref, ff.ref, lsl.ref),
+            "Sew the %s CB seam and sew the hood lining to the facing + back lining neckline, exactly as the "
+            "shell hood." % hl.ref],
+           sew=[[(lfr, "facing seam"), (ff, "inner")], [(nf, "shoulder"), (ff, "shoulder")],
+                [(lbk, "shoulder"), (lfr, "shoulder")], [(lbk, "side"), (lfr, "side")],
+                [(lsl, "cap"), (lfr, "armhole"), (lbk, "armhole")], [(hl, "cb")],
+                [(hl, "neck"), (ff, "neck"), (nf, "neck")]])
+    G.step("Bag the coat",
+           ["Lay the lining unit on the coat right sides together, zip and flap sandwiched. Sew in one run: "
+            "from the hem line up one CF at 15 mm (zipper foot), round the hood face edge at 10 mm, and down "
+            "the other CF to the hem line. Trim, clip, turn through the lining sleeve gap, press.",
+            "Topstitch 6 mm along the fronts and the hood edge, then a second line 25 mm from the hood edge "
+            "to make the drawcord casing; set the eyelets near the CF and thread the cord."],
+           sew=[[(fr, "cf"), (ff, "cf")], [(hd, "face"), (hl, "face")]])
+    G.step("Hems and finish",
+           ["Press the coat hem up 40 mm. Reach in through the gap, pin the lining hem to the coat hem "
+            "allowance right sides together, and sew at 15 mm from facing to facing; the lining is shorter, "
+            "so a jump pleat forms when it drops. Do the sleeve hems the same way.",
+            "Close the lining gap, press. Set 6 snaps through the storm flap and the right front "
+            "(sockets on the front, studs on the flap)."],
+           sew=[[(fr, "hem"), (bk, "hem"), (lfr, "hem"), (lbk, "hem")], [(sl, "hem"), (lsl, "hem")]])
+    return G
+
+
+# ================================================================== SUMMER JACKET
+
+def make_summer_jacket(m):
+    g = GARMENT_BLOCK["summer_jacket"]
+    b = body_block(m, g)
+    G = Garment("summer_jacket", "Summer jacket", "L",
+                {"self": ("light cotton twill, poplin, linen or nylon taslan", 1450),
+                 "pocketing": ("cotton pocketing", 1120),
+                 "interfacing": ("light fusible interfacing", 1120)},
+                "Light unlined coach-style jacket: point collar, separating zip, two single-welt "
+                "pockets, one-piece sleeves, drawcord hem. Front and back neck facings.")
+    T = G.title.upper()
+    SA, NSA, HEM, SHEM = 15.0, 10.0, 42.0, 30.0
+    hy, wy, sd = b["hy"], b["wy"], b["sd"]
+    fd = max(15.0, b["front_drop"])
+    bk, sxb = basic_back(G, T, b, SA, NSA, HEM, flare=6.0)
+    fr, hem_y, sxf = zip_front(G, T, b, SA, NSA, HEM, fd, flare=6.0)
+    wl, wy0, wx0 = 170.0, wy + 95, 55.0
+    welt_marks(fr, wx0, wy0, wl, "WELT POCKET")
+    fr.holes.append((P(32, hem_y(32) - 14), P(32, hem_y(32) - 28)))
+    fr.texts.append((P(40, hem_y(40) - 20), "CORD EYELET", 9, 0))
+    fr.info = ["hem: 42 mm = 10 turn + 32 casing for the drawcord"]
+    ff, nf, inner = facings(G, T, b, hem_y, SA, NSA, HEM, fw=65.0)
+    Lb, Lf = plen(b["back_neck"]), plen(b["front_neck"])
+    col = point_collar(G, T, Lb, Lb + Lf, height=80.0)
+    B = m["bicep"] + 100
+    s = sleeve_base(b, B, 300.0, m["sleeve"] + 10 - g["sh_ext"], 15.0)
+    sl = G.add(one_piece_sleeve(T, s, SA, SA, SHEM, [("self", 2, "pair")]))
+    wt, pf, pb = welt_pocket_set(G, T, 2, length=wl)
+
+    _common_checks(G, "jacket", bk, fr, ff, nf, s, b, m, g, 15.0)
+    G.check("jacket collar neck vs neckline (CB to CF)", col.edge_len("neck"), bk.edge_len("neck") + fr.edge_len("neck"), 2)
+    G.check("jacket welt = pocket mouth + 10", wt.edge_len("top"), wl + 10, 0.5)
+
+    zl = hem_y(0) - b["fnd"]
+    zin = stock_zip(zl, [20, 22, 24, 26, 28, 30])
+    G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20),
+                  ("sleeve length from shoulder", s["SL"]), ("hem (before the cord)", 2 * (sxb + sxf))]
+    G.notions = ["1 separating zip, %d in, light (needs %s)" % (zin, inch(zl)),
+                 "2 eyelets + 1.8 m drawcord + 2 cord locks for the hem", "0.5 m light fusible interfacing",
+                 "0.4 m pocketing", "polyester thread"]
+    G.prep = ["Seam allowances: 15 mm seams, 10 mm neck and collar, 42 mm body hem (casing), 30 mm sleeve hems."]
+    G.step("Interface, mark, welt pockets",
+           ["Fuse interfacing to both %s, %s, one %s (upper collar) and both %s." % (ff.ref, nf.ref, col.ref, wt.ref),
+            "Welt pockets on the WELT POCKET lines of each %s: fold a %s lengthwise, stitch it below the "
+            "line; edgestitch a %s to one end of a %s and stitch it above the line; cut between, turn "
+            "through, press the welt up, close the bag." % (fr.ref, wt.ref, pf.ref, pb.ref)],
+           sew=[[(wt, "top")], [(pf, "top")]], show=[fr, pb])
+    G.step("Shoulders and collar",
+           ["Sew %s to %s at the shoulders, 15 mm; press open. Sew %s to %s at the shoulders." % (
+               fr.ref, bk.ref, ff.ref, nf.ref),
+            "Sew the two %s pieces right sides together along the ends and outer edge, trim, turn, press, "
+            "topstitch. Baste the collar to the neckline, under collar down: CB to CB, E notches on the "
+            "shoulder seams, ends at the N notches." % col.ref],
+           sew=[[(fr, "shoulder"), (bk, "shoulder")], [(ff, "shoulder"), (nf, "shoulder")],
+                [(col, "end"), (col, "outer")], [(col, "neck"), (fr, "neck"), (bk, "neck")]])
+    G.step("Zip and facings",
+           ["Separate the zip; baste each half face down on a front's CF edge, bottom stop on the hem line, "
+            "10 mm with a zipper foot.",
+            "Lay the facing unit on the jacket right sides together (collar and zip sandwiched). Sew from "
+            "the hem line up the CF at 15 mm, round the neckline at 10 mm, and down the other CF. Trim, "
+            "clip, turn, press, topstitch 6 mm."],
+           sew=[[(fr, "cf"), (ff, "cf")], [(fr, "neck"), (ff, "neck"), (nf, "neck")]])
+    G.step("Sleeves and sides",
+           ["Set each %s flat: D to the shoulder seam, B front, C back, easing 15 mm; sew at 15 mm." % sl.ref,
+            "Sew from the sleeve hem through the underarm to the body hem in one seam, A notches matching; "
+            "overlock, press."],
+           sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")], [(fr, "side"), (bk, "side")],
+                [(sl, "underarm front"), (sl, "underarm back")]])
+    G.step("Hem casing and cuffs",
+           ["Work the two CORD EYELETS (or small buttonholes) through the single layer of each front where "
+            "marked, inside the facing fold. Press the hem up 10 mm then 32 mm, stitch the casing close to "
+            "the inner fold from facing to facing, thread the cord and add cord locks.",
+            "Sleeves: press 30 mm up, turn under 10 mm, stitch. Press."],
+           sew=[[(fr, "hem"), (bk, "hem")], [(sl, "hem")]])
+    return G
+
+
+# ================================================================== WORK COAT (DICKIES STYLE)
+
+def make_work_coat(m, hood=False):
+    g = GARMENT_BLOCK["work_coat"]
+    b = body_block(m, g)
+    key = "work_coat_hood" if hood else "work_coat"
+    G = Garment(key, "Work coat" + (" (hooded)" if hood else ""), "D",
+                {"self": ("12 oz cotton duck or heavy canvas", 1450),
+                 "corduroy": ("corduroy (or self) for the collar", 1120),
+                 "interfacing": ("medium fusible interfacing", 1120)},
+                "Duck work coat in the Dickies style: separating zip under a snapped storm flap, %s, "
+                "two flapped chest pockets, two large lower patch pockets, one-piece sleeves, unlined "
+                "with facings (for a blanket lining, cut the winter coat's lining pieces)."
+                % ("drawcord hood" if hood else "corduroy point collar"))
+    T = G.title.upper()
+    SA, NSA, HEM = 15.0, 10.0, 40.0
+    hy, wy, sd = b["hy"], b["wy"], b["sd"]
+    fd = max(20.0, b["front_drop"])
+    bk, sxb = basic_back(G, T, b, SA, NSA, HEM, flare=8.0)
+    fr, hem_y, sxf = zip_front(G, T, b, SA, NSA, HEM, fd, flare=8.0)
+    pw, ph, px, py = 220.0, 240.0, 50.0, wy + 45
+    fin = [q + P(px, py) for q in rounded_rect_bottom(pw, ph, 25)]
+    fr.lines.append((fin + [fin[0]], "place"))
+    fr.texts.append((P(px + 12, py + 32), "LOWER POCKET", 13, 0))
+    cw, ch, cx, cy = 150.0, 170.0, 70.0, sd - 60
+    cfin = [q + P(cx, cy) for q in rounded_rect_bottom(cw, ch, 15)]
+    fr.lines.append((cfin + [cfin[0]], "place"))
+    fr.lines.append(([P(cx - 5, cy - 18), P(cx + cw + 5, cy - 18)], "pocket"))
+    fr.texts.append((P(cx + 8, cy + 28), "CHEST POCKET", 11, 0))
+    fr.texts.append((P(cx + 8, cy - 26), "FLAP LINE", 10, 0))
+    fr.info = ["storm flap + snaps: wearer's LEFT front"]
+    ff, nf, inner = facings(G, T, b, hem_y, SA, NSA, HEM, fw=70.0)
+    Lb, Lf = plen(b["back_neck"]), plen(b["front_neck"])
+    if hood:
+        neck = hood_piece(G, T, "HOOD", Lb + Lf, Lb, [("self", 2, "pair")], face_sa=35.0,
+                          info=["CB seam; face edge: 35 mm = 10 turn + 25 casing"])
+    else:
+        neck = point_collar(G, T, Lb, Lb + Lf, height=90.0,
+                            cuts=[("corduroy", 1, "fold"), ("self", 1, "fold"), ("interfacing", 1, "fold")],
+                            info=["upper collar corduroy (interfaced), under collar self"])
+    B = m["bicep"] + 120
+    s = sleeve_base(b, B, 320.0, m["sleeve"] + 15 - g["sh_ext"], 20.0)
+    sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, [("self", 2, "pair")]))
+    sf = storm_flap(G, T, hem_y(0) - b["fnd"] - 35, fw=65.0, snaps=6)
+    cp = G.add(patch_pocket(T, "CHEST POCKET", cw, ch, 15, 35, [("self", 2, "two")]))
+    cfl = rounded_rect_bottom(cw + 10, 65, 15)
+    cfp = G.add(Piece(T, "CHEST POCKET FLAP", cfl, [10] * len(cfl), [("self", 4, "two"), ("interfacing", 2, "two")],
+                      edges=["top"] + ["edge"] * (len(cfl) - 1), info=["2 per flap; one interfaced"]))
+    cfp.grain = (P(25, 8), P(25, 55))
+    cfp.label_at = P((cw + 10) / 2 + 15, 32)
+    lp = G.add(patch_pocket(T, "LOWER POCKET", pw, ph, 25, 40, [("self", 2, "two")]))
+
+    _common_checks(G, "work coat", bk, fr, ff, nf, s, b, m, g, 20.0)
+    G.check("work coat %s neck vs neckline (CB to CF)" % ("hood" if hood else "collar"),
+            neck.edge_len("neck"), bk.edge_len("neck") + fr.edge_len("neck"), 2)
+    G.check("work coat chest flap vs pocket width + 10", cfp.edge_len("top"), cw + 10, 1)
+    G.check("work coat storm flap vs CF (ends 35 above the hem line)", sf.edge_len("zip edge"), fr.edge_len("cf") - 35, 1)
+
+    zl = hem_y(0) - b["fnd"]
+    zin = stock_zip(zl, [22, 24, 26, 28, 30, 32])
+    G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20),
+                  ("sleeve length from shoulder", s["SL"])]
+    G.notions = ["1 separating zip, %d in, heavy brass (needs %s)" % (zin, inch(zl)),
+                 "6 heavy snaps (15 mm) for the storm flap; 4 snaps or buttons for the pocket flaps",
+                 "0.8 m fusible interfacing", "0.3 m corduroy for the collar" if not hood
+                 else "2 eyelets + 1.2 m drawcord for the hood",
+                 "topstitching thread (contrast if you like)"]
+    G.prep = ["Seam allowances: 15 mm seams, 10 mm neck and collar, 40 mm hems. Topstitch every seam "
+              "6 mm from the edge after pressing: it is what makes a work coat look like one.",
+              "Duck is thick: a 100/16 jeans needle and a longer stitch (3 mm)."]
+    G.step("Interface, mark, pockets",
+           ["Fuse interfacing to both %s, %s, the %s and one of each flap pair%s." % (
+               ff.ref, nf.ref, sf.ref, "" if hood else "; the corduroy collar too"),
+            "Make the %s and %s (fold the top facing, press allowances under) and edgestitch them on "
+            "their placements on each %s; bar-tack the corners. Make the %s in pairs, stitch them on the "
+            "FLAP LINE pointing up, trim, fold down, topstitch." % (cp.ref, lp.ref, fr.ref, cfp.ref)],
+           sew=[[(cp, "edge")], [(lp, "edge")], [(cfp, "edge")], [(cfp, "top")]], show=[fr])
+    G.step("Shoulders",
+           ["Sew %s to %s at the shoulders, 15 mm; press open, topstitch. Sew %s to %s the same way." % (
+               fr.ref, bk.ref, ff.ref, nf.ref)],
+           sew=[[(fr, "shoulder"), (bk, "shoulder")], [(ff, "shoulder"), (nf, "shoulder")]])
+    if hood:
+        G.step("Hood",
+               ["Sew the %s CB seam, 10 mm; press open and topstitch. Press the face edge under 10 mm then "
+                "25 mm and stitch the casing (the ends stay open for the cord until the coat is finished)." % neck.ref,
+                "Baste the hood to the neckline right sides together: V at CB, E notches on the shoulder "
+                "seams, N to N at the CF."],
+               sew=[[(neck, "cb")], [(neck, "face")], [(neck, "neck"), (fr, "neck"), (bk, "neck")]])
+    else:
+        G.step("Collar",
+               ["Sew the corduroy upper collar to the self under collar right sides together along the ends "
+                "and outer edge, 10 mm; trim, turn, press, topstitch. Baste it to the neckline, under collar "
+                "down: CB to CB, E notches on the shoulder seams, ends at the N notches."],
+               sew=[[(neck, "end"), (neck, "outer")], [(neck, "neck"), (fr, "neck"), (bk, "neck")]])
+    G.step("Storm flap, zip, facings",
+           ["Fold %s on its centre line right sides together, sew the ends, turn, press, topstitch. Baste it "
+            "to the wearer's LEFT front's CF edge, top 15 mm below the neck seam." % sf.ref,
+            "Baste the separated zip halves face down on the CF edges (over the flap on the left), bottom "
+            "stop on the hem line.",
+            "Facing unit on the coat right sides together: sew up one CF at 15 mm, round the neck at 10 mm "
+            "(catching the %s), down the other CF. Trim, clip, turn, press, topstitch 6 mm." % ("hood" if hood else "collar")],
+           sew=[[(sf, "zip edge"), (fr, "cf")], [(fr, "cf"), (ff, "cf")], [(fr, "neck"), (ff, "neck"), (nf, "neck")]])
+    G.step("Sleeves and sides",
+           ["Set each %s flat (D to the shoulder seam, B front, C back, ease 20 mm), 15 mm; press toward "
+            "the sleeve, topstitch the body side of the seam." % sl.ref,
+            "Sew from the sleeve hem through the underarm to the body hem in one seam, A notches matching. "
+            "Overlock or flat-fell, press."],
+           sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")], [(fr, "side"), (bk, "side")],
+                [(sl, "underarm front"), (sl, "underarm back")]])
+    G.step("Hems, snaps, finish",
+           ["Press the body and sleeve hems up 40 mm, turn the raw edge under 10 mm and stitch; tack the "
+            "facings over the hem.",
+            "Set the 6 storm-flap snaps (sockets on the right front, studs on the flap) and the pocket-flap "
+            "snaps%s." % (" and thread the hood cord" if hood else "")],
+           sew=[[(fr, "hem"), (bk, "hem")], [(sl, "hem")]])
+    return G
+
+
+# ================================================================== PAJAMAS
+
+def make_pajamas(m):
+    g = GARMENT_BLOCK["pajama_top"]
+    b = body_block(m, g)
+    G = Garment("pajamas", "Pajama set", "Y",
+                {"self": ("cotton flannel, lawn, seersucker or soft poplin", 1120),
+                 "interfacing": ("light fusible interfacing (collar)", 1120)},
+                "Classic pajamas: camp-collar button-front top with a chest pocket and long sleeves, and "
+                "pull-on pants with an elastic + drawstring casing.")
+    T = G.title.upper()
+    SA, NSA, HEM = 15.0, 10.0, 25.0
+    hy, wy, sd, xb, xf = b["hy"], b["wy"], b["sd"], b["xb"], b["xf"]
+    fd = max(15.0, b["front_drop"])
+    # ---- TOP
+    bk, sxb = basic_back(G, T, b, SA, NSA, HEM, flare=10.0)
+    ext, fw = 15.0, 60.0
+    sxf = b["side_x"](xf, hy) + 10.0
+    hem_y = lambda x: hy + fd * (1 - (x + ext + fw) / (sxf + ext + fw))
+    o = Outline(b["hps"])
+    o.path(b["front_neck"], NSA, "neck")
+    o.to(P(-ext, b["fnd"]), NSA, "neck")
+    o.to(P(-ext - fw, b["fnd"]), NSA, "facing top")
+    o.to(P(-ext - fw, hem_y(-ext - fw)), 10, "facing edge")
+    o.to(P(sxf, hy), HEM, "hem")
+    o.to(b["uf"], SA, "side")
+    o.path(list(reversed(b["front_arm"])), SA, "armhole")
+    fr = G.add(Piece.build(T, "TOP FRONT", o, SA, [("self", 2, "pair")], close_edge="shoulder"))
+    fr.notch(P(b["side_x"](xf, wy) + 10.0 * (wy - sd) / (hy - sd), wy), "A")
+    fr.notch(armhole_notch(b, "front"), "B")
+    fr.notch(P(-ext, b["fnd"]), "N")
+    fr.lines.append(([P(-ext, b["fnd"] + 4), P(-ext, hem_y(-ext) - 4)], "fold"))
+    fr.texts.append((P(-ext + 11, b["fnd"] + 300), "FRONT EDGE: FOLD FACING TO INSIDE", 10, -90))
+    fr.lines.append(([P(0, b["fnd"] + 4), P(0, hem_y(0) - 4)], "cf"))
+    fr.texts.append((P(6, b["fnd"] + 420), "CF", 11, -90))
+    for y in np.linspace(b["fnd"] + 70, hem_y(0) - 140, 5):
+        fr.buttons.append((P(0, y), 7))
+        fr.holes.append((P(0, y - 3), P(0, y + 15)))
+    pw, ph, px, py = 130.0, 150.0, 80.0, sd - 60
+    pk_fin = [q + P(px, py) for q in rounded_rect_bottom(pw, ph, 15)]
+    fr.lines.append((pk_fin + [pk_fin[0]], "place"))
+    fr.texts.append((P(px + 8, py + 26), "CHEST POCKET", 11, 0))
+    fr.texts.append((P(px + 8, py + 46), "LEFT FRONT ONLY", 11, 0))
+    fr.grain = (P(xf * 0.7, 160), P(xf * 0.7, wy + 80))
+    fr.label_at = P(xf * 0.5, wy - 40)
+    fr.info = ["buttonholes: wearer's LEFT front", "buttons on CF: RIGHT front"]
+    bk.name = "TOP BACK"
+    s40 = b["hps"] + unit(b["sp"] - b["hps"]) * 40
+    inner_b = cubic(s40, s40 + P(-5, 45), P(30, 85), P(0, 85))
+    o = Outline(b["nape"])
+    o.path(list(reversed(b["back_neck"])), NSA, "neck")
+    o.to(s40, SA, "shoulder")
+    o.path(inner_b, 0, "inner")
+    nf = G.add(Piece.build(T, "BACK NECK FACING", o, 0, [("self", 1, "fold")], close_edge="cb",
+                           fold=[(P(0, 85), b["nape"])], info=["inner edge: overlock"]))
+    nf.grain = (P(25, 35), P(25, 75))
+    nf.label_at = P(70, 50)
+    Lb, Lf = plen(b["back_neck"]), plen(b["front_neck"])
+    col = point_collar(G, T, Lb, Lb + Lf + ext, height=78.0,
+                       info=["camp collar: ends at the FRONT EDGE fold line; one interfaced"])
+    B = m["bicep"] + 110
+    s = sleeve_base(b, B, 300.0, m["sleeve"] + 10 - g["sh_ext"], 10.0)
+    sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, [("self", 2, "pair")]))
+    cp = G.add(patch_pocket(T, "CHEST POCKET", pw, ph, 15, 30, [("self", 1, "single")], info=["left front"]))
+
+    # ---- PANTS (pull-on)
+    S = m["seat"]
+    E = 140.0                                   # seat ease: pajamas are roomy
+    R = m["rise"] + 30.0                        # crotch depth with sitting ease
+    cas, turn = 38.0, 10.0                      # 32 mm elastic casing + turn-under
+    top = cas + turn
+    ycl = R
+    yh = ycl - R / 4
+    yhem = ycl + m["inseam"]
+    PHEM = 30.0
+    Hf, Hb = (S + E) / 4 - 10, (S + E) / 4 + 10
+    ext_f, ext_b = S / 16 + 10, S / 10 + 25
+    Hmf, Hmb = 250.0, 280.0
+    xc, xcb = (Hf + ext_f) / 2, (Hb + ext_b) / 2
+    def inseam_curve(x_top, x_hem):
+        """Crotch point to hem: the straight line bowed 8 mm outward 200 mm below the crotch."""
+        xm = x_top + (x_hem - x_top) * 200.0 / (yhem - ycl) + 8.0
+        return catmull([P(x_top, ycl), P(xm, ycl + 200), P(x_hem, yhem)], 12)
+
+    crotch = cubic(P(Hf, yh), P(Hf, yh + 0.6 * (ycl - yh)), P(Hf + 0.35 * ext_f, ycl), P(Hf + ext_f, ycl), 16)
+    inseam = inseam_curve(Hf + ext_f, xc + Hmf / 2)
+    o = Outline(P(0, -top))
+    o.to(P(0, yh), SA, "side")
+    o.to(P(xc - Hmf / 2, yhem), SA, "side")
+    o.to(P(xc + Hmf / 2, yhem), PHEM, "hem")
+    o.path(list(reversed(inseam)), SA, "inseam")
+    o.path(list(reversed(crotch)), SA, "crotch")
+    o.to(P(Hf, -top), SA, "cf")
+    pf = G.add(Piece.build(T, "PANTS FRONT", o, 0, [("self", 2, "pair")], close_edge="waist",
+                           info=["top %.0f mm folds to the inside: casing for 32 mm elastic" % top]))
+    pf.lines.append(([P(0, 0), P(Hf, 0)], "fold"))
+    pf.texts.append((P(20, -6), "FOLD LINE = finished top", 11, 0))
+    pf.lines.append(([P(0, cas), P(Hf, cas)], "ref"))
+    pf.texts.append((P(20, cas + 16), "CASING STITCH LINE", 10, 0))
+    pf.holes.append((P(Hf - 25, cas / 2 - 7), P(Hf - 25, cas / 2 + 7)))
+    pf.texts.append((P(Hf - 95, cas / 2 + 5), "DRAWSTRING HOLE", 9, 0))
+    for y, t in ((yh, "SEAT"), (ycl, "CROTCH")):
+        pf.lines.append(([P(0, y), P(Hf + (ext_f if y >= ycl else 0), y)], "ref"))
+        pf.texts.append((P(xc - 110, y - 7), t, 11, 0))
+    pf.notch(P(0, yh), "S")
+    pf.notch(point_at(inseam, 200.0), "J")
+    pf.grain = (P(xc, ycl + 300), P(xc, yhem - 200))
+    pf.label_at = P(xc - 20, ycl + 420)
+    cb_top = P(Hb - 25, -40)
+    seat = [cb_top, P(Hb, yh)] + cubic(P(Hb, yh), P(Hb, yh + 0.6 * (ycl - yh)), P(Hb + 0.4 * ext_b, ycl),
+                                       P(Hb + ext_b, ycl), 16)[1:]
+    inseamb = inseam_curve(Hb + ext_b, xcb + Hmb / 2)
+    o = Outline(P(0, -top))
+    o.to(P(0, yh), SA, "side")
+    o.to(P(xcb - Hmb / 2, yhem), SA, "side")
+    o.to(P(xcb + Hmb / 2, yhem), PHEM, "hem")
+    o.path(list(reversed(inseamb)), SA, "inseam")
+    o.path(list(reversed(seat)), SA, "seat seam")
+    o.to(cb_top + P(0, -top), SA, "seat seam")
+    pb = G.add(Piece.build(T, "PANTS BACK", o, 0, [("self", 2, "pair")], close_edge="waist",
+                           info=["CB rises 40 mm; casing follows the slope"]))
+    pb.lines.append(([P(0, 0), cb_top], "fold"))
+    pb.texts.append((P(20, -6), "FOLD LINE = finished top", 11, 0))
+    pb.lines.append(([P(0, cas), cb_top + P(0, cas)], "ref"))
+    pb.texts.append((P(20, cas + 16), "CASING STITCH LINE", 10, 0))
+    for y, t in ((yh, "SEAT"), (ycl, "CROTCH")):
+        pb.lines.append(([P(0, y), P(Hb + (ext_b if y >= ycl else 0), y)], "ref"))
+        pb.texts.append((P(xcb - 120, y - 7), t, 11, 0))
+    pb.notch(P(0, yh), "S")
+    pb.notch(point_at(inseamb, 200.0), "J")
+    pb.grain = (P(xcb, ycl + 300), P(xcb, yhem - 200))
+    pb.label_at = P(xcb - 20, ycl + 420)
+
+    G.check("pj top shoulder back vs front", bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
+    G.check("pj top side seam back vs front", bk.edge_len("side"), fr.edge_len("side"), 3)
+    G.check("pj top sleeve cap vs armhole + 10", s["cap_len"], b["ah"] + 10, 2)
+    G.check("pj top collar vs neckline CB to front edge", col.edge_len("neck"), Lb + Lf + ext, 1.5)
+    G.check("pj top facing shoulders", nf.edge_len("shoulder"), 40.0, 1)
+    G.check_min("pj top waist ease", 2 * (b["side_x"](xb, wy) + b["side_x"](xf, wy)) - m["waist_body"], g["waist_ease"] - 1)
+    G.check("pj pants side seam front vs back", pf.edge_len("side"), pb.edge_len("side"), 4)
+    G.check("pj pants inseam front vs back", pf.edge_len("inseam"), pb.edge_len("inseam"), 4)
+    G.check_min("pj pants waist (pull-on) vs seat + 60", 2 * (Hf + Hb - 25), S + 60)
+
+    G.finished = [("top chest", b["Cf"]), ("top length, back neck to hem", hy - 20),
+                  ("pants waist, relaxed (before elastic)", 2 * (Hf + Hb - 25)), ("pants seat", S + E),
+                  ("pants inseam", m["inseam"]), ("pants hem width", Hmf + Hmb)]
+    G.notions = ["5 buttons 15 mm", "%.1f m of 32 mm knit elastic (cut to %s + 20 mm)" % (
+        (m["pant_waist"] + 100) / 1000, inch(m["pant_waist"])), "1.6 m cotton drawstring",
+        "0.3 m light fusible interfacing (collar)", "polyester thread"]
+    G.prep = ["Seam allowances: 15 mm seams, 10 mm neck and collar, 25 mm top hem, 30 mm pants hems; the "
+              "pants' top edge has no allowance: the extension IS the casing.",
+              "French seams or flat-felled seams suit pajamas (no lining, worn against the skin)."]
+    G.step("Top: pocket, shoulders, collar",
+           ["Make %s (fold the top facing in, press the allowances under) and edgestitch it on the LEFT "
+            "front's placement." % cp.ref,
+            "Sew %s to %s at the shoulders, 15 mm; press open. Sew %s to the front facings' shoulder "
+            "ends (the facing is grown on: the 40 mm beyond the fold line)." % (fr.ref, bk.ref, nf.ref),
+            "Interface one %s. Sew the pair along the ends and outer edge, trim, turn, press, topstitch. "
+            "Baste the collar to the neckline, under collar down: CB to CB, E notches on the shoulder seams, "
+            "ends exactly on the FRONT EDGE fold lines (N)." % col.ref],
+           sew=[[(cp, "edge")], [(fr, "shoulder"), (bk, "shoulder")], [(col, "end"), (col, "outer")],
+                [(col, "neck"), (fr, "neck"), (bk, "neck")]])
+    G.step("Top: facings over the collar",
+           ["Fold each front facing back on the FRONT EDGE line over the collar, right sides together, "
+            "with %s continuing across the back neck. Sew round the neck at 10 mm through facing, collar "
+            "and top; clip, turn the facings to the inside, press. Turn the facing edge under 10 mm and "
+            "edgestitch it down from the hem to the shoulder; stitch in the ditch of the shoulder seams." % nf.ref],
+           sew=[[(fr, "neck"), (nf, "neck")], [(fr, "facing edge")]])
+    G.step("Top: sleeves, sides, hem, buttons",
+           ["Set each %s flat (D to the shoulder seam, B front, C back), 15 mm. Sew from the cuff through "
+            "the underarm to the hem in one seam, A notches matching." % sl.ref,
+            "Press the hem and cuffs up 25 mm, turn under 10, stitch. Vertical buttonholes on the CF of the "
+            "wearer's LEFT front; buttons on the RIGHT front."],
+           sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")], [(fr, "side"), (bk, "side")],
+                [(sl, "underarm front"), (sl, "underarm back")], [(fr, "hem"), (bk, "hem")], [(sl, "hem")]])
+    G.step("Pants: seams",
+           ["Work the two DRAWSTRING HOLES (vertical buttonholes) on the fronts where marked, through a "
+            "small patch of interfacing.",
+            "Sew the two %s together along the CF crotch seam and the two %s along the seat seam, 15 mm; "
+            "stitch each twice. Sew the inseams (J notches) and the side seams (S notches at the hip) "
+            "as one long seam each, front to back." % (pf.ref, pb.ref)],
+           sew=[[(pf, "crotch")], [(pb, "seat seam")], [(pf, "inseam"), (pb, "inseam")], [(pf, "side"), (pb, "side")]])
+    G.step("Pants: casing and hems",
+           ["Press the top edge under 10 mm, then fold the casing to the inside on the FOLD LINE and "
+            "stitch close to the inner fold, leaving 50 mm open at a side seam. Thread the elastic, "
+            "overlap its ends 20 mm and zigzag them together; close the opening. Thread the drawstring "
+            "through the holes beside the elastic.",
+            "Press the hems up 30 mm, turn under 10, stitch."],
+           sew=[[(pf, "waist"), (pb, "waist")], [(pf, "hem"), (pb, "hem")]])
+    return G
+
+
+garments.BUILDERS.update({
+    "winter_coat": make_winter_coat,
+    "summer_jacket": make_summer_jacket,
+    "work_coat": lambda m: make_work_coat(m, hood=False),
+    "work_coat_hood": lambda m: make_work_coat(m, hood=True),
+    "shorts": lambda m: garments.make_pants(m, inseam=230.0, key="shorts", title="Shorts", prefix="K"),
+    "pajamas": make_pajamas,
+})
