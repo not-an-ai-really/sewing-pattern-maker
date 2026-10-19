@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+# self-test and demo renders
+out/selftest_*.png
+out/demo_pattern.png
+# generated wardrobe + projector frames (rebuild with tools/wardrobe.py and keystone.py tile)
+out/wardrobe/
+out/*frames*/

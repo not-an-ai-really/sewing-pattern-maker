@@ -15,23 +15,35 @@ Usage:
       Full-frame calibration sheet (black bg, numbered corner brackets 1-4:
       1=top-left of image, 2=top-right, 3=bottom-right, 4=bottom-left).
 
-  python keystone.py apply (--corners "x1,y1 x2,y2 x3,y3 x4,y4"
-                            | --sides "s12 s23 s34 s41 d13") \
+  Three ways to tell it how big the light is on the floor (every command takes one):
+    --span 1200          the projected frame is 1200 mm wide (projector LEVEL, pointing
+                         straight down; height is W x h/w). Yardstick workflow: show the
+                         gauge sheet, raise/lower the projector until its bottom ruler
+                         reads true against a yardstick, done. "1200x675" = width x
+                         height if you measured both.
+    --corners "x1,y1 .." mm positions of the 4 numbered corners from a fixed origin
+    --sides "s12 s23 s34 s41 d13"  the 4 sides + the 1->3 diagonal (5 tape lengths);
+                         the last two solve the full keystone for a tilted projector.
+
+  python keystone.py gauge --span 1200 --w 1920 --h 1080 [--out gauge.png]
+      Full-frame YARDSTICK GAUGE: inch rulers along all four edges, a 36 in square
+      with a diagonal, centre cross. Bottom ruler = yardstick -> height is right;
+      left ruler agrees -> aspect is right; top = bottom and right = left -> no tilt.
+
+  python keystone.py apply (--span .. | --corners .. | --sides ..) \
                            --w 1920 --h 1080 --pattern pattern.png --dpi 100 \
                            [--canvas x0,y0,x1,y1] [--out out.png]
-      --corners = mm positions of the 4 numbered corners on the fabric, from a
-      fixed origin, in order 1,2,3,4. --sides = the 4 sides in 1->2->3->4
-      order + the 1->3 diagonal (5 tape measurements — easiest on the floor;
-      fixes shape+scale, pattern lands in a deterministic gauge).
       --dpi = dpi the pattern PNG was rendered at (default: read from the PNG).
       --canvas = optional explicit surface placement in mm. The pattern is centred
       in the usable part of the light (turned 90 deg if that fits better); if it
       does not fit, the clipped amount is reported -> use tile.
 
-  python keystone.py tile (--corners ... | --sides ...) --w 1920 --h 1080 \
-                          [--out frames/] pattern.png [more.png | folder | *.png ...]
+  python keystone.py tile (--span .. | --corners .. | --sides ..) --w 1920 --h 1080 \
+                          [--out frames/] [--ext png|jpg] pattern.png [more.png | folder ...]
       Split pieces bigger than the projected area into overlapping full-frame tiles
       with lettered registration crosses (same marks in both neighbouring tiles).
+      Every frame carries inch rulers along its bottom and left edges (--no-rulers to
+      drop them), so any frame can be checked with a yardstick while tracing.
 
   python keystone.py show --list
   python keystone.py show [--monitor N] frames/ [more.png ...]
@@ -192,6 +204,42 @@ def reconstruct_quad(s12, s23, s34, s41, d13):
                      "check the 1,2,3,4 order around the projected rectangle")
 
 
+def span_quad(width_mm, w, h, height_mm=None):
+    """Fabric quad for a LEVEL projector: the frame lands as a width_mm x height_mm
+    rectangle (height from the display aspect unless given). Corners 1..4 = TL TR BR BL
+    in the same y-up frame as --corners, clockwise as seen on the floor."""
+    W = float(width_mm)
+    Hm = float(height_mm) if height_mm else W * h / w
+    return np.array([[0.0, Hm], [W, Hm], [W, 0.0], [0.0, 0.0]])
+
+
+def _parse_span(s, w, h):
+    """'1200' (frame width mm) or '1200x675' (width x height mm) -> span_quad."""
+    try:
+        parts = [float(t) for t in s.lower().replace("×", "x").split("x") if t]
+        if not 1 <= len(parts) <= 2 or any(v <= 0 for v in parts):
+            raise ValueError
+    except Exception:
+        raise SystemExit('bad --span: need the projected frame WIDTH in mm ("1200") or '
+                         'WIDTHxHEIGHT ("1200x675")')
+    W = parts[0]
+    Hm = parts[1] if len(parts) == 2 else None
+    if Hm is not None:
+        off = (Hm / W) / (h / w) - 1.0
+        if abs(off) > 0.015:
+            print("WARNING: --span %gx%g is %.1f%% off the display's %d x %d aspect: the "
+                  "projector is tilted, or not showing its native aspect. The frame is "
+                  "stretched to match; level the projector (or use --sides) for better "
+                  "accuracy." % (W, Hm, 100 * off, w, h))
+    return span_quad(W, w, h, Hm)
+
+
+def is_axis_rect(quad, tol=1e-6):
+    q = np.asarray(quad, float)
+    return (abs(q[0, 1] - q[1, 1]) < tol and abs(q[2, 1] - q[3, 1]) < tol and
+            abs(q[0, 0] - q[3, 0]) < tol and abs(q[1, 0] - q[2, 0]) < tol)
+
+
 def _parse_sides(s):
     """Parse 's12 s23 s34 s41 d13' (mm) -> reconstruct_quad(...)"""
     try:
@@ -272,11 +320,38 @@ def warp_pattern_to_display(pattern, H, mpp, canvas, size):
 # drawing
 # ----------------------------------------------------------------------------
 
+_FONT_CACHE = {}
+
+
 def _font(px):
+    """A scalable sans font at `px` pixels: a system TrueType face when one is found,
+    else Pillow's bundled scalable default (Pillow >= 10.1), else the tiny bitmap font."""
+    px = max(6, int(px))
+    if px in _FONT_CACHE:
+        return _FONT_CACHE[px]
+    f = None
+    for name in ("arial.ttf", "Arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf",
+                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "Helvetica.ttc"):
+        try:
+            f = ImageFont.truetype(name, px)
+            break
+        except OSError:
+            continue
+    if f is None:
+        try:
+            f = ImageFont.load_default(size=px)
+        except TypeError:  # very old Pillow: fixed-size bitmap font, no anchors
+            f = ImageFont.load_default()
+    _FONT_CACHE[px] = f
+    return f
+
+
+def _draw_text(draw, xy, s, font, fill, anchor="la"):
+    """draw.text with an anchor, falling back to top-left on fonts without anchor support."""
     try:
-        return ImageFont.load_default(size=px)
-    except TypeError:  # very old Pillow
-        return ImageFont.load_default()
+        draw.text(xy, s, fill=fill, font=font, anchor=anchor)
+    except (ValueError, AttributeError):
+        draw.text(xy, s, fill=fill, font=font)
 
 
 def make_calib_sheet(w, h, path):
@@ -394,7 +469,16 @@ def cmd_calibrate(args):
 
 
 def _fabric_quad(args):
-    """4 measured fabric corners (mm) from either --corners or --sides."""
+    """4 fabric corners (mm) from --span (level projector), --corners or --sides."""
+    given = [n for n in ("span", "corners", "sides") if getattr(args, n, None)]
+    if not given:
+        raise SystemExit("say how big the light is on the floor: --span WIDTH_MM (level "
+                         "projector), --corners (4 x,y points) or --sides (5 lengths) — "
+                         "see --help")
+    if len(given) > 1:
+        raise SystemExit("give only one of --span, --corners, --sides")
+    if args.span:
+        return _parse_span(args.span, args.w, args.h)
     if args.sides:
         return _parse_sides(args.sides)
     corners = _parse_corners(args.corners)
@@ -446,6 +530,9 @@ def fit_rect(quad, margin=15.0):
     """Largest axis-aligned rectangle (x0, y0, x1, y1 mm) inside the convex projected
     quad, shrunk by `margin` so nothing lands in the soft edge of the light."""
     q = np.asarray(quad, float)
+    if is_axis_rect(q):          # --span: the whole frame is usable
+        return (q[:, 0].min() + margin, q[:, 1].min() + margin,
+                q[:, 0].max() - margin, q[:, 1].max() - margin)
     sgn = 1.0 if signed_area(q) > 0 else -1.0
     c0 = q.mean(axis=0)
     span = float(np.ptp(q, axis=0).max())
@@ -487,45 +574,201 @@ def _invert(arr, mask):
     arr[m] = 255 - arr[m]
 
 
+# Sizes of the marks drawn on projected frames, in FABRIC mm (so they come out the same
+# size on the floor whatever the projector resolution). Read from 1-2 m away while
+# standing: text >= 9 mm, lines ~1 mm.
+TXT_MM = 9.0          # caption / ruler label height
+LINE_MM = 1.0         # overlay line width
+RULER_BAND = 38.0     # mm reserved along the bottom + left of the usable rectangle
+
+
 def _overlay_cross(draw, x, y, ppm, letter):
     r = 15 * ppm
-    w = max(2, int(round(0.8 * ppm)))
+    w = max(2, int(round(LINE_MM * ppm)))
     draw.line([(x - r, y), (x + r, y)], fill=255, width=w)
     draw.line([(x, y - r), (x, y + r)], fill=255, width=w)
     draw.ellipse([x - 6 * ppm, y - 6 * ppm, x + 6 * ppm, y + 6 * ppm], outline=255, width=w)
-    draw.text((x + 4 * ppm, y + 3 * ppm), letter, fill=255, font=_font(int(8 * ppm)))
+    draw.text((x + 5 * ppm, y + 4 * ppm), letter, fill=255, font=_font(int(12 * ppm)))
 
 
-def _overlay_caption(sub, ppm, lines):
-    """Caption + 100 mm scale bar in whichever tile corner has the least white under it."""
-    h, w = sub.shape[:2]
-    fnt = _font(int(6 * ppm))
+def _frame_caption(frame, H, rect, lines):
+    """Caption + 100 mm scale bar on a display frame, in whichever corner of the pattern
+    area `rect` (fabric mm) has the least white under it. Positions go through the
+    inverse homography so the bar is a true 100 mm; pixels are inverted, so the text reads
+    on the black ground and on a white piece alike."""
+    h, w = frame.shape[:2]
+    Hi = np.linalg.inv(H)
+    ppm = _px_per_mm(H, w, h)
+    fnt = _font(int(TXT_MM * ppm))
+    lh = TXT_MM * 1.35
     probe = ImageDraw.Draw(Image.new("L", (1, 1)))
-    tw = max(probe.textbbox((0, 0), t, font=fnt)[2] for t in lines)
-    bh = int(len(lines) * 8 * ppm + 12 * ppm)
-    bw = int(max(tw, 100 * ppm) + 6 * ppm)
-    pad = int(4 * ppm)
-    white = sub.mean(axis=2) > 128 if sub.ndim == 3 else sub > 128
-    spots = [(pad, pad), (w - bw - pad, pad), (pad, h - bh - pad), (w - bw - pad, h - bh - pad)]
-    spots = [(max(0, x), max(0, y)) for x, y in spots]
-    x, y = min(spots, key=lambda s: white[s[1]:s[1] + bh, s[0]:s[0] + bw].mean()
-               if white[s[1]:s[1] + bh, s[0]:s[0] + bw].size else 1.0)
+    tw_mm = max(probe.textbbox((0, 0), t, font=fnt)[2] for t in lines) / ppm
+    bw, bh = max(tw_mm, 165.0) + 6.0, len(lines) * lh + 18.0
+    x0, y0, x1, y1 = rect
+    pad = 6.0
+    cands = [(x0 + pad, y1 - pad), (x1 - pad - bw, y1 - pad),
+             (x0 + pad, y0 + pad + bh), (x1 - pad - bw, y0 + pad + bh)]   # block top-left, y up
+    white = frame.mean(axis=2) > 128
+    D = lambda p: apply_homography(Hi, [p])[0]
+
+    def whiteness(c):
+        pts = np.array([D((c[0], c[1])), D((c[0] + bw, c[1])), D((c[0], c[1] - bh)), D((c[0] + bw, c[1] - bh))])
+        cx0, cy0 = np.clip(pts.min(axis=0).astype(int), 0, [w - 1, h - 1])
+        cx1, cy1 = np.clip(pts.max(axis=0).astype(int) + 1, 1, [w, h])
+        reg = white[cy0:cy1, cx0:cx1]
+        return reg.mean() if reg.size else 1.0
+
+    cx, cy = min(cands, key=whiteness)
     m = Image.new("L", (w, h), 0)
     d = ImageDraw.Draw(m)
     for k, t in enumerate(lines):
-        d.text((x, y + k * 8 * ppm), t, fill=255, font=fnt)
-    yb = y + len(lines) * 8 * ppm + 6 * ppm
-    lw = max(2, int(round(0.8 * ppm)))
-    d.line([(x, yb), (x + 100 * ppm, yb)], fill=255, width=lw)
+        d.text(tuple(D((cx, cy - k * lh))), t, fill=255, font=fnt)
+    yb = cy - len(lines) * lh - 10.0
+    lw = max(2, int(round(LINE_MM * ppm)))
+    d.line([tuple(D((cx, yb))), tuple(D((cx + 100.0, yb)))], fill=255, width=lw)
     for k in range(0, 101, 10):
-        t = 4 * ppm if k % 50 else 6 * ppm
-        d.line([(x + k * ppm, yb - t), (x + k * ppm, yb)], fill=255, width=lw)
-    d.text((x + 104 * ppm, yb - 6 * ppm), "100 mm", fill=255, font=fnt)
-    return m
+        t = 5.0 if k % 50 else 8.0
+        d.line([tuple(D((cx + k, yb + t))), tuple(D((cx + k, yb)))], fill=255, width=lw)
+    d.text(tuple(D((cx + 106.0, yb + TXT_MM))), "100 mm", fill=255, font=fnt)
+    _invert(frame, np.asarray(m) > 0)
+
+
+# ----------------------------------------------------------------------------
+# inch rulers drawn straight onto a display frame, through the inverse homography,
+# so they land TRUE on the fabric (any frame can be checked with a yardstick)
+# ----------------------------------------------------------------------------
+
+def _px_per_mm(H, w, h):
+    """Display px per fabric mm at the frame centre (for stroke widths and font sizes)."""
+    Hi = np.linalg.inv(H)
+    c = apply_homography(H, [[w / 2.0, h / 2.0]])[0]
+    p0, p1 = apply_homography(Hi, [c, c + [1.0, 0.0]])
+    return float(np.hypot(*(p1 - p0)))
+
+
+def inch_ruler_marks(origin, along, outward, length_mm):
+    """Tick marks for an inch ruler: origin (fabric mm), unit vector `along` (ruler
+    direction), unit vector `outward` (tick direction, into the reserved band).
+    Returns [(k_in, p_base, p_tip, p_label)]; labels every 6 in, tip length 7/11/15 mm
+    for 1/6/12 in ticks."""
+    origin, along, outward = (np.asarray(v, float) for v in (origin, along, outward))
+    out = []
+    n = int(length_mm // MM_PER_INCH)
+    for k in range(n + 1):
+        ln = 15.0 if k % 12 == 0 else (11.0 if k % 6 == 0 else 7.0)
+        base = origin + along * k * MM_PER_INCH
+        out.append((k, base, base + outward * ln, base + outward * (ln + 2 + TXT_MM * 0.7)))
+    return out
+
+
+def draw_inch_rulers(img, H, rect, edges=("bottom", "left"), band=RULER_BAND, label_every=6,
+                     colour=(255, 255, 255)):
+    """Draw inch rulers inside `rect` (fabric mm, x0,y0,x1,y1, y UP) along the chosen
+    edges of the display frame `img` (PIL RGB, the frame H maps onto the fabric). The
+    ruler's baseline sits `band` mm inside the edge; ticks point outward into the band;
+    labels (inches) every `label_every`. Returns the inner rectangle left for content."""
+    Hi = np.linalg.inv(H)
+    ppm = _px_per_mm(H, img.width, img.height)
+    d = ImageDraw.Draw(img)
+    lw = max(2, int(round(LINE_MM * ppm)))
+    fnt = _font(int(TXT_MM * ppm))
+    x0, y0, x1, y1 = rect
+    ix0, iy0, ix1, iy1 = x0, y0, x1, y1
+    if "bottom" in edges:
+        iy0 += band
+    if "left" in edges:
+        ix0 += band
+    if "top" in edges:
+        iy1 -= band
+    if "right" in edges:
+        ix1 -= band
+    spec = {  # origin, along, outward, length
+        "bottom": ((ix0, iy0), (1, 0), (0, -1), ix1 - ix0),
+        "left":   ((ix0, iy0), (0, 1), (-1, 0), iy1 - iy0),
+        "top":    ((ix0, iy1), (1, 0), (0, 1), ix1 - ix0),
+        "right":  ((ix1, iy0), (0, 1), (1, 0), iy1 - iy0),
+    }
+    D = lambda p: tuple(apply_homography(Hi, [p])[0])
+    for e in edges:
+        o, a, n, L = spec[e]
+        o = np.asarray(o, float)
+        a = np.asarray(a, float)
+        n = np.asarray(n, float)
+        d.line([D(o), D(o + a * L)], fill=colour, width=lw)
+        for k, base, tip, lab in inch_ruler_marks(o, a, n, L):
+            d.line([D(base), D(tip)], fill=colour, width=lw)
+            if k % label_every == 0:
+                _draw_text(d, D(lab), "%d" % k, fnt, colour, anchor="mm")
+        # unit label in the corner of the band, diagonally off the "0" label
+        _draw_text(d, D(o - a * (TXT_MM * 2.6) + n * (TXT_MM * 2.6)), "in",
+                   _font(int(TXT_MM * 0.85 * ppm)), colour, anchor="mm")
+    return (ix0, iy0, ix1, iy1)
+
+
+def _poly(img, H, pts_mm, colour=(255, 255, 255), width_mm=LINE_MM, closed=True):
+    Hi = np.linalg.inv(H)
+    ppm = _px_per_mm(H, img.width, img.height)
+    pts = [tuple(p) for p in apply_homography(Hi, pts_mm)]
+    if closed:
+        pts.append(pts[0])
+    ImageDraw.Draw(img).line(pts, fill=colour, width=max(1, int(round(width_mm * ppm))),
+                             joint="curve")
+
+
+def _text(img, H, p_mm, s, size_mm=TXT_MM, anchor="la", colour=(255, 255, 255)):
+    Hi = np.linalg.inv(H)
+    ppm = _px_per_mm(H, img.width, img.height)
+    _draw_text(ImageDraw.Draw(img), tuple(apply_homography(Hi, [p_mm])[0]), s,
+               _font(int(size_mm * ppm)), colour, anchor=anchor)
+
+
+def make_gauge_frame(quad, w, h, margin=15.0):
+    """Full-frame yardstick gauge: inch rulers on all four edges of the usable
+    rectangle, the largest whole-foot box (<= 36 x 36 in) that fits with its diagonal, a
+    centre cross and the what-to-check caption. Returns (PIL image, info)."""
+    H, info = solve_homography(display_corners(w, h), quad)
+    rect = fit_rect(quad, margin)
+    img = Image.new("RGB", (w, h), (0, 0, 0))
+    inner = draw_inch_rulers(img, H, rect, edges=("bottom", "left", "top", "right"))
+    ix0, iy0, ix1, iy1 = inner
+    iw, ih = ix1 - ix0, iy1 - iy0
+    above, below = 2.4 * TXT_MM, 7.0 * TXT_MM     # title above, 4 caption lines below
+    bw_in = max(12, min(36, 12 * int((iw - 30) // (12 * MM_PER_INCH))))
+    bh_in = max(6, min(36, 6 * int((ih - above - below - 10) // (6 * MM_PER_INCH))))
+    bw, bh = bw_in * MM_PER_INCH, bh_in * MM_PER_INCH
+    cx, cy = (ix0 + ix1) / 2, (iy0 + iy1) / 2
+    sy0 = cy + (bh + above + below) / 2 - above - bh      # box + captions centred as a block
+    sx0 = cx - bw / 2
+    _poly(img, H, [[sx0, sy0], [sx0 + bw, sy0], [sx0 + bw, sy0 + bh], [sx0, sy0 + bh]])
+    _poly(img, H, [[sx0, sy0], [sx0 + bw, sy0 + bh]], colour=(255, 255, 0), closed=False)
+    for k in range(6, bw_in, 6):         # 6 in grid inside the box, dim
+        v = k * MM_PER_INCH
+        _poly(img, H, [[sx0 + v, sy0], [sx0 + v, sy0 + bh]], colour=(90, 90, 90), width_mm=0.6, closed=False)
+    for k in range(6, bh_in, 6):
+        v = k * MM_PER_INCH
+        _poly(img, H, [[sx0, sy0 + v], [sx0 + bw, sy0 + v]], colour=(90, 90, 90), width_mm=0.6, closed=False)
+    arm = 30.0
+    _poly(img, H, [[cx - arm, cy], [cx + arm, cy]], colour=(255, 255, 0), closed=False)
+    _poly(img, H, [[cx, cy - arm], [cx, cy + arm]], colour=(255, 255, 0), closed=False)
+    diag_in = math.hypot(bw_in, bh_in)
+    big = TXT_MM * 1.4
+    _text(img, H, [cx, sy0 + bh + 1.3 * big], 'YARDSTICK GAUGE  -  box %d x %d in, diagonal %.1f in'
+          % (bw_in, bh_in, diag_in), size_mm=big, anchor="mm")
+    lines = ["1. Lay a yardstick on the BOTTOM ruler. Raise/lower the projector until 36 in matches.",
+             "2. The LEFT ruler must also read true  (if not: projector not square to the floor).",
+             "3. TOP must match BOTTOM and RIGHT must match LEFT  (if not: projector tilted).",
+             "Frame on the floor: %.0f x %.0f mm  (%.1f x %.1f in)  at %d x %d px"
+             % (quad[:, 0].max() - quad[:, 0].min(), quad[:, 1].max() - quad[:, 1].min(),
+                (quad[:, 0].max() - quad[:, 0].min()) / MM_PER_INCH,
+                (quad[:, 1].max() - quad[:, 1].min()) / MM_PER_INCH, w, h)]
+    for k, s in enumerate(lines):
+        _text(img, H, [cx, sy0 - 1.8 * TXT_MM - k * 1.5 * TXT_MM], s, anchor="mm")
+    info.update(box_in=(bw_in, bh_in), inner=inner, rect=rect)
+    return img, info
 
 
 def render_tiles(pattern_path, quad, w, h, dpi=None, rotate="auto", overlap=40.0,
-                 margin=15.0, single=False, overlays=True):
+                 margin=15.0, single=False, overlays=True, rulers=True):
     """Split a pattern into full-frame projector images, each covering at most the
     usable rectangle of the measured projection. Returns (frames, report) where frames
     is [(RGB frame, tile info dict)].
@@ -534,11 +777,15 @@ def render_tiles(pattern_path, quad, w, h, dpi=None, rotate="auto", overlap=40.0
     crosses at the same fabric positions in both neighbouring tiles: trace tile 1 and
     chalk its crosses, slide the fabric until the next tile's crosses sit on the chalk,
     trace again. `rotate`: 0, 90 or auto (fewest tiles; the pattern turns 90 deg
-    clockwise, so lay the fabric grain along the new grain arrow). `single`: one frame,
-    centred on the content — clipped if it doesn't fit (the report says how much)."""
+    counter-clockwise, so lay the fabric grain along the new grain arrow). `single`: one frame,
+    centred on the content — clipped if it doesn't fit (the report says how much).
+    `rulers`: inch rulers along the bottom and left of the usable rectangle on every
+    frame (a RULER_BAND mm strip each is reserved for them)."""
     arr, mpp, (c0, r0, c1, r1), label = load_pattern(pattern_path, dpi)
     crop = arr[r0:r1, c0:c1]
-    rect = fit_rect(quad, margin)
+    full_rect = fit_rect(quad, margin)
+    rect = (full_rect[0] + (RULER_BAND if rulers else 0.0), full_rect[1] + (RULER_BAND if rulers else 0.0),
+            full_rect[2], full_rect[3])
     uw, uh = rect[2] - rect[0], rect[3] - rect[1]
     cw, ch = crop.shape[1] * mpp, crop.shape[0] * mpp
 
@@ -550,7 +797,7 @@ def render_tiles(pattern_path, quad, w, h, dpi=None, rotate="auto", overlap=40.0
     rot = min(rots, key=lambda r: (count(r) if not single else
                                    -min(uw / (cw if r == 0 else ch), uh / (ch if r == 0 else cw)), r))
     if rot == 90:
-        crop = np.rot90(crop, k=-1)
+        crop = np.rot90(crop, k=1)      # counter-clockwise: vertical labels come out upright
         cw, ch = ch, cw
     if single:
         nx = ny = 1
@@ -595,26 +842,41 @@ def render_tiles(pattern_path, quad, w, h, dpi=None, rotate="auto", overlap=40.0
                         else:
                             _overlay_cross(d, f * sw, pos * ppm, ppm, let)
                 _invert(sub, np.asarray(m) > 0)
-            if overlays:
-                lines = ["%s" % label,
-                         ("TILE %d of %d (row %d, col %d)" % (k, n, j + 1, i + 1)) if n > 1
-                         else "1:1: check the 100 mm bar"]
-                if n > 1:
-                    lines.append("line up the lettered + marks with the chalk from the last tile")
-                if rot:
-                    lines.append("ROTATED 90 deg: follow the grain arrow")
-                _invert(sub, np.asarray(_overlay_caption(sub, ppm, lines)) > 0)
             sw_mm, sh_mm = sw * mpp, sh * mpp
             fx0 = rect[0] + (uw - sw_mm) / 2
             fy1 = rect[3] - (uh - sh_mm) / 2
             canvas = (fx0, fy1 - sh_mm, fx0 + sw_mm, fy1)
             frame = warp_pattern_to_display(sub, H, mpp, canvas, (w, h))
+            if overlays:
+                lines = ["%s" % label,
+                         ("TILE %d of %d (row %d, col %d)" % (k, n, j + 1, i + 1)) if n > 1
+                         else "1:1 - check the rulers or the 100 mm bar"]
+                if n > 1:
+                    lines.append("line up the lettered + marks with the chalk from the last tile")
+                if rot:
+                    lines.append("ROTATED 90 deg: follow the grain arrow")
+                _frame_caption(frame, H, rect, lines)
+            if rulers:
+                img = Image.fromarray(frame)
+                draw_inch_rulers(img, H, full_rect, edges=("bottom", "left"))
+                frame = np.asarray(img)
             frames.append((frame, dict(k=k, n=n, row=j + 1, col=i + 1, canvas=canvas,
                                        src_mm=(x0, y0, x0 + sw_mm, y0 + sh_mm))))
     report = dict(label=label, mpp=mpp, content_mm=(cw, ch), usable_mm=(uw, uh), rect=rect,
                   rot=rot, nx=nx, ny=ny, tile_mm=(tw, th), residual=info["max_residual_mm"],
+                  px_per_mm=_px_per_mm(H, w, h),
                   clipped_mm=(max(0.0, cw - uw), max(0.0, ch - uh)) if single else (0.0, 0.0))
     return frames, report
+
+
+def save_frame(frame, path):
+    """Save a display frame; .jpg/.jpeg get a high quality setting (line art survives)."""
+    img = frame if isinstance(frame, Image.Image) else Image.fromarray(frame)
+    if path.lower().endswith((".jpg", ".jpeg")):
+        img.save(path, quality=93, subsampling=0)
+    else:
+        img.save(path)
+    return path
 
 
 def _expand_patterns(items):
@@ -633,9 +895,6 @@ def _expand_patterns(items):
 
 
 def cmd_apply(args):
-    if not args.corners and not args.sides:
-        raise SystemExit("provide --corners (4 x,y points) or --sides "
-                         "(5 lengths) — see --help")
     corners = _fabric_quad(args)
     H, info = solve_homography(display_corners(args.w, args.h), corners)
     if info["max_residual_mm"] > 2.0:
@@ -648,20 +907,22 @@ def cmd_apply(args):
         if len(canvas) != 4:
             raise SystemExit("bad --canvas: need x0,y0,x1,y1 in mm")
         out = warp_pattern_to_display(arr, H, mpp, canvas, (args.w, args.h))
-        Image.fromarray(out).save(args.out)
+        save_frame(out, args.out)
         print("output:             %s  (explicit canvas %s)" % (args.out, args.canvas))
         return
 
     frames, rep = render_tiles(args.pattern, corners, args.w, args.h, dpi=args.dpi,
-                               rotate=args.rotate, margin=args.margin, single=True)
-    Image.fromarray(frames[0][0]).save(args.out)
+                               rotate=args.rotate, margin=args.margin, single=True,
+                               rulers=not args.no_rulers)
+    save_frame(frames[0][0], args.out)
     edges = [np.hypot(*(corners[(i + 1) % 4] - corners[i])) for i in range(4)]
     print("pattern:            %s  (%s; content %.0f x %.0f mm at %.0f dpi%s)" %
           (args.pattern, rep["label"], rep["content_mm"][0], rep["content_mm"][1],
            MM_PER_INCH / rep["mpp"], ", rotated 90 deg" if rep["rot"] else ""))
     print("projected quad:     %.0f x %.0f mm (longest opposite edges); usable "
-          "rectangle %.0f x %.0f mm" % (max(edges[0], edges[2]), max(edges[1], edges[3]),
-                                         rep["usable_mm"][0], rep["usable_mm"][1]))
+          "rectangle %.0f x %.0f mm (%.2f display px per mm)" %
+          (max(edges[0], edges[2]), max(edges[1], edges[3]),
+           rep["usable_mm"][0], rep["usable_mm"][1], rep["px_per_mm"]))
     print("corner fit:         max residual %.3f mm" % info["max_residual_mm"])
     print("output:             %s  (%dx%d — show full-screen at native res)" %
           (args.out, args.w, args.h))
@@ -783,38 +1044,48 @@ def cmd_show(args):
 
 
 def cmd_tile(args):
-    if not args.corners and not args.sides:
-        raise SystemExit("provide --corners (4 x,y points) or --sides "
-                         "(5 lengths) — see --help")
     corners = _fabric_quad(args)
     os.makedirs(args.out, exist_ok=True)
+    ext = args.ext.lower().lstrip(".")
     total = 0
     for path in _expand_patterns(args.patterns):
         frames, rep = render_tiles(path, corners, args.w, args.h, dpi=args.dpi,
-                                   rotate=args.rotate, overlap=args.overlap, margin=args.margin)
+                                   rotate=args.rotate, overlap=args.overlap, margin=args.margin,
+                                   rulers=not args.no_rulers)
         stem = os.path.splitext(os.path.basename(path))[0]
-        names = []
         for frame, t in frames:
-            fn = os.path.join(args.out, "%s_tile%dof%d.png" % (stem, t["k"], t["n"])
-                              if t["n"] > 1 else "%s_frame.png" % stem)
-            Image.fromarray(frame).save(fn)
-            names.append(os.path.basename(fn))
+            fn = os.path.join(args.out, ("%s_tile%dof%d.%s" % (stem, t["k"], t["n"], ext))
+                              if t["n"] > 1 else "%s_frame.%s" % (stem, ext))
+            save_frame(frame, fn)
         total += len(frames)
         print("%-34s %4.0f x %4.0f mm -> %d tile%s (%d x %d)%s" % (
             stem, rep["content_mm"][0], rep["content_mm"][1], len(frames),
             "" if len(frames) == 1 else "s", rep["nx"], rep["ny"],
             ", rotated 90 deg" if rep["rot"] else ""))
-    print("usable projected rectangle %.0f x %.0f mm; %d frames in %s" %
-          (rep["usable_mm"][0], rep["usable_mm"][1], total, args.out))
+    print("usable area per frame %.0f x %.0f mm%s; %d frames in %s" %
+          (rep["usable_mm"][0], rep["usable_mm"][1],
+           "" if args.no_rulers else " (inch rulers along the bottom and left)", total, args.out))
     print("Show each frame full-screen at native resolution. Multi-tile pieces: trace "
           "tile 1 and chalk its lettered + marks, slide the fabric so the next tile's "
           "marks sit on the chalk, trace, repeat.")
 
 
+def cmd_gauge(args):
+    corners = _fabric_quad(args)
+    img, info = make_gauge_frame(corners, args.w, args.h, margin=args.margin)
+    save_frame(img, args.out)
+    W = corners[:, 0].max() - corners[:, 0].min()
+    Hm = corners[:, 1].max() - corners[:, 1].min()
+    print("gauge sheet:        %s  (%d x %d px; frame %.0f x %.0f mm on the floor = %.1f x "
+          "%.1f in; %d x %d in box; max corner residual %.2f mm)"
+          % (args.out, args.w, args.h, W, Hm, W / MM_PER_INCH, Hm / MM_PER_INCH,
+             info["box_in"][0], info["box_in"][1], info["max_residual_mm"]))
+    print("Show it full-screen. Yardstick on the BOTTOM ruler: raise/lower the projector "
+          "until 36 in is true. LEFT ruler must agree; TOP must match BOTTOM. Then tile "
+          "with the same --w --h and --span.")
+
+
 def cmd_verify(args):
-    if not args.corners and not args.sides:
-        raise SystemExit("provide --corners (4 x,y points) or --sides "
-                         "(5 lengths) — see --help")
     corners = _fabric_quad(args)
     H, info = solve_homography(display_corners(args.w, args.h), corners)
     canvas = _canvas_from_corners(corners, margin=60)
@@ -876,9 +1147,6 @@ def draw_scale_art(ax, size_in):
 
 
 def cmd_scale(args):
-    if not args.corners and not args.sides:
-        raise SystemExit("provide --corners (4 x,y points) or --sides "
-                         "(5 lengths) — see --help")
     corners = _fabric_quad(args)
     H, info = solve_homography(display_corners(args.w, args.h), corners)
     canvas = _canvas_from_corners(corners, margin=60)
@@ -1097,7 +1365,57 @@ def cmd_selftest(args):
     except SystemExit:
         dpi_guard = True
 
+    # 7) --span (level projector, yardstick workflow): the frame is exactly W x H, the
+    #    rulers' 0 and 36 in ticks are 914.4 mm apart on the floor, tick pixels are lit
+    #    and the gap between ticks is dark; handedness as for --corners; a pattern tiled
+    #    with --span reproduces its window through the (pure scale) projector.
+    qs = span_quad(1200.0, W, H)
+    Hs, _ = solve_homography(display, qs)
+    Hsi = np.linalg.inv(Hs)
+    rimg = Image.new("RGB", (W, H), (0, 0, 0))
+    rrect = fit_rect(qs, 15.0)
+    draw_inch_rulers(rimg, Hs, rrect, edges=("bottom", "left"))
+    o = np.array([rrect[0] + RULER_BAND, rrect[1] + RULER_BAND])
+    marks = inch_ruler_marks(o, (1, 0), (0, -1), rrect[2] - o[0])
+    p0, p36 = apply_homography(Hsi, [marks[0][1], marks[36][1]])
+    px_per_mm_d = (W - 1) / 1200.0
+    span_geom_ok = (rimg.size == (W, H) and
+                    abs(np.hypot(*(p36 - p0)) - 36 * MM_PER_INCH * px_per_mm_d) < 0.05)
+    rarr = np.asarray(rimg)
+    lit = lambda q: rarr[int(round(q[1])), int(round(q[0]))].max() > 200
+    mid = lambda k: apply_homography(Hsi, [(marks[k][1] + marks[k][2]) / 2])[0]
+    gap = apply_homography(Hsi, [marks[5][1] + np.array([MM_PER_INCH / 2, -4.0])])[0]
+    span_px_ok = lit(mid(0)) and lit(mid(36)) and lit(mid(12)) and not lit(gap)
+    span_hand_ok = handed(qs)
+    sframes, srep = render_tiles(tpath, qs, W, H, rotate="0", overlays=False)
+    Hs_i = np.linalg.inv(Hs)
+    span_tile_err = 0.0
+    for frame, t in sframes:
+        c = t["canvas"]
+        gx = np.arange(c[0] + 3, c[2] - 3, 1.0)
+        gy = np.arange(c[1] + 3, c[3] - 3, 1.0)
+        GX, GY = np.meshgrid(gx, gy)
+        den = Hs_i[2, 0] * GX + Hs_i[2, 1] * GY + Hs_i[2, 2]
+        dU = (Hs_i[0, 0] * GX + Hs_i[0, 1] * GY + Hs_i[0, 2]) / den
+        dV = (Hs_i[1, 0] * GX + Hs_i[1, 1] * GY + Hs_i[1, 2]) / den
+        seen = sample_bilinear(frame[..., 0].astype(float), dU, dV)
+        want = sample_bilinear(chk.astype(float), (t["src_mm"][0] + (GX - c[0])) * ppm,
+                               (t["src_mm"][1] + (c[3] - GY)) * ppm)
+        span_tile_err = max(span_tile_err, float(np.mean(np.abs(seen - want))))
+    span_tile_ok = span_tile_err < 8.0 and srep["usable_mm"][0] < 1200 - 2 * 15 - RULER_BAND + 1e-6
+    try:
+        _parse_span("1200x600", W, H)          # 11% off 16:9 -> warns, still returns a quad
+        span_parse_ok = _parse_span("1200x675", W, H)[0][1] == 675.0
+    except SystemExit:
+        span_parse_ok = False
+
     checks = {
+        "--span: %dx%d frame, 0-36 in ruler ticks %.1f px apart (true: %.1f), ticks lit, gaps dark"
+        % (W, H, float(np.hypot(*(p36 - p0))), 36 * MM_PER_INCH * px_per_mm_d):
+            span_geom_ok and span_px_ok,
+        "--span keeps handedness and tiles reproduce their windows (mean err %.2f/255 < 8)"
+        % span_tile_err: span_hand_ok and span_tile_ok,
+        "--span WIDTHxHEIGHT parses (and warns when off the display aspect)": span_parse_ok,
         "--sides calibration keeps handedness (pattern not mirrored)": sides_ok,
         "fit_rect inside the projected quad (uses %.0f%% of it)" % (100 * fit_area):
             fit_ok and fit_area > 0.6,
@@ -1134,17 +1452,25 @@ def main():
     pc.add_argument("--out", default="calib.png")
     pc.set_defaults(fn=cmd_calibrate)
 
-    pa = sub.add_parser("apply")
-    pa.add_argument("--corners",
-                    help='4 fabric corners "x1,y1 x2,y2 x3,y3 x4,y4" in mm '
-                         "(1 top-left, 2 top-right, 3 bottom-right, "
-                         "4 bottom-left), from a fixed origin")
-    pa.add_argument("--sides",
-                    help='5 tape-measured lengths "s12 s23 s34 s41 d13" in mm '
-                         "(the 4 sides in 1->2->3->4 order + the 1->3 "
-                         "diagonal) — easier on the floor than 2D positions")
-    pa.add_argument("--w", type=int, required=True)
-    pa.add_argument("--h", type=int, required=True)
+    def calib_args(p):
+        """The three ways to describe the light on the floor + the display size."""
+        p.add_argument("--span",
+                       help='projected frame WIDTH in mm for a LEVEL projector ("1200"), or '
+                            'WIDTHxHEIGHT ("1200x675") if you measured both. Set the height of '
+                            "the projector so the gauge sheet's rulers read true.")
+        p.add_argument("--corners",
+                       help='4 fabric corners "x1,y1 x2,y2 x3,y3 x4,y4" in mm '
+                            "(1 top-left, 2 top-right, 3 bottom-right, "
+                            "4 bottom-left), from a fixed origin")
+        p.add_argument("--sides",
+                       help='5 tape-measured lengths "s12 s23 s34 s41 d13" in mm '
+                            "(the 4 sides in 1->2->3->4 order + the 1->3 "
+                            "diagonal) — solves the keystone of a tilted projector")
+        p.add_argument("--w", type=int, required=True, help="projector width in px")
+        p.add_argument("--h", type=int, required=True, help="projector height in px")
+
+    pa = sub.add_parser("apply", help="warp ONE pattern into one full frame")
+    calib_args(pa)
     pa.add_argument("--pattern", required=True)
     pa.add_argument("--dpi", type=float, default=None,
                     help="dpi the pattern was rendered at (default: read from the PNG, "
@@ -1153,24 +1479,31 @@ def main():
                     help="turn the pattern 90 deg if it fits better (default auto)")
     pa.add_argument("--margin", type=float, default=15.0,
                     help="keep this many mm clear of the projected edge")
+    pa.add_argument("--no-rulers", action="store_true", help="no inch rulers on the frame")
     pa.add_argument("--canvas", help="explicit x0,y0,x1,y1 mm placement (legacy; no fit check)")
-    pa.add_argument("--out", default="out.png")
+    pa.add_argument("--out", default="out.png", help="output image (.png or .jpg)")
     pa.set_defaults(fn=cmd_apply)
 
     ptl = sub.add_parser("tile", help="split patterns into projector-sized frames with "
-                                      "lettered registration marks")
+                                      "lettered registration marks and inch rulers")
     ptl.add_argument("patterns", nargs="+",
                      help="pattern PNGs, wildcards (expanded here, also on Windows) or folders")
-    ptl.add_argument("--corners", help='4 fabric corners "x1,y1 x2,y2 x3,y3 x4,y4" in mm')
-    ptl.add_argument("--sides", help='5 lengths "s12 s23 s34 s41 d13" in mm (see apply)')
-    ptl.add_argument("--w", type=int, required=True)
-    ptl.add_argument("--h", type=int, required=True)
+    calib_args(ptl)
     ptl.add_argument("--dpi", type=float, default=None)
     ptl.add_argument("--rotate", choices=("auto", "0", "90"), default="auto")
     ptl.add_argument("--overlap", type=float, default=40.0, help="tile overlap mm")
     ptl.add_argument("--margin", type=float, default=15.0)
+    ptl.add_argument("--no-rulers", action="store_true", help="no inch rulers on the frames")
+    ptl.add_argument("--ext", default="png", choices=("png", "jpg"), help="frame file type")
     ptl.add_argument("--out", default="frames", help="output folder")
     ptl.set_defaults(fn=cmd_tile)
+
+    pg = sub.add_parser("gauge", help="full-frame yardstick gauge: inch rulers on all four "
+                                       "edges + a 36 in square (set the projector height with it)")
+    calib_args(pg)
+    pg.add_argument("--margin", type=float, default=15.0)
+    pg.add_argument("--out", default="gauge.png", help="output image (.png or .jpg)")
+    pg.set_defaults(fn=cmd_gauge)
 
     psh = sub.add_parser("show", help="full-screen frame viewer for the projector (arrow keys)")
     psh.add_argument("images", nargs="*", help="frame PNGs, wildcards or folders")
@@ -1180,23 +1513,13 @@ def main():
     psh.add_argument("--auto_close", type=float, default=0.0, help=argparse.SUPPRESS)
     psh.set_defaults(fn=cmd_show)
 
-    pv = sub.add_parser("verify")
-    pv.add_argument("--corners",
-                    help='4 fabric corners "x1,y1 x2,y2 x3,y3 x4,y4" in mm')
-    pv.add_argument("--sides",
-                    help='5 lengths "s12 s23 s34 s41 d13" in mm (see apply)')
-    pv.add_argument("--w", type=int, required=True)
-    pv.add_argument("--h", type=int, required=True)
+    pv = sub.add_parser("verify", help="200 mm square + D100 circle scale-test sheet")
+    calib_args(pv)
     pv.add_argument("--out", default="verify.png")
     pv.set_defaults(fn=cmd_verify)
 
-    pscale = sub.add_parser("scale")
-    pscale.add_argument("--corners",
-                        help='4 fabric corners "x1,y1 x2,y2 x3,y3 x4,y4" in mm')
-    pscale.add_argument("--sides",
-                        help='5 lengths "s12 s23 s34 s41 d13" in mm (see apply)')
-    pscale.add_argument("--w", type=int, required=True)
-    pscale.add_argument("--h", type=int, required=True)
+    pscale = sub.add_parser("scale", help="(older) inch-ruled reference square; prefer gauge")
+    calib_args(pscale)
     pscale.add_argument("--size", type=float, default=36.0,
                         help="reference square side in inches (default 36)")
     pscale.add_argument("--out", default="scale.png")

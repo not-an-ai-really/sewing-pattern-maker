@@ -44,7 +44,7 @@ from PIL import Image, PngImagePlugin
 from scipy.signal import fftconvolve
 
 import pattern_tool as pt   # gauge_canvas / draw_inch_rulers / RULER_BAND
-from drafting import unit, signed_area, offset_outline, plen, cut_lines, MM_PER_IN
+from drafting import unit, signed_area, offset_outline, plen, cut_lines, hline_inside, MM_PER_IN
 from garments import BUILDERS
 
 DPI = 100.0
@@ -54,17 +54,23 @@ SEW_COLOURS = ["#d62728", "#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b",
 
 
 # ------------------------------------------------------------------ piece rendering
+#
+# Everything is sized to be read ON THE FABRIC from standing height, through a projector
+# that shows roughly 0.5-0.7 mm per display pixel: text >= 6 mm (17 pt at 100 dpi;
+# 1 pt = 0.35 mm), piece IDs >= 12 mm, lines >= 0.75 mm. Line widths below are PIXELS at
+# DPI (= 0.254 mm each).
 
+TXT = 1.6                     # multiplier on the label sizes the garments ask for
 STYLE = {
-    "ref":    dict(color=GREY, lw=1.5, ls=(0, (2, 3))),
-    "fold":   dict(color="black", lw=1.5, ls=(0, (8, 4))),
-    "cf":     dict(color="black", lw=1.5, ls=(0, (12, 3, 2, 3))),
-    "roll":   dict(color="black", lw=2.0, ls=(0, (12, 3, 2, 3))),
-    "place":  dict(color="black", lw=2.0, ls=(0, (5, 3))),
-    "pocket": dict(color="black", lw=3.0, ls="-"),
-    "slit":   dict(color="black", lw=3.0, ls="-"),
-    "dart":   dict(color="black", lw=2.5, ls="-"),
-    "crease": dict(color="black", lw=1.5, ls=(0, (14, 4))),
+    "ref":    dict(color=GREY, lw=2.5, ls=(0, (2, 3))),
+    "fold":   dict(color="black", lw=2.5, ls=(0, (8, 4))),
+    "cf":     dict(color="black", lw=2.5, ls=(0, (12, 3, 2, 3))),
+    "roll":   dict(color="black", lw=3.0, ls=(0, (12, 3, 2, 3))),
+    "place":  dict(color="black", lw=3.0, ls=(0, (5, 3))),
+    "pocket": dict(color="black", lw=4.0, ls="-"),
+    "slit":   dict(color="black", lw=4.0, ls="-"),
+    "dart":   dict(color="black", lw=3.5, ls="-"),
+    "crease": dict(color="black", lw=2.5, ls=(0, (14, 4))),
 }
 
 
@@ -76,18 +82,48 @@ def _upright(deg):
     return deg + 180 if (deg > 90 or deg < -90) else deg
 
 
+def _free_span(poly, p, horizontal=True):
+    """Room for text centred on p along the horizontal (or vertical) line through it:
+    twice the distance to the nearer piece edge."""
+    if horizontal:
+        segs, c = hline_inside(poly, p[1], -1e9, 1e9), p[0]
+    else:
+        segs, c = hline_inside([(q[1], q[0]) for q in poly], p[0], -1e9, 1e9), p[1]
+    for a, b in segs:
+        if a - 1 <= c <= b + 1:
+            return 2 * max(0.0, min(c - a, b - c))
+    return max((b - a for a, b in segs), default=0.0)
+
+
+def _fit_fs(fs, lines, along, across, bold=True):
+    """Largest font size <= fs (pt) whose text block fits: the longest line within 88% of
+    `along` mm, the stacked lines within 90% of `across` mm (DejaVu Sans estimate:
+    0.235 mm per character per pt bold, 0.21 regular; line pitch 1.15 em)."""
+    n = max(len(s) for s in lines)
+    per = 0.235 if bold else 0.21
+    cap_w = along * 0.88 / (per * n) if n else fs
+    cap_h = across * 0.90 / (1.15 * 0.353 * len(lines))
+    return max(9.0, min(fs, cap_w, cap_h))
+
+
 def _edge_label_spots(pc):
     """(xy, angle, text) for every edge that a step sews: midpoint of its longest run,
-    22 mm inside the seam line, parallel to it."""
+    ~26 mm inside the seam line (less on narrow pieces; none on pieces under 70 mm, where
+    the booklet's cut table has the same information), parallel to it."""
     out = []
     sgn = 1.0 if signed_area(pc.seam) > 0 else -1.0
+    bx0, bx1, by0, by1 = pc.bbox
+    short = min(bx1 - bx0, by1 - by0)
+    if short < 70:
+        return out
+    inset = min(26.0, max(12.0, short * 0.22))
     for e, joins in pc.joins.items():
         runs = pc.edge_runs(e)
         if not runs:
             continue
         run = max(runs, key=plen)
         L = plen(run)
-        if L < 60:
+        if L < 80:
             continue
         acc, mid, tang = 0.0, run[0], np.array([1.0, 0.0])
         for i in range(len(run) - 1):
@@ -100,7 +136,7 @@ def _edge_label_spots(pc):
             acc += seg
         n_in = -sgn * np.array([tang[1], -tang[0]])
         ang = _upright(math.degrees(math.atan2(-tang[1], tang[0])))
-        out.append((mid + n_in * 22, ang, "%s: %s" % (e.upper(), " / ".join(joins))))
+        out.append((mid + n_in * inset, ang, "%s: %s" % (e.upper(), " / ".join(joins))))
     return out
 
 
@@ -109,76 +145,101 @@ def draw_piece(ax, pc, ox, oy):
     ax.add_patch(plt.Polygon([T(p) for p in pc.cutline], closed=True, facecolor="white",
                              edgecolor="white", lw=_pt_lw(2), zorder=1))
     seam = [T(p) for p in pc.seam] + [T(pc.seam[0])]
-    ax.plot([q[0] for q in seam], [q[1] for q in seam], color=GREY, lw=_pt_lw(2),
-            ls=(0, (6, 4)), zorder=2)
+    ax.plot([q[0] for q in seam], [q[1] for q in seam], color=GREY, lw=_pt_lw(4),
+            ls=(0, (5, 3)), zorder=2)
     for pts, st in pc.lines:
         s = STYLE[st]
         ax.plot([T(p)[0] for p in pts], [T(p)[1] for p in pts], color=s["color"],
                 lw=_pt_lw(s["lw"]), ls=s["ls"], zorder=3)
     seam_np = np.array(pc.seam)
     sgn = 1.0 if signed_area(pc.seam) > 0 else -1.0
+    bx0, bx1, by0, by1 = pc.bbox
+    short = min(bx1 - bx0, by1 - by0)
+    placed = []                                   # letter positions, to keep them apart
     for npnt, letter, double in pc.notches:
         i = int(np.argmin(np.hypot(*(seam_np - npnt).T)))
         a, b_ = pc.seam[i - 1], pc.seam[(i + 1) % len(pc.seam)]
         u = unit(b_ - a)
         nrm = sgn * np.array([u[1], -u[0]])
         sa_here = max(pc.sa[i], pc.sa[i - 1], 6.0)
-        for k in ((-3.5, 3.5) if double else (0.0,)):
+        for k in ((-4.0, 4.0) if double else (0.0,)):
             base = npnt + u * k
             p0, p1 = base - nrm * 4, base + nrm * (sa_here + 1)
-            ax.plot([T(p0)[0], T(p1)[0]], [T(p0)[1], T(p1)[1]], color="black", lw=_pt_lw(3), zorder=4)
+            ax.plot([T(p0)[0], T(p1)[0]], [T(p0)[1], T(p1)[1]], color="black", lw=_pt_lw(5), zorder=4)
         if letter:
-            ax.text(*T(npnt - nrm * 13), letter, color="black", fontsize=15, fontweight="bold",
-                    ha="center", va="center", zorder=6,
-                    bbox=dict(boxstyle="circle,pad=0.15", facecolor="white", edgecolor="black", lw=0.8))
+            lp = npnt - nrm * (16 if short >= 90 else 11)
+            for _ in range(3):                    # slide along the edge if another letter is there
+                if all(np.hypot(*(lp - q)) >= 13 for q in placed):
+                    break
+                lp = lp + u * 13
+            placed.append(lp)
+            ax.text(*T(lp), letter, color="black", fontsize=24 if short >= 90 else 17,
+                    fontweight="bold", ha="center", va="center", zorder=6,
+                    bbox=dict(boxstyle="circle,pad=0.15", facecolor="white", edgecolor="black", lw=1.2))
     for (p, r) in pc.buttons:
-        ax.add_patch(plt.Circle(T(p), r, fill=False, edgecolor="black", lw=_pt_lw(2), zorder=4))
-        ax.plot([T(p)[0] - 3, T(p)[0] + 3], [T(p)[1], T(p)[1]], color="black", lw=_pt_lw(2), zorder=4)
+        ax.add_patch(plt.Circle(T(p), r, fill=False, edgecolor="black", lw=_pt_lw(3), zorder=4))
+        ax.plot([T(p)[0] - 3, T(p)[0] + 3], [T(p)[1], T(p)[1]], color="black", lw=_pt_lw(3), zorder=4)
     for (a, b_) in pc.holes:
-        ax.plot([T(a)[0], T(b_)[0]], [T(a)[1], T(b_)[1]], color="black", lw=_pt_lw(4), zorder=4)
+        ax.plot([T(a)[0], T(b_)[0]], [T(a)[1], T(b_)[1]], color="black", lw=_pt_lw(5), zorder=4)
         d = unit(np.asarray(b_) - np.asarray(a))
         n = np.array([-d[1], d[0]]) * 4
         for e in (a, b_):
-            ax.plot([T(e - n)[0], T(e + n)[0]], [T(e - n)[1], T(e + n)[1]], color="black", lw=_pt_lw(3), zorder=4)
+            ax.plot([T(e - n)[0], T(e + n)[0]], [T(e - n)[1], T(e + n)[1]], color="black", lw=_pt_lw(4), zorder=4)
     for (a, b_) in pc.fold:
         mid = (np.asarray(a) + np.asarray(b_)) / 2
         ang = _upright(math.degrees(math.atan2(-(b_[1] - a[1]), b_[0] - a[0])))
         d = unit(np.asarray(b_) - np.asarray(a))
         n_in = -sgn * np.array([d[1], -d[0]])
         if np.hypot(*(np.asarray(b_) - np.asarray(a))) > 60:
-            ax.text(*T(mid + n_in * 14), "PLACE ON FOLD", color="black", fontsize=13,
-                    rotation=ang, ha="center", va="center", zorder=5, fontweight="bold")
+            ax.text(*T(mid + n_in * (18 if short >= 90 else 12)), "PLACE ON FOLD", color="black",
+                    fontsize=20 if short >= 90 else 14, rotation=ang, ha="center", va="center",
+                    zorder=5, fontweight="bold")
         ax.plot(*zip(T(np.asarray(a) + n_in * 3), T(np.asarray(b_) + n_in * 3)),
-                color="black", lw=_pt_lw(3), zorder=4)
+                color="black", lw=_pt_lw(4), zorder=4)
     if pc.grain is not None:
         g0, g1 = pc.grain
         ax.annotate("", xy=T(g1), xytext=T(g0),
-                    arrowprops=dict(arrowstyle="<->", color="black", lw=1.6), zorder=5)
+                    arrowprops=dict(arrowstyle="<->,head_width=0.5,head_length=0.9", color="black",
+                                    lw=2.6), zorder=5)
         gm = (np.asarray(g0) + np.asarray(g1)) / 2
         gd = unit(np.asarray(g1) - np.asarray(g0))
         ang = _upright(math.degrees(math.atan2(-gd[1], gd[0])))
-        ax.text(*T(gm + np.array([gd[1], -gd[0]]) * 8), "GRAIN", color="black", fontsize=11,
+        ax.text(*T(gm + np.array([gd[1], -gd[0]]) * 10), "GRAIN", color="black", fontsize=18,
                 rotation=ang, ha="center", va="center", zorder=5)
     for (p, txt, size, r) in pc.texts:
-        ax.text(*T(p), txt, color="black", fontsize=size, rotation=r, zorder=5,
+        ax.text(*T(p), txt, color="black", fontsize=size * TXT, rotation=r, zorder=5,
                 rotation_mode="anchor")
     for xy, ang, txt in _edge_label_spots(pc):
-        ax.text(*T(xy), txt, color=(0.15, 0.15, 0.15), fontsize=11, rotation=ang, ha="center",
-                va="center", zorder=5, rotation_mode="anchor", style="italic")
+        ax.text(*T(xy), txt, color=(0.15, 0.15, 0.15), fontsize=17 if short >= 90 else 13,
+                rotation=ang, ha="center", va="center", zorder=5, rotation_mode="anchor",
+                style="italic")
     lab = pc.label_at if pc.label_at is not None else np.mean(np.array(pc.seam), axis=0)
-    bx0, bx1, by0, by1 = pc.bbox
-    short = min(bx1 - bx0, by1 - by0)
-    fs = 20 if short >= 160 else (14 if short >= 90 else 10)
+    horiz = pc.label_rot == 0
+    along, across = _free_span(pc.seam, lab, horiz), _free_span(pc.seam, lab, not horiz)
+    fs = 34 if short >= 200 else (26 if short >= 120 else (18 if short >= 70 else 13))
     lines = ["%s  %s" % (pc.id, pc.name)] + cut_lines(pc.cuts)
-    if short < 160 and pc.label_rot == 0:
+    if short < 160 and horiz:
         lines = ["%s  %s" % (pc.id, pc.name), pc.cut_text(short=True)]
+    fs = _fit_fs(fs, [pc.garment] + lines, along, across * 0.6)
+    # white box under the label: it stays readable where a grain arrow or fold line
+    # runs through it (the line reappears either side, as on commercial patterns)
+    box = dict(boxstyle="square,pad=0.2", facecolor="white", edgecolor="none")
     ax.text(*T(lab), "%s\n%s" % (pc.garment, "\n".join(lines)), color="black", fontsize=fs,
             fontweight="bold", ha="center", va="center", rotation=pc.label_rot, zorder=6,
-            linespacing=1.15)
-    if pc.info and (pc.label_rot != 0 or (by1 - by0) >= 200):
-        off = np.array([0, 70]) if pc.label_rot == 0 else np.array([-70, 0])
-        ax.text(*T(lab + off), "\n".join(pc.info), color="black", fontsize=12, ha="center",
-                va="top" if pc.label_rot == 0 else "center", rotation=pc.label_rot, zorder=6)
+            linespacing=1.15, bbox=box)
+    if pc.info and (not horiz or (by1 - by0) >= 200):
+        block = 1.15 * 0.353 * fs * (len(lines) + 1)   # height of the ID block, mm
+        if horiz:                                      # under the ID block
+            off = np.array([0, block / 2 + 12])
+            ifs = _fit_fs(17, pc.info, along, max(0.0, across / 2 - block / 2 - 12), bold=False)
+        else:                                          # narrow piece: further along it instead
+            lid = 0.235 * fs * max(len(s) for s in [pc.garment] + lines)
+            ifs = _fit_fs(17, pc.info, max(0.0, along - lid - 28), across, bold=False)
+            ilen = 0.21 * ifs * max(len(s) for s in pc.info)
+            off = np.array([0, lid / 2 + 14 + ilen / 2])
+        ax.text(*T(lab + off), "\n".join(pc.info), color="black", fontsize=ifs, ha="center",
+                va="top" if horiz else "center", rotation=pc.label_rot, zorder=6,
+                linespacing=1.15, bbox=box)
 
 
 def render_piece(pc, out_png):
@@ -200,8 +261,8 @@ def render_piece(pc, out_png):
         art.set_clip_path(clip)
     ax.text(x0 + sx, y1 + sy + 30, "%s — %s %s — %s — 1:1 @ %d dpi — cut on the white edge, "
             "stitch on the grey dashes" % (pc.garment, pc.id, pc.name, pc.cut_text(), DPI),
-            color="white", fontsize=14, va="center")
-    pt.draw_inch_rulers(ax, DPI)
+            color="white", fontsize=20, va="center")
+    pt.draw_inch_rulers(ax, DPI, grid=False)
     mpp = MM_PER_IN / DPI
     exp_w = int(round((gx1 - gx0) / mpp))
     exp_h = int(round((vbottom - vtop) / mpp))
@@ -215,7 +276,9 @@ def render_piece(pc, out_png):
     col = lambda x: int(round((x + sx - gx0) / mpp))
     row = lambda y: int(round((y + sy - vtop) / mpp))
     meta = PngImagePlugin.PngInfo()
-    meta.add_text("pattern:content_px", "%d,%d,%d,%d" % (col(x0), row(y0), col(x1), row(y1 + 60)))
+    # the piece window excludes the caption line under it: keystone.py tile crops to this
+    # window and adds its own caption + rulers
+    meta.add_text("pattern:content_px", "%d,%d,%d,%d" % (col(x0), row(y0), col(x1), row(y1)))
     meta.add_text("pattern:label", "%s %s" % (pc.id, pc.name))
     img.save(out_png, dpi=(DPI, DPI), pnginfo=meta)
     return dict(file=out_png, gx0=gx0, vtop=vtop, sx=sx, sy=sy)
@@ -593,29 +656,43 @@ def write_index(out_root, garments, m_raw, summaries):
         h.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (k, _fmt(float(v)), html.escape(note)))
     h.append("</table>")
     h.append("<h2 id='projecting'>Projecting the pieces</h2>"
-             "<p>Best: a laptop on the projector's <b>HDMI</b> input (USB stick or screen-cast "
-             "also work if the picture never zooms, crops or shifts between frames).</p><ol>"
-             "<li>Connect HDMI. In Windows <b>Settings &rarr; Display</b> choose <b>Extend</b>, select the "
-             "projector, leave its resolution at the <i>(Recommended)</i> value and note it, e.g. 1280 x 720. "
-             "Or run <code>python tools\\keystone.py show --list</code>. That is your <b>W H</b> below.</li>"
-             "<li>On the projector: keystone correction to 0, aspect/zoom to auto or full, focus sharp. Stand "
-             "it level-ish 5-6 ft above the floor and don't move it during a session.</li>"
-             "<li><code>python tools\\keystone.py calibrate W H --out out\\calib.png</code>, then show it: "
-             "<code>python tools\\keystone.py show out\\calib.png</code> (Esc closes).</li>"
-             "<li>Tape-measure the 5 lengths between the numbered corner brackets on the floor in mm: sides "
-             "1&rarr;2, 2&rarr;3, 3&rarr;4, 4&rarr;1 and the diagonal 1&rarr;3.</li>"
-             "<li>Check the setup: <code>python tools\\keystone.py verify --sides \"s12 s23 s34 s41 d13\" --w W --h H "
-             "--out out\\verify.png</code>, show it, and measure the projected 200 mm square.</li>"
-             "<li>Make a garment's frames (big pieces are split into tiles automatically):<br>"
-             "<code>python tools\\keystone.py tile --sides \"s12 s23 s34 s41 d13\" --w W --h H --out out\\wardrobe\\shirt\\frames "
-             "out\\wardrobe\\shirt\\pieces</code></li>"
+             "<p>The piece PNGs above are the 1:1 masters. What you actually show on the projector are "
+             "<b>frames</b>: images exactly the projector's size, all at one scale, every one with inch "
+             "rulers along its bottom and left edge so a yardstick on the fabric confirms the scale at any "
+             "time. Any viewer that shows a picture full-screen without cropping works: a laptop over "
+             "<b>HDMI</b>, a USB stick in the projector, or screen-casting (as long as the picture never "
+             "zooms, crops or shifts between frames; the frames can be PNG or JPG).</p>"
+             "<p><b>The yardstick method</b> (projector pointing straight down, level):</p><ol>"
+             "<li>Find the projector's native resolution: Windows <b>Settings &rarr; Display</b> with the "
+             "projector selected (the <i>(Recommended)</i> value), or <code>python tools\\keystone.py show --list</code>. "
+             "That is <b>W H</b> below, e.g. 1920 1080. On the projector: keystone correction 0, aspect/zoom "
+             "auto or full, focus sharp.</li>"
+             "<li>Pick how wide the picture should be on the floor (<b>SPAN</b>, mm). 1200 mm needs a 1080p "
+             "projector about 5-6 ft up and takes most pieces in one frame; bigger means higher and dimmer. "
+             "The frame height follows from the aspect (1200 mm wide &rarr; 675 mm tall at 16:9).</li>"
+             "<li>Make and show the gauge: <code>python tools\\keystone.py gauge --span SPAN --w W --h H --out out\\gauge.png</code>, "
+             "then <code>python tools\\keystone.py show out\\gauge.png</code> (Esc closes). Lay a yardstick on the "
+             "<b>bottom ruler</b> and raise or lower the projector until 36 in matches. Check the <b>left</b> ruler "
+             "reads true too (if not, the projector is not square to the floor), and that the <b>top</b> ruler "
+             "matches the bottom and the <b>right</b> matches the left (if not, it is tilted: level it, or use the "
+             "tape method below). A bubble level on the projector gets you most of the way before you start.</li>"
+             "<li>Make a garment's frames (pieces bigger than the frame are split into tiles automatically):<br>"
+             "<code>python tools\\keystone.py tile --span SPAN --w W --h H --out out\\wardrobe\\shirt\\frames "
+             "out\\wardrobe\\shirt\\pieces</code> (add <code>--ext jpg</code> for JPGs).</li>"
              "<li>Show them: <code>python tools\\keystone.py show out\\wardrobe\\shirt\\frames</code>. "
              "Right arrow / Space = next frame, Left = back, Esc = quit. Trace each one. For a piece with "
              "several tiles: trace tile 1 and chalk its lettered &#10010; marks, slide the fabric until the "
              "next tile's marks sit on the chalk, trace, repeat.</li>"
-             "<li>Every frame has a 100 mm bar: check it with a ruler now and then.</li></ol>"
-             "<p>Moved the projector or changed W x H? Re-measure the 5 lengths and re-run <code>tile</code>; "
-             "the pattern pieces themselves never change.</p>")
+             "<li>Every frame has the same inch rulers as the gauge plus a 100 mm bar: lay the yardstick on "
+             "the bottom ruler whenever you like. If the rulers drift, the projector moved: put the gauge back "
+             "up and re-set the height. Nothing needs regenerating.</li></ol>"
+             "<p><b>The tape method</b> (projector tilted, or you want the last millimetre): "
+             "<code>python tools\\keystone.py calibrate W H --out out\\calib.png</code>, show it, tape-measure "
+             "the 5 lengths between the numbered corner brackets in mm (sides 1&rarr;2, 2&rarr;3, 3&rarr;4, "
+             "4&rarr;1 and the diagonal 1&rarr;3), and use <code>--sides \"s12 s23 s34 s41 d13\"</code> instead of "
+             "<code>--span SPAN</code> in the gauge and tile commands. This solves the full keystone, so "
+             "the rulers come out straight and true even from a tilted projector.</p>"
+             "<p>Changed W x H or the span? Re-run <code>tile</code>; the pattern pieces themselves never change.</p>")
     h.append("</body></html>")
     with open(os.path.join(out_root, "index.html"), "w", encoding="utf-8") as f:
         f.write("\n".join(h))

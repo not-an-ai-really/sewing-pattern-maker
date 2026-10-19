@@ -266,7 +266,7 @@ def make_shirt(m):
     fr.notch(armhole_notch(b, "front"), "B")
     fr.notch(P(0, b["fnd"]), "N")
     fr.lines.append(([P(xe, b["fnd"] + 4), P(xe, hy + fd - 4)], "fold"))
-    fr.texts.append((P(xe - 5, b["fnd"] + 260), "FRONT EDGE: FOLD BAND TO INSIDE", 10, -90))
+    fr.texts.append((P(xe + 11, b["fnd"] + 300), "FRONT EDGE: FOLD BAND TO INSIDE", 10, -90))
     fr.lines.append(([P(0, b["fnd"] + 4), P(0, hy + fd - 4)], "cf"))
     fr.texts.append((P(6, b["fnd"] + 380), "CF", 11, -90))
     top_b, bot_b = b["fnd"] + 75, hy + fd - 160
@@ -1088,7 +1088,7 @@ def make_sport_coat(m):
     fr.lines.append(([P(150, wy0 + 8), P(255, wy0 - 10)], "pocket"))
     fr.texts.append((P(150, wy0 + 30), "CHEST WELT (LEFT)", 11, 0))
     fr.grain = (P(60, 160), P(60, wy - 40))
-    fr.label_at = P(190, wy + 190)
+    fr.label_at = P(118, wy + 200)          # centred in the width below the pocket mouth
     fr.info = ["lapel %.0f mm; break (K) at top button" % Wl, "holes: wearer's LEFT front"]
 
     # ---- FRONT FACING (includes lapel); inner edge clear of the dart and pocket mouth

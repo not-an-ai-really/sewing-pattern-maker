@@ -77,11 +77,12 @@ def gauge_canvas(minx, maxx, miny, maxy, invert_y=False):
     return x0, vtop, x1, vbottom, shift_x, shift_y
 
 
-def draw_inch_rulers(ax, dpi=100.0):
+def draw_inch_rulers(ax, dpi=100.0, grid=True):
     """X ruler along the visual bottom edge and Y ruler along the visual left edge of the
     current data window: minor tick every inch, major tick + label every 6 inches, light grey
-    6-inch grid. Grey stays below the gates' >128 white-run threshold; labels sit above the
-    tick zone so a tick-spacing gate can read a clean row/column."""
+    6-inch grid (grid=False: ticks only). Grey stays below the gates' >128 white-run
+    threshold; labels sit above the tick zone so a tick-spacing gate can read a clean
+    row/column. Labels are ~8 mm tall so they can be read on the fabric from standing."""
     x0, x1 = ax.get_xlim()
     yb, yt = ax.get_ylim()                 # yb is the data value at the figure bottom
     ysign = 1.0 if yt > yb else -1.0       # inward direction from the visual bottom edge
@@ -93,33 +94,36 @@ def draw_inch_rulers(ax, dpi=100.0):
     n_y = int(abs(yt - yb) // inch)
     # grid sits UNDER the pieces (patches are zorder 1): drawn on top, grey lines cut every
     # white piece into runs on fabric and in the gates
-    for i in range(1, n_x + 1):
-        if i % 6 == 0:
-            ax.plot([x0 + i * inch, x0 + i * inch], [yb, yt],
-                    color=(0.35, 0.35, 0.35), lw=1 * 72 / dpi, zorder=0.5)
-    for i in range(1, n_y + 1):
-        if i % 6 == 0:
-            ax.plot([x0, x1], [yb + ysign * i * inch, yb + ysign * i * inch],
-                    color=(0.35, 0.35, 0.35), lw=1 * 72 / dpi, zorder=0.5)
+    if grid:
+        for i in range(1, n_x + 1):
+            if i % 6 == 0:
+                ax.plot([x0 + i * inch, x0 + i * inch], [yb, yt],
+                        color=(0.35, 0.35, 0.35), lw=1 * 72 / dpi, zorder=0.5)
+        for i in range(1, n_y + 1):
+            if i % 6 == 0:
+                ax.plot([x0, x1], [yb + ysign * i * inch, yb + ysign * i * inch],
+                        color=(0.35, 0.35, 0.35), lw=1 * 72 / dpi, zorder=0.5)
 
+    lw = 4 * 72 / dpi                      # 1 mm ticks
+    fs = 22                                # ~8 mm digits
     for i in range(0, n_x + 1):
         x = x0 + i * inch
         ln = TICK_MAJOR if i % 6 == 0 else TICK_MINOR
-        ax.plot([x, x], [yb, yb + ysign * ln], color="white", lw=2 * 72 / dpi)
+        ax.plot([x, x], [yb, yb + ysign * ln], color="white", lw=lw)
         if i % 6 == 0:
-            ax.text(x, yb + ysign * (RULER_BAND - 8), str(i), color="white",
-                    fontsize=9, ha="center", va="center")
+            ax.text(x, yb + ysign * (RULER_BAND - 9), str(i), color="white",
+                    fontsize=fs, ha="center", va="center")
     for i in range(0, n_y + 1):
         y = yb + ysign * i * inch
         ln = TICK_MAJOR if i % 6 == 0 else TICK_MINOR
-        ax.plot([x0, x0 + ln], [y, y], color="white", lw=2 * 72 / dpi)
+        ax.plot([x0, x0 + ln], [y, y], color="white", lw=lw)
         if i % 6 == 0:
-            ax.text(x0 + RULER_BAND - 8, y, str(i), color="white", fontsize=9,
+            ax.text(x0 + RULER_BAND - 11, y, str(i), color="white", fontsize=fs,
                     ha="center", va="center")
 
-    ax.text(x1 - MARGIN_TOP, yb + ysign * (RULER_BAND - 16),
-            "INCH GAUGE — tick = %.1f mm (1 in), grid = 6 in" % inch,
-            color="white", fontsize=10, ha="right", va="center")
+    ax.text(x1 - MARGIN_TOP, yb + ysign * (RULER_BAND - 20),
+            "INCHES — tick = 1 in (25.4 mm)%s" % (", grid = 6 in" if grid else ""),
+            color="white", fontsize=13, ha="right", va="center")
 
 
 def _finalize_gauge(fig, out_png, dpi):
