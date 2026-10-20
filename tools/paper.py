@@ -16,8 +16,8 @@ Output: out\\wardrobe\\<garment>\\print\\<garment>_<paper>.pdf, one PDF per garm
     pages 3..  the tiles, in rows: A1 B1 C1 ... then A2 B2 ... Every page has a frame
                line, its ID in the top-left corner, the IDs of its neighbours in the
                margins and a triangle on each frame edge. Pages with nothing on them
-               are left out (named on page 1 and in their neighbours' margins; --blanks
-               keeps them, each saying "nothing on this page").
+               are printed too, marked "nothing on this page", so the IDs run without gaps
+               (--no-blanks leaves them out; page 1 and the neighbours' margins name them).
 
 All the pieces of a garment are nested on one virtual sheet (as wide as a few pages) and
 that sheet is cut into page-sized tiles, so a piece that spans several pages continues
@@ -139,8 +139,7 @@ def draw_tile_page(pdf, paper, placed, c, r, cols, rows, tile_w, tile_h, G, pid_
     for pc, dx, dy in placed:
         W.draw_piece(ax, pc, dx + ox, dy + oy, paper=True)
     clip = plt.Rectangle((fx0, fy0), tile_w, tile_h, transform=ax.transData)
-    for art in list(ax.patches) + list(ax.lines) + list(ax.texts):
-        art.set_clip_path(clip)
+    W.clip_all(ax, clip)
     # frame + registration triangles on each edge
     ax.add_patch(plt.Rectangle((fx0, fy0), tile_w, tile_h, fill=False, edgecolor=INK, lw=0.8))
     t = 4.0
@@ -304,10 +303,11 @@ def _wrap(s, n):
 
 # ------------------------------------------------------------------ driver
 
-def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=False):
-    """One PDF for garment G. blanks=True keeps the empty grid pages (each says 'nothing on
-    this page') so the printed stack is a complete rectangle; otherwise they are left out
-    and named on page 1 and in the neighbours' margins."""
+def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=True):
+    """One PDF for garment G. blanks=True (default) keeps the empty grid pages (each says
+    'nothing on this page') so the printed stack is a complete rectangle and the page IDs
+    run without gaps; blanks=False leaves them out and names them on page 1 and in the
+    neighbours' margins."""
     pw, ph = PAPERS[paper]
     tile_w, tile_h = pw - 2 * MARGIN, ph - 2 * MARGIN
     pcs = [pc for pc in G.pieces if pieces is None or pc.id in pieces]
@@ -383,9 +383,10 @@ def main():
     ap.add_argument("--pieces", nargs="*", help="piece IDs to include, e.g. H3 H6 (default all)")
     ap.add_argument("--paper", choices=list(PAPERS), default="letter")
     ap.add_argument("--cols", type=int, help="pages across the sheet (default: 3, more for a wider piece)")
-    ap.add_argument("--blanks", action="store_true",
-                    help="include the empty grid pages too (each says 'nothing on this page'), so the "
-                         "printed stack is a complete rectangle; default: leave them out and name them")
+    ap.add_argument("--no-blanks", dest="blanks", action="store_false",
+                    help="leave out grid pages with nothing on them (saves paper; page 1 and the "
+                         "neighbours' margins name them). Default: print them, each marked 'nothing on "
+                         "this page', so the page IDs run without gaps")
     ap.add_argument("--measurements", default=os.path.join(PROJECT, "models", "measurements.json"))
     ap.add_argument("--out", default=os.path.join(PROJECT, "out", "wardrobe"))
     ap.add_argument("--selftest", action="store_true")
@@ -400,7 +401,7 @@ def main():
         rep = make_pdf(G, out, args.paper, pieces=args.pieces, cols=args.cols, blanks=args.blanks)
         print("%-16s %3d pages (%d x %d grid, sheet %.0f x %.0f mm%s) -> %s" % (
             G.title, rep["pages"], rep["cols"], rep["rows"], rep["sheet"][0], rep["sheet"][1],
-            ("; blank, %s: %s" % ("included" if args.blanks else "left out", " ".join(rep["blank"])))
+            ("; blank, %s: %s" % ("printed" if args.blanks else "left out", " ".join(rep["blank"])))
             if rep["blank"] else "", out))
     print("Print at 100%% (Actual size), %s, portrait. Check the test square on page 1 first." % args.paper.upper())
     return 0

@@ -248,6 +248,24 @@ def draw_piece(ax, pc, ox, oy, paper=False):
                 linespacing=1.15, bbox=box)
 
 
+def clip_all(ax, clip):
+    """Clip everything on the axes to the patch `clip`, including text. Text made with
+    ax.text is NOT clipped by default (clip_on=False), so a label that crosses the edge of
+    a page or a tile would otherwise be drawn in full outside it; its white box and any
+    annotation arrow need clipping too."""
+    for art in list(ax.patches) + list(ax.lines) + list(ax.texts):
+        art.set_clip_on(True)
+        art.set_clip_path(clip)
+        bp = getattr(art, "get_bbox_patch", lambda: None)()
+        if bp is not None:
+            bp.set_clip_on(True)
+            bp.set_clip_path(clip)
+        arrow = getattr(art, "arrow_patch", None)
+        if arrow is not None:
+            arrow.set_clip_on(True)
+            arrow.set_clip_path(clip)
+
+
 def render_piece(pc, out_png):
     """One piece, TRUE 1:1 at DPI inside the inch gauge. The PNG carries its dpi (pHYs) and
     the piece window (pattern:content_px) so keystone.py can fit and tile it."""
@@ -263,8 +281,7 @@ def render_piece(pc, out_png):
     ax.axis("off")
     clip = plt.Rectangle((x0 + sx, y0 + sy), x1 - x0, y1 - y0 + 60, transform=ax.transData)
     draw_piece(ax, pc, sx, sy)
-    for art in list(ax.patches) + list(ax.lines) + list(ax.texts):
-        art.set_clip_path(clip)
+    clip_all(ax, clip)
     ax.text(x0 + sx, y1 + sy + 30, "%s — %s %s — %s — 1:1 @ %d dpi — cut on the white edge, "
             "stitch on the grey dashes" % (pc.garment, pc.id, pc.name, pc.cut_text(), DPI),
             color="white", fontsize=20, va="center")

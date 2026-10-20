@@ -24,7 +24,7 @@ start out\wardrobe\index.html                   :: booklets: what to buy, how to
 | Patterns for your measurements | `models\measurements.json` (mm; inches × 25.4) | `python tools\wardrobe.py` | `out\wardrobe\<garment>\pieces\*.png` (1:1 pieces), `layout_*.png` (cutting layouts + yardage), `<garment>.html` (booklet), `index.html` |
 | Only some garments | — | `python tools\wardrobe.py --only shirt shorts` | the same, for those garments (the index is only rewritten by a full build) |
 | A wardrobe for another person | copy the json, edit it | `python tools\wardrobe.py --measurements models\maria.json --out out\maria` | a separate output folder |
-| Paper patterns to tape together | — | `python tools\paper.py [--only ...] [--paper a4] [--pieces H3 H6] [--blanks]` | `out\wardrobe\<garment>\print\<garment>_letter.pdf` |
+| Paper patterns to tape together | — | `python tools\paper.py [--only ...] [--paper a4] [--pieces H3 H6] [--no-blanks]` | `out\wardrobe\<garment>\print\<garment>_letter.pdf` |
 | Project onto fabric (level projector) | — | `python tools\keystone.py gauge --span 1200 --w 1920 --h 1080 --out out\gauge.png` then `python tools\keystone.py tile --span 1200 --w 1920 --h 1080 --out out\wardrobe\shirt\frames out\wardrobe\shirt\pieces` | a yardstick gauge sheet, then full-screen frames with inch rulers; show with `python tools\keystone.py show <folder>` |
 | Project with a tilted projector | — | the same with `--sides "s12 s23 s34 s41 d13"` after `keystone.py calibrate W H` | frames corrected for the keystone |
 | Looser / tighter fit, longer / shorter | `GARMENT_BLOCK` in `tools\drafting.py` (ease, armhole depth, shoulder, back length per garment) | `python tools\wardrobe.py --check`, then build | seam checks first, then the files |
@@ -83,9 +83,10 @@ portrait, single-sided, never "fit to page". Page 1 has the instructions and a 1
 and the list of which pages each piece is on. The pattern pages tile in rows A1 B1 C1 …
 then A2 B2 …; cut or fold back each page's right and bottom margins on the frame line,
 lay it over the next page so the frame lines and triangles coincide, tape, then cut the
-pieces out on the solid line. Grid pages with nothing on them are left out and named
-(page 1 and the neighbours' margins); `--blanks` keeps them. Roughly 25–40 Letter pages
-per garment, about 60 for the lined coats; `--paper a4` for A4.
+pieces out on the solid line. Grid pages with nothing on them are printed too, marked
+"nothing on this page", so the page IDs run without gaps when you lay them out;
+`--no-blanks` leaves them out (page 1 names them). Roughly 25–40 Letter pages per
+garment, about 60–70 for the lined coats; `--paper a4` for A4.
 
 ## Projecting onto fabric
 
