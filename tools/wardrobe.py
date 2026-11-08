@@ -82,6 +82,7 @@ STYLE = {
     "slit":   dict(color="black", lw=4.0, ls="-"),
     "dart":   dict(color="black", lw=3.5, ls="-"),
     "crease": dict(color="black", lw=2.5, ls=(0, (14, 4))),
+    "balance": dict(color="black", lw=3.0, ls=(0, (16, 4, 3, 4))),   # muslin balance lines
 }
 
 
@@ -697,6 +698,18 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
         if steps_png.get(st["n"]):
             h.append("<img src='%s'>" % rel(steps_png[st["n"]]))
         h.append("</div>")
+    if getattr(G, "fitting", None):
+        h.append("<h2>8. Fitting: read the muslin</h2><p>%s Pin out a fold and measure it; unpick and let out a "
+                 "seam that pulls and measure the gap. Enter the numbers on the app's <b>Fit corrections</b> "
+                 "page (or the <code>adjust</code> section of the measurements file): every garment you make "
+                 "after that is drafted with them. Make a second muslin if a correction was big.</p>"
+                 % html.escape(getattr(G, "fitting_intro", "")))
+        h.append("<table><tr><th>Look at</th><th>If you see</th><th>Fit correction</th><th>How much</th></tr>")
+        for where, see, key, how in G.fitting:
+            h.append("<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                html.escape(where), html.escape(see),
+                html.escape(fit.ADJ[key][1]) if key else "<i>a measurement</i>", html.escape(how)))
+        h.append("</table>")
     h.append("</body></html>")
     out = os.path.join(gdir, "%s.html" % G.key)
     with open(out, "w", encoding="utf-8") as f:

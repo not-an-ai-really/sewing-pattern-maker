@@ -1769,3 +1769,4 @@ BUILDERS = {"tee": make_tee, "shirt": make_shirt, "pants": make_pants, "vest": m
 # the coats, shorts and pajamas live in coats.py and register themselves here
 import coats  # noqa: E402,F401
 import womens  # noqa: E402,F401  (women's garments)
+import muslin  # noqa: E402,F401  (fitting muslins)
