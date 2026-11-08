@@ -22,6 +22,8 @@ import math
 
 import numpy as np
 
+import fit
+
 MM_PER_IN = 25.4
 
 
@@ -418,6 +420,12 @@ GARMENT_BLOCK = {
 }
 
 
+def block(m, key):
+    """GARMENT_BLOCK[key] (a copy) under the person's fit style and fit corrections, which
+    fit.prepare() put in m["_fit"]. Builders draft from this, never from GARMENT_BLOCK."""
+    return fit.apply_block(m, GARMENT_BLOCK[key])
+
+
 def body_block(m, g):
     """Shared torso block (half body). y DOWN; y=0 = high shoulder point (HPS) level.
     Back: x from CB (0) to side. Front: x from CF (0) to side. Returns key points + curves."""
@@ -484,7 +492,7 @@ def cap_curve(x0, x1, B, CH, n=60):
 
 
 def solve_cap(B, target):
-    lo, hi = 20.0, 260.0
+    lo, hi = 20.0, 520.0
     for _ in range(60):
         mid = (lo + hi) / 2
         if plen(cap_curve(-B / 2, B / 2, B, mid, 200)) < target:
@@ -494,14 +502,34 @@ def solve_cap(B, target):
     return (lo + hi) / 2
 
 
+CAP_MAX = 0.36           # cap height <= this x the cap seam; a taller cap widens the bicep instead
+MIN_UNDERARM = 30.0      # mm of underarm seam below the cap, however short the sleeve
+
+
 def sleeve_base(blk, B, Wc, SL, cap_ease):
     """One-piece base sleeve: x=0 centre line, front = -x, y DOWN from cap top. Cap height is
     SOLVED so the cap seam = armhole + cap_ease. Underarm edges straight (bicep -> cuff).
     Notches: D (top, to the shoulder seam), B (front, single), C (back, double) — B and C
     sit at the same arc fraction as the body's armhole notches, with the cap ease spread
-    in proportion."""
+    in proportion.
+    Big armholes (large busts and chests): a cap taller than CAP_MAX x the cap seam would
+    make a narrow sleeve hanging from a deep armhole, so the bicep is widened until the cap
+    is that height (normal sizes stay under it and are unchanged). A short sleeve is kept at
+    least MIN_UNDERARM below the cap so its outline never folds over itself."""
     target = blk["ah"] + cap_ease
     CH = solve_cap(B, target)
+    if CH > CAP_MAX * target:
+        lo, hi = B, 2.5 * B
+        for _ in range(50):
+            mid = (lo + hi) / 2
+            if plen(cap_curve(-mid / 2, mid / 2, mid, CAP_MAX * target, 200)) < target:
+                lo = mid
+            else:
+                hi = mid
+        B = (lo + hi) / 2
+        Wc = max(Wc, 0.0)
+        CH = solve_cap(B, target)
+    SL = max(SL, CH + MIN_UNDERARM)
     cap = cap_curve(-B / 2, B / 2, B, CH, 200)
     share = blk["front_ah"] / blk["ah"]
     L = plen(cap)

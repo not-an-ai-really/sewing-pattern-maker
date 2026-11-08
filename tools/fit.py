@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""
+fit.py — everything about a person's measurements that is not geometry:
+
+  check_measurements(m)     catch typos before anything is drafted: impossible values,
+                            numbers typed in the wrong unit, measurements that disagree
+                            with each other (neck vs chest, inseam vs height, ...)
+  FIT_STYLES                slim / regular / relaxed: scales the ease of a garment
+  ADJUSTMENTS               fit corrections that stick to a person (after a muslin, or
+                            after wearing the first garment): +15 mm sleeve, square
+                            shoulders, deeper armhole, more seat room ...
+  prepare(m, cfg, garment)  the measurements a builder drafts from: corrections applied
+                            to the measurements, the rest stored in m["_fit"] for
+                            drafting.block() and the builders
+  stamp(cfg, name)          "Jeff · 2026-11-07 · #3F9A1C": printed on every piece, page
+                            and frame so a pattern is never cut from someone else's (or an
+                            old) print. The code changes whenever a measurement, the fit
+                            style or a correction changes.
+
+A person's file (models/measurements.json, or Documents/Sewing Patterns/people/<name>.json)
+keeps measurements as numbers in mm, plus two optional sections:
+
+    "fit":    {"all": "regular", "shirt": "slim", "winter_coat": "relaxed"}
+    "adjust": {"sleeve_length": 15, "shoulder_slope": 8}
+
+Keys starting with "_" are notes and are ignored.
+"""
+import datetime
+import hashlib
+import json
+import math
+
+MM_PER_IN = 25.4
+
+# ------------------------------------------------------------------ fit styles
+
+FIT_STYLES = {
+    # name: (ease multiplier, what it means)
+    "slim":    (0.65, "close to the body: about two thirds of the usual ease"),
+    "regular": (1.00, "the drafted ease"),
+    "relaxed": (1.35, "roomier: about a third more ease"),
+}
+FIT_ORDER = ["slim", "regular", "relaxed"]
+MIN_EASE = 25.0          # mm: no style takes an ease below this (unless drafted smaller)
+# floors for the garment block eases under any style + correction (a block drafted with less
+# keeps its own value): chest 40, waist 40 (wearing room), hip 50 (room to sit down)
+BLOCK_FLOOR = {"ease": 40.0, "waist_ease": 40.0, "hip_ease": 50.0}
+
+# ------------------------------------------------------------------ fit corrections
+
+# (key, label, what you see that calls for it, + means, target, lo, hi)
+#   target "m:<measurement>"  added to that measurement before drafting
+#          "g:<block param>"   added to the garment block (drafting.GARMENT_BLOCK)
+#          "x:<name>"          read by the builders through extra(m, name)
+ADJUSTMENTS = [
+    ("chest_ease", "Room at chest / bust",
+     "Pulls across the chest or back, or buttons gape: add. Too baggy: take away.",
+     "more room", "g:ease", -80, 150),
+    ("waist_ease", "Room at the waist (tops)",
+     "Tight over the tummy or drag lines toward the waist: add.",
+     "more room", "g:waist_ease", -60, 150),
+    ("hip_ease", "Room at the hips (dresses, skirts, pull-on pants)",
+     "Pulls across the hips or the hem rides up: add.",
+     "more room", "x:hip_ease", -40, 150),
+    ("seat_ease", "Room in the seat (trousers, shorts)",
+     "Trousers tight across the seat or thighs, pockets pull open: add.",
+     "more room", "x:seat_ease", -30, 120),
+    ("shoulder_width", "Shoulder width",
+     "Shoulder seam hangs off the shoulder bone: take away. Sleeve pulls at the top of the arm: add.",
+     "wider", "m:shoulder", -40, 40),
+    ("shoulder_slope", "Shoulder slope",
+     "Diagonal drag lines from the neck toward the armpit: add (sloping shoulders). Folds lying "
+     "across the upper back or chest just below the collar: take away (square shoulders).",
+     "more slope", "g:sh_drop", -25, 25),
+    ("armhole_depth", "Armhole depth",
+     "Armhole cuts into the armpit: add. Lifting your arm lifts the whole garment: take away.",
+     "deeper", "g:sd_extra", -20, 30),
+    ("neck_size", "Neck / collar size",
+     "Collar or neckline tight or choking: add. Neckline stands away from the neck: take away.",
+     "bigger", "m:neck", -20, 30),
+    ("back_waist", "Back length to the waist",
+     "Horizontal folds across the small of the back: take away. Waist shaping sits too high: add.",
+     "longer", "m:nape_waist", -40, 40),
+    ("top_length", "Length of tops, jackets and dresses",
+     "Simply longer or shorter at the hem.",
+     "longer", "x:top_length", -150, 150),
+    ("sleeve_length", "Sleeve length",
+     "Shirt cuffs should just cover the wrist bone.",
+     "longer", "m:sleeve", -60, 60),
+    ("bicep_room", "Room in the upper arm",
+     "Sleeve tight around the upper arm: add.",
+     "more room", "m:bicep", -20, 60),
+    ("rise", "Crotch depth (rise)",
+     "Trousers pull up into the crotch: add. Crotch hangs low or folds under the seat: take away.",
+     "deeper", "m:rise", -30, 30),
+    ("leg_length", "Leg length (trousers and pants)",
+     "Simply longer or shorter at the hem.",
+     "longer", "m:inseam", -100, 100),
+    ("skirt_length", "Skirt length",
+     "Simply longer or shorter at the hem.",
+     "longer", "m:skirt_length", -200, 200),
+]
+ADJ = {a[0]: a for a in ADJUSTMENTS}
+
+# ------------------------------------------------------------------ measurement checks
+
+REQUIRED = ["height", "chest", "waist_body", "seat", "neck", "shoulder", "nape_waist", "sleeve",
+            "bicep", "wrist", "pant_waist", "inseam", "rise"]
+OPTIONAL = ["bust", "high_bust", "apex_depth", "apex_span", "waist_hip", "skirt_length", "dress_length"]
+
+LABEL = {
+    "height": "Height", "chest": "Bust / chest", "bust": "Bust", "high_bust": "High bust",
+    "waist_body": "Waist", "seat": "Hips", "neck": "Neck", "shoulder": "Shoulder width",
+    "nape_waist": "Back length", "apex_depth": "Bust depth", "apex_span": "Bust point to bust point",
+    "waist_hip": "Waist to hip", "sleeve": "Arm length", "bicep": "Upper arm", "wrist": "Wrist",
+    "pant_waist": "Pants waist", "inseam": "Inside leg", "rise": "Seated rise",
+    "skirt_length": "Skirt length", "dress_length": "Dress length",
+}
+
+# key: (hard_lo, hard_hi, usual_lo, usual_hi) in mm, adults. Outside hard = an error (the
+# pattern would be nonsense); outside usual = a warning (possible, but check the tape).
+RANGES = {
+    "height":       (1200, 2300, 1450, 2050),
+    "chest":        (650, 1850, 780, 1450),
+    "bust":         (650, 1850, 780, 1450),
+    "high_bust":    (600, 1750, 740, 1400),
+    "waist_body":   (480, 1850, 580, 1400),
+    "seat":         (680, 1950, 800, 1450),
+    "neck":         (270, 600, 310, 500),
+    "shoulder":     (290, 620, 340, 540),
+    "nape_waist":   (290, 620, 350, 540),
+    "apex_depth":   (170, 400, 210, 340),
+    "apex_span":    (110, 300, 140, 240),
+    "waist_hip":    (110, 320, 150, 260),
+    "sleeve":       (420, 820, 500, 720),
+    "bicep":        (190, 620, 230, 480),
+    "wrist":        (115, 270, 135, 220),
+    "pant_waist":   (480, 1850, 620, 1400),
+    "inseam":       (520, 1020, 640, 930),
+    "rise":         (170, 400, 200, 340),
+    "skirt_length": (280, 1150, 380, 1000),
+    "dress_length": (550, 1550, 750, 1300),
+}
+
+# (a, b, lo, hi, what to say): the ratio a / b is usually within lo..hi
+RATIOS = [
+    ("neck", "chest", 0.31, 0.49, "The neck is usually about 0.4 x the chest."),
+    ("shoulder", "chest", 0.32, 0.56, "Shoulder width is usually about 0.45 x the chest."),
+    ("bicep", "chest", 0.23, 0.46, "The upper arm is usually about 0.33 x the chest."),
+    ("wrist", "bicep", 0.36, 0.78, "The wrist is usually about half the upper arm."),
+    ("sleeve", "height", 0.29, 0.41, "Arm length (shoulder to wrist) is usually about 0.35 x height."),
+    ("inseam", "height", 0.37, 0.53, "The inside leg is usually about 0.45 x height."),
+    ("nape_waist", "height", 0.21, 0.32, "Back length is usually about 0.26 x height."),
+    ("rise", "height", 0.115, 0.20, "The seated rise is usually about 0.15 x height."),
+    ("seat", "waist_body", 0.82, 1.65, "Hips and waist are rarely this far apart."),
+    ("waist_body", "chest", 0.62, 1.40, "Waist and chest are rarely this far apart."),
+    ("apex_span", "chest", 0.12, 0.23, "Bust point to bust point is usually about 0.18 x the bust."),
+    ("apex_depth", "nape_waist", 0.48, 0.85, "Bust depth is usually about 2/3 of the back length."),
+    ("skirt_length", "height", 0.18, 0.66, "That skirt length is unusual for the height."),
+    ("dress_length", "height", 0.40, 0.86, "That dress length is unusual for the height."),
+]
+
+UNIT_HINTS = {
+    # factor that makes the value plausible -> what probably happened
+    "cm": [(2.54, "this looks like INCHES, but Centimetres is selected")],
+    "in": [(1 / 2.54, "this looks like CENTIMETRES, but Inches is selected")],
+    "mm": [(10.0, "this looks like centimetres: the file is in mm (multiply by 10)"),
+           (25.4, "this looks like inches: the file is in mm (multiply by 25.4)"),
+           (0.1, "this looks 10x too big for mm")],
+}
+
+
+def _fmt(mm, unit):
+    if unit == "in":
+        return "%.1f in" % (mm / MM_PER_IN)
+    if unit == "cm":
+        return "%.1f cm" % (mm / 10.0)
+    return "%.0f mm" % mm
+
+
+def check_measurements(m, unit="mm", women=None):
+    """-> [(level, key, message)], level "error" (the pattern would be nonsense; fix it) or
+    "warning" (possible, but worth a second look with the tape). `unit` is what the person
+    typed in ("in", "cm"; "mm" for a json file) so a number in the wrong unit can be named.
+    women=None: check the women's measurements only if present."""
+    out = []
+    m = {k: v for k, v in m.items() if not str(k).startswith("_")}
+    vals = {}
+    for k, v in m.items():
+        if isinstance(v, (dict, list)):
+            continue
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            out.append(("error", k, "%s: '%s' is not a number." % (LABEL.get(k, k), v)))
+            continue
+        if not math.isfinite(f) or f <= 0:
+            out.append(("error", k, "%s: must be a positive number." % LABEL.get(k, k)))
+            continue
+        vals[k] = f
+    for k in REQUIRED:
+        if k not in vals and not any(i[1] == k for i in out):
+            out.append(("error", k, "%s is missing." % LABEL[k]))
+    if women:
+        for k in ("high_bust", "apex_depth", "apex_span", "waist_hip"):
+            if k not in vals:
+                out.append(("warning", k, "%s is empty: an average is used instead." % LABEL[k]))
+    bad = set()
+    for k, f in vals.items():
+        if k not in RANGES:
+            continue
+        hlo, hhi, ulo, uhi = RANGES[k]
+        if hlo <= f <= hhi:
+            if not ulo <= f <= uhi:
+                out.append(("warning", k, "%s: %s is unusual (most adults: %s to %s). Please measure "
+                            "again." % (LABEL[k], _fmt(f, unit), _fmt(ulo, unit), _fmt(uhi, unit))))
+            continue
+        bad.add(k)
+        hint = next((h for fac, h in UNIT_HINTS.get(unit, []) if hlo <= f * fac <= hhi), None)
+        out.append(("error", k, "%s: %s is not possible for an adult (%s to %s)%s." % (
+            LABEL[k], _fmt(f, unit), _fmt(hlo, unit), _fmt(hhi, unit), (": " + hint) if hint else "")))
+    # ratios only between values that passed the range test (one typo, one message)
+    chest = vals.get("bust", vals.get("chest")) if women else vals.get("chest")
+    v2 = dict(vals)
+    if chest:
+        v2["chest"] = chest
+    for a, b, lo, hi, why in RATIOS:
+        if a in v2 and b in v2 and a not in bad and b not in bad:
+            r = v2[a] / v2[b]
+            if not lo <= r <= hi:
+                out.append(("warning", a, "%s (%s) vs %s (%s): %s Check both." % (
+                    LABEL[a], _fmt(v2[a], unit), LABEL[b].lower(), _fmt(v2[b], unit), why)))
+    if "high_bust" in vals and "high_bust" not in bad:
+        bust = vals.get("bust", vals.get("chest"))
+        if bust and vals["high_bust"] > bust + 15:
+            out.append(("warning", "high_bust", "High bust (%s) is bigger than the bust (%s): it is "
+                        "measured above the bust, under the arms, and is normally smaller." % (
+                            _fmt(vals["high_bust"], unit), _fmt(bust, unit))))
+        elif bust and bust - vals["high_bust"] > 260:
+            out.append(("warning", "high_bust", "Bust is %s more than the high bust: unusually large; "
+                        "check both." % _fmt(bust - vals["high_bust"], unit)))
+    if {"pant_waist", "waist_body", "seat"} <= set(vals) and not bad & {"pant_waist", "waist_body", "seat"}:
+        lo = 0.80 * min(vals["waist_body"], vals["seat"])
+        hi = 1.08 * max(vals["waist_body"], vals["seat"])
+        if not lo <= vals["pant_waist"] <= hi:
+            out.append(("warning", "pant_waist", "Pants waist (%s) should be between the waist and the "
+                        "hips, or a little under the waist: check it." % _fmt(vals["pant_waist"], unit)))
+    return out
+
+
+def has_errors(issues):
+    return any(lv == "error" for lv, _, _ in issues)
+
+
+def report(issues):
+    """Issues as printable lines."""
+    return ["%s: %s" % ("ERROR" if lv == "error" else "check", msg) for lv, _, msg in issues]
+
+
+# ------------------------------------------------------------------ applying fit to a draft
+
+def style_for(cfg, garment):
+    f = (cfg or {}).get("fit") or {}
+    s = f.get(garment) or f.get("all") or "regular"
+    return s if s in FIT_STYLES else "regular"
+
+
+def adjustments(cfg):
+    """{key: mm} of the person's fit corrections, clamped to their allowed range."""
+    out = {}
+    for k, v in ((cfg or {}).get("adjust") or {}).items():
+        if k in ADJ:
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                continue
+            lo, hi = ADJ[k][5], ADJ[k][6]
+            if f:
+                out[k] = max(lo, min(hi, f))
+    return out
+
+
+def prepare(m, cfg, garment, style=None):
+    """Measurements for drafting `garment`: corrections that change a measurement are added
+    to it; the fit style and the remaining corrections ride along in m["_fit"]."""
+    m2 = {k: v for k, v in m.items() if k != "_fit"}
+    adj = adjustments(cfg)
+    st = style if style in FIT_STYLES else style_for(cfg, garment)
+    fit = {"style": st, "k": FIT_STYLES[st][0]}
+    for k, v in adj.items():
+        kind, name = ADJ[k][4].split(":")
+        if kind == "m":
+            if name in m2:
+                m2[name] = float(m2[name]) + v
+            if k == "shoulder_width" and "sleeve" in m2:
+                m2["sleeve"] = float(m2["sleeve"]) - v / 2     # the cuff stays at the wrist
+            elif name == "skirt_length":
+                fit["skirt_length"] = v      # no skirt length given: added to the default
+        elif kind == "g":
+            fit.setdefault("g", {})[name] = v
+        else:
+            fit[name] = v
+    m2["_fit"] = fit
+    return m2
+
+
+def ease_k(m):
+    return float((m.get("_fit") or {}).get("k", 1.0))
+
+
+def extra(m, name):
+    """A correction the builders read directly (hip_ease, seat_ease, top_length, ...), mm."""
+    return float((m.get("_fit") or {}).get(name, 0.0))
+
+
+def scaled_ease(m, base, floor=MIN_EASE, extra_name=None):
+    """base ease (mm) under the person's fit style, plus a correction, never below floor."""
+    e = base * ease_k(m) + (extra(m, extra_name) if extra_name else 0.0)
+    return max(min(floor, base), e)
+
+
+def apply_block(m, g):
+    """Garment block params (a copy) under the fit style and the block corrections."""
+    g0, g = g, dict(g)
+    k = ease_k(m)
+    for name in ("ease", "waist_ease", "hip_ease"):
+        if name in g:
+            g[name] = g[name] * k
+    for name, v in ((m.get("_fit") or {}).get("g") or {}).items():
+        if name in g:
+            g[name] = g[name] + v
+    if "hip_ease" in g:
+        g["hip_ease"] += extra(m, "hip_ease")
+    for name, fl in BLOCK_FLOOR.items():
+        if name in g:
+            g[name] = max(min(fl, g0[name]), g[name])
+    if g.get("cb_len"):
+        g["cb_len"] = g["cb_len"] + extra(m, "top_length")
+    return g
+
+
+# ------------------------------------------------------------------ stamp
+
+def measurement_code(cfg):
+    """6-character code of everything that shapes the pattern: measurements, fit, corrections."""
+    keep = {k: v for k, v in (cfg or {}).items()
+            if not str(k).startswith("_") and (k in ("fit", "adjust") or not isinstance(v, (dict, list)))}
+    blob = json.dumps(keep, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha1(blob).hexdigest()[:6].upper()
+
+
+def stamp(cfg, name, style=None, date=None):
+    """'Jeff · 2026-11-07 · #3F9A1C' (+ ' · slim' when the fit is not regular)."""
+    d = date or datetime.date.today().isoformat()
+    parts = [name or "?", d, "#" + measurement_code(cfg)]
+    if style and style != "regular":
+        parts.append(style)
+    return " · ".join(parts)
+
+
+def person_name(cfg, path=None):
+    import os
+    n = (cfg or {}).get("_person") or (cfg or {}).get("_name")
+    if n:
+        return str(n)
+    if path:
+        stem = os.path.splitext(os.path.basename(path))[0]
+        return stem if stem != "measurements" else "me"
+    return "me"
+
+
+if __name__ == "__main__":
+    import sys
+    path = sys.argv[1] if len(sys.argv) > 1 else None
+    if not path:
+        raise SystemExit("usage: python tools\\fit.py <measurements.json>   (checks the measurements)")
+    with open(path) as f:
+        cfg = json.load(f)
+    iss = check_measurements(cfg, "mm", women=any(k in cfg for k in ("high_bust", "apex_depth")))
+    for line in report(iss) or ["all measurements look plausible"]:
+        print(line)
+    print("code #%s" % measurement_code(cfg))
+    sys.exit(1 if has_errors(iss) else 0)

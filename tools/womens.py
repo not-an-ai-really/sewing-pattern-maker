@@ -26,7 +26,8 @@ import numpy as np
 
 from drafting import (P, unit, cubic, catmull, plen, split_at_y, rect, Outline, Piece, Garment,
                       GARMENT_BLOCK, body_block, armhole_notch, sleeve_base, one_piece_sleeve,
-                      MM_PER_IN)
+                      MM_PER_IN, block)
+from fit import scaled_ease, extra
 import garments
 from garments import inch
 from coats import pull_on_pants
@@ -49,7 +50,7 @@ def womens_measurements(m):
     w.setdefault("apex_depth", 0.62 * m["nape_waist"] + 10.0)
     w.setdefault("apex_span", w["bust"] / 5.4)
     w.setdefault("waist_hip", 200.0)
-    w.setdefault("skirt_length", round(0.37 * m["height"]))
+    w.setdefault("skirt_length", round(0.37 * m["height"]) + extra(m, "skirt_length"))
     w.setdefault("dress_length", round(0.56 * m["height"]))
     return w
 
@@ -198,7 +199,7 @@ def make_skirt(m):
                 "the front and the back, so it is the easiest garment here.")
     T = G.title.upper()
     SA, HEM = 15.0, 30.0
-    E = 90.0                                     # hip ease: it has to pull over the hips
+    E = max(65.0, scaled_ease(w, 90.0, extra_name="hip_ease"))   # hip ease: it has to pull over the hips
     hip = w["seat"]
     Lsk = float(w["skirt_length"])
     cas, turn = 38.0, 10.0                       # 32 mm elastic casing + turn-under
@@ -283,7 +284,7 @@ def make_skirt(m):
 
 def make_blouse(m):
     w = womens_measurements(m)
-    g = dict(GARMENT_BLOCK["blouse"])
+    g = block(w, "blouse")
     G = Garment("blouse", "Shell blouse", "B",
                 {"self": ("light woven: cotton lawn, voile, rayon, crepe, linen", 1120),
                  "interfacing": ("light fusible interfacing (facings)", 1120)},
@@ -292,7 +293,7 @@ def make_blouse(m):
     T = G.title.upper()
     SA, NSA, HEM = 15.0, 10.0, 25.0
     tmp = body_block(w, g)
-    hem_y = tmp["wy"] + w["waist_hip"]           # hip length
+    hem_y = tmp["wy"] + w["waist_hip"] + extra(w, "top_length")   # hip length
     bk, fr, b, d = bodice(G, T, w, g, hem_y, 10.0, SA, NSA, HEM, back_cb="fold",
                           min_waist=w["bust"] + 40)
     slit = 110.0
@@ -363,7 +364,7 @@ def make_blouse(m):
 
 def make_dress(m):
     w = womens_measurements(m)
-    g = dict(GARMENT_BLOCK["dress"])
+    g = block(w, "dress")
     G = Garment("dress", "Shift dress", "E",
                 {"self": ("medium woven: cotton sateen, linen, ponte-free crepe, chambray", 1450),
                  "interfacing": ("light fusible interfacing (facings)", 1120)},
@@ -371,7 +372,7 @@ def make_dress(m):
                 "invisible zip in the back seam, a jewel neckline with facings, short sleeves.")
     T = G.title.upper()
     SA, NSA, HEM = 15.0, 10.0, 40.0
-    hem_y = 20.0 + float(w["dress_length"])
+    hem_y = 20.0 + float(w["dress_length"]) + extra(w, "top_length")
     bk, fr, b, d = bodice(G, T, w, g, hem_y, 40.0, SA, NSA, HEM, back_cb="seam")
     zip_len = 560.0                              # 22 in invisible zip
     zip_end = 20.0 + zip_len - 20.0

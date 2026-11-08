@@ -3,7 +3,9 @@ rem Headless self-tests (no projector needed):
 rem   1. keystone: homography + inverse warp round-trip, --sides handedness, fit, tiling
 rem   2. pattern_tool: rendered skirt / vest / collar / jacket geometry vs drafted dimensions
 rem   3. wardrobe: seam-length checks for every garment (no files written)
-rem   4. paper: page scale 1:1, nesting without overlaps, a 2-piece PDF
+rem   4. sweep: every garment for ~50 made-up bodies (sizes, shapes, fit styles)
+rem   5. fit: the sample measurement files pass the measurement checks
+rem   6. paper: page scale 1:1, nesting without overlaps, a 2-piece PDF, a 36 in roll
 cd /d "%~dp0"
 echo === keystone selftest ===
 python tools\keystone.py selftest || goto fail
@@ -14,6 +16,12 @@ python tools\wardrobe.py --check || goto fail
 echo === wardrobe seam checks, sample woman + sample man ===
 python tools\wardrobe.py --check --measurements models\womens_sample.json || goto fail
 python tools\wardrobe.py --check --measurements models\mens_sample.json || goto fail
+echo === size sweep: ~50 made-up bodies x every garment x fit styles ===
+python tools\sweep.py || goto fail
+echo === measurement checks: the three sample files ===
+python tools\fit.py models\measurements.json || goto fail
+python tools\fit.py models\mens_sample.json || goto fail
+python tools\fit.py models\womens_sample.json || goto fail
 echo === paper selftest ===
 python tools\paper.py --selftest || goto fail
 echo ALL SELFTESTS HEADLESS PASS

@@ -12,3 +12,4 @@ build/
 dist/
 *.spec
 out/womens_test/
+out/test_*/

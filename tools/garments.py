@@ -24,7 +24,8 @@ import numpy as np
 from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_y, rot,
                       hline_inside, rect, rounded_rect_bottom, mirror_x, Outline, Piece,
                       Garment, GARMENT_BLOCK, body_block, armhole_notch, sleeve_base,
-                      one_piece_sleeve, two_piece_sleeve, MM_PER_IN)
+                      one_piece_sleeve, two_piece_sleeve, MM_PER_IN, block)
+from fit import scaled_ease
 
 IN = MM_PER_IN
 
@@ -72,7 +73,7 @@ def rect_piece(T, name, w, h, cuts, sa=10.0, info=None, fold_line=None, vertical
 # ================================================================== T-SHIRT
 
 def make_tee(m):
-    g = GARMENT_BLOCK["tee"]
+    g = block(m, "tee")
     b = body_block(m, g)
     G = Garment("tee", "T-shirt", "T",
                 {"self": ("cotton or cotton/elastane jersey with at least 30% crosswise "
@@ -198,7 +199,7 @@ def make_tee(m):
 # ================================================================== SHIRT
 
 def make_shirt(m):
-    g = GARMENT_BLOCK["shirt"]
+    g = block(m, "shirt")
     b = body_block(m, g)
     G = Garment("shirt", "Button-up shirt", "H",
                 {"self": ("shirting: cotton poplin, oxford, chambray or flannel", 1450),
@@ -504,7 +505,7 @@ def make_shirt(m):
 # ================================================================== VEST
 
 def make_vest(m):
-    g = GARMENT_BLOCK["vest"]
+    g = block(m, "vest")
     b = body_block(m, g)
     G = Garment("vest", "Vest", "V",
                 {"self": ("medium-weight twill, canvas, corduroy or wool", 1450),
@@ -715,7 +716,7 @@ def make_vest(m):
 # ================================================================== JACKET
 
 def make_jacket(m):
-    g = GARMENT_BLOCK["jacket"]
+    g = block(m, "jacket")
     b = body_block(m, g)
     G = Garment("jacket", "Chore jacket", "J",
                 {"self": ("cotton canvas, duck, denim or heavy twill", 1450),
@@ -911,7 +912,7 @@ def make_jacket(m):
 # ================================================================== SPORT COAT
 
 def make_sport_coat(m):
-    g = GARMENT_BLOCK["sport_coat"]
+    g = block(m, "sport_coat")
     b = body_block(m, g)
     G = Garment("sport_coat", "Sport coat", "S",
                 {"self": ("wool suiting, tweed, linen or cotton twill", 1450),
@@ -1370,18 +1371,12 @@ def make_sport_coat(m):
 
 # ================================================================== PANTS
 
-def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
-    """Flat-front trousers. inseam=<mm> cuts the same draft off above the knee for SHORTS
-    (same waist, pockets, fly and welts; the legs end square at that inseam)."""
+def trouser_draft(m, inseam=None):
+    """The trouser legs, shared by the trousers, the shorts and the trouser muslin: front and
+    back side seams, crotch / seat curves and inseams (seam lines, mm, y down from the waist
+    seam), the back trued to the front. inseam=<mm> cuts the legs square at that inseam.
+    Returns a dict of every value the builders use."""
     short = inseam is not None
-    G = Garment(key, title, prefix,
-                {"self": ("cotton twill, chino, denim, wool flannel or suiting", 1450),
-                 "interfacing": ("medium fusible interfacing", 1120),
-                 "pocketing": ("cotton pocketing", 1120)},
-                ("Flat-front shorts, %.0f in inseam: " % (inseam / IN) if short else "Flat-front trousers: ")
-                + "slant front pockets, zip fly, single-welt back pockets, "
-                "a two-piece waistband with a CB seam (easy to let out) and seven belt loops.")
-    T = G.title.upper()
     S = m["seat"]
     W = m["pant_waist"] + 15                 # finished waist (15 mm ease)
     R = m["rise"]
@@ -1391,7 +1386,6 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
     yk = ycl + m["inseam"] / 2 - 50          # knee (of the full-length draft)
     yhem_full = ycl + m["inseam"]
     yhem = ycl + (inseam if short else m["inseam"])
-    SA, WSA, CBSA, HEM = 15.0, 10.0, 25.0, (30.0 if short else 50.0)
 
     def leg(pts):
         """A leg edge drafted to the full length, cut square at the shorts hem."""
@@ -1400,7 +1394,8 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
         return [q for q in pts if q[1] < yhem - 1e-6] + [P(x_at_y(pts, yhem, last=False), yhem)]
 
     # ---- FRONT (side seam on the left, CF on the right; = wearer's RIGHT front as printed)
-    Hf = (S + 60) / 4 - 15
+    SE = scaled_ease(m, 60.0, floor=30.0, extra_name="seat_ease")   # seat ease
+    Hf = (S + SE) / 4 - 15
     ext_f = S / 16 + 5
     cf_w = P(Hf - 12, 0)
     xc = (Hf + ext_f) / 2 - 5                # crease
@@ -1414,6 +1409,89 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
     inseam_f = leg(catmull([P(Hf + ext_f, ycl), P(xc + Kf / 2 + 25, ycl + 160), P(xc + Kf / 2, yk)], 12)
                    + [P(xc + Hmf / 2, yhem_full)])
     hem_fx = inseam_f[-1][0]
+
+    Hb = (S + SE) / 4 + 15
+    ext_b = S / 10 + 15
+    cb_w = P(Hb - 40, -35)
+    wb_ = W / 4 + 10 + 20                     # +20 dart
+    dxw = math.sqrt(wb_ ** 2 - 35 ** 2)
+    side_wb = cb_w + P(-dxw, 35)
+    xcb_ = (Hb + ext_b) / 2 - 10
+    Kb, Hmb = 310.0, 240.0
+    sideb = leg(catmull([side_wb, P(-6, yh * 0.55), P(-8, yh), P(0, ycl), P(xcb_ - Kb / 2, yk)], 12)
+                + [P(xcb_ - Hmb / 2, yhem_full)])
+    slope = (Hb - cb_w[0]) / (yh - cb_w[1])
+    ymid = yh + 0.45 * (ycl - yh)
+    cbm = P(Hb + slope * (ymid - yh), ymid)
+
+    def back_inseam(drop):
+        return leg(catmull([P(Hb + ext_b, ycl + drop), P(xcb_ + Kb / 2 + 45, ycl + 160 + drop),
+                            P(xcb_ + Kb / 2, yk)], 12) + [P(xcb_ + Hmb / 2, yhem_full)])
+
+    # TRUE the back inseam: it is drafted 10 mm below the crotch line so it comes out a few mm
+    # shorter than the front (stretched to fit when sewn). Very full seats push the back crotch
+    # point out and make it LONGER; then drop it further (as a tailor would) until the front is
+    # 5 mm longer again.
+    drop = 10.0
+    fr_in = plen(inseam_f)
+    if not 0.0 <= fr_in - plen(back_inseam(drop)) <= 10.0:
+        lo, hi = -40.0, 80.0
+        for _ in range(50):
+            mid = (lo + hi) / 2
+            if fr_in - plen(back_inseam(mid)) < 5.0:
+                lo = mid
+            else:
+                hi = mid
+        drop = (lo + hi) / 2
+    inseamb = back_inseam(drop)
+    # TRUE the back side seam: front and back waist corners sit at different distances from
+    # the seat line, so a big belly (waist > seat) makes the back side seam longer and a pear
+    # shape (seat >> waist) makes it shorter. Past 4 mm, the back's waist corner slides along
+    # its side seam to bring it within 4 mm; the back dart takes up the change in waist length
+    # so the waistband still fits.
+    dart = 20.0
+    dlen = plen(sideb) - plen(side)
+    if abs(dlen) > 4.0:
+        t = dlen - math.copysign(4.0, dlen)          # + trims the top, - extends it
+        if t > 0:
+            acc = 0.0
+            for i in range(len(sideb) - 1):
+                seg = float(np.hypot(*(sideb[i + 1] - sideb[i])))
+                if acc + seg >= t and seg > 0:
+                    new_top = sideb[i] + (sideb[i + 1] - sideb[i]) * ((t - acc) / seg)
+                    sideb = [new_top] + list(sideb[i + 1:])
+                    break
+                acc += seg
+        else:
+            new_top = sideb[0] + unit(sideb[0] - sideb[1]) * (-t)
+            sideb = [new_top] + list(sideb)
+        side_wb = sideb[0]
+        dart = max(8.0, min(40.0, 20.0 + float(np.hypot(*(cb_w - side_wb))) - wb_))
+    seat = [cb_w, P(Hb, yh), cbm] + cubic(cbm, cbm + P(slope * 40, 40), P(Hb + ext_b - 70, ycl + drop),
+                                          P(Hb + ext_b, ycl + drop), 16)[1:]
+    return dict(S=S, W=W, R=R, band=band, ycl=ycl, yh=yh, yk=yk, yhem_full=yhem_full, yhem=yhem, SE=SE, Hf=Hf, ext_f=ext_f, cf_w=cf_w, xc=xc, Kf=Kf, Hmf=Hmf, wf=wf, side_w=side_w, side=side, crotch=crotch, inseam_f=inseam_f, hem_fx=hem_fx, Hb=Hb, ext_b=ext_b, cb_w=cb_w, wb_=wb_, side_wb=side_wb, xcb_=xcb_, Kb=Kb, Hmb=Hmb, sideb=sideb, slope=slope, cbm=cbm, drop=drop, inseamb=inseamb, dart=dart, seat=seat)
+
+
+def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
+    """Flat-front trousers. inseam=<mm> cuts the same draft off above the knee for SHORTS
+    (same waist, pockets, fly and welts; the legs end square at that inseam)."""
+    short = inseam is not None
+    G = Garment(key, title, prefix,
+                {"self": ("cotton twill, chino, denim, wool flannel or suiting", 1450),
+                 "interfacing": ("medium fusible interfacing", 1120),
+                 "pocketing": ("cotton pocketing", 1120)},
+                ("Flat-front shorts, %.0f in inseam: " % (inseam / IN) if short else "Flat-front trousers: ")
+                + "slant front pockets, zip fly, single-welt back pockets, "
+                "a two-piece waistband with a CB seam (easy to let out) and seven belt loops.")
+    T = G.title.upper()
+    D = trouser_draft(m, inseam)
+    (S, W, R, band, ycl, yh, yk, yhem_full, yhem, SE, Hf, ext_f, cf_w, xc, Kf, Hmf, wf, side_w, side,
+     crotch, inseam_f, hem_fx) = (D[k] for k in ("S", "W", "R", "band", "ycl", "yh", "yk", "yhem_full",
+                                                 "yhem", "SE", "Hf", "ext_f", "cf_w", "xc", "Kf", "Hmf",
+                                                 "wf", "side_w", "side", "crotch", "inseam_f", "hem_fx"))
+    SA, WSA, CBSA, HEM = 15.0, 10.0, 25.0, (30.0 if short else 50.0)
+
+    # ---- FRONT (side seam on the left, CF on the right; = wearer's RIGHT front as printed)
     op_top = side_w + P(42, 0)
     op_y = 180.0
     op_bot = P(x_at_y(side, op_y, last=False), op_y)
@@ -1445,27 +1523,13 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
     fr.notch(P(Hf, 205), "Z")
     fr.grain = (P(xc, ycl + (40 if short else 400)), P(xc, yhem - (40 if short else 200)))
     fr.label_at = P(xc - 30, ycl + 330) if not short else P(xc - 10, (ycl + yhem) / 2 + 20)
-    fr.info = ["waist %.0f finished (+15 ease)" % W, "seat %.0f finished" % (S + 60)]
+    fr.info = ["waist %.0f finished (+15 ease)" % W, "seat %.0f finished" % (S + SE)]
     fr_waist = float(np.hypot(*(cf_w - side_w)))
 
-    # ---- BACK
-    Hb = (S + 60) / 4 + 15
-    ext_b = S / 10 + 15
-    cb_w = P(Hb - 40, -35)
-    wb_ = W / 4 + 10 + 20                     # +20 dart
-    dxw = math.sqrt(wb_ ** 2 - 35 ** 2)
-    side_wb = cb_w + P(-dxw, 35)
-    xcb_ = (Hb + ext_b) / 2 - 10
-    Kb, Hmb = 310.0, 240.0
-    sideb = leg(catmull([side_wb, P(-6, yh * 0.55), P(-8, yh), P(0, ycl), P(xcb_ - Kb / 2, yk)], 12)
-                + [P(xcb_ - Hmb / 2, yhem_full)])
-    slope = (Hb - cb_w[0]) / (yh - cb_w[1])
-    ymid = yh + 0.45 * (ycl - yh)
-    cbm = P(Hb + slope * (ymid - yh), ymid)
-    seat = [cb_w, P(Hb, yh), cbm] + cubic(cbm, cbm + P(slope * 40, 40), P(Hb + ext_b - 70, ycl + 10),
-                                          P(Hb + ext_b, ycl + 10), 16)[1:]
-    inseamb = leg(catmull([P(Hb + ext_b, ycl + 10), P(xcb_ + Kb / 2 + 45, ycl + 170), P(xcb_ + Kb / 2, yk)], 12)
-                  + [P(xcb_ + Hmb / 2, yhem_full)])
+    # ---- BACK (trued to the front in trouser_draft)
+    (Hb, ext_b, cb_w, wb_, side_wb, xcb_, Kb, Hmb, sideb, slope, cbm, drop, inseamb, dart, seat) = (
+        D[k] for k in ("Hb", "ext_b", "cb_w", "wb_", "side_wb", "xcb_", "Kb", "Hmb", "sideb", "slope",
+                       "cbm", "drop", "inseamb", "dart", "seat"))
     o = Outline(side_wb)
     o.path(sideb, SA, "side")
     o.to(P(inseamb[-1][0], yhem), HEM, "hem")
@@ -1478,16 +1542,16 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
     for y, t in ((yh, "SEAT"), (ycl, "CROTCH"), (yk, "KNEE")):
         if y >= yhem - 20:
             continue
-        x1 = x_at_y(inseamb, y) if y >= ycl + 10 else Hb + slope * (y - yh)
+        x1 = x_at_y(inseamb, y) if y >= ycl + drop else Hb + slope * (y - yh)
         bk.lines.append(([P(x_at_y(sideb, y, last=False), y), P(x1, y)], "ref"))
         bk.texts.append((P(xcb_ - 130, y - 7), t, 11, 0))
     wdir = unit(cb_w - side_wb)
     dn = np.array([-wdir[1], wdir[0]])
     if dn[1] < 0:
         dn = -dn
-    dc = side_wb + wdir * (wb_ / 2)
+    dc = side_wb + wdir * (float(np.hypot(*(cb_w - side_wb))) / 2)
     tip = dc + dn * 110
-    bk.lines.append(([dc - wdir * 10, tip, dc + wdir * 10], "dart"))
+    bk.lines.append(([dc - wdir * dart / 2, tip, dc + wdir * dart / 2], "dart"))
     bk.texts.append((tip + P(6, 10), "DART", 11, 0))
     pc_c = dc + dn * 65
     for off, txt in ((7.5, "WELT STITCH LINE"), (-7.5, "FACING STITCH LINE")):
@@ -1500,8 +1564,8 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
     bk.notch(P(Hb, yh), "S")
     bk.grain = (P(xcb_, ycl + (40 if short else 400)), P(xcb_, yhem - (40 if short else 200)))
     bk.label_at = P(xcb_ - 30, ycl + 330) if not short else P(xcb_ - 10, (ycl + yhem) / 2 + 20)
-    bk.info = ["CB seat seam: 25 mm SA (let-out)", "dart 20 x 110"]
-    bk_waist = bk.edge_len("waist") - 20
+    bk.info = ["CB seat seam: 25 mm SA (let-out)", "dart %.0f x 110" % dart]
+    bk_waist = bk.edge_len("waist") - dart
 
     # ---- WAISTBAND halves (left ends at the fly edge, right extends under the fly)
     half = W / 2
@@ -1596,7 +1660,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
             psp.edge_len("side"), plen(s_part), 1)
 
     zin = 7 if short else 9
-    G.finished = [("waist", W), ("seat", S + 60), ("inseam", yhem - ycl),
+    G.finished = [("waist", W), ("seat", S + SE), ("inseam", yhem - ycl),
                   ("outseam incl. waistband", band + yhem), ("hem width", hem_fx - side[-1][0] + inseamb[-1][0] - sideb[-1][0])]
     G.notions = ["1 trouser zip, %d in metal (shorten from the top)" % zin,
                  "1 trouser hook & bar + 1 15 mm inside button",

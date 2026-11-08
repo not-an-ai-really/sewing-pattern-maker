@@ -45,6 +45,7 @@ from PIL import Image, PngImagePlugin
 import pattern_tool as pt   # gauge_canvas / draw_inch_rulers / RULER_BAND
 from drafting import unit, signed_area, offset_outline, plen, cut_lines, hline_inside, MM_PER_IN
 from garments import BUILDERS
+import fit
 
 DPI = 100.0
 
@@ -243,6 +244,18 @@ def draw_piece(ax, pc, ox, oy, paper=False):
     ax.text(*T(lab), "%s\n%s" % (pc.garment, "\n".join(lines)), color="black", fontsize=fs,
             fontweight="bold", ha="center", va="center", rotation=pc.label_rot, zorder=6,
             linespacing=1.15, bbox=box)
+    stamp = getattr(pc, "stamp", None)
+    if stamp:
+        # whose pattern, when, and which measurements: just above the ID block, so a piece cut
+        # out of paper still says it
+        block = 1.15 * 0.353 * fs * (len(lines) + 1)
+        sfs = min(max(9.0, 0.45 * fs), along * 0.9 / (0.21 * len(stamp)))
+        if sfs >= 7.0:
+            th = math.radians(pc.label_rot)
+            up = np.array([-math.sin(th), -math.cos(th)])      # the text's "up" in piece mm (y down)
+            d = block / 2 + 3 + 0.6 * 0.353 * sfs
+            ax.text(*T(lab + up * d), stamp, color="black", fontsize=sfs, ha="center", va="center",
+                    rotation=pc.label_rot, zorder=6, bbox=box)
     if pc.info and (not horiz or (by1 - by0) >= 200):
         block = 1.15 * 0.353 * fs * (len(lines) + 1)   # height of the ID block, mm
         if horiz:                                      # under the ID block
@@ -292,8 +305,9 @@ def render_piece(pc, out_png):
     clip = plt.Rectangle((x0 + sx, y0 + sy), x1 - x0, y1 - y0 + 60, transform=ax.transData)
     draw_piece(ax, pc, sx, sy)
     clip_all(ax, clip)
-    ax.text(x0 + sx, y1 + sy + 30, "%s — %s %s — %s — 1:1 @ %d dpi — cut on the white edge, "
-            "stitch on the grey dashes" % (pc.garment, pc.id, pc.name, pc.cut_text(), DPI),
+    ax.text(x0 + sx, y1 + sy + 30, "%s — %s %s — %s — %s1:1 @ %d dpi — cut on the white edge, "
+            "stitch on the grey dashes" % (pc.garment, pc.id, pc.name, pc.cut_text(),
+                                           (pc.stamp + " — ") if getattr(pc, "stamp", None) else "", DPI),
             color="white", fontsize=20, va="center")
     pt.draw_inch_rulers(ax, DPI, grid=False)
     mpp = MM_PER_IN / DPI
@@ -313,6 +327,8 @@ def render_piece(pc, out_png):
     # window and adds its own caption + rulers
     meta.add_text("pattern:content_px", "%d,%d,%d,%d" % (col(x0), row(y0), col(x1), row(y1)))
     meta.add_text("pattern:label", "%s %s" % (pc.id, pc.name))
+    if getattr(pc, "stamp", None):
+        meta.add_text("pattern:stamp", pc.stamp)
     img.save(out_png, dpi=(DPI, DPI), pnginfo=meta)
     return dict(file=out_png, gx0=gx0, vtop=vtop, sx=sx, sy=sy)
 
@@ -348,11 +364,13 @@ RES = 5.0          # layout raster, mm per cell
 GAP = 1            # cells kept clear around each piece
 
 
-def _oriented(pc, how):
+def _oriented(pc, how, nap=False):
     """Candidate placements of a piece's cut line with the grain along the fabric length
     (+x). Returns [(poly mm, fold-ok?)]; poly is shifted so its bbox starts at (0, 0).
     Grain may run either way (no nap); pair/two/fold pieces may also be flipped, since
-    the double layer gives both mirror images anyway."""
+    the double layer gives both mirror images anyway. nap=True (napped fabric, one-way
+    print): every piece keeps its top toward the same end of the fabric, so no 180 degree
+    turn; a flip across the length is still fine (it keeps the top end)."""
     g0, g1 = pc.grain if pc.grain is not None else ((0, 0), (0, 1))
     gd = np.asarray(g1, float) - np.asarray(g0, float)
     base = -math.atan2(gd[1], gd[0]) + (math.radians(45) if how == "bias" else 0.0)
@@ -360,7 +378,7 @@ def _oriented(pc, how):
     fold_pts = np.array([q for a, b in pc.fold for q in (a, b)]) if pc.fold else None
     out = []
     flips = (1, -1) if how in ("pair", "two", "fold") else (1,)
-    for extra in (0.0, math.pi):
+    for extra in ((0.0,) if nap else (0.0, math.pi)):
         c, s = math.cos(base + extra), math.sin(base + extra)
         Rm = np.array([[c, -s], [s, c]])
         for fl in flips:
@@ -388,12 +406,12 @@ def _raster(poly):
     return big
 
 
-def _pack_once(order, rows, cols):
+def _pack_once(order, rows, cols, nap=False):
     occ = np.zeros((rows, cols), np.float32)
     placed = []
     for pc, how in order:
         best = None
-        for poly, fold_ok in _oriented(pc, how):
+        for poly, fold_ok in _oriented(pc, how, nap):
             if not fold_ok:
                 continue
             msk = _raster(poly)
@@ -426,7 +444,7 @@ def _pack_once(order, rows, cols):
     return placed, ((used.max() + 1) * RES if len(used) else 0.0)
 
 
-def pack(items, width_mm, max_len_mm=12000.0):
+def pack(items, width_mm, max_len_mm=12000.0, nap=False):
     """Bottom-left raster packing on the folded fabric (width_mm = half the fabric width).
     items: [(piece, how)]; returns placements [(piece, how, poly_in_fabric_mm)] and the used
     length (mm). Fold pieces always touch the fold (y = 0). Single-layer pieces go last,
@@ -443,17 +461,19 @@ def pack(items, width_mm, max_len_mm=12000.0):
     for key in keys:
         main = sorted([it for it in items if it[1] in ("pair", "two", "fold")], key=key)
         rest = sorted([it for it in items if it[1] not in ("pair", "two", "fold")], key=lambda it: -area(it[0]))
-        res = _pack_once(main + rest, rows, cols)
+        res = _pack_once(main + rest, rows, cols, nap)
         if best is None or res[1] < best[1] - 1e-6:
             best = res
     return best
 
 
-def layout_fabric(G, fabric):
+def layout_fabric(G, fabric, nap=False, width=None):
     """Placements for one fabric, all on the fabric folded lengthwise. Mirror pairs, twos
     and fold pieces are cut through both layers; single-layer and bias pieces are packed
-    into the gaps and cut from that area after the remnant is unfolded."""
-    desc, width = G.fabrics[fabric]
+    into the gaps and cut from that area after the remnant is unfolded. width (mm)
+    overrides the garment's fabric width; nap=True lays every piece the same way up."""
+    desc, width0 = G.fabrics[fabric]
+    width = width or width0
     items = []
     for pc in G.pieces:
         for fab, n, how in pc.cuts:
@@ -463,8 +483,8 @@ def layout_fabric(G, fabric):
                 items += [(pc, how)] * (n // 2) + [(pc, "single")] * (n % 2)
             else:
                 items += [(pc, how)] * n
-    placed, length = pack(items, width / 2)
-    return dict(fabric=fabric, desc=desc, width=width, placed=placed, total=length)
+    placed, length = pack(items, width / 2, nap=nap)
+    return dict(fabric=fabric, desc=desc, width=width, placed=placed, total=length, nap=nap)
 
 
 def yards(mm):
@@ -485,7 +505,9 @@ def draw_layout(L, out_png, title):
     ax.text(-50, -55, title, fontsize=13, fontweight="bold", va="center")
     ax.text(0, -12, "Fabric folded lengthwise, right sides together: fold at the bottom, selvages at "
             "the top. Layout %.0f mm (%.2f yd) long. Shaded = cut from ONE layer: unfold that "
-            "area after cutting the rest." % (length, length / 914.4), fontsize=10, va="bottom")
+            "area after cutting the rest.%s" % (length, length / 914.4,
+                                                 "  NAP / ONE-WAY: every piece's top points the same way."
+                                                 if L.get("nap") else ""), fontsize=10, va="bottom")
     ax.add_patch(plt.Rectangle((0, 0), length + 40, width, facecolor="#f3efe6", edgecolor="#8a7f6a", lw=1))
     ax.plot([0, length + 40], [width, width], color="#8a7f6a", lw=2.5)
     ax.text(length + 50, width, "FOLD", fontsize=9, va="center", color="#5a5040")
@@ -607,9 +629,13 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
     h.append("<h2>1. Finished measurements</h2><table><tr><th>Measurement</th><th>Finished garment</th></tr>")
     for lab, v in G.finished:
         h.append("<tr><td>%s</td><td>%s</td></tr>" % (html.escape(lab), _fmt(v)))
-    h.append("</table><p class='small'>Drafted from <code>models/measurements.json</code>. Values marked "
-             "ESTIMATE there are guesses; replace them with tape measurements and rebuild before "
-             "cutting good fabric.</p>")
+    h.append("</table><p class='small'>Drafted for <b>%s</b>. The same name, date and code are printed on "
+             "every piece: cut only from pieces whose code matches this booklet. Fit: <b>%s</b> (%s).%s</p>" % (
+                 html.escape(getattr(G, "stamp", "") or "-"), getattr(G, "fit_style", "regular"),
+                 fit.FIT_STYLES[getattr(G, "fit_style", "regular")][1],
+                 (" Fit corrections: " + html.escape(", ".join("%s %+.0f mm" % (fit.ADJ[k][1].lower(), v)
+                                                                for k, v in G.adjust.items())) + ".")
+                 if getattr(G, "adjust", None) else ""))
 
     h.append("<h2>2. What to buy</h2><table><tr><th>Fabric</th><th>Width</th><th>Buy</th></tr>")
     for L in layouts:
@@ -619,8 +645,13 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
     for fab, (desc, w) in G.fabrics.items():
         if w is None:
             h.append("<tr><td><b>%s</b>: %s</td><td>-</td><td>see notions</td></tr>" % (fab, html.escape(desc)))
+    nap = any(L.get("nap") for L in layouts)
     h.append("</table><p class='small'>Yardage = measured cutting layout + 10%% (straightening, shrinkage, "
-             "a recut), for fabric without a nap or one-way print. Pre-wash washable fabrics first.</p>")
+             "a recut), %s. Pre-wash washable fabrics first.%s</p>" % (
+                 "laid out ONE WAY for a nap or one-way print (corduroy, velvet, a directional print): every "
+                 "piece's top points the same way" if nap else "for fabric without a nap or one-way print "
+                 "(for corduroy, velvet or a directional print, rebuild with the nap option: it needs more)",
+                 "".join(" <b>%s</b>" % html.escape(n) for n in getattr(G, "layout_notes", []))))
     h.append("<p><b>Notions</b></p><ul>%s</ul>" % "".join("<li>%s</li>" % html.escape(n) for n in G.notions))
 
     h.append("<h2>3. Pattern pieces</h2><p>Every piece is one PNG in <code>pieces/</code>. "
@@ -753,7 +784,67 @@ def write_index(out_root, garments, m_raw, summaries):
 def load_measurements(path):
     with open(path) as f:
         raw = json.load(f)
-    return raw, {k: float(v) for k, v in raw.items() if not k.startswith("_")}
+    return raw, {k: float(v) for k, v in raw.items()
+                 if not k.startswith("_") and not isinstance(v, (dict, list, str))}
+
+
+def parse_width(s):
+    """'45in', '45"', '115cm', '1150' (mm) -> mm, or None."""
+    if not s:
+        return None
+    t = str(s).strip().lower().replace('"', "in").replace(" ", "")
+    for suf, f in (("in", MM_PER_IN), ("cm", 10.0), ("mm", 1.0)):
+        if t.endswith(suf):
+            return float(t[:-len(suf)]) * f
+    v = float(t)
+    return v * MM_PER_IN if v < 80 else v          # a bare 45 or 60 means inches
+
+
+def build_garment(gname, raw, m, style=None, name=None):
+    """Draft one garment for this person: fit style + corrections applied (fit.prepare), and
+    the stamp (name, date, measurement code) set on the garment and every piece."""
+    st = style if style in fit.FIT_STYLES else fit.style_for(raw, gname)
+    G = BUILDERS[gname](fit.prepare(m, raw, gname, st))
+    G.fit_style = st
+    G.adjust = fit.adjustments(raw)
+    G.stamp = fit.stamp(raw, name or fit.person_name(raw), st)
+    for pc in G.pieces:
+        pc.stamp = G.stamp
+    return G
+
+
+# usable widths fabric is sold in (mm): 45, 54, 58 and 60 in
+STANDARD_WIDTHS = [1120.0, 1370.0, 1450.0, 1500.0]
+
+
+def garment_layouts(G, nap=False, width=None):
+    """Cutting layouts for every fabric the pieces use. width overrides the main fabric. When a
+    piece is too wide for the folded fabric (big sizes), the next wider standard width is used
+    and G.layout_notes says so, for the booklet's shopping list."""
+    layouts = []
+    G.layout_notes = []
+    for fab, (desc, w0) in G.fabrics.items():
+        if w0 is None or not any(c[0] == fab for pc in G.pieces for c in pc.cuts):
+            continue
+        asked = width if (width and fab == "self") else w0
+        tries = [asked] + [w0] + [s for s in STANDARD_WIDTHS if s > max(asked, w0)]
+        tries = list(dict.fromkeys(tries))
+        L = err = None
+        for w in tries:
+            try:
+                L = layout_fabric(G, fab, nap=nap, width=w)
+                break
+            except RuntimeError as ex:
+                err = ex
+        if L is None:
+            raise err
+        if L["width"] != asked:
+            G.layout_notes.append("At these measurements a piece is too wide for %.0f in (%.0f cm) %s folded "
+                                  "in half: buy %.0f in (%.0f cm) wide fabric." % (
+                                      asked / MM_PER_IN, asked / 10, fab, L["width"] / MM_PER_IN,
+                                      L["width"] / 10))
+        layouts.append(L)
+    return layouts
 
 
 def main(argv=None):
@@ -763,19 +854,40 @@ def main(argv=None):
     ap.add_argument("--out", default=os.path.join(PROJECT, "out", "wardrobe"))
     ap.add_argument("--check", action="store_true", help="seam checks only (no files)")
     ap.add_argument("--no-steps", action="store_true", help="skip the step diagrams (faster)")
+    ap.add_argument("--fit", choices=fit.FIT_ORDER,
+                    help="fit style for every garment (default: the person's file, else regular)")
+    ap.add_argument("--name", help="whose patterns (printed on every piece; default: the file's _person, "
+                                   "else its file name)")
+    ap.add_argument("--nap", action="store_true",
+                    help="napped fabric or one-way print: every piece laid the same way up")
+    ap.add_argument("--width", help="main fabric width: 45in, 60in, 115cm, 1500 (mm); default: as drafted")
+    ap.add_argument("--force", action="store_true",
+                    help="build even if a measurement looks impossible (see the ERROR lines)")
     args = ap.parse_args(argv)
     raw, m = load_measurements(args.measurements)
     names = args.only or list(BUILDERS)
     all_ok = True
     log = []
+    width = parse_width(args.width)
+    name = args.name or fit.person_name(raw, args.measurements)
 
     def say(s):
         print(s)
         log.append(s)
 
+    from womens import WOMENS
+    issues = fit.check_measurements(raw, "mm", women=any(n in WOMENS for n in (args.only or [])) or None)
+    for line in fit.report(issues):
+        say("  [MEASUREMENTS] " + line)
+    if fit.has_errors(issues) and not args.force:
+        say("A measurement looks impossible (ERROR above): fix %s, or add --force to build anyway."
+            % args.measurements)
+        print("WARDROBE FAIL")
+        return 2
+
     garments, summaries = [], []
     for gname in names:
-        G = BUILDERS[gname](m)
+        G = build_garment(gname, raw, m, args.fit, name)
         say("=== %s: %d pieces, %d steps" % (G.title.upper(), len(G.pieces), len(G.steps)))
         for label, a, b, tol in G.checks:
             ok = (a >= b) if tol is None else abs(a - b) <= tol
@@ -801,14 +913,14 @@ def main(argv=None):
             say("  [%s] %-4s %-22s PNG %6.1f x %6.1f mm vs drafted %6.1f x %6.1f%s" % (
                 "PASS" if ok else "FAIL", pc.id, pc.name, w, h, ew, eh,
                 "" if label_px >= 60 else "  (label not visible: %d px)" % label_px))
-        layouts = []
-        for fab, (desc, width) in G.fabrics.items():
-            if width is None or not any(c[0] == fab for pc in G.pieces for c in pc.cuts):
-                continue
-            L = layout_fabric(G, fab)
+        layouts = garment_layouts(G, nap=args.nap, width=width)
+        for note in G.layout_notes:
+            say("  NOTE " + note)
+        for L in layouts:
+            fab = L["fabric"]
             L["png"] = os.path.join(gdir, "layout_%s.png" % fab)
-            draw_layout(L, L["png"], "%s — %s (%s, %.0f mm wide)" % (G.title, fab, desc, width))
-            layouts.append(L)
+            draw_layout(L, L["png"], "%s — %s (%s, %.0f mm wide)%s" % (G.title, fab, L["desc"], L["width"],
+                                                                     "  —  ONE WAY (nap)" if args.nap else ""))
             say("  layout %-11s %.0f mm -> buy %s yd" % (fab, L["total"], "%g" % yards(L["total"])))
         steps_png = {}
         if not args.no_steps:

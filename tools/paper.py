@@ -7,6 +7,9 @@ the pieces out like a paper pattern.
     python tools\\paper.py --only shirt pants     # some garments
     python tools\\paper.py --paper a4             # A4 instead of Letter
     python tools\\paper.py --only shirt --pieces H3 H6
+    python tools\\paper.py --paper roll36           # ONE big 1:1 sheet, 36 in wide: copy shop / plotter,
+                                                 # and the PDF projector apps (Pattern Projector ...)
+    python tools\\paper.py --paper a0               # A0 pages (copy shops that only do A0)
     python tools\\paper.py --selftest
 
 Output: out\\wardrobe\\<garment>\\print\\<garment>_<paper>.pdf, one PDF per garment:
@@ -50,7 +53,12 @@ from drafting import MM_PER_IN
 from garments import BUILDERS
 import wardrobe as W
 
-PAPERS = {"letter": (215.9, 279.4), "a4": (210.0, 297.0)}   # mm, portrait
+PAPERS = {"letter": (215.9, 279.4), "a4": (210.0, 297.0), "a0": (841.0, 1189.0)}   # mm, portrait
+# wide-format rolls: one long page (no taping), cut into several only if longer than ROLL_MAX
+ROLLS = {"roll36": 914.4, "roll24": 609.6}
+ROLL_MAX = 4800.0    # mm: PDF readers refuse pages over 200 in (5080 mm)
+ROLL_MARGIN = 10.0
+ROLL_HEAD = 150.0    # mm at the top of a roll page: title, stamp, scale checks
 MARGIN = 12.0        # mm kept clear on every edge (printers can't print to the edge)
 NOTRIM_MARGIN = 8.0  # no-trim mode: printable margin; also the unprinted strip at each join
 OVERLAP = 15.0       # no-trim mode: shaded strip on the right / bottom that the next page lies over
@@ -246,7 +254,8 @@ def draw_tile_page(pdf, g, placed, c, r, cols, rows, G, pid_set):
         sub = ""
     ax.text(fx0 + 3, fy0 + 3, pid, fontsize=16, fontweight="bold", ha="left", va="top",
             bbox=dict(boxstyle="square,pad=0.25", facecolor="white", edgecolor=INK, lw=0.8))
-    ax.text(fx0 + 3, fy0 + 13.5, "%s  —  %s  —  print at 100%%%s" % (G.title, paper.upper(),
+    ax.text(fx0 + 3, fy0 + 13.5, "%s  —  %s%s  —  print at 100%%%s" % (
+            G.title, paper.upper(), ("  —  " + G.stamp) if getattr(G, "stamp", None) else "",
             ("\n" + sub) if sub else ""), fontsize=6.5, ha="left", va="top", color=grey,
             bbox=dict(boxstyle="square,pad=0.15", facecolor="white", edgecolor="none"))
     if not pieces_on_page(placed, c, r, g):
@@ -308,6 +317,10 @@ def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece,
     ax.text(x, y, "%s — paper pattern (%s)" % (G.title, paper.upper()), fontsize=15,
             fontweight="bold", va="top")
     y += 9
+    if getattr(G, "stamp", None):
+        ax.text(x, y - 1.5, "for " + G.stamp + "  (the same on every page and piece)", fontsize=8,
+                va="top", color=(0.3, 0.3, 0.3))
+        y += 5
     ax.text(x, y, _wrap("%d pieces on %d pattern pages (%d across x %d down) + these 2 pages. %s" % (
         len(placed), len(pids), cols, rows, G.blurb), 120), fontsize=7.5, va="top", linespacing=1.3)
     y += 13
@@ -423,7 +436,7 @@ def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=True, mo
     if not pcs:
         raise SystemExit("%s: no pieces match %s" % (G.title, pieces))
     widest = max(pc.bbox[1] - pc.bbox[0] for pc in pcs)
-    ncol = cols or max(3, int(math.ceil((widest + 3 * W.GAP * W.RES) / g.sx)))
+    ncol = cols or max(3 if g.pw < 400 else 1, int(math.ceil((widest + 3 * W.GAP * W.RES) / g.sx)))
     placed, sheet_w, sheet_h = shelf_pack(pcs, g.vw + (ncol - 1) * g.sx)
     ncols, nrows = page_grid(sheet_w, sheet_h, g)
     grid = [(c, r) for r in range(nrows) for c in range(ncols)]
@@ -445,6 +458,99 @@ def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=True, mo
         d["Title"] = "%s paper pattern (%s)" % (G.title, paper)
     return dict(pages=len(pages) + 2, cols=ncols, rows=nrows, sheet=(sheet_w, sheet_h), ids=pids,
                 blank=blank_ids, geo=g, placed=placed)
+
+
+# ------------------------------------------------------------------ wide-format roll (one long page)
+
+def _scale_checks(ax, x, y):
+    """4 x 4 in square (quarter-inch ticks) + 10 x 10 cm square side by side; returns width used."""
+    S = 4 * MM_PER_IN
+    ax.add_patch(plt.Rectangle((x, y), S, S, fill=False, edgecolor=INK, lw=1.2))
+    for k in range(0, 17):
+        t = 6 if k % 4 == 0 else 3
+        ax.plot([x + k * S / 16] * 2, [y, y + t], color=INK, lw=0.7)
+        ax.plot([x, x + t], [y + k * S / 16] * 2, color=INK, lw=0.7)
+    ax.text(x + S / 2, y + S / 2, "4 x 4 IN", fontsize=12, fontweight="bold", ha="center", va="center")
+    x2 = x + S + 12
+    ax.add_patch(plt.Rectangle((x2, y), 100, 100, fill=False, edgecolor=INK, lw=1.2))
+    for k in range(0, 11):
+        t = 5 if k % 5 == 0 else 3
+        ax.plot([x2 + k * 10] * 2, [y, y + t], color=INK, lw=0.7)
+        ax.plot([x2, x2 + t], [y + k * 10] * 2, color=INK, lw=0.7)
+    ax.text(x2 + 50, y + 50, "10 x 10 CM", fontsize=12, fontweight="bold", ha="center", va="center")
+    return S + 12 + 100
+
+
+def _roll_groups(pcs, inner_w):
+    """Split the pieces into roll pages: each page's nested sheet at most ROLL_MAX - head long,
+    no piece ever split across pages. Big pieces first, a piece goes on the first page that still
+    takes it."""
+    limit = ROLL_MAX - ROLL_HEAD - 2 * ROLL_MARGIN
+    area = lambda pc: (pc.bbox[1] - pc.bbox[0]) * (pc.bbox[3] - pc.bbox[2])
+    groups = []
+    for pc in sorted(pcs, key=lambda p: -area(p)):
+        for grp in groups:
+            placed, sw, sh = shelf_pack(grp + [pc], inner_w)
+            if sh <= limit and sw <= inner_w + 1e-6:
+                grp.append(pc)
+                break
+        else:
+            groups.append([pc])
+    return groups
+
+
+def make_roll_pdf(G, out_pdf, roll_w, pieces=None):
+    """The whole garment on one long 1:1 page roll_w mm wide (a 36 in plotter / copy shop roll,
+    and the right kind of PDF for projector apps): title, stamp and scale squares at the top,
+    every piece nested below it, nothing split. Longer than ROLL_MAX: several pages, pieces never
+    split between them."""
+    pcs = [pc for pc in G.pieces if pieces is None or pc.id in pieces]
+    if not pcs:
+        raise SystemExit("%s: no pieces match %s" % (G.title, pieces))
+    inner_w = roll_w - 2 * ROLL_MARGIN
+    too_wide = [pc.ref for pc in pcs if pc.bbox[1] - pc.bbox[0] + 2 * W.GAP * W.RES > inner_w]
+    if too_wide:
+        raise SystemExit("%s: %s wider than a %.0f in roll; use a wider roll or --paper letter" % (
+            G.title, ", ".join(too_wide), roll_w / MM_PER_IN))
+    groups = _roll_groups(pcs, inner_w)
+    os.makedirs(os.path.dirname(os.path.abspath(out_pdf)), exist_ok=True)
+    heights, sheets = [], []
+    with PdfPages(out_pdf) as pdf:
+        for gi, grp in enumerate(groups):
+            placed, sw, sh = shelf_pack(grp, inner_w)
+            ph = ROLL_HEAD + sh + 2 * ROLL_MARGIN
+            fig = plt.figure(figsize=(roll_w / MM_PER_IN, ph / MM_PER_IN))
+            ax = fig.add_axes([0, 0, 1, 1])
+            ax.set_xlim(0, roll_w)
+            ax.set_ylim(ph, 0)
+            ax.set_aspect("equal")
+            ax.axis("off")
+            x, y = ROLL_MARGIN + 4, ROLL_MARGIN + 4
+            ax.text(x, y, "%s — 1:1 pattern sheet%s" % (G.title, (" (part %d of %d)" % (gi + 1, len(groups)))
+                                                          if len(groups) > 1 else ""),
+                    fontsize=22, fontweight="bold", va="top")
+            if getattr(G, "stamp", None):
+                ax.text(x, y + 11, "for " + G.stamp, fontsize=12, va="top", color=(0.3, 0.3, 0.3))
+            ax.text(x, y + 20, _wrap("PRINT AT 100%% / ACTUAL SIZE on a %.0f in (%.0f mm) roll: never 'fit'. "
+                                     "Check both squares with a ruler first. Projector app: calibrate the app, "
+                                     "then check the squares on the fabric. Cut on the solid line (seam "
+                                     "allowance included); dashes = stitching line; same notch letter = "
+                                     "those points meet. Pieces: %s." % (
+                                         roll_w / MM_PER_IN, roll_w, ", ".join(pc.id for pc in grp)), 120),
+                    fontsize=9, va="top", linespacing=1.3)
+            used = _scale_checks(ax, x, y + 40)
+            ax.text(x + used + 14, y + 44, _wrap(G.blurb, 70), fontsize=9, va="top", color=(0.3, 0.3, 0.3))
+            oy = ROLL_MARGIN + ROLL_HEAD
+            ax.plot([ROLL_MARGIN, roll_w - ROLL_MARGIN], [oy - 6, oy - 6], color=(0.6, 0.6, 0.6), lw=0.5)
+            for pc, dx, dy in placed:
+                W.draw_piece(ax, pc, dx + ROLL_MARGIN, dy + oy, paper=True)
+            d = pdf.infodict()
+            d["Title"] = "%s 1:1 pattern sheet (%.0f in roll)" % (G.title, roll_w / MM_PER_IN)
+            pdf.savefig(fig)
+            plt.close(fig)
+            heights.append(ph)
+            sheets.append(placed)
+    return dict(pages=heights, placed=sheets, width=roll_w)
 
 
 def selftest():
@@ -497,7 +603,19 @@ def selftest():
     ok4 &= covered
     print("  [%s] no-trim: pages register edge-on-line (letter + a4), every piece inside the printed grid" %
           ("PASS" if ok4 else "FAIL"))
-    ok = ok1 and ok2 and ok3 and ok4
+    # roll: one long page per group, 1:1, no overlaps, every piece inside the paper width
+    rep3 = make_roll_pdf(G, out.replace(".pdf", "_roll36.pdf"), ROLLS["roll36"])
+    ov3 = any(a.intersects_path(b, filled=True) for grp in rep3["placed"]
+              for i, a in enumerate([MplPath(np.array(pc.cutline) + [dx, dy]) for pc, dx, dy in grp])
+              for b in [MplPath(np.array(pc.cutline) + [dx, dy]) for pc, dx, dy in grp][i + 1:])
+    inside3 = all(pc.bbox[1] + dx <= ROLLS["roll36"] - 2 * ROLL_MARGIN + 1e-6 and pc.bbox[0] + dx >= -1e-6
+                  for grp in rep3["placed"] for pc, dx, dy in grp)
+    n3 = sum(len(g_) for g_ in rep3["placed"])
+    ok5 = not ov3 and inside3 and n3 == len(G.pieces) and all(h <= 5080 for h in rep3["pages"])
+    print("  [%s] roll36: %d pieces on %d page(s) %s mm long, 36 in wide; overlaps: %s, inside: %s" % (
+        "PASS" if ok5 else "FAIL", n3, len(rep3["pages"]), "+".join("%.0f" % h for h in rep3["pages"]),
+        ov3, inside3))
+    ok = ok1 and ok2 and ok3 and ok4 and ok5
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
@@ -506,7 +624,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments (default all)")
     ap.add_argument("--pieces", nargs="*", help="piece IDs to include, e.g. H3 H6 (default all)")
-    ap.add_argument("--paper", choices=list(PAPERS), default="letter")
+    ap.add_argument("--paper", choices=list(PAPERS) + list(ROLLS), default="letter",
+                    help="letter, a4, a0 (tiled pages) or roll36 / roll24 (one long 1:1 sheet)")
+    ap.add_argument("--fit", choices=["slim", "regular", "relaxed"], help="fit style (see wardrobe.py)")
+    ap.add_argument("--name", help="whose patterns (printed on every page)")
     ap.add_argument("--cols", type=int, help="pages across the sheet (default: 3, more for a wider piece)")
     ap.add_argument("--no-blanks", dest="blanks", action="store_false",
                     help="leave out grid pages with nothing on them (saves paper; page 1 and the "
@@ -523,17 +644,29 @@ def main(argv=None):
     if args.selftest:
         return selftest()
     raw, m = W.load_measurements(args.measurements)
+    import fit
+    name = args.name or fit.person_name(raw, args.measurements)
     for gname in args.only or list(BUILDERS):
-        G = BUILDERS[gname](m)
+        G = W.build_garment(gname, raw, m, args.fit, name)
         out = os.path.join(args.out, G.key, "print", "%s_%s%s.pdf" % (
             G.key, args.paper, ("_" + "_".join(args.pieces)) if args.pieces else ""))
+        if args.paper in ROLLS:
+            rep = make_roll_pdf(G, out, ROLLS[args.paper], pieces=args.pieces)
+            print("%-16s %d roll page%s, %.0f mm wide: %s -> %s" % (
+                G.title, len(rep["pages"]), "" if len(rep["pages"]) == 1 else "s", ROLLS[args.paper],
+                " + ".join("%.0f mm" % h for h in rep["pages"]), out))
+            continue
         rep = make_pdf(G, out, args.paper, pieces=args.pieces, cols=args.cols, blanks=args.blanks,
                        mode="trim" if args.trim else "notrim", margin=args.margin)
         print("%-16s %3d pages (%d x %d grid, sheet %.0f x %.0f mm%s) -> %s" % (
             G.title, rep["pages"], rep["cols"], rep["rows"], rep["sheet"][0], rep["sheet"][1],
             ("; blank, %s: %s" % ("printed" if args.blanks else "left out", " ".join(rep["blank"])))
             if rep["blank"] else "", out))
-    print("Print at 100%% (Actual size), %s, portrait. Check the test square on page 1 first." % args.paper.upper())
+    if args.paper in ROLLS:
+        print("Send the PDF to a copy shop / plotter at 100%% (no scaling, %s in roll) or open it in a PDF "
+              "projector app. Check the 4 in square at the top first." % args.paper[4:])
+    else:
+        print("Print at 100%% (Actual size), %s, portrait. Check the test square on page 1 first." % args.paper.upper())
     return 0
 
 

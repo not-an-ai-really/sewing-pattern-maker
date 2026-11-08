@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""
+sweep.py — draft every garment for a range of made-up bodies and check that nothing breaks.
+
+    python tools\\sweep.py              # ~40 bodies x every garment x the fit styles
+    python tools\\sweep.py --quick      # 12 bodies, regular fit only (seconds)
+    python tools\\sweep.py --list       # the bodies, as a table
+    python tools\\sweep.py --only shirt dress
+
+The people who use the app will type in bodies nobody drafted for. This makes them up on
+purpose: men XS..4XL and women US 2..24 from average proportions, then the shapes that break
+patterns: a big belly with a small chest, pear, apple, hourglass, a large cup, very tall and
+very short, plus every fit style and the extreme fit corrections. For each draft:
+
+  * the builder must not crash
+  * every seam check must pass (the same checks as wardrobe.py --check)
+  * every piece: finite coordinates, a seam line that does not cross itself, a sane size
+  * every piece must fit its fabric folded lengthwise (the cutting layout needs that)
+  * the made-up measurements must pass fit.check_measurements without an ERROR (so the
+    checker does not reject real people of these sizes)
+
+Prints a garment x body-group table and the first failures; ends SWEEP PASS / SWEEP FAIL.
+"""
+import argparse
+import math
+import os
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import numpy as np
+
+import fit
+from garments import BUILDERS
+
+RES, GAP = 5.0, 1            # wardrobe.py layout raster (mm, cells)
+WIDEST = 1500.0              # wardrobe.STANDARD_WIDTHS[-1]: the layouts step up to this
+
+
+# ------------------------------------------------------------------ made-up bodies
+
+def man(chest, height=1780.0, shape="average"):
+    C = float(chest)
+    waist = {"average": 0.87, "belly": 1.16, "athletic": 0.78}[shape] * C
+    seat = {"average": 1.00, "belly": 1.05, "athletic": 0.95}[shape] * C
+    return dict(height=height, chest=C, bust=C, waist_body=waist, seat=seat,
+                neck=0.33 * C + 60, shoulder=0.20 * C + 255, nape_waist=0.26 * height,
+                sleeve=0.36 * height, bicep=0.30 * C + 35, wrist=0.08 * C + 95,
+                pant_waist=0.475 * (waist + seat), inseam=0.455 * height,
+                rise=0.12 * height + 0.05 * seat)
+
+
+def woman(bust, height=1630.0, shape="average", cup=50.0):
+    B = float(bust)
+    waist = {"average": 0.83, "pear": 0.80, "apple": 1.00, "hourglass": 0.70}[shape] * B
+    seat = {"average": 1.05, "pear": 1.25, "apple": 1.02, "hourglass": 1.08}[shape] * B
+    nape = 0.25 * height
+    return dict(height=height, chest=B, bust=B, high_bust=B - cup, waist_body=waist, seat=seat,
+                neck=0.22 * B + 145, shoulder=0.15 * B + 240, nape_waist=nape,
+                apex_depth=0.62 * nape + 0.05 * cup + 10, apex_span=B / 5.4,
+                waist_hip=0.125 * height, sleeve=0.355 * height, bicep=0.32 * B - 12,
+                wrist=0.07 * B + 90, pant_waist=1.03 * waist, inseam=0.44 * height,
+                rise=0.12 * height + 0.065 * seat, skirt_length=0.38 * height,
+                dress_length=0.58 * height)
+
+
+def bodies(quick=False):
+    """[(group, label, measurements, cfg)]; cfg = the fit / adjust sections of a person file."""
+    out = []
+    msz = [860, 920, 990, 1060, 1140, 1220, 1320, 1420]
+    wsz = [800, 860, 930, 1000, 1070, 1150, 1250, 1360, 1460]
+    if quick:
+        msz, wsz = [860, 1060, 1420], [800, 1070, 1460]
+    for c in msz:
+        out.append(("men", "man chest %d" % c, man(c), {}))
+    for b in wsz:
+        out.append(("women", "woman bust %d" % b, woman(b), {}))
+    shapes = [("belly", "man belly %d" % c, man(c, shape="belly")) for c in (1060, 1220, 1420)]
+    shapes += [("athletic", "man athletic %d" % c, man(c, shape="athletic")) for c in (990, 1140)]
+    shapes += [("pear", "woman pear %d" % b, woman(b, shape="pear")) for b in (930, 1150, 1360)]
+    shapes += [("apple", "woman apple %d" % b, woman(b, shape="apple")) for b in (1070, 1360)]
+    shapes += [("hourglass", "woman hourglass %d" % b, woman(b, shape="hourglass")) for b in (930, 1150)]
+    shapes += [("cup", "woman cup+130 %d" % b, woman(b, cup=130.0)) for b in (1000, 1250)]
+    shapes += [("height", "man tall %d" % c, man(c, height=1990.0)) for c in (990, 1220)]
+    shapes += [("height", "man short %d" % c, man(c, height=1600.0)) for c in (920, 1140)]
+    shapes += [("height", "woman tall %d" % b, woman(b, height=1800.0)) for b in (1000,)]
+    shapes += [("height", "woman short %d" % b, woman(b, height=1500.0)) for b in (930, 1250)]
+    if quick:
+        shapes = [s for s in shapes if s[1] in ("man belly 1420", "woman pear 1360", "man tall 990",
+                                                "woman short 930", "woman cup+130 1000", "man athletic 990")]
+    out += [(g, lab, mm, {}) for g, lab, mm in shapes]
+    if not quick:
+        # fit styles and the extreme corrections, on a few bodies
+        for st in ("slim", "relaxed"):
+            for lab, mm in (("man chest 990", man(990)), ("man belly 1220", man(1220, shape="belly")),
+                            ("woman bust 1000", woman(1000)), ("woman pear 1360", woman(1360, shape="pear"))):
+                out.append(("fit " + st, "%s %s" % (lab, st), mm, {"fit": {"all": st}}))
+        for sign, name in ((1, "max"), (-1, "min")):
+            adj = {a[0]: (a[6] if sign > 0 else a[5]) for a in fit.ADJUSTMENTS}
+            for lab, mm in (("man chest 1060", man(1060)), ("woman bust 1070", woman(1070))):
+                out.append(("corrections", "%s, all corrections %s" % (lab, name), mm, {"adjust": adj}))
+    return out
+
+
+# ------------------------------------------------------------------ per-piece geometry checks
+
+def _crossings(pts):
+    """Number of proper crossings between non-adjacent segments of a closed polyline."""
+    P = np.asarray(pts, float)
+    n = len(P)
+    A, B = P, np.roll(P, -1, axis=0)
+    i, j = np.triu_indices(n, 2)
+    keep = ~((i == 0) & (j == n - 1))                   # first and last segment share a point
+    i, j = i[keep], j[keep]
+    # bbox prefilter
+    lo1, hi1 = np.minimum(A[i], B[i]), np.maximum(A[i], B[i])
+    lo2, hi2 = np.minimum(A[j], B[j]), np.maximum(A[j], B[j])
+    near = np.all((lo1 <= hi2 + 1e-9) & (lo2 <= hi1 + 1e-9), axis=1)
+    i, j = i[near], j[near]
+    if not len(i):
+        return 0
+    d1, d2 = B[i] - A[i], B[j] - A[j]
+    cr = lambda u, v: u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+    den = cr(d1, d2)
+    ok = np.abs(den) > 1e-12
+    w = A[j] - A[i]
+    t = np.where(ok, cr(w, d2) / np.where(ok, den, 1), -1)
+    u = np.where(ok, cr(w, d1) / np.where(ok, den, 1), -1)
+    eps = 1e-6
+    return int(np.sum(ok & (t > eps) & (t < 1 - eps) & (u > eps) & (u < 1 - eps)))
+
+
+def piece_problems(G, pc):
+    out = []
+    cut, seam = np.array(pc.cutline, float), np.array(pc.seam, float)
+    if not (np.all(np.isfinite(cut)) and np.all(np.isfinite(seam))):
+        return ["%s: coordinates are not finite" % pc.ref]
+    if _crossings(seam):
+        out.append("%s: seam line crosses itself" % pc.ref)
+    x0, x1, y0, y1 = pc.bbox
+    if min(x1 - x0, y1 - y0) < 8 or max(x1 - x0, y1 - y0) > 2200:
+        out.append("%s: odd size %.0f x %.0f mm" % (pc.ref, x1 - x0, y1 - y0))
+    g0, g1 = pc.grain if pc.grain is not None else ((0, 0), (0, 1))
+    gd = np.asarray(g1, float) - np.asarray(g0, float)
+    gd = gd / max(1e-9, np.hypot(*gd))
+    for fab, n, how in pc.cuts:
+        width = G.fabrics.get(fab, (None, None))[1]
+        if not width:
+            continue
+        width = max(width, WIDEST)
+        d = gd
+        if how == "bias":
+            c, s = math.cos(math.radians(45)), math.sin(math.radians(45))
+            d = np.array([c * gd[0] - s * gd[1], s * gd[0] + c * gd[1]])
+        perp = np.array([-d[1], d[0]])
+        across = float(np.ptp(cut @ perp))
+        room = width / 2 - RES * (GAP if how == "fold" else 2 * GAP) - RES
+        if across > room:
+            out.append("%s: %.0f mm across the grain, even %.0f mm wide %s folded takes only %.0f" % (
+                pc.ref, across, fab, width, room))
+    return out
+
+
+# ------------------------------------------------------------------ driver
+
+def run(cases, names, verbose=True):
+    fails = []                     # (group, body, garment, message)
+    table = {}                     # (garment, group) -> [ok, total]
+    t0 = time.time()
+    for grp, lab, mm, cfg in cases:
+        raw = dict(mm)
+        raw.update(cfg)
+        for lv, k, msg in fit.check_measurements(raw, "mm", women="bust" in mm and "high_bust" in mm):
+            if lv == "error":
+                fails.append((grp, lab, "(measurements)", msg))
+        for gname in names:
+            probs = []
+            try:
+                G = BUILDERS[gname](fit.prepare(mm, raw, gname))
+                for label, a, b, tol in G.checks:
+                    ok = (a >= b) if tol is None else abs(a - b) <= tol
+                    if not ok:
+                        probs.append("check failed: %s: %.1f vs %s" % (
+                            label, a, (">= %.1f" % b) if tol is None else "%.1f (tol %.1f)" % (b, tol)))
+                for pc in G.pieces:
+                    probs += piece_problems(G, pc)
+            except Exception as ex:                      # noqa: BLE001 — report every crash
+                probs.append("CRASH %s: %s" % (type(ex).__name__, ex))
+            cell = table.setdefault((gname, grp), [0, 0])
+            cell[1] += 1
+            if probs:
+                fails += [(grp, lab, gname, p) for p in probs]
+            else:
+                cell[0] += 1
+    groups = list(dict.fromkeys(g for g, _, _, _ in cases))
+    if verbose:
+        w = max(len(n) for n in names) + 2
+        print("%-*s" % (w, "") + " ".join("%-11s" % g[:11] for g in groups))
+        for n in names:
+            row = []
+            for g in groups:
+                ok, tot = table.get((n, g), [0, 0])
+                row.append("%-11s" % (("ok %d" % tot) if ok == tot else "FAIL %d/%d" % (tot - ok, tot)))
+            print("%-*s" % (w, n) + " ".join(row))
+        print("%d bodies x %d garments in %.0f s" % (len(cases), len(names), time.time() - t0))
+    return fails, table
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--quick", action="store_true", help="12 bodies, regular fit only")
+    ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments (default all)")
+    ap.add_argument("--list", action="store_true", help="print the made-up bodies and stop")
+    ap.add_argument("--max", type=int, default=40, help="failures to print (default 40)")
+    args = ap.parse_args(argv)
+    cases = bodies(args.quick)
+    if args.list:
+        keys = ["height", "chest", "waist_body", "seat", "neck", "shoulder", "sleeve", "inseam", "rise"]
+        print("%-34s" % "body" + "".join("%9s" % k[:8] for k in keys))
+        for g, lab, mm, cfg in cases:
+            print("%-34s" % lab + "".join("%9.0f" % mm[k] for k in keys))
+        return 0
+    names = args.only or list(BUILDERS)
+    fails, _ = run(cases, names)
+    for grp, lab, gname, msg in fails[:args.max]:
+        print("  [FAIL] %-30s %-15s %s" % (lab, gname, msg))
+    if len(fails) > args.max:
+        print("  ... and %d more" % (len(fails) - args.max))
+    print("SWEEP %s" % ("PASS" if not fails else "FAIL (%d problems)" % len(fails)))
+    return 0 if not fails else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
