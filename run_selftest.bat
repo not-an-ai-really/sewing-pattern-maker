@@ -6,6 +6,7 @@ rem   3. wardrobe: seam-length checks for every garment (no files written)
 rem   4. sweep: every garment for ~50 made-up bodies (sizes, shapes, fit styles)
 rem   5. fit: the sample measurement files pass the measurement checks
 rem   6. paper: page scale 1:1, nesting without overlaps, a 2-piece PDF, a 36 in roll
+rem   7. export: SVG + DXF of the shirt read back: sizes true, same layout in both
 cd /d "%~dp0"
 echo === keystone selftest ===
 python tools\keystone.py selftest || goto fail
@@ -24,6 +25,8 @@ python tools\fit.py models\mens_sample.json || goto fail
 python tools\fit.py models\womens_sample.json || goto fail
 echo === paper selftest ===
 python tools\paper.py --selftest || goto fail
+echo === export selftest: SVG + DXF read back ===
+python tools\export.py --selftest || goto fail
 echo ALL SELFTESTS HEADLESS PASS
 exit /b 0
 :fail
