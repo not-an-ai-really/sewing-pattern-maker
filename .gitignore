@@ -6,3 +6,9 @@ out/demo_pattern.png
 # generated wardrobe + projector frames (rebuild with tools/wardrobe.py and keystone.py tile)
 out/wardrobe/
 out/*frames*/
+
+# exe build (build_exe.bat)
+build/
+dist/
+*.spec
+out/womens_test/

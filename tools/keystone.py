@@ -69,7 +69,7 @@ import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 MM_PER_INCH = 25.4
 
@@ -869,6 +869,45 @@ def render_tiles(pattern_path, quad, w, h, dpi=None, rotate="auto", overlap=40.0
     return frames, report
 
 
+STYLES = {
+    # name: (description, background RGB, line RGB)
+    "classic":   ("white pieces on black (dark room)", None, None),
+    "bright":    ("BRIGHT ROOM: black everywhere, thick yellow lines only", (0, 0, 0), (255, 235, 0)),
+    "worklight": ("DIM ROOM: yellow lines on a dim grey work light, so you can see the fabric "
+                  "and your hands", (70, 70, 70), (255, 235, 0)),
+}
+
+
+def restyle(frame, style, ppm, edge_mm=2.0):
+    """Recolour a finished display frame for the room. classic: unchanged. bright /
+    worklight: the white piece fill becomes background, everything drawn on the piece (stitch
+    line, notches, text, grain...) becomes line colour, and the cut edge is drawn `edge_mm`
+    thick. A white fill floods the fabric with light and drowns the lines when the room is
+    lit; thin bright lines on black stay visible because only they compete with the room
+    light. worklight raises the background so the fabric and the floor around stay visible
+    in a dim room. Geometry is untouched (same pixels, recoloured), so scale is unaffected."""
+    if style in (None, "classic"):
+        return frame
+    _, bg, fg = STYLES[style]
+    v = np.asarray(frame, np.float32).mean(axis=2)
+    img = Image.fromarray((v > 128).astype(np.uint8) * 255)
+    k = max(3, int(round(3 * ppm)) | 1)               # close thin dark marks inside the pieces
+    filled = img.filter(ImageFilter.MaxFilter(k)).filter(ImageFilter.MinFilter(k))
+    # pieces are large blobs: open away the white rulers/caption strokes outside them
+    ko = max(3, int(round(10 * ppm)) | 1)
+    piece = np.asarray(filled.filter(ImageFilter.MinFilter(ko)).filter(ImageFilter.MaxFilter(ko))) > 0
+    ke = max(3, int(round(edge_mm * ppm)) | 1)
+    pm = Image.fromarray(piece.astype(np.uint8) * 255)
+    edge = (np.asarray(pm.filter(ImageFilter.MaxFilter(ke))) > 0) & ~(np.asarray(pm.filter(ImageFilter.MinFilter(ke))) > 0)
+    t = v / 255.0
+    t[piece] = 1.0 - t[piece]                         # marks on the piece -> bright, fill -> dark
+    t[edge] = 1.0
+    bg = np.array(bg, np.float32)
+    fg = np.array(fg, np.float32)
+    out = bg[None, None, :] + (fg - bg)[None, None, :] * t[:, :, None]
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
 def save_frame(frame, path):
     """Save a display frame; .jpg/.jpeg get a high quality setting (line art survives)."""
     img = frame if isinstance(frame, Image.Image) else Image.fromarray(frame)
@@ -1052,6 +1091,7 @@ def cmd_tile(args):
         frames, rep = render_tiles(path, corners, args.w, args.h, dpi=args.dpi,
                                    rotate=args.rotate, overlap=args.overlap, margin=args.margin,
                                    rulers=not args.no_rulers)
+        frames = [(restyle(f, args.style, rep["px_per_mm"]), t) for f, t in frames]
         stem = os.path.splitext(os.path.basename(path))[0]
         for frame, t in frames:
             fn = os.path.join(args.out, ("%s_tile%dof%d.%s" % (stem, t["k"], t["n"], ext))
@@ -1441,7 +1481,7 @@ def cmd_selftest(args):
     return 0 if ok_all else 1
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1495,6 +1535,8 @@ def main():
     ptl.add_argument("--margin", type=float, default=15.0)
     ptl.add_argument("--no-rulers", action="store_true", help="no inch rulers on the frames")
     ptl.add_argument("--ext", default="png", choices=("png", "jpg"), help="frame file type")
+    ptl.add_argument("--style", default="classic", choices=list(STYLES),
+                     help="; ".join("%s = %s" % (k, v[0]) for k, v in STYLES.items()))
     ptl.add_argument("--out", default="frames", help="output folder")
     ptl.set_defaults(fn=cmd_tile)
 
@@ -1530,7 +1572,7 @@ def main():
         os.path.dirname(os.path.abspath(__file__)), "..", "out"))
     ps.set_defaults(fn=cmd_selftest)
 
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     return args.fn(args)
 
 

@@ -575,6 +575,78 @@ def make_work_coat(m, hood=False):
 
 # ================================================================== PAJAMAS
 
+def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRONT", "PANTS BACK")):
+    """Pull-on pants with a grown-on casing for 32 mm elastic + a drawstring (pajamas, and the
+    women's pull-on pants). E = seat ease; Hmf / Hmb = front / back hem widths.
+    Returns (front, back, dims)."""
+    S = m["seat"]
+    R = m["rise"] + 30.0                        # crotch depth with sitting ease
+    cas, turn = 38.0, 10.0                      # 32 mm elastic casing + turn-under
+    top = cas + turn
+    ycl = R
+    yh = ycl - R / 4
+    yhem = ycl + m["inseam"]
+    PHEM = 30.0
+    Hf, Hb = (S + E) / 4 - 10, (S + E) / 4 + 10
+    ext_f, ext_b = S / 16 + 10, S / 10 + 25
+    xc, xcb = (Hf + ext_f) / 2, (Hb + ext_b) / 2
+    def inseam_curve(x_top, x_hem):
+        """Crotch point to hem: the straight line bowed 8 mm outward 200 mm below the crotch."""
+        xm = x_top + (x_hem - x_top) * 200.0 / (yhem - ycl) + 8.0
+        return catmull([P(x_top, ycl), P(xm, ycl + 200), P(x_hem, yhem)], 12)
+
+    crotch = cubic(P(Hf, yh), P(Hf, yh + 0.6 * (ycl - yh)), P(Hf + 0.35 * ext_f, ycl), P(Hf + ext_f, ycl), 16)
+    inseam = inseam_curve(Hf + ext_f, xc + Hmf / 2)
+    o = Outline(P(0, -top))
+    o.to(P(0, yh), SA, "side")
+    o.to(P(xc - Hmf / 2, yhem), SA, "side")
+    o.to(P(xc + Hmf / 2, yhem), PHEM, "hem")
+    o.path(list(reversed(inseam)), SA, "inseam")
+    o.path(list(reversed(crotch)), SA, "crotch")
+    o.to(P(Hf, -top), SA, "cf")
+    pf = G.add(Piece.build(T, names[0], o, 0, [("self", 2, "pair")], close_edge="waist",
+                           info=["top %.0f mm folds to the inside: casing for 32 mm elastic" % top]))
+    pf.lines.append(([P(0, 0), P(Hf, 0)], "fold"))
+    pf.texts.append((P(20, -6), "FOLD LINE = finished top", 11, 0))
+    pf.lines.append(([P(0, cas), P(Hf, cas)], "ref"))
+    pf.texts.append((P(20, cas + 16), "CASING STITCH LINE", 10, 0))
+    pf.holes.append((P(Hf - 25, cas / 2 - 7), P(Hf - 25, cas / 2 + 7)))
+    pf.texts.append((P(Hf - 95, cas / 2 + 5), "DRAWSTRING HOLE", 9, 0))
+    for y, t in ((yh, "SEAT"), (ycl, "CROTCH")):
+        pf.lines.append(([P(0, y), P(Hf + (ext_f if y >= ycl else 0), y)], "ref"))
+        pf.texts.append((P(xc - 110, y - 7), t, 11, 0))
+    pf.notch(P(0, yh), "S")
+    pf.notch(point_at(inseam, 200.0), "J")
+    pf.grain = (P(xc, ycl + 300), P(xc, yhem - 200))
+    pf.label_at = P(xc - 20, ycl + 420)
+    cb_top = P(Hb - 25, -40)
+    seat = [cb_top, P(Hb, yh)] + cubic(P(Hb, yh), P(Hb, yh + 0.6 * (ycl - yh)), P(Hb + 0.4 * ext_b, ycl),
+                                       P(Hb + ext_b, ycl), 16)[1:]
+    inseamb = inseam_curve(Hb + ext_b, xcb + Hmb / 2)
+    o = Outline(P(0, -top))
+    o.to(P(0, yh), SA, "side")
+    o.to(P(xcb - Hmb / 2, yhem), SA, "side")
+    o.to(P(xcb + Hmb / 2, yhem), PHEM, "hem")
+    o.path(list(reversed(inseamb)), SA, "inseam")
+    o.path(list(reversed(seat)), SA, "seat seam")
+    o.to(cb_top + P(0, -top), SA, "seat seam")
+    pb = G.add(Piece.build(T, names[1], o, 0, [("self", 2, "pair")], close_edge="waist",
+                           info=["CB rises 40 mm; casing follows the slope"]))
+    pb.lines.append(([P(0, 0), cb_top], "fold"))
+    pb.texts.append((P(20, -6), "FOLD LINE = finished top", 11, 0))
+    pb.lines.append(([P(0, cas), cb_top + P(0, cas)], "ref"))
+    pb.texts.append((P(20, cas + 16), "CASING STITCH LINE", 10, 0))
+    for y, t in ((yh, "SEAT"), (ycl, "CROTCH")):
+        pb.lines.append(([P(0, y), P(Hb + (ext_b if y >= ycl else 0), y)], "ref"))
+        pb.texts.append((P(xcb - 120, y - 7), t, 11, 0))
+    pb.notch(P(0, yh), "S")
+    pb.notch(point_at(inseamb, 200.0), "J")
+    pb.grain = (P(xcb, ycl + 300), P(xcb, yhem - 200))
+    pb.label_at = P(xcb - 20, ycl + 420)
+
+    return pf, pb, dict(S=S, E=E, Hf=Hf, Hb=Hb, Hmf=Hmf, Hmb=Hmb, PHEM=PHEM)
+
+
 def make_pajamas(m):
     g = GARMENT_BLOCK["pajama_top"]
     b = body_block(m, g)
@@ -639,72 +711,8 @@ def make_pajamas(m):
     cp = G.add(patch_pocket(T, "CHEST POCKET", pw, ph, 15, 30, [("self", 1, "single")], info=["left front"]))
 
     # ---- PANTS (pull-on)
-    S = m["seat"]
-    E = 140.0                                   # seat ease: pajamas are roomy
-    R = m["rise"] + 30.0                        # crotch depth with sitting ease
-    cas, turn = 38.0, 10.0                      # 32 mm elastic casing + turn-under
-    top = cas + turn
-    ycl = R
-    yh = ycl - R / 4
-    yhem = ycl + m["inseam"]
-    PHEM = 30.0
-    Hf, Hb = (S + E) / 4 - 10, (S + E) / 4 + 10
-    ext_f, ext_b = S / 16 + 10, S / 10 + 25
-    Hmf, Hmb = 250.0, 280.0
-    xc, xcb = (Hf + ext_f) / 2, (Hb + ext_b) / 2
-    def inseam_curve(x_top, x_hem):
-        """Crotch point to hem: the straight line bowed 8 mm outward 200 mm below the crotch."""
-        xm = x_top + (x_hem - x_top) * 200.0 / (yhem - ycl) + 8.0
-        return catmull([P(x_top, ycl), P(xm, ycl + 200), P(x_hem, yhem)], 12)
-
-    crotch = cubic(P(Hf, yh), P(Hf, yh + 0.6 * (ycl - yh)), P(Hf + 0.35 * ext_f, ycl), P(Hf + ext_f, ycl), 16)
-    inseam = inseam_curve(Hf + ext_f, xc + Hmf / 2)
-    o = Outline(P(0, -top))
-    o.to(P(0, yh), SA, "side")
-    o.to(P(xc - Hmf / 2, yhem), SA, "side")
-    o.to(P(xc + Hmf / 2, yhem), PHEM, "hem")
-    o.path(list(reversed(inseam)), SA, "inseam")
-    o.path(list(reversed(crotch)), SA, "crotch")
-    o.to(P(Hf, -top), SA, "cf")
-    pf = G.add(Piece.build(T, "PANTS FRONT", o, 0, [("self", 2, "pair")], close_edge="waist",
-                           info=["top %.0f mm folds to the inside: casing for 32 mm elastic" % top]))
-    pf.lines.append(([P(0, 0), P(Hf, 0)], "fold"))
-    pf.texts.append((P(20, -6), "FOLD LINE = finished top", 11, 0))
-    pf.lines.append(([P(0, cas), P(Hf, cas)], "ref"))
-    pf.texts.append((P(20, cas + 16), "CASING STITCH LINE", 10, 0))
-    pf.holes.append((P(Hf - 25, cas / 2 - 7), P(Hf - 25, cas / 2 + 7)))
-    pf.texts.append((P(Hf - 95, cas / 2 + 5), "DRAWSTRING HOLE", 9, 0))
-    for y, t in ((yh, "SEAT"), (ycl, "CROTCH")):
-        pf.lines.append(([P(0, y), P(Hf + (ext_f if y >= ycl else 0), y)], "ref"))
-        pf.texts.append((P(xc - 110, y - 7), t, 11, 0))
-    pf.notch(P(0, yh), "S")
-    pf.notch(point_at(inseam, 200.0), "J")
-    pf.grain = (P(xc, ycl + 300), P(xc, yhem - 200))
-    pf.label_at = P(xc - 20, ycl + 420)
-    cb_top = P(Hb - 25, -40)
-    seat = [cb_top, P(Hb, yh)] + cubic(P(Hb, yh), P(Hb, yh + 0.6 * (ycl - yh)), P(Hb + 0.4 * ext_b, ycl),
-                                       P(Hb + ext_b, ycl), 16)[1:]
-    inseamb = inseam_curve(Hb + ext_b, xcb + Hmb / 2)
-    o = Outline(P(0, -top))
-    o.to(P(0, yh), SA, "side")
-    o.to(P(xcb - Hmb / 2, yhem), SA, "side")
-    o.to(P(xcb + Hmb / 2, yhem), PHEM, "hem")
-    o.path(list(reversed(inseamb)), SA, "inseam")
-    o.path(list(reversed(seat)), SA, "seat seam")
-    o.to(cb_top + P(0, -top), SA, "seat seam")
-    pb = G.add(Piece.build(T, "PANTS BACK", o, 0, [("self", 2, "pair")], close_edge="waist",
-                           info=["CB rises 40 mm; casing follows the slope"]))
-    pb.lines.append(([P(0, 0), cb_top], "fold"))
-    pb.texts.append((P(20, -6), "FOLD LINE = finished top", 11, 0))
-    pb.lines.append(([P(0, cas), cb_top + P(0, cas)], "ref"))
-    pb.texts.append((P(20, cas + 16), "CASING STITCH LINE", 10, 0))
-    for y, t in ((yh, "SEAT"), (ycl, "CROTCH")):
-        pb.lines.append(([P(0, y), P(Hb + (ext_b if y >= ycl else 0), y)], "ref"))
-        pb.texts.append((P(xcb - 120, y - 7), t, 11, 0))
-    pb.notch(P(0, yh), "S")
-    pb.notch(point_at(inseamb, 200.0), "J")
-    pb.grain = (P(xcb, ycl + 300), P(xcb, yhem - 200))
-    pb.label_at = P(xcb - 20, ycl + 420)
+    pf, pb, d = pull_on_pants(G, T, m, SA)
+    S, E, Hf, Hb, Hmf, Hmb = d["S"], d["E"], d["Hf"], d["Hb"], d["Hmf"], d["Hmb"]
 
     G.check("pj top shoulder back vs front", bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
     G.check("pj top side seam back vs front", bk.edge_len("side"), fr.edge_len("side"), 3)

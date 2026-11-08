@@ -52,6 +52,33 @@ import wardrobe as W
 
 PAPERS = {"letter": (215.9, 279.4), "a4": (210.0, 297.0)}   # mm, portrait
 MARGIN = 12.0        # mm kept clear on every edge (printers can't print to the edge)
+NOTRIM_MARGIN = 8.0  # no-trim mode: printable margin; also the unprinted strip at each join
+OVERLAP = 15.0       # no-trim mode: shaded strip on the right / bottom that the next page lies over
+
+
+class Geo:
+    """Page geometry. mode 'notrim' (default): nothing is cut. Each page's frame starts `m` mm
+    from the paper edge and ends at a thick line OVERLAP mm inside the right (bottom) print
+    edge; the shaded strip beyond the line is this page's overlap margin. The next page lies
+    ON TOP of that strip with its PAPER EDGE on the line, so pages step by the line position
+    (pw - m - OVERLAP) and an m-mm strip at every join stays unprinted (it is under the
+    blank margin of the page on top). X marks straddle each
+    join: when the pages are placed right, both arms of every X run straight across.
+    mode 'trim': the classic way, cut the right and bottom margins off and overlap the
+    frame lines (stride = frame size)."""
+
+    def __init__(self, paper, mode="notrim", margin=None):
+        self.paper, self.mode = paper, mode
+        self.pw, self.ph = PAPERS[paper]
+        self.m = (NOTRIM_MARGIN if mode == "notrim" else MARGIN) if margin is None else float(margin)
+        self.vw, self.vh = self.pw - 2 * self.m, self.ph - 2 * self.m      # printed frame
+        self.ov = 0.0
+        if mode == "notrim":
+            self.ov = OVERLAP
+            self.sx, self.sy = self.pw - self.m - self.ov, self.ph - self.m - self.ov  # step = line
+            self.vw, self.vh = self.sx - self.m, self.sy - self.m
+        else:
+            self.sx, self.sy = self.vw, self.vh
 GAP = 14.0           # mm between nested pieces on the sheet
 INK = "black"
 
@@ -93,9 +120,9 @@ def shelf_pack(pieces, sheet_w, max_h=20000.0):
     return placed, sheet_w, sheet_h
 
 
-def page_grid(sheet_w, sheet_h, tile_w, tile_h):
-    cols = max(1, int(math.ceil(sheet_w / tile_w - 1e-9)))
-    rows = max(1, int(math.ceil(sheet_h / tile_h - 1e-9)))
+def page_grid(sheet_w, sheet_h, g):
+    cols = max(1, 1 + int(math.ceil((sheet_w - g.vw) / g.sx - 1e-9)))
+    rows = max(1, 1 + int(math.ceil((sheet_h - g.vh) / g.sy - 1e-9)))
     return cols, rows
 
 
@@ -108,8 +135,9 @@ def page_id(c, r):
     return "%s%d" % (col_letter(c), r + 1)
 
 
-def pieces_on_page(placed, c, r, tile_w, tile_h):
-    x0, y0 = c * tile_w, r * tile_h
+def pieces_on_page(placed, c, r, g):
+    x0, y0 = c * g.sx, r * g.sy
+    tile_w, tile_h = g.vw, g.vh
     out = []
     for pc, dx, dy in placed:
         bx0, bx1, by0, by1 = pc.bbox
@@ -131,44 +159,99 @@ def _page(paper):
     return fig, ax, pw, ph
 
 
-def draw_tile_page(pdf, paper, placed, c, r, cols, rows, tile_w, tile_h, G, pid_set):
+def draw_tile_page(pdf, g, placed, c, r, cols, rows, G, pid_set):
+    paper = g.paper
     fig, ax, pw, ph = _page(paper)
-    fx0, fy0 = MARGIN, MARGIN
-    # the pieces, shifted so this tile's origin sits at the frame corner, clipped to it
-    ox, oy = fx0 - c * tile_w, fy0 - r * tile_h
+    fx0, fy0, tw, th = g.m, g.m, g.vw, g.vh
+    # the pieces, shifted so this page's origin sits at the frame corner, clipped to the frame
+    ox, oy = fx0 - c * g.sx, fy0 - r * g.sy
     for pc, dx, dy in placed:
         W.draw_piece(ax, pc, dx + ox, dy + oy, paper=True)
-    clip = plt.Rectangle((fx0, fy0), tile_w, tile_h, transform=ax.transData)
-    W.clip_all(ax, clip)
-    # frame + registration triangles on each edge
-    ax.add_patch(plt.Rectangle((fx0, fy0), tile_w, tile_h, fill=False, edgecolor=INK, lw=0.8))
-    t = 4.0
-    for (x, y, dx, dy) in ((fx0 + tile_w / 2, fy0, 0, 1), (fx0 + tile_w / 2, fy0 + tile_h, 0, -1),
-                           (fx0, fy0 + tile_h / 2, 1, 0), (fx0 + tile_w, fy0 + tile_h / 2, -1, 0)):
-        tri = [(x - t * dy, y - t * dx), (x + t * dy, y + t * dx), (x + dx * t * 1.2, y + dy * t * 1.2)]
-        ax.add_patch(plt.Polygon(tri, closed=True, facecolor=INK, edgecolor="none"))
-    # page ID (corner, inside the frame, boxed) and the neighbours in the margins
+    grey = (0.35, 0.35, 0.35)
     pid = page_id(c, r)
-    ax.text(fx0 + 3, fy0 + 3, pid, fontsize=16, fontweight="bold", ha="left", va="top",
-            bbox=dict(boxstyle="square,pad=0.25", facecolor="white", edgecolor=INK, lw=0.8))
-    ax.text(fx0 + tile_w - 3, fy0 + tile_h - 3, pid, fontsize=10, ha="right", va="bottom",
-            color=(0.35, 0.35, 0.35))
-    def nb(cc, rr):
+
+    def nbid(cc, rr):
         if not (0 <= cc < cols and 0 <= rr < rows):
             return None
         q = page_id(cc, rr)
-        return "page %s" % q if q in pid_set else "%s: blank, not printed" % q
+        return q if q in pid_set else None
 
-    for txt, x, y, rot in ((nb(c, r - 1), pw / 2, MARGIN / 2, 0), (nb(c, r + 1), pw / 2, ph - MARGIN / 2, 0),
-                           (nb(c - 1, r), MARGIN / 2, ph / 2, 90), (nb(c + 1, r), pw - MARGIN / 2, ph / 2, 90)):
-        if txt:
-            ax.text(x, y, txt, fontsize=8, ha="center", va="center", rotation=rot,
-                    color=(0.35, 0.35, 0.35))
-    if not pieces_on_page(placed, c, r, tile_w, tile_h):
+    if g.mode == "notrim":
+        # X marks across every join this page touches, at the same sheet positions on both
+        # pages; drawn in sheet coordinates and clipped with everything else
+        arm = 14.0
+        def X(cx, cy):
+            for sgn in (1, -1):
+                ax.plot([cx - arm + ox, cx + arm + ox], [cy - sgn * arm + oy, cy + sgn * arm + oy],
+                        color=INK, lw=0.9)
+        for cc in (c - 1, c):                        # vertical joins: left and right of this page
+            if 0 <= cc < cols - 1:
+                jx = (cc + 1) * g.sx - g.m / 2
+                for f in (0.15, 0.5, 0.85):
+                    X(jx, r * g.sy + f * g.vh)
+        for rr in (r - 1, r):                        # horizontal joins: above and below
+            if 0 <= rr < rows - 1:
+                jy = (rr + 1) * g.sy - g.m / 2
+                for f in (0.15, 0.5, 0.85):
+                    X(c * g.sx + f * g.vw, jy)
+    clip = plt.Rectangle((fx0, fy0), tw, th, transform=ax.transData)
+    W.clip_all(ax, clip)
+    if g.mode == "notrim":
+        # thick placement lines where the next pages' paper edges go; thin frame elsewhere
+        ax.add_patch(plt.Rectangle((fx0, fy0), tw, th, fill=False, edgecolor=(0.6, 0.6, 0.6), lw=0.4))
+        right, below = nbid(c + 1, r), nbid(c, r + 1)
+        shade = (0.86, 0.86, 0.86)
+        bx, by = fx0 + tw, fy0 + th                    # the placement lines
+        if right:                                      # overlap margin: the next page lies on it
+            ax.add_patch(plt.Rectangle((bx, fy0), g.ov, th + (g.ov if below else 0), facecolor=shade,
+                                       edgecolor="none", hatch="////", zorder=0.5))
+            ax.text(bx + g.ov / 2, fy0 + th / 2, "%s LIES OVER THIS STRIP  -  its left edge on the line" % right,
+                    fontsize=8, rotation=90, ha="center", va="center", fontweight="bold",
+                    bbox=dict(boxstyle="square,pad=0.2", facecolor=shade, edgecolor="none"))
+        if below:
+            ax.add_patch(plt.Rectangle((fx0, by), tw, g.ov, facecolor=shade, edgecolor="none",
+                                       hatch="////", zorder=0.5))
+            ax.text(fx0 + tw / 2, by + g.ov / 2, "%s LIES OVER THIS STRIP  -  its top edge on the line" % below,
+                    fontsize=8, ha="center", va="center", fontweight="bold",
+                    bbox=dict(boxstyle="square,pad=0.2", facecolor=shade, edgecolor="none"))
+        if right:
+            ax.plot([bx] * 2, [fy0, by + (g.ov if below else 0)], color=INK, lw=2.0)
+        if below:
+            ax.plot([fx0, bx + (g.ov if right else 0)], [by] * 2, color=INK, lw=2.0)
+        left, above = nbid(c - 1, r), nbid(c, r - 1)
+        hint = []
+        if left:
+            hint.append("left edge on %s" % left)
+        if above:
+            hint.append("top edge on %s" % above)
+        sub = ("this page goes ON TOP: " + ", ".join(hint)) if hint else "start here"
+    else:
+        ax.add_patch(plt.Rectangle((fx0, fy0), tw, th, fill=False, edgecolor=INK, lw=0.8))
+        t = 4.0
+        for (x, y, dx, dy) in ((fx0 + tw / 2, fy0, 0, 1), (fx0 + tw / 2, fy0 + th, 0, -1),
+                               (fx0, fy0 + th / 2, 1, 0), (fx0 + tw, fy0 + th / 2, -1, 0)):
+            tri = [(x - t * dy, y - t * dx), (x + t * dy, y + t * dx), (x + dx * t * 1.2, y + dy * t * 1.2)]
+            ax.add_patch(plt.Polygon(tri, closed=True, facecolor=INK, edgecolor="none"))
+
+        def nb(cc, rr):
+            if not (0 <= cc < cols and 0 <= rr < rows):
+                return None
+            q = page_id(cc, rr)
+            return "page %s" % q if q in pid_set else "%s: blank, not printed" % q
+
+        for txt, x, y, rot in ((nb(c, r - 1), pw / 2, g.m / 2, 0), (nb(c, r + 1), pw / 2, ph - g.m / 2, 0),
+                               (nb(c - 1, r), g.m / 2, ph / 2, 90), (nb(c + 1, r), pw - g.m / 2, ph / 2, 90)):
+            if txt:
+                ax.text(x, y, txt, fontsize=8, ha="center", va="center", rotation=rot, color=grey)
+        sub = ""
+    ax.text(fx0 + 3, fy0 + 3, pid, fontsize=16, fontweight="bold", ha="left", va="top",
+            bbox=dict(boxstyle="square,pad=0.25", facecolor="white", edgecolor=INK, lw=0.8))
+    ax.text(fx0 + 3, fy0 + 13.5, "%s  —  %s  —  print at 100%%%s" % (G.title, paper.upper(),
+            ("\n" + sub) if sub else ""), fontsize=6.5, ha="left", va="top", color=grey,
+            bbox=dict(boxstyle="square,pad=0.15", facecolor="white", edgecolor="none"))
+    if not pieces_on_page(placed, c, r, g):
         ax.text(pw / 2, ph / 2, "%s\nnothing on this page" % pid, fontsize=16, ha="center",
                 va="center", color=(0.5, 0.5, 0.5))
-    ax.text(pw - MARGIN, MARGIN / 2, "%s  —  %s  %s  —  print at 100%%" % (
-        G.title, paper.upper(), pid), fontsize=7, ha="right", va="center", color=(0.35, 0.35, 0.35))
     pdf.savefig(fig)
     plt.close(fig)
 
@@ -217,52 +300,79 @@ def draw_map(ax, x0, y0, w, h, placed, cols, rows, tile_w, tile_h, pids, min_fon
     return rpc * tile_h * s
 
 
-def draw_cover(pdf, paper, G, placed, sheet_w, sheet_h, cols, rows, tile_w, tile_h, pids, per_piece,
-               blanks=()):
-    # ---- page 1: how to print, test square, small map
+def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece, blanks=()):
+    paper, tile_w, tile_h = g.paper, g.sx, g.sy
+    # ---- page 1: how to print, scale checks, small map
     fig, ax, pw, ph = _page(paper)
     x, y = MARGIN, MARGIN
     ax.text(x, y, "%s — paper pattern (%s)" % (G.title, paper.upper()), fontsize=15,
             fontweight="bold", va="top")
     y += 9
-    ax.text(x, y, _wrap("%d pieces on %d pattern pages (%d columns x %d rows) + these 2 pages. %s" % (
+    ax.text(x, y, _wrap("%d pieces on %d pattern pages (%d across x %d down) + these 2 pages. %s" % (
         len(placed), len(pids), cols, rows, G.blurb), 120), fontsize=7.5, va="top", linespacing=1.3)
     y += 13
-    blank_note = (" Pages with nothing on them are NOT included: %s (the grid simply has a gap "
-                  "there; the pieces around it still line up)." % ", ".join(blanks)) if blanks else ""
-    steps = ["PRINT at 100%% / Actual size, %s portrait, single-sided. Turn OFF 'fit to page' "
-             "and 'shrink to printable area'. Print this page first." % paper.upper(),
-             "CHECK the test square below with a ruler: 100 mm by 100 mm, and the bar is 4 in. If it "
-             "is off, fix the printer scaling before printing the rest.",
-             "ASSEMBLE in rows: A1 B1 C1 ... then A2 B2 ... For each page, cut or fold back the "
-             "RIGHT and BOTTOM margins along the frame line, lay the page over its right / lower "
-             "neighbour so the frame lines and the triangles coincide, and tape." + blank_note,
-             "CUT OUT each piece on the SOLID black line (seam allowance is included). The grey dashes "
-             "are the stitching line; lettered notches: same letter on two pieces = those points meet. "
-             "Pieces marked PLACE ON FOLD are half pieces: put that edge on the fabric fold.",
-             "Only need one piece? Page 2 lists the pages of every piece."]
-    for k, s in enumerate(steps):
+    blank_note = (" Pages with nothing on them are NOT included: %s (leave a gap there)." %
+                  ", ".join(blanks)) if blanks else ""
+    if g.mode == "notrim":
+        assemble = [("NO CUTTING the pages. Lay them out in rows: A1 B1 C1 ... then A2 B2 ... "
+                     "Start with A1. Lay B1 ON TOP of A1 so it covers A1's shaded strip and B1's left paper "
+                     "edge sits exactly on A1's thick line, and B1's top edge level with A1's top edge. Tape. Carry on "
+                     "along the row; every page says where its edges go." + blank_note),
+                    ("Next row: lay A2 on top of A1's shaded bottom strip, its top paper edge on A1's thick line; "
+                     "B2 goes on A2 (left edge) and on B1 (top edge) at the same time. "
+                     "CHECK THE X MARKS: at every join, both lines of each X must run straight across. "
+                     "If an X is broken, slide the top page until it is straight."),
+                    ("The pattern lines stop for a few mm at each join (the blank paper edge): just "
+                     "cut straight across the little gap, following the line on either side.")]
+    else:
+        assemble = [("ASSEMBLE in rows: A1 B1 C1 ... then A2 B2 ... For each page, cut or fold back the "
+                     "RIGHT and BOTTOM margins along the frame line, lay the page over its right / lower "
+                     "neighbour so the frame lines and the triangles coincide, and tape." + blank_note)]
+    steps = (["PRINT at 100%% / 'Actual size', %s, portrait. Turn OFF 'Fit', 'Shrink oversized "
+              "pages' and 'Scale to fit'. Print THIS PAGE FIRST." % paper.upper(),
+              "CHECK THE SIZE below: a bank card must fit the card box exactly, and the square must "
+              "measure 4 x 4 inches (10.16 cm). If not, fix the printer setting and print this page again."]
+             + assemble +
+             ["CUT OUT each piece on the SOLID black line (seam allowance is included). Grey dashes are "
+              "the stitching line. Same letter on two notches = those points meet. PLACE ON FOLD = put "
+              "that edge on the fabric fold.",
+              "Only need one piece? Page 2 lists the pages of every piece."])
+    for k, t in enumerate(steps):
         ax.text(x, y, "%d." % (k + 1), fontsize=8, fontweight="bold", va="top")
-        ax.text(x + 7, y, _wrap(s, 108), fontsize=8, va="top", linespacing=1.3)
-        y += 5.2 * (1 + _wrap(s, 108).count("\n")) + 2.5
-    # test square: 100 x 100 mm with a 4 in bar under it
-    sx, sy = x, y + 3
-    ax.add_patch(plt.Rectangle((sx, sy), 100, 100, fill=False, edgecolor=INK, lw=1.2))
-    for k in range(0, 101, 10):
-        ax.plot([sx + k, sx + k], [sy + 100, sy + 100 - (5 if k % 50 else 8)], color=INK, lw=0.8)
-        ax.plot([sx, sx + (5 if k % 50 else 8)], [sy + k, sy + k], color=INK, lw=0.8)
-    ax.text(sx + 50, sy + 50, "TEST SQUARE\n100 x 100 mm", fontsize=10, ha="center", va="center")
-    by = sy + 100 + 14
-    ax.plot([sx, sx + 4 * MM_PER_IN], [by, by], color=INK, lw=1.2)
-    for k in range(0, 5):
-        ax.plot([sx + k * MM_PER_IN] * 2, [by, by - 6], color=INK, lw=0.8)
-        ax.text(sx + k * MM_PER_IN, by - 7.5, str(k), fontsize=7, ha="center", va="bottom")
-    ax.text(sx + 2 * MM_PER_IN, by + 3, "4 in = 101.6 mm", fontsize=8, ha="center", va="top")
-    mx0 = sx + 118
-    used = draw_map(ax, mx0, sy, pw - MARGIN - mx0, ph - MARGIN - sy - 12, placed, cols, rows,
+        ax.text(x + 7, y, _wrap(t, 108), fontsize=8, va="top", linespacing=1.3)
+        y += 5.2 * (1 + _wrap(t, 108).count("\n")) + 2.5
+    # 4 x 4 in square: quarter-inch ticks top and left, cm ticks bottom and right
+    sx, sy = x, y + 4
+    S = 4 * MM_PER_IN
+    ax.add_patch(plt.Rectangle((sx, sy), S, S, fill=False, edgecolor=INK, lw=1.2))
+    for k in range(0, 17):
+        t = 6 if k % 4 == 0 else 3
+        ax.plot([sx + k * S / 16] * 2, [sy, sy + t], color=INK, lw=0.7)
+        ax.plot([sx, sx + t], [sy + k * S / 16] * 2, color=INK, lw=0.7)
+        if k % 4 == 0 and 0 < k < 16:
+            ax.text(sx + k * S / 16, sy + 8, "%d in" % (k // 4), fontsize=6, ha="center", va="top")
+    for k in range(0, 11):
+        t = 5 if k % 5 == 0 else 3
+        ax.plot([sx + k * 10] * 2, [sy + S, sy + S - t], color=INK, lw=0.7)
+        ax.plot([sx + S, sx + S - t], [sy + k * 10] * 2, color=INK, lw=0.7)
+        if 0 < k < 10:
+            ax.text(sx + k * 10, sy + S - 6, str(k), fontsize=5.5, ha="center", va="bottom")
+    ax.text(sx + S / 2, sy + S / 2 - 6, "4 x 4 INCHES", fontsize=11, fontweight="bold", ha="center",
+            va="center")
+    ax.text(sx + S / 2, sy + S / 2 + 2, "(10.16 cm; cm marks along the bottom)", fontsize=6.5,
+            ha="center", va="center")
+    # bank card box (ISO 7810 ID-1: 85.60 x 53.98 mm) beside the square, page map under it
+    cw, chh = 85.60, 53.98
+    mx0 = sx + S + 14
+    ax.add_patch(plt.Rectangle((mx0, sy), cw, chh, fill=False, edgecolor=INK, lw=0.9))
+    ax.text(mx0 + cw / 2, sy + chh / 2, "BANK CARD CHECK\nlay a bank card, library\ncard or "
+            "driving licence\nhere: it must fit\nthis box exactly", fontsize=7, ha="center", va="center")
+    my0 = sy + chh + 8
+    used = draw_map(ax, mx0, my0, pw - MARGIN - mx0, ph - MARGIN - my0 - 12, placed, cols, rows,
                     tile_w, tile_h, pids)
-    ax.text(mx0, sy + used + 3, _wrap("Page map (bigger on page 2): grey pages are blank and "
-            "left out. Sheet %.0f x %.0f mm." % (sheet_w, sheet_h), 40), fontsize=6.5, va="top")
+    sy = my0
+    ax.text(mx0, sy + used + 3, _wrap("Page map (bigger on page 2)%s. Pattern sheet %.0f x %.0f mm." % (
+        ": grey pages are left out" if blanks else "", sheet_w, sheet_h), 40), fontsize=6.5, va="top")
     pdf.savefig(fig)
     plt.close(fig)
     # ---- page 2: big map + every piece's pages
@@ -303,39 +413,38 @@ def _wrap(s, n):
 
 # ------------------------------------------------------------------ driver
 
-def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=True):
-    """One PDF for garment G. blanks=True (default) keeps the empty grid pages (each says
-    'nothing on this page') so the printed stack is a complete rectangle and the page IDs
-    run without gaps; blanks=False leaves them out and names them on page 1 and in the
-    neighbours' margins."""
-    pw, ph = PAPERS[paper]
-    tile_w, tile_h = pw - 2 * MARGIN, ph - 2 * MARGIN
+def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=True, mode="notrim",
+             margin=None):
+    """One PDF for garment G. mode 'notrim' (default): pages overlap without cutting (see
+    Geo); 'trim': cut the margins off. blanks=True keeps the empty grid pages (each says
+    'nothing on this page') so the page IDs run without gaps."""
+    g = Geo(paper, mode, margin)
     pcs = [pc for pc in G.pieces if pieces is None or pc.id in pieces]
     if not pcs:
         raise SystemExit("%s: no pieces match %s" % (G.title, pieces))
     widest = max(pc.bbox[1] - pc.bbox[0] for pc in pcs)
-    ncol = cols or max(3, int(math.ceil((widest + 3 * W.GAP * W.RES) / tile_w)))
-    placed, sheet_w, sheet_h = shelf_pack(pcs, ncol * tile_w)
-    ncols, nrows = page_grid(sheet_w, sheet_h, tile_w, tile_h)
+    ncol = cols or max(3, int(math.ceil((widest + 3 * W.GAP * W.RES) / g.sx)))
+    placed, sheet_w, sheet_h = shelf_pack(pcs, g.vw + (ncol - 1) * g.sx)
+    ncols, nrows = page_grid(sheet_w, sheet_h, g)
     grid = [(c, r) for r in range(nrows) for c in range(ncols)]
-    inked = [(c, r) for c, r in grid if pieces_on_page(placed, c, r, tile_w, tile_h)]
+    inked = [(c, r) for c, r in grid if pieces_on_page(placed, c, r, g)]
     pages = grid if blanks else inked
     pids = [page_id(c, r) for c, r in pages]
     blank_ids = [page_id(c, r) for c, r in grid if (c, r) not in inked]
     per_piece = {}
     for c, r in inked:
-        for pc in pieces_on_page(placed, c, r, tile_w, tile_h):
+        for pc in pieces_on_page(placed, c, r, g):
             per_piece.setdefault(pc, []).append(page_id(c, r))
-    os.makedirs(os.path.dirname(out_pdf), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(out_pdf)), exist_ok=True)
     with PdfPages(out_pdf) as pdf:
-        draw_cover(pdf, paper, G, placed, sheet_w, sheet_h, ncols, nrows, tile_w, tile_h, set(pids),
-                   per_piece, blanks=() if blanks else blank_ids)
+        draw_cover(pdf, g, G, placed, sheet_w, sheet_h, ncols, nrows, set(pids), per_piece,
+                   blanks=() if blanks else blank_ids)
         for c, r in pages:
-            draw_tile_page(pdf, paper, placed, c, r, ncols, nrows, tile_w, tile_h, G, set(pids))
+            draw_tile_page(pdf, g, placed, c, r, ncols, nrows, G, set(pids))
         d = pdf.infodict()
         d["Title"] = "%s paper pattern (%s)" % (G.title, paper)
     return dict(pages=len(pages) + 2, cols=ncols, rows=nrows, sheet=(sheet_w, sheet_h), ids=pids,
-                blank=blank_ids)
+                blank=blank_ids, geo=g, placed=placed)
 
 
 def selftest():
@@ -356,7 +465,7 @@ def selftest():
     pw, ph = PAPERS["letter"]
     tw, th = pw - 2 * MARGIN, ph - 2 * MARGIN
     placed, sw, sh = shelf_pack(G.pieces, 3 * tw)
-    cols, rows = page_grid(sw, sh, tw, th)
+    cols, rows = page_grid(sw, sh, Geo("letter", "trim"))
     # no two cut lines overlap on the sheet, every piece lies inside the page grid
     from matplotlib.path import Path as MplPath
     polys = [MplPath(np.array(pc.cutline) + [dx, dy]) for pc, dx, dy in placed]
@@ -372,12 +481,28 @@ def selftest():
     ok3 = os.path.getsize(out) > 1000 and rep["pages"] >= 2
     print("  [%s] PDF written: %s (%d pages: %s)" % ("PASS" if ok3 else "FAIL", out, rep["pages"],
                                                      " ".join(rep["ids"])))
-    ok = ok1 and ok2 and ok3
+    # no-trim geometry: page c+1 laid with its paper edge on page c's right frame line puts
+    # every sheet point at the same place on both pages
+    ok4 = True
+    for paper in PAPERS:
+        g = Geo(paper, "notrim")
+        X = 1.5 * g.sx                                    # a sheet x on pages 1 and... any
+        on_c = g.m + X - 1 * g.sx                         # physical x on page 1
+        on_c1_in_c = g.sx + (g.m + X - 2 * g.sx)  # page 2 physical, in page-1 coordinates
+        ok4 &= abs(on_c - on_c1_in_c) < 1e-9 and abs((g.m + g.vw) - g.sx) < 1e-9 and g.sx + g.ov <= g.pw - g.m + 1e-9
+    rep2 = make_pdf(G, out.replace(".pdf", "_notrim.pdf"), "letter", pieces=["H7", "H9"], mode="notrim")
+    g = rep2["geo"]
+    covered = all(pc.bbox[1] + dx <= (rep2["cols"] - 1) * g.sx + g.vw + 1e-6 and
+                  pc.bbox[3] + dy <= (rep2["rows"] - 1) * g.sy + g.vh + 1e-6 for pc, dx, dy in rep2["placed"])
+    ok4 &= covered
+    print("  [%s] no-trim: pages register edge-on-line (letter + a4), every piece inside the printed grid" %
+          ("PASS" if ok4 else "FAIL"))
+    ok = ok1 and ok2 and ok3 and ok4
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments (default all)")
     ap.add_argument("--pieces", nargs="*", help="piece IDs to include, e.g. H3 H6 (default all)")
@@ -389,8 +514,12 @@ def main():
                          "this page', so the page IDs run without gaps")
     ap.add_argument("--measurements", default=os.path.join(PROJECT, "models", "measurements.json"))
     ap.add_argument("--out", default=os.path.join(PROJECT, "out", "wardrobe"))
+    ap.add_argument("--trim", action="store_true",
+                    help="classic assembly: cut off the right/bottom margins (default: no-trim overlap)")
+    ap.add_argument("--margin", type=float, help="printer margin, mm (no-trim default %.0f; raise it "
+                    "if your printer cuts off the page edges)" % NOTRIM_MARGIN)
     ap.add_argument("--selftest", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     if args.selftest:
         return selftest()
     raw, m = W.load_measurements(args.measurements)
@@ -398,7 +527,8 @@ def main():
         G = BUILDERS[gname](m)
         out = os.path.join(args.out, G.key, "print", "%s_%s%s.pdf" % (
             G.key, args.paper, ("_" + "_".join(args.pieces)) if args.pieces else ""))
-        rep = make_pdf(G, out, args.paper, pieces=args.pieces, cols=args.cols, blanks=args.blanks)
+        rep = make_pdf(G, out, args.paper, pieces=args.pieces, cols=args.cols, blanks=args.blanks,
+                       mode="trim" if args.trim else "notrim", margin=args.margin)
         print("%-16s %3d pages (%d x %d grid, sheet %.0f x %.0f mm%s) -> %s" % (
             G.title, rep["pages"], rep["cols"], rep["rows"], rep["sheet"][0], rep["sheet"][1],
             ("; blank, %s: %s" % ("printed" if args.blanks else "left out", " ".join(rep["blank"])))

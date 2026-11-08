@@ -1,0 +1,958 @@
+#!/usr/bin/env python3
+"""
+app.py — "Sewing Pattern Maker": a windowed front end for the whole toolkit, for people who
+never want to see a command line. Packaged into one SewingPatternMaker.exe by build_exe.bat.
+
+    python tools\\app.py                      # the window
+    python tools\\app.py --tool wardrobe ...  # run a command-line tool (the .exe does the same:
+    python tools\\app.py --tool paper ...     #  SewingPatternMaker.exe --tool keystone show ...)
+    python tools\\app.py --tool keystone ...
+
+Everything the app makes goes to  Documents\\Sewing Patterns\\ :
+    people\\<name>.json            measurements (edit them in the app)
+    <name>\\<garment>\\...          booklet (instructions), pieces, print PDF, projector frames
+    projector\\gauge.png           the yardstick gauge
+"""
+import contextlib
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import traceback
+
+FROZEN = getattr(sys, "frozen", False)
+HERE = sys._MEIPASS if FROZEN else os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+BUNDLED_MODELS = os.path.join(HERE, "models") if FROZEN else os.path.join(HERE, "..", "models")
+ASSETS = os.path.join(HERE, "assets") if FROZEN else os.path.join(HERE, "..", "assets")
+
+APP_NAME = "Sewing Pattern Maker"
+MM_PER_IN = 25.4
+
+
+def run_tool(argv):
+    """--tool <wardrobe|paper|keystone> args... : the command-line tools, in this process."""
+    name, rest = argv[0], argv[1:]
+    import matplotlib
+    matplotlib.use("Agg")
+    mod = __import__({"wardrobe": "wardrobe", "paper": "paper", "keystone": "keystone"}[name])
+    return mod.main(rest) or 0
+
+
+def data_dir():
+    docs = os.path.join(os.path.expanduser("~"), "Documents")
+    if not os.path.isdir(docs):
+        docs = os.path.expanduser("~")
+    d = os.path.join(docs, "Sewing Patterns")
+    os.makedirs(os.path.join(d, "people"), exist_ok=True)
+    return d
+
+
+# ------------------------------------------------------------------ garments + measurements
+
+GARMENTS = [  # (key, title, one-line description, group)
+    ("skirt", "A-line skirt", "Elastic waist, pockets. The easiest one.", "Women's"),
+    ("blouse", "Shell blouse", "Bust darts, short sleeves, pulls on.", "Women's"),
+    ("dress", "Shift dress", "Bust darts, back zip, short sleeves.", "Women's"),
+    ("womens_pants", "Pull-on pants", "Elastic waist, straight leg.", "Women's"),
+    ("tee", "T-shirt", "Knit, crew neck, short sleeves.", "Men's & unisex"),
+    ("pajamas", "Pajama set", "Camp-collar top and pull-on pants.", "Men's & unisex"),
+    ("shirt", "Button-up shirt", "Collar on a stand, cuffs, yoke.", "Men's & unisex"),
+    ("pants", "Trousers", "Flat front, zip fly, pockets.", "Men's & unisex"),
+    ("shorts", "Shorts", "The trousers at a 9 in inseam.", "Men's & unisex"),
+    ("vest", "Zip vest", "Stand collar, flap pockets.", "Men's & unisex"),
+    ("summer_jacket", "Summer jacket", "Unlined coach jacket.", "Men's & unisex"),
+    ("jacket", "Chore jacket", "Unlined, buttons, patch pockets.", "Men's & unisex"),
+    ("work_coat", "Work coat", "Duck canvas, zip and storm flap.", "Men's & unisex"),
+    ("work_coat_hood", "Work coat, hooded", "The work coat with a hood.", "Men's & unisex"),
+    ("winter_coat", "Winter coat", "Hip length, hood, fully lined.", "Men's & unisex"),
+    ("sport_coat", "Sport coat", "Tailored and lined. Advanced.", "Men's & unisex"),
+]
+GLABEL = {k: t for k, t, _, _ in GARMENTS}
+
+FIELDS = [  # (key, label, how to measure)
+    ("height", "Height", "Standing, no shoes."),
+    ("chest", "Bust / chest", "Around the fullest part of the bust or chest, tape level."),
+    ("high_bust", "High bust (women)", "Around the chest high under the arms, above the bust."),
+    ("waist_body", "Waist", "Natural waist: where you bend sideways."),
+    ("seat", "Hips", "Around the fullest part of the hips and seat."),
+    ("neck", "Neck", "Around the base of the neck."),
+    ("shoulder", "Shoulder width", "Across the back from shoulder point to shoulder point."),
+    ("nape_waist", "Back length", "Bone at the back of the neck, down the spine to the waist."),
+    ("apex_depth", "Bust depth (women)", "Side of the neck (where a necklace sits) straight down to the bust point."),
+    ("apex_span", "Bust point to bust point", "Straight across between the two bust points."),
+    ("waist_hip", "Waist to hip", "At the side: waist down to the fullest part of the hips."),
+    ("sleeve", "Arm length", "Shoulder point to wrist bone, arm hanging."),
+    ("bicep", "Upper arm", "Around the upper arm at its fullest."),
+    ("wrist", "Wrist", "Around the wrist bones."),
+    ("pant_waist", "Pants waist", "Where you like your pants to sit."),
+    ("inseam", "Inside leg", "Crotch to the floor (or to where pants should end)."),
+    ("rise", "Seated rise", "Sitting on a hard chair: side of the waist straight down to the seat."),
+    ("skirt_length", "Skirt length", "Waist down to where the skirt should end."),
+    ("dress_length", "Dress length", "Back neck bone down to where the dress should end."),
+]
+WOMENS_ONLY = {"high_bust", "apex_depth", "apex_span", "waist_hip", "skirt_length", "dress_length"}
+SECTIONS = [  # (title, diagram, field keys in diagram-number order: see make_assets.DIAGRAMS)
+    ("Upper body", "body_upper", ["chest", "high_bust", "neck", "shoulder", "apex_depth", "apex_span",
+                                  "bicep", "wrist"]),
+    ("Waist and hips", "body_lower", ["waist_body", "seat", "pant_waist", "waist_hip", "rise"]),
+    ("Lengths", "body_lengths", ["height", "nape_waist", "sleeve", "inseam", "skirt_length", "dress_length"]),
+]
+
+
+def seed_people():
+    """First run: put the two sample people in Documents\\Sewing Patterns\\people."""
+    pdir = os.path.join(data_dir(), "people")
+    if not any(f.endswith(".json") for f in os.listdir(pdir)):
+        for src, name in (("womens_sample.json", "Sample woman"), ("mens_sample.json", "Sample man")):
+            p = os.path.join(BUNDLED_MODELS, src)
+            if os.path.exists(p):
+                shutil.copy(p, os.path.join(pdir, name + ".json"))
+
+
+def list_people():
+    pdir = os.path.join(data_dir(), "people")
+    return sorted(os.path.splitext(f)[0] for f in os.listdir(pdir) if f.endswith(".json"))
+
+
+def person_path(name):
+    return os.path.join(data_dir(), "people", name + ".json")
+
+
+def load_person(name):
+    with open(person_path(name)) as f:
+        return json.load(f)
+
+
+def save_person(name, data):
+    with open(person_path(name), "w") as f:
+        json.dump(data, f, indent=2)
+
+
+def load_settings():
+    try:
+        with open(os.path.join(data_dir(), "settings.json")) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def save_settings(s):
+    with open(os.path.join(data_dir(), "settings.json"), "w") as f:
+        json.dump(s, f, indent=2)
+
+
+def tool_cmd(*args):
+    """Command line that runs a tool in a new process (the projector viewer needs its own Tk)."""
+    if FROZEN:
+        return [sys.executable, "--tool"] + [str(a) for a in args]
+    return [sys.executable, os.path.abspath(__file__), "--tool"] + [str(a) for a in args]
+
+
+# ------------------------------------------------------------------ the window
+
+def windows_dark_mode():
+    """True when Windows apps are set to dark (Settings > Personalisation > Colours)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+        k = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                           r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
+    except Exception:
+        return False
+
+
+PALETTES = {
+    # accent = the Sun Valley theme's own accent, so cards, toggles and buttons match
+    False: dict(bg="#f3f3f3", side="#ebebeb", card="#ffffff", hover="#e3e3e3", border="#e1e1e1",
+                text="#1a1a1a", sub="#5f5f5f", accent="#005fb8", on_accent="#ffffff", accent_soft="#e5f1fb",
+                log="#ffffff"),
+    True: dict(bg="#202020", side="#1a1a1a", card="#2b2b2b", hover="#2d2d2d", border="#3a3a3a",
+               text="#f2f2f2", sub="#a8a8a8", accent="#57c8ff", on_accent="#000000", accent_soft="#1d3a4c",
+               log="#1c1c1c"),
+}
+
+
+def gui():
+    import tkinter as tk
+    from tkinter import ttk, messagebox, simpledialog, font as tkfont
+    from PIL import Image, ImageDraw, ImageFont, ImageTk
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SewingPatternMaker.App")
+        except Exception:
+            pass
+    seed_people()
+    settings = load_settings()
+    dark = {"light": False, "dark": True}.get(os.environ.get("SPM_THEME", ""), windows_dark_mode())
+    C = PALETTES[dark]
+
+    root = tk.Tk()
+    root.title(APP_NAME)
+    root.withdraw()
+    try:
+        root.iconbitmap(default=os.path.join(ASSETS, "icon.ico"))
+    except Exception:
+        pass
+    kdpi = max(1.0, root.winfo_fpixels("1i") / 96.0)
+    S = lambda px: int(px * kdpi)
+    try:
+        import sv_ttk
+        sv_ttk.set_theme("dark" if dark else "light")
+    except Exception:
+        pass
+    fams = set(tkfont.families())
+    UI = "Segoe UI Variable Text" if "Segoe UI Variable Text" in fams else "Segoe UI"
+    UID = "Segoe UI Variable Display" if "Segoe UI Variable Display" in fams else UI
+    for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
+        tkfont.nametofont(name).configure(family=UI, size=12)
+    F = lambda size, w="normal": (UI, size, w)
+    FD = lambda size, w="bold": (UID, size, w)
+    st = ttk.Style()
+    st.configure("TLabel", font=F(12))
+    st.configure("TButton", font=F(12), padding=(14, 7))
+    st.configure("Accent.TButton", font=F(12, "bold"), padding=(18, 8))
+    st.configure("Big.Accent.TButton", font=FD(14), padding=(24, 11))
+    st.configure("TCheckbutton", font=F(12))
+    st.configure("TRadiobutton", font=F(12))
+    st.configure("Toolbutton", font=F(12), padding=(14, 6))
+    st.configure("Nav.Toolbutton", font=F(13), padding=(14, 10), anchor="w")
+    root.option_add("*TCombobox*Listbox.font", F(12))
+    root.configure(background=C["bg"])
+
+    def dark_titlebar():
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+                val = ctypes.c_int(1 if dark else 0)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val), 4)
+            except Exception:
+                pass
+
+    # ---- images: Windows icon-font glyphs for the sidebar, assets for the rest
+    imgs = {}
+    glyph_font = None
+    for fn in ("SegoeIcons.ttf", "segmdl2.ttf"):
+        try:
+            glyph_font = ImageFont.truetype(fn, S(20))
+            break
+        except OSError:
+            pass
+
+    def glyph(code, colour):
+        key = ("g", code, colour)
+        if key not in imgs:
+            n = S(26)
+            im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+            if glyph_font:
+                ImageDraw.Draw(im).text((n / 2, n / 2), chr(code), font=glyph_font, fill=colour, anchor="mm")
+            imgs[key] = ImageTk.PhotoImage(im)
+        return imgs[key]
+
+    def asset(name, scale=1.0):
+        key = ("a", name, scale)
+        if key not in imgs:
+            p = os.path.join(ASSETS, name)
+            if not os.path.exists(p):
+                return None
+            im = Image.open(p).convert("RGBA")
+            im = im.resize((max(1, int(im.width * scale * kdpi * 0.8)), max(1, int(im.height * scale * kdpi * 0.8))),
+                           Image.LANCZOS)
+            imgs[key] = ImageTk.PhotoImage(im)
+        return imgs[key]
+
+    # ---- scrollable area (mouse wheel works while the pointer is over it)
+    class Scroll(tk.Frame):
+        def __init__(self, master, bg):
+            super().__init__(master, bg=bg)
+            self.cv = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0)
+            self.sb = ttk.Scrollbar(self, orient="vertical", command=self.cv.yview)
+            self.inner = tk.Frame(self.cv, bg=bg)
+            self.win = self.cv.create_window((0, 0), window=self.inner, anchor="nw")
+            self.inner.bind("<Configure>", lambda e: self.cv.configure(scrollregion=self.cv.bbox("all")))
+            self.cv.bind("<Configure>", lambda e: self.cv.itemconfigure(self.win, width=e.width))
+            self.cv.configure(yscrollcommand=self.sb.set)
+            self.cv.pack(side="left", fill="both", expand=True)
+            self.sb.pack(side="right", fill="y")
+            wheel = lambda e: self.cv.yview_scroll(int(-e.delta / 120), "units")
+            self.bind("<Enter>", lambda e: self.cv.bind_all("<MouseWheel>", wheel))
+            self.bind("<Leave>", lambda e: self.cv.unbind_all("<MouseWheel>"))
+
+    def card(master, pad=18):
+        f = tk.Frame(master, bg=C["card"], highlightthickness=1, highlightbackground=C["border"],
+                     highlightcolor=C["border"], bd=0)
+        inner = tk.Frame(f, bg=C["card"])
+        inner.pack(fill="both", expand=True, padx=S(pad), pady=S(pad))
+        return f, inner
+
+    def lab(master, text, size=12, weight="normal", colour=None, bg=None, display=False, **kw):
+        return tk.Label(master, text=text, font=(FD(size, weight) if display else F(size, weight)),
+                        fg=colour or C["text"], bg=bg or master.cget("bg"), **kw)
+
+    # ================================================================ layout
+    side = tk.Frame(root, bg=C["side"], width=S(250))
+    side.pack(side="left", fill="y")
+    side.pack_propagate(False)
+    main = tk.Frame(root, bg=C["bg"])
+    main.pack(side="left", fill="both", expand=True)
+
+    brand = tk.Frame(side, bg=C["side"])
+    brand.pack(fill="x", padx=S(16), pady=(S(18), S(10)))
+    ic = asset("icon.png", 0.09)
+    if ic:
+        tk.Label(brand, image=ic, bg=C["side"]).pack(side="left")
+    lab(brand, "Sewing\nPattern Maker", 13, "bold", display=True, justify="left").pack(side="left", padx=S(10))
+
+    lab(side, "SEWING FOR", 9, "bold", C["sub"]).pack(anchor="w", padx=S(18), pady=(S(14), S(2)))
+    people0 = list_people()
+    person = tk.StringVar(value=settings.get("person") if settings.get("person") in people0 else
+                          ("Sample woman" if "Sample woman" in people0 else (people0 or [""])[0]))
+    pick = ttk.Combobox(side, textvariable=person, values=people0, state="readonly", font=F(12))
+    pick.pack(fill="x", padx=S(16))
+    page = tk.StringVar(value="measure")
+    nav = tk.Frame(side, bg=C["side"])
+    nav.pack(fill="x", padx=S(10), pady=(S(22), 0))
+    NAV = [("measure", 0xECC6, "Measurements"), ("make", 0xE749, "Make patterns"),
+           ("project", 0xE714, "Projector"), ("help", 0xE897, "Help")]
+    navrows = {}
+    for key, code, text in NAV:
+        row = tk.Frame(nav, bg=C["side"], cursor="hand2")
+        row.pack(fill="x", pady=S(2))
+        bar_ = tk.Frame(row, bg=C["side"], width=S(4), height=S(22))
+        bar_.pack(side="left", padx=(S(4), S(6)))
+        l_ = tk.Label(row, text="  " + text, image=glyph(code, C["text"]), compound="left", font=F(13),
+                      fg=C["text"], bg=C["side"], anchor="w", padx=S(8), pady=S(9))
+        l_.pack(side="left", fill="x", expand=True)
+        navrows[key] = (row, bar_, l_)
+        for w_ in (row, bar_, l_):
+            w_.bind("<Button-1>", lambda e, k=key: show(k))
+            w_.bind("<Enter>", lambda e, k=key: paint_nav(hover=k))
+            w_.bind("<Leave>", lambda e: paint_nav())
+    foot = tk.Frame(side, bg=C["side"])
+    foot.pack(side="bottom", fill="x", padx=S(16), pady=S(16))
+    ttk.Button(foot, text="Open my files", command=lambda: os.startfile(data_dir())).pack(fill="x")
+
+    pages = {}
+
+    def make_page(key, title, subtitle):
+        f = tk.Frame(main, bg=C["bg"])
+        f.place(relx=0, rely=0, relwidth=1, relheight=1)
+        hd = tk.Frame(f, bg=C["bg"])
+        hd.pack(fill="x", padx=S(32), pady=(S(26), S(12)))
+        t = lab(hd, title, 24, "bold", display=True)
+        t.pack(anchor="w")
+        lab(hd, subtitle, 12, colour=C["sub"]).pack(anchor="w", pady=(S(2), 0))
+        pages[key] = (f, t)
+        return f
+
+    def paint_nav(hover=None):
+        for k, (row, bar_, l_) in navrows.items():
+            on = k == page.get()
+            bgc = C["hover"] if (on or k == hover) else C["side"]
+            row.configure(bg=bgc)
+            l_.configure(bg=bgc, font=F(13, "bold" if on else "normal"))
+            bar_.configure(bg=C["accent"] if on else bgc)
+
+    def segmented(master, var, options):
+        """Pill-style toggle: the chosen option is filled with the accent colour."""
+        f = tk.Frame(master, bg=C["border"], padx=1, pady=1)
+        ls = {}
+
+        def paint(*_):
+            for v, l_ in ls.items():
+                on = var.get() == v
+                l_.configure(bg=C["accent"] if on else C["card"], fg=C["on_accent"] if on else C["text"],
+                             font=F(12, "bold" if on else "normal"))
+        for v, t in options:
+            l_ = tk.Label(f, text=t, padx=S(16), pady=S(6), cursor="hand2")
+            l_.pack(side="left", padx=(0, 1))
+            l_.bind("<Button-1>", lambda e, v=v: var.set(v))
+            ls[v] = l_
+        var.trace_add("write", paint)
+        paint()
+        return f
+
+    def show(key):
+        page.set(key)
+        pages[key][0].tkraise()
+        settings["page"] = key
+        paint_nav()
+
+    q = queue.Queue()
+    busy = {"on": False}
+
+    class QWriter:
+        def write(self, s):
+            q.put(("log", s))
+
+        def flush(self):
+            pass
+
+    def work(fn, done=None):
+        if busy["on"]:
+            messagebox.showinfo(APP_NAME, "Still working on the last job - please wait a moment.")
+            return False
+        busy["on"] = True
+        root.configure(cursor="watch")
+
+        def run():
+            ok = True
+            try:
+                with contextlib.redirect_stdout(QWriter()), contextlib.redirect_stderr(QWriter()):
+                    ok = fn()
+            except SystemExit as ex:
+                ok = False
+                q.put(("log", "\nSTOPPED: %s\n" % ex))
+            except Exception:
+                ok = False
+                q.put(("log", "\nSOMETHING WENT WRONG:\n" + traceback.format_exc()))
+            q.put(("done", (ok, done)))
+
+        threading.Thread(target=run, daemon=True).start()
+        return True
+
+    def out_dir():
+        return os.path.join(data_dir(), person.get())
+
+    def build_pieces(keys):
+        import wardrobe
+        return wardrobe.main(["--only"] + keys + ["--measurements", person_path(person.get()),
+                                                  "--out", out_dir()]) == 0
+
+    # ================================================================ page: measurements
+    pm = make_page("measure", "Measurements", "Measure over light clothing, tape snug but not tight. "
+                   "A friend helps with the back ones.")
+    bar = tk.Frame(pm, bg=C["bg"])
+    bar.pack(side="bottom", fill="x", padx=S(32), pady=S(16))
+    unit = tk.StringVar(value=settings.get("unit", "in"))
+    ttk.Button(bar, text="Save measurements", style="Big.Accent.TButton",
+               command=lambda: do_save()).pack(side="right")
+    msg_m = lab(bar, "", 12, colour=C["accent"])
+    msg_m.pack(side="right", padx=S(16))
+    seg = tk.Frame(bar, bg=C["bg"])
+    seg.pack(side="left")
+    lab(seg, "Units", 12, colour=C["sub"]).pack(side="left", padx=(0, S(10)))
+    segmented(seg, unit, (("in", "Inches"), ("cm", "Centimetres"))).pack(side="left")
+    sc = Scroll(pm, C["bg"])
+    sc.pack(fill="both", expand=True, padx=(S(32), S(12)))
+    entries = {}
+    flab = {k: l for k, l, _ in FIELDS}
+    fhow = {k: h for k, _, h in FIELDS}
+    for title, diagram, keys in SECTIONS:
+        outer, body = card(sc.inner)
+        outer.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
+        img = asset(diagram + ("_dark" if dark else "") + ".png", 1.2)
+        if img:
+            tk.Label(body, image=img, bg=C["card"]).pack(side="left", anchor="n", padx=(0, S(20)))
+        col = tk.Frame(body, bg=C["card"])
+        col.pack(side="left", fill="both", expand=True)
+        lab(col, title, 16, "bold", display=True).pack(anchor="w", pady=(0, S(8)))
+        for n, k in enumerate(keys, 1):
+            row = tk.Frame(col, bg=C["card"])
+            row.pack(fill="x", pady=S(5))
+            tk.Label(row, text=str(n), font=F(10, "bold"), fg=C["on_accent"], bg=C["accent"], width=2).pack(
+                side="left", anchor="n", pady=S(4))
+            txt = tk.Frame(row, bg=C["card"])
+            txt.pack(side="left", fill="x", expand=True, padx=S(12))
+            lab(txt, flab[k] + ("" if k not in WOMENS_ONLY or "(women)" in flab[k] else "  (women)"), 12,
+                "bold").pack(anchor="w")
+            lab(txt, fhow[k], 11, colour=C["sub"], wraplength=S(430), justify="left").pack(anchor="w")
+            u = lab(row, "in", 12, colour=C["sub"], width=3)
+            u.pack(side="right", anchor="n", pady=S(4))
+            e = ttk.Entry(row, width=7, font=F(13), justify="right")
+            e.pack(side="right", anchor="n")
+            entries[k] = (e, u)
+    current = {"data": {}, "unit": unit.get()}
+
+    def to_unit(mm):
+        return mm / (MM_PER_IN if unit.get() == "in" else 10.0)
+
+    def fill_form():
+        try:
+            d = load_person(person.get())
+        except Exception:
+            d = {}
+        current["data"] = d
+        current["unit"] = unit.get()
+        for k, (e, u) in entries.items():
+            e.delete(0, "end")
+            v = d.get("bust", d.get("chest")) if k == "chest" else d.get(k)
+            if v is not None:
+                e.insert(0, ("%.2f" % to_unit(float(v))).rstrip("0").rstrip("."))
+            u.configure(text=unit.get())
+        msg_m.configure(text="")
+        pages["measure"][1].configure(text="Measurements for %s" % person.get())
+
+    def read_form():
+        d = dict(current["data"])
+        f = MM_PER_IN if unit.get() == "in" else 10.0
+        missing = []
+        for k, (e, u) in entries.items():
+            t = e.get().strip().replace(",", ".")
+            if not t:
+                d.pop(k, None)
+                if k not in WOMENS_ONLY:
+                    missing.append(k)
+                continue
+            try:
+                d[k] = round(float(t) * f, 1)
+            except ValueError:
+                raise ValueError("'%s' is not a number (%s)" % (t, flab[k]))
+        if "chest" in d:
+            d["bust"] = d["chest"]
+        return d, missing
+
+    def on_unit(*_):
+        f_old = MM_PER_IN if current["unit"] == "in" else 10.0
+        for k, (e, u) in entries.items():
+            try:
+                mm = float(e.get().strip()) * f_old
+            except ValueError:
+                u.configure(text=unit.get())
+                continue
+            e.delete(0, "end")
+            e.insert(0, ("%.2f" % to_unit(mm)).rstrip("0").rstrip("."))
+            u.configure(text=unit.get())
+        current["unit"] = unit.get()
+        settings["unit"] = unit.get()
+        save_settings(settings)
+
+    unit.trace_add("write", on_unit)
+
+    def do_save():
+        try:
+            d, missing = read_form()
+        except ValueError as ex:
+            messagebox.showerror(APP_NAME, str(ex))
+            return False
+        if missing:
+            messagebox.showwarning(APP_NAME, "Please fill in: " + ", ".join(flab[k] for k in missing))
+            return False
+        d.setdefault("_note", "Measurements in mm, made with %s." % APP_NAME)
+        save_person(person.get(), d)
+        current["data"] = d
+        msg_m.configure(text="Saved")
+        root.after(3000, lambda: msg_m.configure(text=""))
+        return True
+
+    def do_new():
+        name = simpledialog.askstring(APP_NAME, "Name for the new person (for example: Mary):", parent=root)
+        name = "".join(c for c in (name or "") if c not in '\\/:*?"<>|').strip()
+        if not name:
+            return
+        if os.path.exists(person_path(name)):
+            messagebox.showerror(APP_NAME, "%s already exists." % name)
+            return
+        women = messagebox.askyesno(APP_NAME, "Start from the sample WOMAN's measurements?\n\n"
+                                    "(No = start from the sample man's.)")
+        shutil.copy(os.path.join(BUNDLED_MODELS, "womens_sample.json" if women else "mens_sample.json"),
+                    person_path(name))
+        pick["values"] = list_people()
+        person.set(name)
+        on_person()
+        show("measure")
+        messagebox.showinfo(APP_NAME, "Now replace the sample numbers with %s's own measurements "
+                            "and press Save." % name)
+
+    ttk.Button(side, text="+  New person", command=do_new).pack(fill="x", padx=S(16), pady=(S(8), 0))
+
+    # ================================================================ page: make patterns
+    pk = make_page("make", "Make patterns", "Pick the garments. You get a print-at-home PDF and "
+                   "step-by-step sewing instructions for each.")
+    bottom = tk.Frame(pk, bg=C["bg"])
+    bottom.pack(side="bottom", fill="x", padx=S(32), pady=S(16))
+    results = tk.Frame(pk, bg=C["bg"])
+    results.pack(side="bottom", fill="x", padx=S(32))
+    paper = tk.StringVar(value=settings.get("paper", "letter"))
+    trim = tk.BooleanVar(value=settings.get("trim", False))
+    opts = tk.Frame(bottom, bg=C["bg"])
+    opts.pack(side="left")
+    lab(opts, "Paper", 12, colour=C["sub"]).pack(side="left", padx=(0, S(10)))
+    segmented(opts, paper, (("letter", "US Letter"), ("a4", "A4"))).pack(side="left")
+    ttk.Checkbutton(opts, text="Trim page margins (old way)", variable=trim).pack(side="left", padx=S(18))
+    go = ttk.Button(bottom, text="Make my patterns", style="Big.Accent.TButton")
+    go.pack(side="right")
+    prog = ttk.Progressbar(bottom, mode="indeterminate", length=S(160))
+    status = lab(bottom, "", 12, colour=C["sub"])
+    status.pack(side="right", padx=S(14))
+
+    scg = Scroll(pk, C["bg"])
+    scg.pack(fill="both", expand=True, padx=(S(32), S(12)))
+    chosen = {}
+    cards = {}
+    saved_sel = set(settings.get("garments", ["skirt"]))
+
+    def paint(k):
+        f, widgets, tick = cards[k]
+        on = chosen[k]
+        bgc = C["accent_soft"] if on else C["card"]
+        f.configure(highlightbackground=C["accent"] if on else C["border"],
+                    highlightcolor=C["accent"] if on else C["border"], highlightthickness=2 if on else 1, bg=bgc)
+        for w_ in widgets:
+            w_.configure(bg=bgc)
+        tick.configure(text="✓  Selected" if on else "", bg=bgc)
+
+    def toggle(k):
+        chosen[k] = not chosen[k]
+        paint(k)
+        n = sum(chosen.values())
+        status.configure(text="%d selected" % n if n else "")
+
+    COLS = 3
+    for grp in ("Women's", "Men's & unisex"):
+        lab(scg.inner, grp, 16, "bold", display=True).pack(anchor="w", pady=(S(4), S(10)))
+        grid = tk.Frame(scg.inner, bg=C["bg"])
+        grid.pack(fill="x", pady=(0, S(14)))
+        items = [g for g in GARMENTS if g[3] == grp]
+        for i, (k, title, desc, _) in enumerate(items):
+            f = tk.Frame(grid, bg=C["card"], highlightthickness=1, highlightbackground=C["border"], cursor="hand2")
+            f.grid(row=i // COLS, column=i % COLS, sticky="nsew", padx=(0, S(14)), pady=(0, S(14)))
+            th = asset("thumbs/%s%s.png" % (k, "_dark" if dark else ""), 0.9)
+            ws = [tk.Label(f, image=th, bg=C["card"]) if th else tk.Label(f, text="", bg=C["card"])]
+            ws[0].pack(padx=S(12), pady=(S(12), S(4)))
+            ws.append(lab(f, title, 13, "bold", display=True))
+            ws[-1].pack(anchor="w", padx=S(14))
+            ws.append(lab(f, desc, 11, colour=C["sub"], wraplength=S(220), justify="left"))
+            ws[-1].pack(anchor="w", padx=S(14))
+            tick = lab(f, "", 11, "bold", colour=C["accent"])
+            tick.pack(anchor="w", padx=S(14), pady=(S(2), S(10)))
+            ws.append(tick)
+            chosen[k] = k in saved_sel
+            cards[k] = (f, ws, tick)
+            for w_ in [f] + ws:
+                w_.bind("<Button-1>", lambda e, k=k: toggle(k))
+            paint(k)
+        for c in range(COLS):
+            grid.columnconfigure(c, weight=1, uniform="g")
+
+    # details log, hidden until asked for
+    logwin = {"w": None}
+    logbuf = []
+
+    def show_log():
+        if logwin["w"] and logwin["w"].winfo_exists():
+            logwin["w"].lift()
+            return
+        w = tk.Toplevel(root)
+        w.title("Details")
+        w.configure(bg=C["bg"])
+        w.geometry("%dx%d" % (S(820), S(520)))
+        t = tk.Text(w, wrap="word", font=("Cascadia Mono", 10), bg=C["log"], fg=C["text"], relief="flat",
+                    padx=S(12), pady=S(10), insertbackground=C["text"])
+        t.pack(fill="both", expand=True)
+        t.insert("end", "".join(logbuf))
+        t.see("end")
+        logwin["w"] = w
+        logwin["t"] = t
+
+    def say(s):
+        logbuf.append(s)
+        if logwin["w"] and logwin["w"].winfo_exists():
+            logwin["t"].insert("end", s)
+            logwin["t"].see("end")
+
+    def selected():
+        return [k for k, _, _, _ in GARMENTS if chosen[k]]
+
+    def do_make():
+        keys = selected()
+        if not keys:
+            messagebox.showinfo(APP_NAME, "Click at least one garment first.")
+            return
+        if not os.path.exists(person_path(person.get())):
+            messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
+            return
+        settings.update(person=person.get(), garments=keys, paper=paper.get(), trim=trim.get())
+        save_settings(settings)
+        for w_ in results.winfo_children():
+            w_.destroy()
+        del logbuf[:]
+        say("Making %s for %s...\n\n" % (", ".join(GLABEL[k] for k in keys), person.get()))
+
+        def job():
+            ok = build_pieces(keys)
+            import paper as paper_mod
+            paper_mod.main(["--only"] + keys + ["--measurements", person_path(person.get()), "--out", out_dir(),
+                            "--paper", paper.get()] + (["--trim"] if trim.get() else []))
+            return ok
+
+        def done(ok):
+            prog.stop()
+            prog.pack_forget()
+            go.state(["!disabled"])
+            status.configure(text="")
+            outer, body = card(results, pad=16)
+            outer.pack(fill="x", pady=(S(8), 0))
+            top = tk.Frame(body, bg=C["card"])
+            top.pack(fill="x")
+            lab(top, ("✓  Your patterns are ready" if ok else
+                      "Finished, but a check failed: look at the details before cutting good fabric"),
+                14, "bold", colour=C["accent"] if ok else "#d93025", display=True).pack(side="left")
+            ttk.Button(top, text="Details", command=show_log).pack(side="right")
+            ttk.Button(top, text="Open folder", command=lambda: os.startfile(out_dir())).pack(side="right", padx=S(8))
+            for k in keys:
+                pdf = os.path.join(out_dir(), k, "print", "%s_%s.pdf" % (k, paper.get()))
+                html = os.path.join(out_dir(), k, "%s.html" % k)
+                r = tk.Frame(body, bg=C["card"])
+                r.pack(fill="x", pady=(S(8), 0))
+                lab(r, GLABEL[k], 12, "bold").pack(side="left")
+                if os.path.exists(pdf):
+                    ttk.Button(r, text="Print PDF", style="Accent.TButton",
+                               command=lambda p=pdf: os.startfile(p)).pack(side="right")
+                if os.path.exists(html):
+                    ttk.Button(r, text="Sewing instructions",
+                               command=lambda p=html: os.startfile(p)).pack(side="right", padx=S(8))
+
+        if work(job, done):
+            go.state(["disabled"])
+            status.configure(text="Working...")
+            prog.pack(side="right", padx=S(4))
+            prog.start(12)
+
+    go.configure(command=do_make)
+
+    # ================================================================ page: projector
+    pp = make_page("project", "Projector", "Optional: trace the pieces straight onto fabric with a "
+                   "projector pointing down at the floor.")
+    scp = Scroll(pp, C["bg"])
+    scp.pack(fill="both", expand=True, padx=(S(32), S(12)))
+    try:
+        import keystone
+        mons = keystone.list_monitors()
+    except Exception:
+        mons = [(0, 0, root.winfo_screenwidth(), root.winfo_screenheight(), True)]
+    mon_names = ["Screen %d: %d x %d%s" % (i + 1, m[2], m[3], "  (this computer)" if m[4] else
+                                           "  (probably the projector)") for i, m in enumerate(mons)]
+    o1, c1 = card(scp.inner)
+    o1.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
+    lab(c1, "1   Set up", 16, "bold", display=True).pack(anchor="w")
+    lab(c1, "Connect the projector as a second screen, point it straight down, and turn its own keystone "
+        "correction off.", 11, colour=C["sub"], wraplength=S(760), justify="left").pack(anchor="w", pady=(S(2), S(12)))
+    g1 = tk.Frame(c1, bg=C["card"])
+    g1.pack(anchor="w")
+    lab(g1, "Projector screen", 12, "bold").grid(row=0, column=0, sticky="w", pady=S(6))
+    mon = tk.StringVar()
+    default_mon = next((i for i, m in enumerate(mons) if not m[4]), 0)
+    mon.set(mon_names[min(settings.get("monitor", default_mon), len(mons) - 1)])
+    ttk.Combobox(g1, textvariable=mon, values=mon_names, state="readonly", width=40, font=F(12)).grid(
+        row=0, column=1, sticky="w", padx=S(14))
+    lab(g1, "Picture width on the floor", 12, "bold").grid(row=1, column=0, sticky="w", pady=S(6))
+    wrow = tk.Frame(g1, bg=C["card"])
+    wrow.grid(row=1, column=1, sticky="w", padx=S(14))
+    span = tk.StringVar(value=str(settings.get("span_in", 48)))
+    ttk.Entry(wrow, textvariable=span, width=6, font=F(13), justify="right").pack(side="left")
+    lab(wrow, "inches across the light (40 to 50 is typical)", 11, colour=C["sub"]).pack(side="left", padx=S(10))
+
+    o2, c2 = card(scp.inner)
+    o2.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
+    lab(c2, "2   Room light", 16, "bold", display=True).pack(anchor="w", pady=(0, S(10)))
+    pstyle = tk.StringVar(value=settings.get("pstyle", "bright"))
+    lrow = tk.Frame(c2, bg=C["card"])
+    lrow.pack(fill="x")
+    LIGHTS = [("bright", "Lights on", "Thick yellow lines on black: easiest to see.", "#000000", "#ffeb00"),
+              ("worklight", "Dim room", "Yellow lines on a soft grey glow, so you see the fabric.", "#464646", "#ffeb00"),
+              ("classic", "Dark room", "White pattern pieces on black (the original look).", "#000000", "#ffffff")]
+    lcards = {}
+
+    def paint_light():
+        for v, (f, ws) in lcards.items():
+            on = pstyle.get() == v
+            bgc = C["accent_soft"] if on else C["card"]
+            f.configure(highlightbackground=C["accent"] if on else C["border"], highlightthickness=2 if on else 1,
+                        bg=bgc)
+            for w_ in ws:
+                if not isinstance(w_, tk.Canvas):
+                    w_.configure(bg=bgc)
+
+    for i, (v, t, d, cbg, cfg) in enumerate(LIGHTS):
+        f = tk.Frame(lrow, bg=C["card"], highlightthickness=1, highlightbackground=C["border"], cursor="hand2")
+        f.grid(row=0, column=i, sticky="nsew", padx=(0, S(12)))
+        lrow.columnconfigure(i, weight=1, uniform="l")
+        cv = tk.Canvas(f, width=S(150), height=S(64), bg=cbg, highlightthickness=0)
+        cv.pack(padx=S(12), pady=(S(12), S(6)))
+        cv.create_polygon(S(30), S(10), S(85), S(14), S(120), S(10), S(124), S(54), S(26), S(54),
+                          fill="#ffffff" if v == "classic" else "", outline=cfg, width=S(2))
+        ws = [cv, lab(f, t, 13, "bold", display=True), lab(f, d, 11, colour=C["sub"], wraplength=S(200),
+                                                          justify="left")]
+        ws[1].pack(anchor="w", padx=S(12))
+        ws[2].pack(anchor="w", padx=S(12), pady=(0, S(12)))
+        lcards[v] = (f, ws)
+        for w_ in [f] + ws:
+            w_.bind("<Button-1>", lambda e, v=v: (pstyle.set(v), paint_light()))
+    paint_light()
+
+    o3, c3 = card(scp.inner)
+    o3.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
+    lab(c3, "3   Project", 16, "bold", display=True).pack(anchor="w", pady=(0, S(10)))
+    g3 = tk.Frame(c3, bg=C["card"])
+    g3.pack(fill="x")
+    lab(g3, "Garment", 12, "bold").pack(side="left")
+    pg = tk.StringVar(value=GLABEL.get(settings.get("pgarment", "skirt"), GARMENTS[0][1]))
+    ttk.Combobox(g3, textvariable=pg, values=[t for _, t, _, _ in GARMENTS], state="readonly", width=26,
+                 font=F(12)).pack(side="left", padx=S(14))
+    steps = tk.Frame(c3, bg=C["card"])
+    steps.pack(fill="x", pady=(S(16), 0))
+    plog = lab(c3, "", 11, colour=C["accent"], wraplength=S(760), justify="left")
+    plog.pack(anchor="w", pady=(S(12), 0))
+
+    def proj_params():
+        i = mon_names.index(mon.get())
+        try:
+            sp = float(span.get().replace(",", ".")) * MM_PER_IN
+        except ValueError:
+            raise ValueError("Picture width must be a number of inches.")
+        settings.update(monitor=i, span_in=span.get(), pstyle=pstyle.get(),
+                        pgarment=next(k for k, t, _, _ in GARMENTS if t == pg.get()))
+        save_settings(settings)
+        x, y, w, h, _ = mons[i]
+        return i, sp, w, h
+
+    def showp(path, i):
+        subprocess.Popen(tool_cmd("keystone", "show", "--monitor", i, path))
+        plog.configure(text="Showing on screen %d.  Right arrow or Space = next picture, Left = back, "
+                       "Esc = close. Click the projected picture first if the keys don't respond." % (i + 1))
+
+    def do_gauge():
+        try:
+            i, sp, w, h = proj_params()
+        except ValueError as ex:
+            messagebox.showerror(APP_NAME, str(ex))
+            return
+        p = os.path.join(data_dir(), "projector", "gauge_%dx%d.png" % (w, h))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+
+        def job():
+            import keystone as ks
+            ks.main(["gauge", "--span", "%.1f" % sp, "--w", str(w), "--h", str(h), "--out", p])
+            return True
+        plog.configure(text="Preparing the gauge...")
+        work(job, lambda ok: ok and showp(p, i))
+
+    def do_frames():
+        try:
+            i, sp, w, h = proj_params()
+        except ValueError as ex:
+            messagebox.showerror(APP_NAME, str(ex))
+            return
+        key = settings["pgarment"]
+        pieces = os.path.join(out_dir(), key, "pieces")
+        frames = os.path.join(out_dir(), key, "frames_%s_%dx%d_%.0fmm" % (pstyle.get(), w, h, sp))
+        plog.configure(text="Preparing the pictures for %s..." % GLABEL[key])
+
+        def job():
+            if not os.path.isdir(pieces) or not os.listdir(pieces):
+                build_pieces([key])
+            import keystone as ks
+            if os.path.isdir(frames):
+                shutil.rmtree(frames)
+            ks.main(["tile", "--span", "%.1f" % sp, "--w", str(w), "--h", str(h), "--style", pstyle.get(),
+                     "--out", frames, pieces])
+            return True
+        work(job, lambda ok: ok and showp(frames, i))
+
+    for txt, how, cmd in (
+            ("Show the yardstick gauge", "Lay a yardstick on the projected bottom ruler and raise or lower the "
+             "projector until 36 inches matches. Check the side ruler too.", do_gauge),
+            ("Show the pattern pieces", "Trace each piece with chalk. Big pieces come in parts: chalk the "
+             "lettered + marks, slide the fabric so the next part's marks sit on the chalk, trace on.", do_frames)):
+        r = tk.Frame(steps, bg=C["card"])
+        r.pack(fill="x", pady=S(6))
+        ttk.Button(r, text=txt, style="Accent.TButton", command=cmd, width=24).pack(side="left", anchor="n")
+        lab(r, how, 11, colour=C["sub"], wraplength=S(500), justify="left").pack(side="left", padx=S(16))
+
+    # ================================================================ page: help
+    ph = make_page("help", "Help", "How the whole thing works, start to finish.")
+    sch = Scroll(ph, C["bg"])
+    sch.pack(fill="both", expand=True, padx=(S(32), S(12)))
+    HELP = [
+        ("1   Measure", "Choose a person on the left, or press '+ New person'. Fill in the measurements "
+         "(the pictures show where each one goes) and press Save. Lengths for the women's patterns are only "
+         "needed for those."),
+        ("2   Make the patterns", "On 'Make patterns', click the garments you want and press 'Make my "
+         "patterns'. Each garment gets a print PDF and sewing instructions with pictures, which open in your "
+         "web browser."),
+        ("3   Print", "Print page 1 first at 100% or 'Actual size' (never 'Fit'). A bank card must fit the "
+         "card box exactly and the square must be 4 x 4 inches. Then print the rest."),
+        ("4   Put the pages together (no scissors)", "Each page has a shaded strip on its right and bottom. "
+         "Lay the next page ON TOP of that strip, its edge on the thick line: B1 over A1, A2 over A1's "
+         "bottom, B2 over both. The X marks across each join must run straight. Tape, then cut out the "
+         "pieces on the solid line."),
+        ("Projector (optional)", "Show the gauge, set the height with a yardstick, then show the pieces and "
+         "trace them. With the room lights on, choose 'Lights on': thick yellow lines on black stay "
+         "visible where a white picture washes out. In a dim room choose 'Dim room' so you can still see "
+         "the fabric and your hands."),
+        ("Where are my files?", "Everything is in  %s.  The 'Open my files' button opens it." % data_dir()),
+    ]
+    for t, d in HELP:
+        o, c = card(sch.inner)
+        o.pack(fill="x", pady=(0, S(12)), padx=(0, S(12)))
+        lab(c, t, 15, "bold", display=True).pack(anchor="w")
+        lab(c, d, 12, colour=C["sub"], wraplength=S(780), justify="left").pack(anchor="w", pady=(S(4), 0))
+
+    # ================================================================ wiring
+    def on_person(*_):
+        fill_form()
+        settings["person"] = person.get()
+        save_settings(settings)
+
+    pick.bind("<<ComboboxSelected>>", on_person)
+
+    def pump():
+        try:
+            while True:
+                kind, val = q.get_nowait()
+                if kind == "log":
+                    say(val)
+                elif kind == "done":
+                    busy["on"] = False
+                    root.configure(cursor="")
+                    ok, done = val
+                    if done:
+                        done(ok)
+        except queue.Empty:
+            pass
+        root.after(100, pump)
+
+    fill_form()
+    w0, h0 = min(S(1240), root.winfo_screenwidth() - 40), min(S(860), root.winfo_screenheight() - 80)
+    root.geometry("%dx%d+%d+%d" % (w0, h0, (root.winfo_screenwidth() - w0) // 2,
+                                   max(0, (root.winfo_screenheight() - h0) // 2 - S(20))))
+    root.minsize(S(1000), S(680))
+    start = os.environ.get("SPM_PAGE") or {"0": "measure", "1": "make", "2": "project", "3": "help"}.get(
+        os.environ.get("SPM_TAB", ""), "measure")
+    show(start)
+    root.deiconify()
+    if os.environ.get("SPM_TOPMOST"):         # test hook: keep the window above everything
+        root.attributes("-topmost", True)
+    root.update_idletasks()
+    dark_titlebar()
+    root.after(100, pump)
+    if os.environ.get("SPM_AUTOMAKE"):        # test hook: press "Make my patterns" at start
+        root.after(800, do_make)
+    root.mainloop()
+
+
+def main():
+    # a windowed .exe has no console: print() would fail on sys.stdout = None
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w")
+    if len(sys.argv) > 1 and sys.argv[1] == "--tool":
+        sys.exit(run_tool(sys.argv[2:]))
+    gui()
+
+
+if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
+    main()

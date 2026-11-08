@@ -41,13 +41,23 @@ import matplotlib.pyplot as plt
 from matplotlib.path import Path as MplPath
 import numpy as np
 from PIL import Image, PngImagePlugin
-from scipy.signal import fftconvolve
 
 import pattern_tool as pt   # gauge_canvas / draw_inch_rulers / RULER_BAND
 from drafting import unit, signed_area, offset_outline, plen, cut_lines, hline_inside, MM_PER_IN
 from garments import BUILDERS
 
 DPI = 100.0
+
+
+def fftconvolve(a, k, mode="valid"):
+    """2-D 'valid' convolution by FFT (numpy only; replaces scipy.signal.fftconvolve so the
+    packaged app doesn't need scipy)."""
+    assert mode == "valid"
+    a = np.asarray(a, np.float64)
+    k = np.asarray(k, np.float64)
+    s = (a.shape[0] + k.shape[0] - 1, a.shape[1] + k.shape[1] - 1)
+    full = np.fft.irfft2(np.fft.rfft2(a, s) * np.fft.rfft2(k, s), s)
+    return full[k.shape[0] - 1:a.shape[0], k.shape[1] - 1:a.shape[1]]
 GREY = (0.45, 0.45, 0.45)
 SEW_COLOURS = ["#d62728", "#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b",
                "#e377c2", "#17becf"]
@@ -746,14 +756,14 @@ def load_measurements(path):
     return raw, {k: float(v) for k, v in raw.items() if not k.startswith("_")}
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments to build (default all)")
     ap.add_argument("--measurements", default=os.path.join(PROJECT, "models", "measurements.json"))
     ap.add_argument("--out", default=os.path.join(PROJECT, "out", "wardrobe"))
     ap.add_argument("--check", action="store_true", help="seam checks only (no files)")
     ap.add_argument("--no-steps", action="store_true", help="skip the step diagrams (faster)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     raw, m = load_measurements(args.measurements)
     names = args.only or list(BUILDERS)
     all_ok = True

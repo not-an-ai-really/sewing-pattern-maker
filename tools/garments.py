@@ -1590,7 +1590,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
     # above the P notch (the full-length leg balances most of it back out)
     G.check("%s side seam front vs back" % key, plen(side), bk.edge_len("side"), 10 if short else 8)
     G.check("%s inseam front - back (back 0-10 shorter, stretched)" % key,
-            fr.edge_len("inseam") - bk.edge_len("inseam"), 2.5 if short else 5.0, 6)
+            fr.edge_len("inseam") - bk.edge_len("inseam"), 5.0, 5.0 if short else 6.0)
     G.check("%s waistband to CF vs front + back waist" % key, half, fr_waist + bk_waist, 3)
     G.check("%s pocket side piece covers the opening (side length to P)" % key,
             psp.edge_len("side"), plen(s_part), 1)
@@ -1704,3 +1704,4 @@ BUILDERS = {"tee": make_tee, "shirt": make_shirt, "pants": make_pants, "vest": m
 
 # the coats, shorts and pajamas live in coats.py and register themselves here
 import coats  # noqa: E402,F401
+import womens  # noqa: E402,F401  (women's garments)

@@ -1,0 +1,19 @@
+@echo off
+rem Builds dist\SewingPatternMaker.exe: one file, no Python needed on the computer it runs on.
+rem Needs (once, on THIS computer):  pip install pyinstaller numpy pillow matplotlib sv-ttk
+cd /d "%~dp0"
+pyinstaller --noconfirm --clean --onefile --windowed --name SewingPatternMaker ^
+  --paths tools ^
+  --hidden-import wardrobe --hidden-import paper --hidden-import keystone ^
+  --hidden-import garments --hidden-import coats --hidden-import womens ^
+  --hidden-import drafting --hidden-import pattern_tool --hidden-import sv_ttk --collect-data sv_ttk ^
+  --add-data "assets;assets" --icon assets\icon.ico --add-data "models\womens_sample.json;models" --add-data "models\mens_sample.json;models" ^
+  --exclude-module scipy --exclude-module pandas --exclude-module IPython --exclude-module PyQt5 ^
+  --exclude-module PySide6 --exclude-module fitz --exclude-module pymupdf ^
+  tools\app.py || goto fail
+echo.
+echo Built: dist\SewingPatternMaker.exe  (send this one file to your friends)
+exit /b 0
+:fail
+echo BUILD FAILED
+exit /b 1
