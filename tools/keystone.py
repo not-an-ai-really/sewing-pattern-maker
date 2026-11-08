@@ -919,17 +919,18 @@ def save_frame(frame, path):
 
 
 def _expand_patterns(items):
-    """Windows cmd doesn't expand wildcards, so do it here; directories mean *.png."""
+    """Windows cmd doesn't expand wildcards, so do it here; directories mean every image."""
     out = []
     for it in items:
         if os.path.isdir(it):
-            out += sorted(glob.glob(os.path.join(it, "*.png")))
+            for ext in ("*.png", "*.jpg", "*.jpeg"):
+                out += sorted(glob.glob(os.path.join(it, ext)))
         elif any(ch in it for ch in "*?["):
             out += sorted(glob.glob(it))
         else:
             out.append(it)
     if not out:
-        raise SystemExit("no pattern PNGs matched %s" % " ".join(items))
+        raise SystemExit("no pattern images matched %s" % " ".join(items))
     return out
 
 

@@ -28,9 +28,6 @@ from drafting import (P, unit, cubic, catmull, plen, split_at_y, rect, Outline, 
                       GARMENT_BLOCK, body_block, armhole_notch, sleeve_base, one_piece_sleeve,
                       MM_PER_IN, block)
 from fit import scaled_ease, extra
-import garments
-from garments import inch
-from coats import pull_on_pants
 
 GARMENT_BLOCK.update({
     # ease = finished bust - body bust; waist_ease / hip_ease likewise
@@ -480,6 +477,12 @@ def make_womens_pants(m):
 
 
 WOMENS = ["skirt", "blouse", "dress", "womens_pants"]
+
+# Imported after the builders above so ``import womens`` works on its own: garments imports
+# womens at the bottom of its own module, and muslin imports both.
+import garments  # noqa: E402
+from garments import inch  # noqa: E402
+from coats import pull_on_pants  # noqa: E402
 
 garments.BUILDERS.update({
     "skirt": make_skirt,

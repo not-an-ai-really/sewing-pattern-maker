@@ -38,6 +38,7 @@ import math
 import os
 import string
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.abspath(os.path.join(HERE, ".."))
@@ -426,6 +427,22 @@ def _wrap(s, n):
 
 # ------------------------------------------------------------------ driver
 
+def _save_pdf(out_pdf, draw):
+    """Write a PDF through a temp file in the same directory, then replace the old one.
+    A failed render leaves the previous PDF (if any) intact."""
+    folder = os.path.dirname(os.path.abspath(out_pdf))
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".pattern-", suffix=".pdf", dir=folder)
+    os.close(fd)
+    try:
+        with PdfPages(tmp) as pdf:
+            draw(pdf)
+        os.replace(tmp, out_pdf)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=True, mode="notrim",
              margin=None):
     """One PDF for garment G. mode 'notrim' (default): pages overlap without cutting (see
@@ -449,13 +466,16 @@ def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=True, mo
         for pc in pieces_on_page(placed, c, r, g):
             per_piece.setdefault(pc, []).append(page_id(c, r))
     os.makedirs(os.path.dirname(os.path.abspath(out_pdf)), exist_ok=True)
-    with PdfPages(out_pdf) as pdf:
+
+    def draw(pdf):
         draw_cover(pdf, g, G, placed, sheet_w, sheet_h, ncols, nrows, set(pids), per_piece,
                    blanks=() if blanks else blank_ids)
         for c, r in pages:
             draw_tile_page(pdf, g, placed, c, r, ncols, nrows, G, set(pids))
         d = pdf.infodict()
         d["Title"] = "%s paper pattern (%s)" % (G.title, paper)
+
+    _save_pdf(out_pdf, draw)
     return dict(pages=len(pages) + 2, cols=ncols, rows=nrows, sheet=(sheet_w, sheet_h), ids=pids,
                 blank=blank_ids, geo=g, placed=placed)
 
@@ -515,7 +535,8 @@ def make_roll_pdf(G, out_pdf, roll_w, pieces=None):
     groups = _roll_groups(pcs, inner_w)
     os.makedirs(os.path.dirname(os.path.abspath(out_pdf)), exist_ok=True)
     heights, sheets = [], []
-    with PdfPages(out_pdf) as pdf:
+
+    def draw(pdf):
         for gi, grp in enumerate(groups):
             placed, sw, sh = shelf_pack(grp, inner_w)
             ph = ROLL_HEAD + sh + 2 * ROLL_MARGIN
@@ -550,6 +571,8 @@ def make_roll_pdf(G, out_pdf, roll_w, pieces=None):
             plt.close(fig)
             heights.append(ph)
             sheets.append(placed)
+
+    _save_pdf(out_pdf, draw)
     return dict(pages=heights, placed=sheets, width=roll_w)
 
 
@@ -639,14 +662,28 @@ def main(argv=None):
                     help="classic assembly: cut off the right/bottom margins (default: no-trim overlap)")
     ap.add_argument("--margin", type=float, help="printer margin, mm (no-trim default %.0f; raise it "
                     "if your printer cuts off the page edges)" % NOTRIM_MARGIN)
+    ap.add_argument("--force", action="store_true",
+                    help="make PDFs even if a measurement looks impossible (see the ERROR lines)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
     if args.selftest:
         return selftest()
     raw, m = W.load_measurements(args.measurements)
     import fit
+    names = args.only or list(BUILDERS)
+    try:
+        issues = fit.validate_measurements(raw, "mm", women=W.has_womens(names) or None,
+                                           force=args.force, path=args.measurements)
+    except fit.MeasurementError as ex:
+        for line in fit.report(ex.issues):
+            print("  [MEASUREMENTS] " + line)
+        print("Fix %s, or add --force to make the PDFs anyway." % args.measurements)
+        print("PAPER FAIL")
+        return 2
+    for line in fit.report(issues):
+        print("  [MEASUREMENTS] " + line)
     name = args.name or fit.person_name(raw, args.measurements)
-    for gname in args.only or list(BUILDERS):
+    for gname in names:
         G = W.build_garment(gname, raw, m, args.fit, name)
         out = os.path.join(args.out, G.key, "print", "%s_%s%s.pdf" % (
             G.key, args.paper, ("_" + "_".join(args.pieces)) if args.pieces else ""))

@@ -257,6 +257,27 @@ def report(issues):
     return ["%s: %s" % ("ERROR" if lv == "error" else "check", msg) for lv, _, msg in issues]
 
 
+class MeasurementError(ValueError):
+    """Raised when a measurement file has errors and the caller did not force a build."""
+
+    def __init__(self, issues, path=None):
+        self.issues = list(issues)
+        self.path = path
+        super().__init__("measurements need fixing%s" % ((" in " + path) if path else ""))
+
+
+def validate_measurements(m, unit="mm", women=None, force=False, path=None):
+    """Run check_measurements and refuse impossible values unless force is set.
+
+    Returns the issue list (warnings included) so every entry point can print the same
+    advisory lines. Raises MeasurementError with the full issue list on errors.
+    """
+    issues = check_measurements(m, unit, women=women)
+    if has_errors(issues) and not force:
+        raise MeasurementError(issues, path)
+    return issues
+
+
 # ------------------------------------------------------------------ applying fit to a draft
 
 def style_for(cfg, garment):

@@ -397,13 +397,27 @@ def main(argv=None):
     ap.add_argument("--out", default=os.path.join(PROJECT, "out", "wardrobe"))
     ap.add_argument("--fit", choices=fit.FIT_ORDER)
     ap.add_argument("--name")
+    ap.add_argument("--force", action="store_true",
+                    help="export even if a measurement looks impossible (see the ERROR lines)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
     if args.selftest:
         return selftest()
     raw, m = W.load_measurements(args.measurements)
+    names = args.only or list(BUILDERS)
+    try:
+        issues = fit.validate_measurements(raw, "mm", women=W.has_womens(names) or None,
+                                           force=args.force, path=args.measurements)
+    except fit.MeasurementError as ex:
+        for line in fit.report(ex.issues):
+            print("  [MEASUREMENTS] " + line)
+        print("Fix %s, or add --force to export anyway." % args.measurements)
+        print("EXPORT FAIL")
+        return 2
+    for line in fit.report(issues):
+        print("  [MEASUREMENTS] " + line)
     name = args.name or fit.person_name(raw, args.measurements)
-    for gname in args.only or list(BUILDERS):
+    for gname in names:
         G = W.build_garment(gname, raw, m, args.fit, name)
         files = export_garment(G, os.path.join(args.out, G.key, "export"), args.format)
         print("%-24s %s" % (G.title, "  ".join(files)))

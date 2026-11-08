@@ -700,9 +700,10 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
         h.append("</div>")
     if getattr(G, "fitting", None):
         h.append("<h2>8. Fitting: read the muslin</h2><p>%s Pin out a fold and measure it; unpick and let out a "
-                 "seam that pulls and measure the gap. Enter the numbers on the app's <b>Fit corrections</b> "
-                 "page (or the <code>adjust</code> section of the measurements file): every garment you make "
-                 "after that is drafted with them. Make a second muslin if a correction was big.</p>"
+                 "seam that pulls and measure the gap. Enter the numbers in the "
+                 "<code>adjust</code> section of the measurements file (the app's measurement form does not "
+                 "edit fit corrections yet): every garment you make after that is drafted with them. Make a "
+                 "second muslin if a correction was big.</p>"
                  % html.escape(getattr(G, "fitting_intro", "")))
         h.append("<table><tr><th>Look at</th><th>If you see</th><th>Fit correction</th><th>How much</th></tr>")
         for where, see, key, how in G.fitting:
@@ -735,11 +736,35 @@ def write_index(out_root, garments, m_raw, summaries):
              "run <code>python tools\\wardrobe.py</code> again: every piece, layout and booklet is regenerated.</div>"
              "<table><tr><th>Measurement</th><th>Value</th><th>Source</th></tr>")
     for k, v in m_raw.items():
-        if k.startswith("_"):
+        if k.startswith("_") or isinstance(v, (dict, list)):
             continue
         note = m_raw.get("_" + k, "")
-        h.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (k, _fmt(float(v)), html.escape(note)))
+        try:
+            value = _fmt(float(v))
+        except (TypeError, ValueError):
+            value = html.escape(str(v))
+        h.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            k, value, html.escape(str(note))))
     h.append("</table>")
+    fit_cfg = m_raw.get("fit")
+    adjust = m_raw.get("adjust")
+    if (isinstance(fit_cfg, dict) and fit_cfg) or (isinstance(adjust, dict) and adjust):
+        h.append("<h2>Fit</h2>")
+        if isinstance(fit_cfg, dict) and fit_cfg:
+            h.append("<p><b>Fit style:</b> %s</p>" % ", ".join(
+                "%s: %s" % (html.escape(str(k)), html.escape(str(v)))
+                for k, v in fit_cfg.items()))
+        if isinstance(adjust, dict) and adjust:
+            labels = {a[0]: a[1] for a in fit.ADJUSTMENTS}
+            h.append("<table><tr><th>Correction</th><th>Amount</th></tr>")
+            for k, v in adjust.items():
+                try:
+                    amount = "%+g mm" % float(v)
+                except (TypeError, ValueError):
+                    amount = html.escape(str(v))
+                h.append("<tr><td>%s</td><td>%s</td></tr>" % (
+                    html.escape(labels.get(k, k)), amount))
+            h.append("</table>")
     h.append("<h2 id='projecting'>Projecting the pieces</h2>"
              "<p>The piece PNGs above are the 1:1 masters. What you actually show on the projector are "
              "<b>frames</b>: images exactly the projector's size, all at one scale, every one with inch "
@@ -788,8 +813,16 @@ def write_index(out_root, garments, m_raw, summaries):
              "the frame lines and triangles coincide, tape. Cut the pieces out on the solid line; page 2 "
              "lists which pages each piece is on.</p>")
     h.append("</body></html>")
-    with open(os.path.join(out_root, "index.html"), "w", encoding="utf-8") as f:
-        f.write("\n".join(h))
+    os.makedirs(out_root, exist_ok=True)
+    out = os.path.join(out_root, "index.html")
+    tmp = out + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(h))
+        os.replace(tmp, out)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 # ------------------------------------------------------------------ main
@@ -799,6 +832,12 @@ def load_measurements(path):
         raw = json.load(f)
     return raw, {k: float(v) for k, v in raw.items()
                  if not k.startswith("_") and not isinstance(v, (dict, list, str))}
+
+
+def has_womens(names):
+    """True when any garment in names is drafted from the women's measurements."""
+    from womens import WOMENS
+    return any(n in WOMENS for n in names)
 
 
 def parse_width(s):
@@ -888,15 +927,19 @@ def main(argv=None):
         print(s)
         log.append(s)
 
-    from womens import WOMENS
-    issues = fit.check_measurements(raw, "mm", women=any(n in WOMENS for n in (args.only or [])) or None)
-    for line in fit.report(issues):
-        say("  [MEASUREMENTS] " + line)
-    if fit.has_errors(issues) and not args.force:
+    women = has_womens(names) or None
+    try:
+        issues = fit.validate_measurements(raw, "mm", women=women, force=args.force,
+                                           path=args.measurements)
+    except fit.MeasurementError as ex:
+        for line in fit.report(ex.issues):
+            say("  [MEASUREMENTS] " + line)
         say("A measurement looks impossible (ERROR above): fix %s, or add --force to build anyway."
             % args.measurements)
         print("WARDROBE FAIL")
         return 2
+    for line in fit.report(issues):
+        say("  [MEASUREMENTS] " + line)
 
     garments, summaries = [], []
     for gname in names:

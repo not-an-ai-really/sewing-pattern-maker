@@ -128,8 +128,35 @@ def load_person(name):
 
 
 def save_person(name, data):
-    with open(person_path(name), "w") as f:
-        json.dump(data, f, indent=2)
+    _write_json(person_path(name), data)
+
+
+def _write_json(path, data):
+    """Write JSON through a temp file so a crash cannot leave a half-written person."""
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def _replace_dir(src, dst):
+    """Swap a finished build directory into place, keeping the old one until the swap works."""
+    backup = dst + ".old"
+    if os.path.isdir(backup):
+        shutil.rmtree(backup)
+    if os.path.isdir(dst):
+        os.replace(dst, backup)
+    try:
+        os.replace(src, dst)
+    except Exception:
+        if os.path.isdir(backup) and not os.path.isdir(dst):
+            os.replace(backup, dst)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
 
 
 def load_settings():
@@ -141,8 +168,7 @@ def load_settings():
 
 
 def save_settings(s):
-    with open(os.path.join(data_dir(), "settings.json"), "w") as f:
-        json.dump(s, f, indent=2)
+    _write_json(os.path.join(data_dir(), "settings.json"), s)
 
 
 def tool_cmd(*args):
@@ -420,13 +446,14 @@ def gui():
         threading.Thread(target=run, daemon=True).start()
         return True
 
-    def out_dir():
-        return os.path.join(data_dir(), person.get())
+    def out_dir(who=None):
+        return os.path.join(data_dir(), who or person.get())
 
-    def build_pieces(keys):
+    def build_pieces(keys, who=None):
         import wardrobe
-        return wardrobe.main(["--only"] + keys + ["--measurements", person_path(person.get()),
-                                                  "--out", out_dir()]) == 0
+        who = who or person.get()
+        return wardrobe.main(["--only"] + keys + ["--measurements", person_path(who),
+                                                  "--out", out_dir(who)]) == 0
 
     # ================================================================ page: measurements
     pm = make_page("measure", "Measurements", "Measure over light clothing, tape snug but not tight. "
@@ -528,7 +555,7 @@ def gui():
 
     unit.trace_add("write", on_unit)
 
-    def do_save():
+    def do_save(quiet=False):
         try:
             d, missing = read_form()
         except ValueError as ex:
@@ -537,11 +564,20 @@ def gui():
         if missing:
             messagebox.showwarning(APP_NAME, "Please fill in: " + ", ".join(flab[k] for k in missing))
             return False
+        import fit
+        women = any(d.get(k) is not None for k in ("high_bust", "apex_depth", "apex_span", "waist_hip"))
+        issues = fit.check_measurements(d, "mm", women=women or None)
+        errors = [msg for level, _, msg in issues if level == "error"]
+        if errors:
+            messagebox.showerror(APP_NAME, "These measurements cannot make a pattern:\n\n" +
+                                 "\n".join("•  " + msg for msg in errors))
+            return False
         d.setdefault("_note", "Measurements in mm, made with %s." % APP_NAME)
         save_person(person.get(), d)
         current["data"] = d
-        msg_m.configure(text="Saved")
-        root.after(3000, lambda: msg_m.configure(text=""))
+        if not quiet:
+            msg_m.configure(text="Saved")
+            root.after(3000, lambda: msg_m.configure(text=""))
         return True
 
     def do_new():
@@ -664,26 +700,37 @@ def gui():
         return [k for k, _, _, _ in GARMENTS if chosen[k]]
 
     def do_make():
+        if busy["on"]:
+            messagebox.showinfo(APP_NAME, "Still working on the last job - please wait a moment.")
+            return
         keys = selected()
         if not keys:
             messagebox.showinfo(APP_NAME, "Click at least one garment first.")
             return
-        if not os.path.exists(person_path(person.get())):
+        who = person.get()
+        if not os.path.exists(person_path(who)):
             messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
             return
-        settings.update(person=person.get(), garments=keys, paper=paper.get(), trim=trim.get())
+        if not do_save(quiet=True):
+            return
+        paper_kind = paper.get()
+        trim_flag = trim.get()
+        person_out = out_dir(who)
+        settings.update(person=who, garments=keys, paper=paper_kind, trim=trim_flag)
         save_settings(settings)
         for w_ in results.winfo_children():
             w_.destroy()
         del logbuf[:]
-        say("Making %s for %s...\n\n" % (", ".join(GLABEL[k] for k in keys), person.get()))
+        say("Making %s for %s...\n\n" % (", ".join(GLABEL[k] for k in keys), who))
 
         def job():
-            ok = build_pieces(keys)
+            if not build_pieces(keys, who):
+                return False
             import paper as paper_mod
-            paper_mod.main(["--only"] + keys + ["--measurements", person_path(person.get()), "--out", out_dir(),
-                            "--paper", paper.get()] + (["--trim"] if trim.get() else []))
-            return ok
+            rc = paper_mod.main(["--only"] + keys + ["--measurements", person_path(who),
+                                                    "--out", person_out, "--paper", paper_kind] +
+                                (["--trim"] if trim_flag else []))
+            return rc == 0
 
         def done(ok):
             prog.stop()
@@ -695,13 +742,18 @@ def gui():
             top = tk.Frame(body, bg=C["card"])
             top.pack(fill="x")
             lab(top, ("✓  Your patterns are ready" if ok else
-                      "Finished, but a check failed: look at the details before cutting good fabric"),
+                      "Not finished: open Details, fix the problem, then make the patterns again"),
                 14, "bold", colour=C["accent"] if ok else "#d93025", display=True).pack(side="left")
             ttk.Button(top, text="Details", command=show_log).pack(side="right")
-            ttk.Button(top, text="Open folder", command=lambda: os.startfile(out_dir())).pack(side="right", padx=S(8))
+            ttk.Button(top, text="Open folder", command=lambda: os.startfile(person_out)).pack(
+                side="right", padx=S(8))
+            if not ok:
+                lab(body, "No print buttons this time: a build or measurement check did not pass.",
+                    11, colour=C["sub"], wraplength=S(620), justify="left").pack(anchor="w", pady=(S(8), 0))
+                return
             for k in keys:
-                pdf = os.path.join(out_dir(), k, "print", "%s_%s.pdf" % (k, paper.get()))
-                html = os.path.join(out_dir(), k, "%s.html" % k)
+                pdf = os.path.join(person_out, k, "print", "%s_%s.pdf" % (k, paper_kind))
+                html = os.path.join(person_out, k, "%s.html" % k)
                 r = tk.Frame(body, bg=C["card"])
                 r.pack(fill="x", pady=(S(8), 0))
                 lab(r, GLABEL[k], 12, "bold").pack(side="left")
@@ -843,19 +895,28 @@ def gui():
         except ValueError as ex:
             messagebox.showerror(APP_NAME, str(ex))
             return
+        who = person.get()
         key = settings["pgarment"]
-        pieces = os.path.join(out_dir(), key, "pieces")
-        frames = os.path.join(out_dir(), key, "frames_%s_%dx%d_%.0fmm" % (pstyle.get(), w, h, sp))
+        pieces = os.path.join(out_dir(who), key, "pieces")
+        style = pstyle.get()
+        frames = os.path.join(out_dir(who), key, "frames_%s_%dx%d_%.0fmm" % (style, w, h, sp))
+        staging = frames + ".building"
         plog.configure(text="Preparing the pictures for %s..." % GLABEL[key])
 
         def job():
             if not os.path.isdir(pieces) or not os.listdir(pieces):
-                build_pieces([key])
+                if not build_pieces([key], who):
+                    return False
             import keystone as ks
-            if os.path.isdir(frames):
-                shutil.rmtree(frames)
-            ks.main(["tile", "--span", "%.1f" % sp, "--w", str(w), "--h", str(h), "--style", pstyle.get(),
-                     "--out", frames, pieces])
+            if os.path.isdir(staging):
+                shutil.rmtree(staging)
+            try:
+                ks.main(["tile", "--span", "%.1f" % sp, "--w", str(w), "--h", str(h), "--style", style,
+                         "--out", staging, pieces])
+            except (Exception, SystemExit):
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+            _replace_dir(staging, frames)
             return True
         work(job, lambda ok: ok and showp(frames, i))
 
