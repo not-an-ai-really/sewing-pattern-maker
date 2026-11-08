@@ -14,11 +14,11 @@ Everything the app makes goes to  Documents\\Sewing Patterns\\ :
     projector\\gauge.png           the yardstick gauge
 """
 import contextlib
+import glob
 import json
 import os
 import queue
 import shutil
-import subprocess
 import sys
 import threading
 import traceback
@@ -33,12 +33,18 @@ APP_NAME = "Sewing Pattern Maker"
 MM_PER_IN = 25.4
 
 
+TOOL_MODULES = {
+    "wardrobe": "wardrobe", "paper": "paper", "keystone": "keystone",
+    "export": "export", "compare": "compare",
+}
+
+
 def run_tool(argv):
-    """--tool <wardrobe|paper|keystone> args... : the command-line tools, in this process."""
+    """--tool <wardrobe|paper|keystone|export|compare> args... : a command-line tool, in-process."""
     name, rest = argv[0], argv[1:]
     import matplotlib
     matplotlib.use("Agg")
-    mod = __import__({"wardrobe": "wardrobe", "paper": "paper", "keystone": "keystone"}[name])
+    mod = __import__(TOOL_MODULES[name])
     return mod.main(rest) or 0
 
 
@@ -71,7 +77,207 @@ GARMENTS = [  # (key, title, one-line description, group)
     ("winter_coat", "Winter coat", "Hip length, hood, fully lined.", "Men's & unisex"),
     ("sport_coat", "Sport coat", "Tailored and lined. Advanced.", "Men's & unisex"),
 ]
-GLABEL = {k: t for k, t, _, _ in GARMENTS}
+MUSLINS = [
+    ("muslin_top", "Fitting muslin: top", "A quick calico shirt block: back, fronts, long sleeves.", "Fitting muslins"),
+    ("muslin_bodice", "Fitting muslin: bodice", "Women's darted bodice to the hip, with long sleeves.", "Fitting muslins"),
+    ("muslin_pants", "Fitting muslin: trousers", "Trouser legs with balance lines; no fly or waistband.", "Fitting muslins"),
+]
+ALL_GARMENTS = GARMENTS + MUSLINS
+GLABEL = {k: t for k, t, _, _ in ALL_GARMENTS}
+
+PAPERS = [
+    ("letter", "US Letter"), ("a4", "A4"), ("a0", "A0 (tiled pages)"),
+    ("roll36", "36 in roll"), ("roll24", "24 in roll"),
+]
+PAPER_LABEL = dict(PAPERS)
+PAPER_BY_LABEL = {label: key for key, label in PAPERS}
+FIT_TARGETS = ["All garments"] + [title for _, title, _, _ in ALL_GARMENTS]
+FIT_TARGET_KEY = {"All garments": "all", **{title: key for key, title, _, _ in ALL_GARMENTS}}
+
+
+def wardrobe_argv(keys, measurements, out, nap=False, width=""):
+    argv = ["--only"] + list(keys) + ["--measurements", measurements, "--out", out]
+    if nap:
+        argv.append("--nap")
+    if str(width).strip():
+        argv += ["--width", str(width).strip()]
+    return argv
+
+
+def paper_argv(keys, measurements, out, paper, trim=False, margin=None, blanks=True, cols=None,
+               pieces=None):
+    argv = ["--only"] + list(keys) + ["--measurements", measurements, "--out", out,
+                                      "--paper", paper]
+    if trim:
+        argv.append("--trim")
+    if margin not in (None, ""):
+        argv += ["--margin", str(margin)]
+    if not blanks:
+        argv.append("--no-blanks")
+    if cols not in (None, ""):
+        argv += ["--cols", str(cols)]
+    if pieces:
+        argv += ["--pieces"] + list(pieces)
+    return argv
+
+
+def export_argv(keys, measurements, out, formats=("svg", "dxf")):
+    return (["--only"] + list(keys) + ["--measurements", measurements, "--out", out,
+                                       "--format"] + list(formats))
+
+
+def parse_float_opt(text, what):
+    t = str(text).strip().replace(",", ".")
+    if not t:
+        return None
+    try:
+        return float(t)
+    except ValueError:
+        raise ValueError("%s must be a number, or blank for the default." % what)
+
+
+def parse_int_opt(text, what):
+    t = str(text).strip()
+    if not t:
+        return None
+    try:
+        n = int(t)
+    except ValueError:
+        raise ValueError("%s must be a whole number, or blank for the default." % what)
+    if n < 1:
+        raise ValueError("%s must be at least 1." % what)
+    return n
+
+
+def parse_sides_in(text):
+    """Five tape lengths (s12 s23 s34 s41 d13) in inches -> mm, as keystone wants."""
+    parts = str(text).replace(",", " ").split()
+    if len(parts) != 5:
+        raise ValueError("Tilted projector: enter the 5 tape lengths — s12 s23 s34 s41 d13 — "
+                         "in inches.")
+    try:
+        vals = [float(p) for p in parts]
+    except ValueError:
+        raise ValueError("The 5 tape lengths must be numbers in inches.")
+    if any(v <= 0 for v in vals):
+        raise ValueError("The tape lengths must be positive.")
+    return [v * MM_PER_IN for v in vals]
+
+
+def parse_corners_in(pairs):
+    """Four (x, y) text pairs in inches -> [(mm, mm), ...]."""
+    out = []
+    for i, (xs, ys) in enumerate(pairs, 1):
+        try:
+            x = float(str(xs).replace(",", ".")) * MM_PER_IN
+            y = float(str(ys).replace(",", ".")) * MM_PER_IN
+        except ValueError:
+            raise ValueError("Corner %d needs two numbers, in inches." % i)
+        out.append((x, y))
+    return out
+
+
+def geom_tag(argv):
+    import hashlib
+    return hashlib.sha1(" ".join(argv).encode("utf-8")).hexdigest()[:8]
+
+
+def viewer_files(path):
+    if os.path.isdir(path):
+        files = sorted(glob.glob(os.path.join(path, "*.png")) +
+                       glob.glob(os.path.join(path, "*.jpg")) +
+                       glob.glob(os.path.join(path, "*.jpeg")))
+        return files
+    return [path] if os.path.exists(path) else []
+
+
+def fit_values(raw):
+    """{correction key: mm} from a person dict, as numbers."""
+    out = {}
+    for k, v in ((raw or {}).get("adjust") or {}).items():
+        try:
+            out[k] = float(v)
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def fit_write(raw, target, style, adjust):
+    """A copy of `raw` with the fit style for `target` and every correction in `adjust`.
+    Corrections outside their allowed range are clamped; returns (raw, notes)."""
+    import fit as fitmod
+    out = dict(raw or {})
+    fits = dict(out.get("fit") or {})
+    if style in fitmod.FIT_STYLES:
+        fits[target or "all"] = style
+    out["fit"] = fits
+    adj, notes = {}, []
+    for k, v in (adjust or {}).items():
+        if k not in fitmod.ADJ:
+            continue
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        lo, hi = fitmod.ADJ[k][5], fitmod.ADJ[k][6]
+        if f < lo or f > hi:
+            notes.append("%s %+.0f mm is outside %+d..%+d mm; saved at the limit." %
+                         (fitmod.ADJ[k][1], f, lo, hi))
+            f = max(lo, min(hi, f))
+        n = int(round(f))
+        if n:
+            adj[k] = n
+    if adj:
+        out["adjust"] = adj
+    else:
+        out.pop("adjust", None)
+    return out, notes
+
+
+def inline_issues(values, unit="mm"):
+    """Validation messages for values already in mm, without the 'is missing' lines: the form
+    shows empty fields itself and only comments on what has been typed."""
+    import fit as fitmod
+    women = any(values.get(k) is not None for k in
+                ("high_bust", "apex_depth", "apex_span", "waist_hip"))
+    return [i for i in fitmod.check_measurements(values, unit, women=women or None)
+            if not i[2].rstrip().endswith("is missing.")]
+
+
+def format_mm(mm, unit):
+    if unit == "in":
+        return "%.2f in" % (mm / MM_PER_IN)
+    if unit == "cm":
+        return "%.1f cm" % (mm / 10.0)
+    return "%.0f mm" % mm
+
+
+def preview_data(keys, measurements, nap=False, width=None):
+    """Finished measurements + yardage for the selected garments, without writing files."""
+    import wardrobe
+    raw, m = wardrobe.load_measurements(measurements)
+    width_mm = wardrobe.parse_width(width) if str(width or "").strip() else None
+    out = []
+    for key in keys:
+        G = wardrobe.build_garment(key, raw, m)
+        layouts = wardrobe.garment_layouts(G, nap=nap, width=width_mm)
+        out.append(dict(key=key, title=G.title, finished=list(G.finished),
+                        yards=wardrobe.yards(layouts[0]["total"]) if layouts else None,
+                        notes=list(getattr(G, "layout_notes", []) or [])))
+    return out
+
+
+def pick_start(settings, env_page=None, env_tab=None, valid=("measure",)):
+    if env_page in valid:
+        return env_page
+    tab = {"0": "measure", "1": "make", "2": "project", "3": "help"}.get(env_tab or "")
+    if tab in valid:
+        return tab
+    page = (settings or {}).get("page")
+    if page in valid:
+        return page
+    return "measure"
+
 
 FIELDS = [  # (key, label, how to measure)
     ("height", "Height", "Standing, no shoes."),
@@ -169,13 +375,6 @@ def load_settings():
 
 def save_settings(s):
     _write_json(os.path.join(data_dir(), "settings.json"), s)
-
-
-def tool_cmd(*args):
-    """Command line that runs a tool in a new process (the projector viewer needs its own Tk)."""
-    if FROZEN:
-        return [sys.executable, "--tool"] + [str(a) for a in args]
-    return [sys.executable, os.path.abspath(__file__), "--tool"] + [str(a) for a in args]
 
 
 # ------------------------------------------------------------------ the window
@@ -347,8 +546,9 @@ def gui():
     page = tk.StringVar(value="measure")
     nav = tk.Frame(side, bg=C["side"])
     nav.pack(fill="x", padx=S(10), pady=(S(22), 0))
-    NAV = [("measure", 0xECC6, "Measurements"), ("make", 0xE749, "Make patterns"),
-           ("project", 0xE714, "Projector"), ("help", 0xE897, "Help")]
+    NAV = [("measure", 0xECC6, "Measurements"), ("fit", 0xE9D9, "Fit and corrections"),
+           ("make", 0xE749, "Make patterns"), ("project", 0xE714, "Projector"),
+           ("help", 0xE897, "Help")]
     navrows = {}
     for key, code, text in NAV:
         row = tk.Frame(nav, bg=C["side"], cursor="hand2")
@@ -410,7 +610,9 @@ def gui():
     def show(key):
         page.set(key)
         pages[key][0].tkraise()
-        settings["page"] = key
+        if settings.get("page") != key:
+            settings["page"] = key
+            save_settings(settings)
         paint_nav()
 
     q = queue.Queue()
@@ -449,11 +651,11 @@ def gui():
     def out_dir(who=None):
         return os.path.join(data_dir(), who or person.get())
 
-    def build_pieces(keys, who=None):
+    def build_pieces(keys, who=None, nap=False, width=""):
         import wardrobe
         who = who or person.get()
-        return wardrobe.main(["--only"] + keys + ["--measurements", person_path(who),
-                                                  "--out", out_dir(who)]) == 0
+        return wardrobe.main(wardrobe_argv(keys, person_path(who), out_dir(who),
+                                           nap=nap, width=width)) == 0
 
     # ================================================================ page: measurements
     pm = make_page("measure", "Measurements", "Measure over light clothing, tape snug but not tight. "
@@ -469,9 +671,15 @@ def gui():
     seg.pack(side="left")
     lab(seg, "Units", 12, colour=C["sub"]).pack(side="left", padx=(0, S(10)))
     segmented(seg, unit, (("in", "Inches"), ("cm", "Centimetres"))).pack(side="left")
+    vbar = tk.Frame(pm, bg=C["bg"])
+    vbar.pack(side="bottom", fill="x", padx=S(32), pady=(0, S(4)))
+    msg_val = lab(vbar, "", 11, colour=C["sub"], wraplength=S(980), justify="left")
+    msg_val.pack(anchor="w")
     sc = Scroll(pm, C["bg"])
     sc.pack(fill="both", expand=True, padx=(S(32), S(12)))
     entries = {}
+    warn_labels = {}
+    fit_entries = {}
     flab = {k: l for k, l, _ in FIELDS}
     fhow = {k: h for k, _, h in FIELDS}
     for title, diagram, keys in SECTIONS:
@@ -493,10 +701,14 @@ def gui():
             lab(txt, flab[k] + ("" if k not in WOMENS_ONLY or "(women)" in flab[k] else "  (women)"), 12,
                 "bold").pack(anchor="w")
             lab(txt, fhow[k], 11, colour=C["sub"], wraplength=S(430), justify="left").pack(anchor="w")
+            wl = lab(txt, "", 10, colour="#d93025", wraplength=S(430), justify="left")
+            wl.pack(anchor="w")
+            warn_labels[k] = wl
             u = lab(row, "in", 12, colour=C["sub"], width=3)
             u.pack(side="right", anchor="n", pady=S(4))
             e = ttk.Entry(row, width=7, font=F(13), justify="right")
             e.pack(side="right", anchor="n")
+            e.bind("<KeyRelease>", lambda e: schedule_validation())
             entries[k] = (e, u)
     current = {"data": {}, "unit": unit.get()}
 
@@ -518,6 +730,7 @@ def gui():
             u.configure(text=unit.get())
         msg_m.configure(text="")
         pages["measure"][1].configure(text="Measurements for %s" % person.get())
+        validate_form()
 
     def read_form():
         d = dict(current["data"])
@@ -538,11 +751,57 @@ def gui():
             d["bust"] = d["chest"]
         return d, missing
 
+    val_job = {"id": None}
+
+    def schedule_validation():
+        if val_job["id"]:
+            root.after_cancel(val_job["id"])
+        val_job["id"] = root.after(450, validate_form)
+
+    def validate_form():
+        val_job["id"] = None
+        for wl in warn_labels.values():
+            wl.configure(text="")
+        try:
+            d, _ = read_form()
+        except ValueError as ex:
+            msg_val.configure(text=str(ex), fg="#d93025")
+            return
+        issues = inline_issues(d)
+        bykey = {}
+        for level, key, message in issues:
+            bykey.setdefault(key, []).append((level, message))
+        for key, items in bykey.items():
+            wl = warn_labels.get(key)
+            if wl is not None:
+                wl.configure(text="\n".join(m for _, m in items),
+                             fg="#d93025" if any(lv == "error" for lv, _ in items) else "#a15c00")
+        errors = sum(1 for level, _, _ in issues if level == "error")
+        warnings = sum(1 for level, _, _ in issues if level == "warning")
+        if errors:
+            msg_val.configure(text="%d check%s needs fixing before Save: see the red notes." %
+                              (errors, "" if errors == 1 else "s"), fg="#d93025")
+        elif warnings:
+            msg_val.configure(text="%d measurement%s worth checking with the tape (amber notes); "
+                              "Save is allowed." % (warnings, "" if warnings == 1 else "s"),
+                              fg="#a15c00")
+        else:
+            msg_val.configure(text="", fg=C["sub"])
+
     def on_unit(*_):
         f_old = MM_PER_IN if current["unit"] == "in" else 10.0
         for k, (e, u) in entries.items():
             try:
-                mm = float(e.get().strip()) * f_old
+                mm = float(e.get().strip().replace(",", ".")) * f_old
+            except ValueError:
+                u.configure(text=unit.get())
+                continue
+            e.delete(0, "end")
+            e.insert(0, ("%.2f" % to_unit(mm)).rstrip("0").rstrip("."))
+            u.configure(text=unit.get())
+        for k, (e, u, _rng) in fit_entries.items():
+            try:
+                mm = float(e.get().strip().replace(",", ".")) * f_old
             except ValueError:
                 u.configure(text=unit.get())
                 continue
@@ -552,6 +811,7 @@ def gui():
         current["unit"] = unit.get()
         settings["unit"] = unit.get()
         save_settings(settings)
+        validate_form()
 
     unit.trace_add("write", on_unit)
 
@@ -559,8 +819,10 @@ def gui():
         try:
             d, missing = read_form()
         except ValueError as ex:
+            validate_form()
             messagebox.showerror(APP_NAME, str(ex))
             return False
+        validate_form()
         if missing:
             messagebox.showwarning(APP_NAME, "Please fill in: " + ", ".join(flab[k] for k in missing))
             return False
@@ -608,21 +870,62 @@ def gui():
     bottom.pack(side="bottom", fill="x", padx=S(32), pady=S(16))
     results = tk.Frame(pk, bg=C["bg"])
     results.pack(side="bottom", fill="x", padx=S(32))
-    paper = tk.StringVar(value=settings.get("paper", "letter"))
+    paper = tk.StringVar(value=settings.get("paper") if settings.get("paper") in PAPER_LABEL else "letter")
     trim = tk.BooleanVar(value=settings.get("trim", False))
-    opts = tk.Frame(bottom, bg=C["bg"])
-    opts.pack(side="left")
-    lab(opts, "Paper", 12, colour=C["sub"]).pack(side="left", padx=(0, S(10)))
-    segmented(opts, paper, (("letter", "US Letter"), ("a4", "A4"))).pack(side="left")
-    ttk.Checkbutton(opts, text="Trim page margins (old way)", variable=trim).pack(side="left", padx=S(18))
+    margin = tk.StringVar(value=str(settings.get("margin", "")))
+    blanks = tk.BooleanVar(value=settings.get("blanks", True))
+    cols = tk.StringVar(value=str(settings.get("cols", "")))
+    width = tk.StringVar(value=str(settings.get("width", "")))
+    nap = tk.BooleanVar(value=settings.get("nap", False))
+    export_vec = tk.BooleanVar(value=settings.get("export", False))
     go = ttk.Button(bottom, text="Make my patterns", style="Big.Accent.TButton")
     go.pack(side="right")
-    prog = ttk.Progressbar(bottom, mode="indeterminate", length=S(160))
+    preview_btn = ttk.Button(bottom, text="Preview fit + fabric")
+    preview_btn.pack(side="right", padx=S(8))
+    cancel_btn = ttk.Button(bottom, text="Cancel")
+    prog = ttk.Progressbar(bottom, mode="determinate", length=S(180))
     status = lab(bottom, "", 12, colour=C["sub"])
     status.pack(side="right", padx=S(14))
 
     scg = Scroll(pk, C["bg"])
     scg.pack(fill="both", expand=True, padx=(S(32), S(12)))
+
+    oopt, copt = card(scg.inner)
+    oopt.pack(fill="x", pady=(0, S(14)), padx=(0, S(12)))
+    lab(copt, "Output", 16, "bold", display=True).pack(anchor="w")
+    lab(copt, "Paper, printer margins, fabric width and optional vector files. Tab to a garment "
+        "card and press Space to select it.", 11, colour=C["sub"], wraplength=S(840), justify="left").pack(
+            anchor="w", pady=(S(2), S(10)))
+    r1 = tk.Frame(copt, bg=C["card"])
+    r1.pack(fill="x", pady=S(4))
+    lab(r1, "Paper", 12, "bold").pack(side="left")
+    paper_box = ttk.Combobox(r1, values=[label for _, label in PAPERS], state="readonly", width=17,
+                             font=F(12))
+    paper_box.set(PAPER_LABEL.get(paper.get(), PAPER_LABEL["letter"]))
+    paper_box.pack(side="left", padx=(S(8), S(18)))
+
+    def on_paper(*_):
+        paper.set(PAPER_BY_LABEL.get(paper_box.get(), "letter"))
+        settings["paper"] = paper.get()
+        save_settings(settings)
+
+    paper_box.bind("<<ComboboxSelected>>", on_paper)
+    ttk.Checkbutton(r1, text="Trim page margins (old way)", variable=trim).pack(side="left")
+    lab(r1, "Printer margin (mm)", 12, "bold").pack(side="left", padx=(S(18), S(6)))
+    ttk.Entry(r1, textvariable=margin, width=6, font=F(12), justify="right").pack(side="left")
+    r2 = tk.Frame(copt, bg=C["card"])
+    r2.pack(fill="x", pady=S(4))
+    ttk.Checkbutton(r2, text="Leave out blank pages", variable=blanks).pack(side="left")
+    lab(r2, "Pages across", 12, "bold").pack(side="left", padx=(S(18), S(6)))
+    ttk.Entry(r2, textvariable=cols, width=4, font=F(12), justify="right").pack(side="left")
+    lab(r2, "Main fabric width", 12, "bold").pack(side="left", padx=(S(18), S(6)))
+    ttk.Entry(r2, textvariable=width, width=8, font=F(12)).pack(side="left")
+    lab(r2, "(45in, 150cm, blank = as drafted)", 11, colour=C["sub"]).pack(side="left", padx=S(6))
+    ttk.Checkbutton(r2, text="Napped / one-way fabric", variable=nap).pack(side="left", padx=(S(14), 0))
+    r3 = tk.Frame(copt, bg=C["card"])
+    r3.pack(fill="x", pady=(S(6), 0))
+    ttk.Checkbutton(r3, text="Also export SVG + DXF (editing, plotter or cutting machine)",
+                    variable=export_vec).pack(side="left")
     chosen = {}
     cards = {}
     saved_sel = set(settings.get("garments", ["skirt"]))
@@ -644,13 +947,14 @@ def gui():
         status.configure(text="%d selected" % n if n else "")
 
     COLS = 3
-    for grp in ("Women's", "Men's & unisex"):
+    for grp in ("Women's", "Men's & unisex", "Fitting muslins"):
         lab(scg.inner, grp, 16, "bold", display=True).pack(anchor="w", pady=(S(4), S(10)))
         grid = tk.Frame(scg.inner, bg=C["bg"])
         grid.pack(fill="x", pady=(0, S(14)))
-        items = [g for g in GARMENTS if g[3] == grp]
+        items = [g for g in ALL_GARMENTS if g[3] == grp]
         for i, (k, title, desc, _) in enumerate(items):
-            f = tk.Frame(grid, bg=C["card"], highlightthickness=1, highlightbackground=C["border"], cursor="hand2")
+            f = tk.Frame(grid, bg=C["card"], highlightthickness=1, highlightbackground=C["border"],
+                         cursor="hand2", takefocus=True)
             f.grid(row=i // COLS, column=i % COLS, sticky="nsew", padx=(0, S(14)), pady=(0, S(14)))
             th = asset("thumbs/%s%s.png" % (k, "_dark" if dark else ""), 0.9)
             ws = [tk.Label(f, image=th, bg=C["card"]) if th else tk.Label(f, text="", bg=C["card"])]
@@ -664,8 +968,18 @@ def gui():
             ws.append(tick)
             chosen[k] = k in saved_sel
             cards[k] = (f, ws, tick)
+
+            def click(e, k=k):
+                cards[k][0].focus_set()
+                toggle(k)
+
             for w_ in [f] + ws:
-                w_.bind("<Button-1>", lambda e, k=k: toggle(k))
+                w_.bind("<Button-1>", click)
+            f.bind("<Return>", lambda e, k=k: toggle(k))
+            f.bind("<space>", lambda e, k=k: toggle(k))
+            f.bind("<FocusIn>", lambda e, k=k: cards[k][0].configure(
+                highlightbackground=C["accent"], highlightthickness=2))
+            f.bind("<FocusOut>", lambda e, k=k: paint(k))
             paint(k)
         for c in range(COLS):
             grid.columnconfigure(c, weight=1, uniform="g")
@@ -697,7 +1011,82 @@ def gui():
             logwin["t"].see("end")
 
     def selected():
-        return [k for k, _, _, _ in GARMENTS if chosen[k]]
+        return [k for k, _, _, _ in ALL_GARMENTS if chosen[k]]
+
+    def option_values():
+        import wardrobe
+        try:
+            margin_mm = parse_float_opt(margin.get(), "Printer margin")
+            cols_n = parse_int_opt(cols.get(), "Pages across")
+            width_s = width.get().strip()
+            if width_s:
+                wardrobe.parse_width(width_s)
+        except ValueError as ex:
+            messagebox.showerror(APP_NAME, str(ex))
+            return None
+        return dict(paper=paper.get(), trim=trim.get(), margin=margin_mm, blanks=blanks.get(),
+                    cols=cols_n, width=width_s, nap=nap.get(), export=export_vec.get())
+
+    def open_preview():
+        if busy["on"]:
+            messagebox.showinfo(APP_NAME, "Still working on the last job - please wait a moment.")
+            return
+        keys = selected()
+        if not keys:
+            messagebox.showinfo(APP_NAME, "Click at least one garment first.")
+            return
+        who = person.get()
+        if not os.path.exists(person_path(who)):
+            messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
+            return
+        if not do_save(quiet=True):
+            return
+        opts = option_values()
+        if opts is None:
+            return
+        win = tk.Toplevel(root)
+        win.title("Preview: finished measurements and fabric")
+        win.configure(bg=C["bg"])
+        win.geometry("%dx%d" % (S(760), S(620)))
+        head = tk.Frame(win, bg=C["bg"])
+        head.pack(fill="x", padx=S(20), pady=(S(18), S(8)))
+        lab(head, "What you will get", 18, "bold", display=True).pack(anchor="w")
+        lab(head, "No files are written. Yardage follows the cutting layout, including waste.",
+            11, colour=C["sub"]).pack(anchor="w")
+        txt = tk.Text(win, wrap="none", font=("Cascadia Mono", 10), bg=C["log"], fg=C["text"],
+                      relief="flat", padx=S(12), pady=S(10), insertbackground=C["text"])
+        txt.pack(fill="both", expand=True, padx=S(20), pady=(0, S(8)))
+        pstatus = lab(win, "Calculating...", 12, colour=C["sub"])
+        pstatus.pack(anchor="w", padx=S(20), pady=(0, S(16)))
+        res = {}
+
+        def job():
+            res["rows"] = preview_data(keys, person_path(who), nap=opts["nap"],
+                                       width=opts["width"])
+            return True
+
+        def done(ok):
+            if not ok:
+                pstatus.configure(text="Could not calculate the preview; see Details.",
+                                  fg="#d93025")
+                return
+            lines = []
+            for row in res.get("rows", []):
+                lines.append(row["title"])
+                if row["yards"] is not None:
+                    lines.append("  Buy %.2f yd (%.1f m) of the main fabric%s." % (
+                        row["yards"], row["yards"] * 0.9144,
+                        "; laid one way for nap" if opts["nap"] else ""))
+                for label, value in row["finished"]:
+                    lines.append("    %-36s %s" % (label, format_mm(value, unit.get())))
+                for n in row["notes"]:
+                    lines.append("  NOTE " + n)
+                lines.append("")
+            txt.insert("1.0", "\n".join(lines).rstrip() or "No finished measurements for this selection.")
+            txt.configure(state="disabled")
+            pstatus.configure(text="Preview only. Press Make my patterns to write the files.")
+
+        work(job, done)
 
     def do_make():
         if busy["on"]:
@@ -713,42 +1102,71 @@ def gui():
             return
         if not do_save(quiet=True):
             return
-        paper_kind = paper.get()
-        trim_flag = trim.get()
+        opts = option_values()
+        if opts is None:
+            return
+        paper_kind = opts["paper"]
+        trim_flag = opts["trim"]
         person_out = out_dir(who)
-        settings.update(person=who, garments=keys, paper=paper_kind, trim=trim_flag)
+        settings.update(person=who, garments=keys, paper=paper_kind, trim=trim_flag,
+                        margin=margin.get(), blanks=opts["blanks"], cols=cols.get(),
+                        width=opts["width"], nap=opts["nap"], export=opts["export"])
         save_settings(settings)
         for w_ in results.winfo_children():
             w_.destroy()
         del logbuf[:]
         say("Making %s for %s...\n\n" % (", ".join(GLABEL[k] for k in keys), who))
+        cancel_ev = threading.Event()
+        busy["cancel"] = cancel_ev
 
         def job():
-            if not build_pieces(keys, who):
-                return False
             import paper as paper_mod
-            rc = paper_mod.main(["--only"] + keys + ["--measurements", person_path(who),
-                                                    "--out", person_out, "--paper", paper_kind] +
-                                (["--trim"] if trim_flag else []))
-            return rc == 0
+            import export as export_mod
+            total = len(keys)
+            for i, k in enumerate(keys, 1):
+                if cancel_ev.is_set():
+                    return False
+                q.put(("progress", (i - 1, total, "Building " + GLABEL[k])))
+                if not build_pieces([k], who, nap=opts["nap"], width=opts["width"]):
+                    return False
+                if cancel_ev.is_set():
+                    return False
+                rc = paper_mod.main(paper_argv([k], person_path(who), person_out, paper_kind,
+                                               trim=trim_flag, margin=opts["margin"],
+                                               blanks=opts["blanks"], cols=opts["cols"]))
+                if rc:
+                    return False
+                if opts["export"]:
+                    rc = export_mod.main(export_argv([k], person_path(who), person_out))
+                    if rc:
+                        return False
+                q.put(("progress", (i, total, "Built " + GLABEL[k])))
+            return True
 
         def done(ok):
-            prog.stop()
             prog.pack_forget()
+            cancel_btn.pack_forget()
             go.state(["!disabled"])
+            preview_btn.state(["!disabled"])
             status.configure(text="")
+            busy["cancel"] = None
+            cancelled = cancel_ev.is_set()
             outer, body = card(results, pad=16)
             outer.pack(fill="x", pady=(S(8), 0))
             top = tk.Frame(body, bg=C["card"])
             top.pack(fill="x")
-            lab(top, ("✓  Your patterns are ready" if ok else
-                      "Not finished: open Details, fix the problem, then make the patterns again"),
-                14, "bold", colour=C["accent"] if ok else "#d93025", display=True).pack(side="left")
+            title = ("Build cancelled" if cancelled else
+                     "✓  Your patterns are ready" if ok else
+                     "Not finished: open Details, fix the problem, then make the patterns again")
+            lab(top, title, 14, "bold", colour=C["accent"] if ok else "#d93025",
+                display=True).pack(side="left")
             ttk.Button(top, text="Details", command=show_log).pack(side="right")
             ttk.Button(top, text="Open folder", command=lambda: os.startfile(person_out)).pack(
                 side="right", padx=S(8))
             if not ok:
-                lab(body, "No print buttons this time: a build or measurement check did not pass.",
+                lab(body, ("Stopped at your request. Any garments finished before the stop are kept."
+                           if cancelled else
+                           "No print buttons this time: a build or measurement check did not pass."),
                     11, colour=C["sub"], wraplength=S(620), justify="left").pack(anchor="w", pady=(S(8), 0))
                 return
             for k in keys:
@@ -763,14 +1181,315 @@ def gui():
                 if os.path.exists(html):
                     ttk.Button(r, text="Sewing instructions",
                                command=lambda p=html: os.startfile(p)).pack(side="right", padx=S(8))
+                if opts["export"]:
+                    ex = os.path.join(person_out, k, "export")
+                    if os.path.isdir(ex):
+                        ttk.Button(r, text="SVG / DXF",
+                                   command=lambda p=ex: os.startfile(p)).pack(side="right", padx=S(8))
 
         if work(job, done):
             go.state(["disabled"])
-            status.configure(text="Working...")
+            preview_btn.state(["disabled"])
+            prog.configure(mode="determinate", maximum=len(keys), value=0)
+            status.configure(text="Starting...")
             prog.pack(side="right", padx=S(4))
-            prog.start(12)
+            cancel_btn.pack(side="right", padx=S(4))
+        else:
+            busy["cancel"] = None
 
+    def do_cancel():
+        ev = busy.get("cancel")
+        if ev:
+            ev.set()
+            status.configure(text="Cancelling after this step...")
+
+    cancel_btn.configure(command=do_cancel)
     go.configure(command=do_make)
+    preview_btn.configure(command=open_preview)
+
+    def open_muslin(key):
+        if key not in chosen:
+            return
+        for k in ALL_GARMENTS:
+            chosen[k] = (k == key)
+        for k in cards:
+            paint(k)
+        show("make")
+        status.configure(text="%s selected. Press 'Make my patterns'." % GLABEL[key])
+
+    def open_compare():
+        import compare as cmp
+        win = tk.Toplevel(root)
+        win.title("Compare with a garment you own")
+        win.configure(bg=C["bg"])
+        win.geometry("%dx%d" % (S(760), S(680)))
+        lab(win, "Copy the fit of a favourite garment", 18, "bold", display=True).pack(
+            anchor="w", padx=S(20), pady=(S(18), S(2)))
+        lab(win, "Lay it flat and smooth, buttoned or zipped. Measure across the front; chest, "
+            "waist, hips and leg opening are doubled when 'Measured flat' is ticked.",
+            11, colour=C["sub"], wraplength=S(700), justify="left").pack(anchor="w", padx=S(20))
+        top = tk.Frame(win, bg=C["bg"])
+        top.pack(fill="x", padx=S(20), pady=S(10))
+        lab(top, "Garment", 12, "bold").pack(side="left")
+        gvar = tk.StringVar(value=GLABEL.get("shirt", ALL_GARMENTS[0][1]))
+        ttk.Combobox(top, textvariable=gvar, values=[t for _, t, _, _ in ALL_GARMENTS],
+                     state="readonly", width=26, font=F(12)).pack(side="left", padx=(S(8), S(18)))
+        lab(top, "Units", 12, "bold").pack(side="left")
+        uvar = tk.StringVar(value=unit.get())
+        ttk.Combobox(top, textvariable=uvar, values=["in", "cm"], state="readonly", width=5,
+                     font=F(12)).pack(side="left", padx=(S(8), S(18)))
+        flat = tk.BooleanVar(value=True)
+        ttk.Checkbutton(top, text="Measured flat", variable=flat).pack(side="left")
+        fields = {}
+        comp_units = []
+        prev_unit = {"u": uvar.get()}
+        for k, label, how, circ in cmp.FIELDS:
+            row = tk.Frame(win, bg=C["bg"])
+            row.pack(fill="x", padx=S(20), pady=S(3))
+            lab(row, label, 12, "bold", width=15, anchor="w").pack(side="left")
+            e = ttk.Entry(row, width=8, font=F(12), justify="right")
+            e.pack(side="right")
+            ul = lab(row, uvar.get(), 11, colour=C["sub"], width=3)
+            ul.pack(side="right")
+            comp_units.append(ul)
+            lab(row, how, 10, colour=C["sub"], wraplength=S(500), justify="left").pack(
+                side="left", padx=S(8))
+            fields[k] = (e, circ)
+
+        def on_compare_unit(*_):
+            new = uvar.get()
+            old = prev_unit["u"]
+            if new == old:
+                return
+            fo = MM_PER_IN if old == "in" else 10.0
+            fn = MM_PER_IN if new == "in" else 10.0
+            for e, _circ in fields.values():
+                t = e.get().strip().replace(",", ".")
+                if not t:
+                    continue
+                try:
+                    mm = float(t) * fo
+                except ValueError:
+                    continue
+                e.delete(0, "end")
+                e.insert(0, ("%.2f" % (mm / fn)).rstrip("0").rstrip("."))
+            for ul in comp_units:
+                ul.configure(text=new)
+            prev_unit["u"] = new
+
+        uvar.trace_add("write", on_compare_unit)
+        statusc = lab(win, "", 11, colour=C["sub"], wraplength=S(700), justify="left")
+        statusc.pack(anchor="w", padx=S(20), pady=(S(4), S(8)))
+        txt = tk.Text(win, height=10, wrap="none", font=("Cascadia Mono", 10), bg=C["log"],
+                      fg=C["text"], relief="flat", padx=S(10), pady=S(8))
+        txt.pack(fill="both", expand=True, padx=S(20))
+        btns = tk.Frame(win, bg=C["bg"])
+        btns.pack(fill="x", padx=S(20), pady=S(12))
+        apply_btn = ttk.Button(btns, text="Apply this fit", style="Accent.TButton")
+        apply_btn.pack(side="right")
+        apply_btn.state(["disabled"])
+        res = {}
+
+        def do_it():
+            try:
+                factor = MM_PER_IN if uvar.get() == "in" else 10.0
+            except ValueError:
+                factor = MM_PER_IN
+            fav = {}
+            for k, (e, circ) in fields.items():
+                t = e.get().strip().replace(",", ".")
+                if not t:
+                    continue
+                try:
+                    v = float(t) * factor
+                except ValueError:
+                    messagebox.showerror(APP_NAME, "'%s' is not a number (%s)." % (t, cmp.FLABEL[k]),
+                                         parent=win)
+                    return
+                fav[k] = v * (2 if flat.get() and circ else 1)
+            if not fav:
+                messagebox.showwarning(APP_NAME, "Enter at least one measurement of the garment.",
+                                        parent=win)
+                return
+            key = next(k for k, t, _, _ in ALL_GARMENTS if t == gvar.get())
+            who = person.get()
+            res.clear()
+            apply_btn.state(["disabled"])
+            statusc.configure(text="Drafting the comparison...", fg=C["sub"])
+
+            def job():
+                import wardrobe as W
+                raw, m = W.load_measurements(person_path(who))
+                res.update(raw=raw, data=cmp.compare(key, raw, m, fav), key=key, who=who)
+                return True
+
+            def done(ok):
+                if not ok:
+                    statusc.configure(text="Could not compare; see Details.", fg="#d93025")
+                    return
+                data = res["data"]
+                unit_ = uvar.get()
+
+                def fmt(mm):
+                    return ("%.1f in" % (mm / MM_PER_IN)) if unit_ == "in" else (
+                        "%.1f cm" % (mm / 10.0))
+
+                lines = ["%-16s %12s %12s %12s" % ("", "pattern", "yours", "difference")]
+                for _k, label, pat, yours, diff in data["rows"]:
+                    lines.append("%-16s %12s %12s %12s" % (
+                        label, fmt(pat), fmt(yours),
+                        ("+" if diff >= 0 else "-") + fmt(abs(diff))))
+                lines += ["", "Fit style for %s: %s (now %s)" % (
+                    GLABEL[res["key"]], data["style"], data["current_style"])]
+                lines += ["  " + n for n in data["notes"]]
+                txt.configure(state="normal")
+                txt.delete("1.0", "end")
+                txt.insert("1.0", "\n".join(lines))
+                txt.configure(state="disabled")
+                statusc.configure(text="Compare done. Apply if it looks right.", fg=C["sub"])
+                apply_btn.state(["!disabled"])
+
+            work(job, done)
+
+        def apply_it():
+            if "data" not in res:
+                return
+            who = res["who"]
+            fresh = load_person(who)
+            cmp.apply(fresh, res["key"], res["data"])
+            save_person(who, fresh)
+            current["data"] = fresh
+            fill_fit()
+            statusc.configure(text="Applied to %s. Every garment after this uses the corrections."
+                              % who, fg=C["accent"])
+
+        apply_btn.configure(command=apply_it)
+        ttk.Button(btns, text="Compare", style="Accent.TButton", command=do_it).pack(
+            side="right", padx=S(8))
+        ttk.Button(btns, text="Close", command=win.destroy).pack(side="right")
+
+    # ================================================================ page: fit and corrections
+    import fit as fitmod
+    pf = make_page("fit", "Fit and corrections", "Sew a calico muslin, pin out the folds, and record "
+                   "what you changed. Every garment after that is drafted with it.")
+    fbar = tk.Frame(pf, bg=C["bg"])
+    fbar.pack(side="bottom", fill="x", padx=S(32), pady=S(16))
+    ttk.Button(fbar, text="Save fit", style="Big.Accent.TButton",
+               command=lambda: save_fit()).pack(side="right")
+    fit_msg = lab(fbar, "", 12, colour=C["accent"])
+    fit_msg.pack(side="right", padx=S(16))
+    scf = Scroll(pf, C["bg"])
+    scf.pack(fill="both", expand=True, padx=(S(32), S(12)))
+
+    of, cf = card(scf.inner)
+    of.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
+    lab(cf, "Fit style", 16, "bold", display=True).pack(anchor="w")
+    lab(cf, "Slim, regular or relaxed scales the ease of the garment. It can apply to every "
+        "garment or to one garment; the corrections below always apply to every garment.",
+        11, colour=C["sub"], wraplength=S(820), justify="left").pack(anchor="w", pady=(S(2), S(10)))
+    frow = tk.Frame(cf, bg=C["card"])
+    frow.pack(fill="x", pady=(0, S(8)))
+    lab(frow, "Apply to", 12, "bold").pack(side="left")
+    fit_target = tk.StringVar(value=settings.get("fit_target") if settings.get("fit_target") in
+                              FIT_TARGETS else "All garments")
+    target_box = ttk.Combobox(frow, textvariable=fit_target, values=FIT_TARGETS, state="readonly",
+                              width=28, font=F(12))
+    target_box.pack(side="left", padx=(S(10), S(22)))
+    style_var = tk.StringVar(value="regular")
+    segmented(frow, style_var, (("slim", "Slim"), ("regular", "Regular"),
+                                ("relaxed", "Relaxed"))).pack(side="left")
+    lab(cf, "Slim: about two thirds of the drafted ease. Regular: as drafted. Relaxed: about a "
+        "third more.", 11, colour=C["sub"]).pack(anchor="w")
+
+    of2, cf2 = card(scf.inner)
+    of2.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
+    lab(cf2, "Corrections", 16, "bold", display=True).pack(anchor="w")
+    lab(cf2, "Positive numbers add room or length. Leave a field blank for no correction. A "
+        "correction is limited to its safe range and saved in millimetres.", 11, colour=C["sub"],
+        wraplength=S(820), justify="left").pack(anchor="w", pady=(S(2), S(10)))
+    for key, label, help_text, direction, tgt, lo, hi in fitmod.ADJUSTMENTS:
+        row = tk.Frame(cf2, bg=C["card"])
+        row.pack(fill="x", pady=S(4))
+        txt = tk.Frame(row, bg=C["card"])
+        txt.pack(side="left", fill="x", expand=True)
+        lab(txt, label, 12, "bold").pack(anchor="w")
+        lab(txt, "%s (%s)" % (help_text, direction), 10, colour=C["sub"], wraplength=S(620),
+            justify="left").pack(anchor="w")
+        rng = lab(row, "%+d..%+d mm" % (lo, hi), 10, colour=C["sub"], width=14)
+        rng.pack(side="right", padx=(S(8), 0))
+        u = lab(row, "in", 12, colour=C["sub"], width=3)
+        u.pack(side="right")
+        e = ttk.Entry(row, width=7, font=F(13), justify="right")
+        e.pack(side="right")
+        fit_entries[key] = (e, u, rng)
+
+    of3, cf3 = card(scf.inner)
+    of3.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
+    lab(cf3, "Test the fit", 16, "bold", display=True).pack(anchor="w")
+    lab(cf3, "Make the muslin closest to what you are sewing. It is quick, in cheap calico, with "
+        "balance lines at the chest, waist, hip and knee. Read it in the booklet, then come back "
+        "here with the numbers.", 11, colour=C["sub"], wraplength=S(820), justify="left").pack(
+            anchor="w", pady=(S(2), S(10)))
+    mrow = tk.Frame(cf3, bg=C["card"])
+    mrow.pack(fill="x")
+    for key_, title_, _desc, _grp in MUSLINS:
+        ttk.Button(mrow, text="Make a " + title_.split(": ")[-1],
+                   command=lambda k=key_: open_muslin(k)).pack(side="left", padx=(0, S(8)))
+    ttk.Button(mrow, text="Compare with a garment you own", command=lambda: open_compare()).pack(
+        side="left", padx=(S(16), 0))
+
+    def fill_fit(style_only=False):
+        raw = current["data"] or {}
+        if not raw:
+            try:
+                raw = load_person(person.get())
+            except Exception:
+                raw = {}
+        target = FIT_TARGET_KEY.get(fit_target.get(), "all")
+        style_var.set(fitmod.style_for(raw, target))
+        if style_only:
+            return
+        vals = fit_values(raw)
+        factor = MM_PER_IN if unit.get() == "in" else 10.0
+        for key, (e, u, _rng) in fit_entries.items():
+            e.delete(0, "end")
+            v = vals.get(key, 0.0)
+            if v:
+                e.insert(0, ("%.2f" % (v / factor)).rstrip("0").rstrip("."))
+            u.configure(text=unit.get())
+        fit_msg.configure(text="")
+
+    def save_fit():
+        target = FIT_TARGET_KEY.get(fit_target.get(), "all")
+        try:
+            raw = dict(current["data"] or load_person(person.get()))
+        except Exception:
+            raw = {}
+        factor = MM_PER_IN if unit.get() == "in" else 10.0
+        adj = {}
+        for key, (e, u, _rng) in fit_entries.items():
+            t = e.get().strip().replace(",", ".")
+            if not t:
+                continue
+            try:
+                adj[key] = float(t) * factor
+            except ValueError:
+                messagebox.showerror(APP_NAME, "'%s' is not a number (%s)." %
+                                     (t, fitmod.ADJ[key][1]))
+                return
+        new, notes = fit_write(raw, target, style_var.get(), adj)
+        save_person(person.get(), new)
+        current["data"] = new
+        settings["fit_target"] = fit_target.get()
+        save_settings(settings)
+        fill_fit()
+        fit_msg.configure(text="Saved for %s" % person.get())
+        root.after(4000, lambda: fit_msg.configure(text=""))
+        if notes:
+            messagebox.showinfo(APP_NAME, "Some corrections were limited to keep the draft sane:\n\n" +
+                                "\n".join("•  " + n for n in notes))
+
+    target_box.bind("<<ComboboxSelected>>", lambda e: fill_fit(style_only=True))
 
     # ================================================================ page: projector
     pp = make_page("project", "Projector", "Optional: trace the pieces straight onto fabric with a "
@@ -790,19 +1509,82 @@ def gui():
     lab(c1, "Connect the projector as a second screen, point it straight down, and turn its own keystone "
         "correction off.", 11, colour=C["sub"], wraplength=S(760), justify="left").pack(anchor="w", pady=(S(2), S(12)))
     g1 = tk.Frame(c1, bg=C["card"])
-    g1.pack(anchor="w")
-    lab(g1, "Projector screen", 12, "bold").grid(row=0, column=0, sticky="w", pady=S(6))
+    g1.pack(fill="x")
+    srow = tk.Frame(g1, bg=C["card"])
+    srow.pack(fill="x", pady=S(4))
+    lab(srow, "Projector screen", 12, "bold", width=18, anchor="w").pack(side="left")
     mon = tk.StringVar()
     default_mon = next((i for i, m in enumerate(mons) if not m[4]), 0)
     mon.set(mon_names[min(settings.get("monitor", default_mon), len(mons) - 1)])
-    ttk.Combobox(g1, textvariable=mon, values=mon_names, state="readonly", width=40, font=F(12)).grid(
-        row=0, column=1, sticky="w", padx=S(14))
-    lab(g1, "Picture width on the floor", 12, "bold").grid(row=1, column=0, sticky="w", pady=S(6))
-    wrow = tk.Frame(g1, bg=C["card"])
-    wrow.grid(row=1, column=1, sticky="w", padx=S(14))
+    ttk.Combobox(srow, textvariable=mon, values=mon_names, state="readonly", width=40, font=F(12)).pack(
+        side="left", padx=S(10))
+    arow = tk.Frame(g1, bg=C["card"])
+    arow.pack(fill="x", pady=S(6))
+    lab(arow, "Aiming", 12, "bold", width=18, anchor="w").pack(side="left")
+    aim = tk.StringVar(value=settings.get("aim") if settings.get("aim") in
+                       ("straight", "sides", "corners") else "straight")
+    segmented(arow, aim, (("straight", "Straight down"), ("sides", "Tilted: 5 sides"),
+                          ("corners", "Tilted: 4 corners"))).pack(side="left")
+    geo = tk.Frame(g1, bg=C["card"])
+    geo.pack(fill="x", pady=(S(6), 0))
+    straight_f = tk.Frame(geo, bg=C["card"])
+    wrow = tk.Frame(straight_f, bg=C["card"])
+    wrow.pack(fill="x", pady=S(3))
+    lab(wrow, "Picture width", 12, "bold", width=18, anchor="w").pack(side="left")
     span = tk.StringVar(value=str(settings.get("span_in", 48)))
     ttk.Entry(wrow, textvariable=span, width=6, font=F(13), justify="right").pack(side="left")
-    lab(wrow, "inches across the light (40 to 50 is typical)", 11, colour=C["sub"]).pack(side="left", padx=S(10))
+    lab(wrow, "inches across the light on the floor (40 to 50 is typical)", 11,
+        colour=C["sub"]).pack(side="left", padx=S(10))
+    sides_f = tk.Frame(geo, bg=C["card"])
+    lab(sides_f, "Tape lengths between the calibration sheet's numbered corner brackets, in inches.",
+        11, colour=C["sub"]).pack(anchor="w", pady=(0, S(4)))
+    srow2 = tk.Frame(sides_f, bg=C["card"])
+    srow2.pack(fill="x")
+    side_vals = str(settings.get("sides", "")).split()
+    if len(side_vals) != 5:
+        side_vals = ["48", "48", "48", "48", "68"]
+    side_vars = []
+    for label_, val_ in zip(("s12", "s23", "s34", "s41", "d13"), side_vals):
+        lab(srow2, label_, 11, colour=C["sub"]).pack(side="left", padx=(0, S(3)))
+        v = tk.StringVar(value=val_)
+        ttk.Entry(srow2, textvariable=v, width=5, font=F(12), justify="right").pack(
+            side="left", padx=(0, S(10)))
+        side_vars.append(v)
+    corners_f = tk.Frame(geo, bg=C["card"])
+    lab(corners_f, "Four fabric corners in inches from a fixed origin, in order 1 top-left, "
+        "2 top-right, 3 bottom-right, 4 bottom-left.", 11, colour=C["sub"], wraplength=S(760),
+        justify="left").pack(anchor="w", pady=(0, S(4)))
+    crow = tk.Frame(corners_f, bg=C["card"])
+    crow.pack(fill="x")
+    corner_text = str(settings.get("corners", "0,0 48,0 48,27 0,27")).split()
+    if len(corner_text) != 4 or any("," not in p for p in corner_text):
+        corner_text = ["0,0", "48,0", "48,27", "0,27"]
+    corner_vars = []
+    for i_, pair in enumerate(corner_text, 1):
+        x0, y0 = pair.split(",", 1)
+        lab(crow, "%d" % i_, 11, colour=C["sub"]).pack(side="left", padx=(0, S(3)))
+        xv = tk.StringVar(value=x0)
+        yv = tk.StringVar(value=y0)
+        ttk.Entry(crow, textvariable=xv, width=5, font=F(12), justify="right").pack(side="left")
+        lab(crow, ",", 11, colour=C["sub"]).pack(side="left")
+        ttk.Entry(crow, textvariable=yv, width=5, font=F(12), justify="right").pack(side="left")
+        lab(crow, "in", 10, colour=C["sub"]).pack(side="left", padx=(0, S(12)))
+        corner_vars.append((xv, yv))
+
+    def paint_aim(*_):
+        for f_ in (straight_f, sides_f, corners_f):
+            f_.pack_forget()
+        {"straight": straight_f, "sides": sides_f, "corners": corners_f}[aim.get()].pack(
+            fill="x", pady=(S(2), 0))
+
+    aim.trace_add("write", paint_aim)
+    paint_aim()
+    calib_row = tk.Frame(g1, bg=C["card"])
+    calib_row.pack(fill="x", pady=(S(10), S(2)))
+    ttk.Button(calib_row, text="Show calibration sheet", style="Accent.TButton",
+               command=lambda: do_calibrate()).pack(side="left")
+    lab(calib_row, "Shows numbered corner brackets for the tape measurements, and a scale check.",
+        11, colour=C["sub"]).pack(side="left", padx=S(12))
 
     o2, c2 = card(scp.inner)
     o2.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
@@ -848,50 +1630,152 @@ def gui():
     g3 = tk.Frame(c3, bg=C["card"])
     g3.pack(fill="x")
     lab(g3, "Garment", 12, "bold").pack(side="left")
-    pg = tk.StringVar(value=GLABEL.get(settings.get("pgarment", "skirt"), GARMENTS[0][1]))
-    ttk.Combobox(g3, textvariable=pg, values=[t for _, t, _, _ in GARMENTS], state="readonly", width=26,
-                 font=F(12)).pack(side="left", padx=S(14))
+    pg = tk.StringVar(value=GLABEL.get(settings.get("pgarment", "skirt"), GLABEL["skirt"]))
+    ttk.Combobox(g3, textvariable=pg, values=[t for _, t, _, _ in ALL_GARMENTS], state="readonly",
+                 width=26, font=F(12)).pack(side="left", padx=S(14))
     steps = tk.Frame(c3, bg=C["card"])
     steps.pack(fill="x", pady=(S(16), 0))
     plog = lab(c3, "", 11, colour=C["accent"], wraplength=S(760), justify="left")
     plog.pack(anchor="w", pady=(S(12), 0))
 
-    def proj_params():
+    def screen_params():
         i = mon_names.index(mon.get())
-        try:
-            sp = float(span.get().replace(",", ".")) * MM_PER_IN
-        except ValueError:
-            raise ValueError("Picture width must be a number of inches.")
-        settings.update(monitor=i, span_in=span.get(), pstyle=pstyle.get(),
-                        pgarment=next(k for k, t, _, _ in GARMENTS if t == pg.get()))
+        settings["monitor"] = i
         save_settings(settings)
         x, y, w, h, _ = mons[i]
-        return i, sp, w, h
+        return i, w, h
+
+    def geom_args():
+        if aim.get() == "straight":
+            try:
+                sp = float(span.get().replace(",", "."))
+            except ValueError:
+                raise ValueError("Picture width must be a number of inches.")
+            if sp <= 0:
+                raise ValueError("Picture width must be positive.")
+            return ["--span", "%.1f" % (sp * MM_PER_IN)]
+        if aim.get() == "sides":
+            vals = parse_sides_in(" ".join(v.get() for v in side_vars))
+            return ["--sides", " ".join("%.1f" % v for v in vals)]
+        pts = parse_corners_in([(x.get(), y.get()) for x, y in corner_vars])
+        return ["--corners", " ".join("%.1f,%.1f" % p for p in pts)]
+
+    def proj_params():
+        i, w, h = screen_params()
+        geom = geom_args()
+        settings.update(span_in=span.get(), pstyle=pstyle.get(),
+                        pgarment=next(k for k, t, _, _ in ALL_GARMENTS if t == pg.get()),
+                        aim=aim.get(), sides=" ".join(v.get() for v in side_vars),
+                        corners=" ".join("%s,%s" % (x.get().strip(), y.get().strip())
+                                         for x, y in corner_vars))
+        save_settings(settings)
+        return i, geom, w, h
 
     def showp(path, i):
-        subprocess.Popen(tool_cmd("keystone", "show", "--monitor", i, path))
-        plog.configure(text="Showing on screen %d.  Right arrow or Space = next picture, Left = back, "
-                       "Esc = close. Click the projected picture first if the keys don't respond." % (i + 1))
+        files = viewer_files(path)
+        if not files:
+            messagebox.showerror(APP_NAME, "No pictures to show in %s." % path)
+            return
+        x, y, w, h, _ = mons[i]
+        view = tk.Toplevel(root)
+        view.overrideredirect(True)
+        view.geometry("%dx%d+%d+%d" % (w, h, x, y))
+        view.configure(bg="black", cursor="none")
+        view.attributes("-topmost", True)
+        image_label = tk.Label(view, bg="black", bd=0, highlightthickness=0)
+        image_label.pack(fill="both", expand=True)
+        state = {"i": 0, "blank": False}
 
-    def do_gauge():
+        def load(n):
+            state["i"] = n % len(files)
+            state["blank"] = False
+            im = Image.open(files[state["i"]]).convert("RGB")
+            if im.size != (w, h):
+                scale = min(w / im.width, h / im.height)
+                sized = im.resize((max(1, int(round(im.width * scale))),
+                                   max(1, int(round(im.height * scale)))), Image.LANCZOS)
+                canvas = Image.new("RGB", (w, h))
+                canvas.paste(sized, ((w - sized.width) // 2, (h - sized.height) // 2))
+                im = canvas
+            photo = ImageTk.PhotoImage(im)
+            image_label.configure(image=photo)
+            image_label.image = photo
+            plog.configure(text="Showing %d/%d: %s on screen %d.  Right/Space = next, Left = back, "
+                           "B = blank, Esc = close." % (state["i"] + 1, len(files),
+                                                        os.path.basename(files[state["i"]]), i + 1))
+
+        def blank_screen():
+            if state["blank"]:
+                load(state["i"])
+                return
+            state["blank"] = True
+            image_label.configure(image="")
+            image_label.image = None
+            plog.configure(text="Screen blanked. Press B to bring the picture back.")
+
+        def close_view():
+            try:
+                view.grab_release()
+            except Exception:
+                pass
+            view.destroy()
+            plog.configure(text="Viewer closed.")
+
+        for key_ in ("<Right>", "<space>", "<Next>", "<Down>"):
+            view.bind(key_, lambda e: load(state["i"] + 1))
+        for key_ in ("<Left>", "<BackSpace>", "<Prior>", "<Up>"):
+            view.bind(key_, lambda e: load(state["i"] - 1))
+        view.bind("<Home>", lambda e: load(0))
+        view.bind("<End>", lambda e: load(len(files) - 1))
+        view.bind("<b>", lambda e: blank_screen())
+        view.bind("<B>", lambda e: blank_screen())
+        view.bind("<Escape>", lambda e: close_view())
+        view.bind("q", lambda e: close_view())
+        view.bind("Q", lambda e: close_view())
+        view.protocol("WM_DELETE_WINDOW", close_view)
+        load(0)
+        view.update_idletasks()
+        view.focus_force()
         try:
-            i, sp, w, h = proj_params()
+            view.grab_set()
+        except Exception:
+            pass
+
+    def do_calibrate():
+        try:
+            i, w, h = screen_params()
         except ValueError as ex:
             messagebox.showerror(APP_NAME, str(ex))
             return
-        p = os.path.join(data_dir(), "projector", "gauge_%dx%d.png" % (w, h))
+        p = os.path.join(data_dir(), "projector", "calib_%dx%d.png" % (w, h))
         os.makedirs(os.path.dirname(p), exist_ok=True)
 
         def job():
             import keystone as ks
-            ks.main(["gauge", "--span", "%.1f" % sp, "--w", str(w), "--h", str(h), "--out", p])
+            ks.main(["calibrate", str(w), str(h), "--out", p])
+            return True
+        plog.configure(text="Preparing the calibration sheet...")
+        work(job, lambda ok: ok and showp(p, i))
+
+    def do_gauge():
+        try:
+            i, geom, w, h = proj_params()
+        except ValueError as ex:
+            messagebox.showerror(APP_NAME, str(ex))
+            return
+        p = os.path.join(data_dir(), "projector", "gauge_%dx%d_%s.png" % (w, h, geom_tag(geom)))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+
+        def job():
+            import keystone as ks
+            ks.main(["gauge"] + geom + ["--w", str(w), "--h", str(h), "--out", p])
             return True
         plog.configure(text="Preparing the gauge...")
         work(job, lambda ok: ok and showp(p, i))
 
     def do_frames():
         try:
-            i, sp, w, h = proj_params()
+            i, geom, w, h = proj_params()
         except ValueError as ex:
             messagebox.showerror(APP_NAME, str(ex))
             return
@@ -899,7 +1783,8 @@ def gui():
         key = settings["pgarment"]
         pieces = os.path.join(out_dir(who), key, "pieces")
         style = pstyle.get()
-        frames = os.path.join(out_dir(who), key, "frames_%s_%dx%d_%.0fmm" % (style, w, h, sp))
+        frames = os.path.join(out_dir(who), key, "frames_%s_%dx%d_%s" % (
+            style, w, h, geom_tag(geom)))
         staging = frames + ".building"
         plog.configure(text="Preparing the pictures for %s..." % GLABEL[key])
 
@@ -911,7 +1796,7 @@ def gui():
             if os.path.isdir(staging):
                 shutil.rmtree(staging)
             try:
-                ks.main(["tile", "--span", "%.1f" % sp, "--w", str(w), "--h", str(h), "--style", style,
+                ks.main(["tile"] + geom + ["--w", str(w), "--h", str(h), "--style", style,
                          "--out", staging, pieces])
             except (Exception, SystemExit):
                 shutil.rmtree(staging, ignore_errors=True)
@@ -936,22 +1821,33 @@ def gui():
     sch.pack(fill="both", expand=True, padx=(S(32), S(12)))
     HELP = [
         ("1   Measure", "Choose a person on the left, or press '+ New person'. Fill in the measurements "
-         "(the pictures show where each one goes) and press Save. Lengths for the women's patterns are only "
-         "needed for those."),
-        ("2   Make the patterns", "On 'Make patterns', click the garments you want and press 'Make my "
-         "patterns'. Each garment gets a print PDF and sewing instructions with pictures, which open in your "
-         "web browser."),
-        ("3   Print", "Print page 1 first at 100% or 'Actual size' (never 'Fit'). A bank card must fit the "
+         "(the pictures show where each one goes). The form checks ranges and ratios as you type and puts "
+         "a red note under a number that cannot make a pattern; amber notes are worth a second look but "
+         "do not block Save. Lengths for the women's patterns are only needed for those."),
+        ("2   Fit and corrections", "Sew a calico muslin, pin out the folds, and read it with the booklet. "
+         "Record what you changed on 'Fit and corrections': a fit style (slim, regular or relaxed) for "
+         "all garments or one garment, and corrections such as more chest room or a longer sleeve. You "
+         "can also copy the fit of a favourite garment you own: lay it flat, measure it, and compare."),
+        ("3   Make the patterns", "On 'Make patterns', tab to a garment card and press Space (or click "
+         "it), then press 'Make my patterns'. Each garment gets a print PDF and sewing instructions with "
+         "pictures, which open in your web browser. The Output card chooses Letter/A4/A0/roll paper, "
+         "printer margins, blank pages, fabric width, nap layout and SVG/DXF export. 'Preview fit + "
+         "fabric' shows finished measurements and yardage before anything is written. Long builds show "
+         "one garment at a time and a Cancel button."),
+        ("4   Print", "Print page 1 first at 100% or 'Actual size' (never 'Fit'). A bank card must fit the "
          "card box exactly and the square must be 4 x 4 inches. Then print the rest."),
-        ("4   Put the pages together (no scissors)", "Each page has a shaded strip on its right and bottom. "
+        ("5   Put the pages together (no scissors)", "Each page has a shaded strip on its right and bottom. "
          "Lay the next page ON TOP of that strip, its edge on the thick line: B1 over A1, A2 over A1's "
          "bottom, B2 over both. The X marks across each join must run straight. Tape, then cut out the "
          "pieces on the solid line."),
-        ("Projector (optional)", "Show the gauge, set the height with a yardstick, then show the pieces and "
-         "trace them. With the room lights on, choose 'Lights on': thick yellow lines on black stay "
-         "visible where a white picture washes out. In a dim room choose 'Dim room' so you can still see "
-         "the fabric and your hands."),
-        ("Where are my files?", "Everything is in  %s.  The 'Open my files' button opens it." % data_dir()),
+        ("Projector (optional)", "Choose the projector screen. Say whether it points straight down, or is "
+         "tilted and measured with 5 tape lengths or 4 corners. The wizard shows the calibration sheet, "
+         "then the yardstick gauge, then the pieces. The viewer fills the chosen screen, takes the keyboard, "
+         "and uses Right/Space for next, Left for back and B to blank the light. With the room lights on, "
+         "choose 'Lights on': thick yellow lines on black stay visible where a white picture washes out. "
+         "In a dim room choose 'Dim room' so you can still see the fabric and your hands."),
+        ("Where are my files?", "Everything is in  %s.  The 'Open my files' button opens it. The app "
+         "remembers the last page, units and paper size." % data_dir()),
     ]
     for t, d in HELP:
         o, c = card(sch.inner)
@@ -962,6 +1858,7 @@ def gui():
     # ================================================================ wiring
     def on_person(*_):
         fill_form()
+        fill_fit()
         settings["person"] = person.get()
         save_settings(settings)
 
@@ -973,6 +1870,10 @@ def gui():
                 kind, val = q.get_nowait()
                 if kind == "log":
                     say(val)
+                elif kind == "progress":
+                    i, total, label = val
+                    prog.configure(mode="determinate", maximum=max(1, total), value=i)
+                    status.configure(text=label)
                 elif kind == "done":
                     busy["on"] = False
                     root.configure(cursor="")
@@ -984,12 +1885,12 @@ def gui():
         root.after(100, pump)
 
     fill_form()
+    fill_fit()
     w0, h0 = min(S(1240), root.winfo_screenwidth() - 40), min(S(860), root.winfo_screenheight() - 80)
     root.geometry("%dx%d+%d+%d" % (w0, h0, (root.winfo_screenwidth() - w0) // 2,
                                    max(0, (root.winfo_screenheight() - h0) // 2 - S(20))))
     root.minsize(S(1000), S(680))
-    start = os.environ.get("SPM_PAGE") or {"0": "measure", "1": "make", "2": "project", "3": "help"}.get(
-        os.environ.get("SPM_TAB", ""), "measure")
+    start = pick_start(settings, os.environ.get("SPM_PAGE"), os.environ.get("SPM_TAB"), tuple(pages))
     show(start)
     root.deiconify()
     if os.environ.get("SPM_TOPMOST"):         # test hook: keep the window above everything

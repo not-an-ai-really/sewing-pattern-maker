@@ -2,9 +2,11 @@
 rem Builds dist\SewingPatternMaker.exe: one file, no Python needed on the computer it runs on.
 rem Needs (once, on THIS computer):  pip install pyinstaller numpy pillow matplotlib sv-ttk
 cd /d "%~dp0"
+python tools\make_assets.py || goto fail
 pyinstaller --noconfirm --clean --onefile --windowed --name SewingPatternMaker ^
   --paths tools ^
   --hidden-import wardrobe --hidden-import paper --hidden-import keystone ^
+  --hidden-import export --hidden-import compare --hidden-import fit --hidden-import muslin ^
   --hidden-import garments --hidden-import coats --hidden-import womens ^
   --hidden-import drafting --hidden-import pattern_tool --hidden-import sv_ttk --collect-data sv_ttk ^
   --add-data "assets;assets" --icon assets\icon.ico --add-data "models\womens_sample.json;models" --add-data "models\mens_sample.json;models" ^

@@ -700,10 +700,10 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
         h.append("</div>")
     if getattr(G, "fitting", None):
         h.append("<h2>8. Fitting: read the muslin</h2><p>%s Pin out a fold and measure it; unpick and let out a "
-                 "seam that pulls and measure the gap. Enter the numbers in the "
-                 "<code>adjust</code> section of the measurements file (the app's measurement form does not "
-                 "edit fit corrections yet): every garment you make after that is drafted with them. Make a "
-                 "second muslin if a correction was big.</p>"
+                 "seam that pulls and measure the gap. Enter the numbers on the app's "
+                 "<b>Fit and corrections</b> page (or in the <code>adjust</code> section of the measurements "
+                 "file if you use the command line): every garment you make after that is drafted with them. "
+                 "Make a second muslin if a correction was big.</p>"
                  % html.escape(getattr(G, "fitting_intro", "")))
         h.append("<table><tr><th>Look at</th><th>If you see</th><th>Fit correction</th><th>How much</th></tr>")
         for where, see, key, how in G.fitting:

@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""p2_selftest.py — regression checks for the app's fit, output and projector helpers.
+
+    python tools\\p2_selftest.py
+
+These are the headless parts of the 2026-11-07 app batch: the argument builders behind the
+Make page, fit-style/correction JSON merging, inline measurement checks, the finished-
+measurement preview, the projector geometry parsers, and the persisted start page.
+"""
+import json
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT = os.path.abspath(os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
+
+import app
+
+
+def main():
+    ok = True
+
+    def check(name, condition, detail=""):
+        nonlocal ok
+        passed = bool(condition)
+        ok = ok and passed
+        print("  [%s] %s%s" % ("PASS" if passed else "FAIL", name,
+                              ("  " + detail) if detail and not passed else ""))
+
+    argv = app.paper_argv(["shirt", "pants"], "m.json", "out", "a4", trim=True,
+                          margin=10, blanks=False, cols=2, pieces=["H3", "H6"])
+    check("paper arguments carry every output option",
+          argv[:7] == ["--only", "shirt", "pants", "--measurements", "m.json", "--out", "out"]
+          and "--paper" in argv and "a4" in argv and "--trim" in argv
+          and argv[argv.index("--margin") + 1] == "10" and "--no-blanks" in argv
+          and argv[argv.index("--cols") + 1] == "2"
+          and argv[argv.index("--pieces") + 1:argv.index("--pieces") + 3] == ["H3", "H6"],
+          str(argv))
+
+    argv = app.wardrobe_argv(["shirt"], "m.json", "out")
+    check("wardrobe arguments without fabric options", argv == [
+        "--only", "shirt", "--measurements", "m.json", "--out", "out"], str(argv))
+    argv = app.wardrobe_argv(["shirt"], "m.json", "out", nap=True, width="45in")
+    check("wardrobe arguments with nap and width",
+          argv[-3:] == ["--nap", "--width", "45in"], str(argv))
+
+    argv = app.export_argv(["vest"], "m.json", "out", formats=("svg",))
+    check("export arguments choose the format",
+          argv[-2:] == ["--format", "svg"], str(argv))
+
+    check("decimal comma parses", app.parse_float_opt("1,5", "x") == 1.5)
+    check("blank optional number is None", app.parse_float_opt(" ", "x") is None)
+    try:
+        app.parse_int_opt("0", "Pages across")
+        check("pages across must be positive", False)
+    except ValueError:
+        check("pages across must be positive", True)
+
+    sides = app.parse_sides_in("48 49 50 51 68")
+    check("five tape sides convert inches to mm",
+          sides == [48 * 25.4, 49 * 25.4, 50 * 25.4, 51 * 25.4, 68 * 25.4], str(sides))
+    try:
+        app.parse_sides_in("1 2 3")
+        check("tape sides need five lengths", False)
+    except ValueError:
+        check("tape sides need five lengths", True)
+
+    corners = app.parse_corners_in([("0", "0"), ("10", "0"), ("10.5", "7.5"), ("0", "7.5")])
+    check("four corners convert inches to mm",
+          corners[2] == (25.4 * 10.5, 25.4 * 7.5), str(corners))
+
+    check("format mm in inches", app.format_mm(25.4, "in") == "1.00 in")
+    check("format mm in centimetres", app.format_mm(1000, "cm") == "100.0 cm")
+    check("format mm in millimetres", app.format_mm(999, "mm") == "999 mm")
+
+    tag = app.geom_tag(["--span", "1219.2"])
+    check("geometry tag is stable and argument-specific",
+          tag == app.geom_tag(["--span", "1219.2"])
+          and tag != app.geom_tag(["--span", "1220"]), tag)
+
+    raw = {"height": 1800, "chest": 1000, "fit": {"all": "regular"},
+           "adjust": {"sleeve_length": 5}}
+    merged, notes = app.fit_write(raw, "skirt", "relaxed",
+                                  {"sleeve_length": 15, "chest_ease": 999, "bicep_room": 0})
+    check("fit merge keeps every measurement",
+          merged["height"] == 1800 and merged["chest"] == 1000, json.dumps(merged))
+    check("fit merge keeps the old style and sets one garment",
+          merged["fit"] == {"all": "regular", "skirt": "relaxed"}, json.dumps(merged["fit"]))
+    check("fit merge clamps a correction and reports it",
+          merged["adjust"]["chest_ease"] == 150 and len(notes) == 1, str(notes))
+    check("fit merge drops a zero correction",
+          "bicep_room" not in merged["adjust"], json.dumps(merged["adjust"]))
+    check("fit merge leaves the input JSON alone",
+          raw["fit"] == {"all": "regular"} and raw["adjust"] == {"sleeve_length": 5},
+          json.dumps(raw))
+
+    merged, notes = app.fit_write({"chest": 1000}, "all", "regular", {})
+    check("empty corrections remove the adjust section",
+          "adjust" not in merged and notes == [], json.dumps(merged))
+
+    check("fit values are numbers and junk is ignored",
+          app.fit_values({"adjust": {"sleeve_length": "12.5", "bad": "x", "zero": 0}})
+          == {"sleeve_length": 12.5, "zero": 0.0})
+
+    issues = app.inline_issues({"chest": 500})
+    check("inline check omits missing fields but keeps range errors",
+          [i for i in issues if i[0] == "error" and i[1] == "chest"]
+          and not any("is missing" in i[2] for i in issues), str(issues))
+
+    rows = app.preview_data(["skirt"], os.path.join(PROJECT, "models", "womens_sample.json"),
+                            width="45in")
+    check("preview gives finished measurements and yardage",
+          len(rows) == 1 and rows[0]["title"] == "A-line skirt" and rows[0]["yards"] > 0
+          and len(rows[0]["finished"]) >= 2, json.dumps(rows)[:300])
+
+    with tempfile.TemporaryDirectory() as td:
+        frames = os.path.join(td, "frames")
+        os.makedirs(frames)
+        for name in ("a.png", "b.jpg", "c.jpeg", "notes.txt"):
+            open(os.path.join(frames, name), "wb").close()
+        found = [os.path.basename(p) for p in app.viewer_files(frames)]
+        check("viewer finds PNG/JPG/JPEG in order",
+              found == ["a.png", "b.jpg", "c.jpeg"], str(found))
+        check("viewer ignores a missing path",
+              app.viewer_files(os.path.join(td, "missing")) == [])
+
+    valid = ("measure", "fit", "make", "project")
+    check("start page prefers an explicit env page",
+          app.pick_start({"page": "fit"}, "make", None, valid) == "make")
+    check("start page maps the old tab index",
+          app.pick_start({}, None, "2", valid) == "project")
+    check("start page restores the saved page",
+          app.pick_start({"page": "fit"}, None, None, valid) == "fit")
+    check("start page falls back to measurements",
+          app.pick_start({"page": "gone"}, None, "9", valid) == "measure")
+
+    check("the exe can run every command-line tool",
+          set(app.TOOL_MODULES) == {"wardrobe", "paper", "keystone", "export", "compare"},
+          str(app.TOOL_MODULES))
+
+    print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

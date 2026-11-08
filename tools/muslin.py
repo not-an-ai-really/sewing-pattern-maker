@@ -2,7 +2,8 @@
 """
 muslin.py — fitting muslins (toiles): quick test garments in cheap calico, sewn with long
 basting stitches, tried on, read, and turned into fit corrections that every real garment
-then inherits (fit.ADJUSTMENTS; enter them in the measurements file's ``adjust`` section).
+then inherits (fit.ADJUSTMENTS; enter them on the app's Fit and corrections page, or in the
+measurements file's ``adjust`` section when using the command line).
 
   muslin_top      the men's / unisex top block with the SHIRT's ease: back, fronts (CF pinned
                   closed), long sleeves. No collar, cuffs or pockets.
