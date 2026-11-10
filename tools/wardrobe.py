@@ -152,19 +152,22 @@ def _edge_label_spots(pc):
     return out
 
 
-def draw_piece(ax, pc, ox, oy, paper=False):
+def draw_piece(ax, pc, ox, oy, paper=False, texts=True):
     """Draw one piece at offset (ox, oy) in mm. Default: projector style (white piece on a
-    black ground, big text). paper=True: black cut line on white paper, text and lines at
-    0.8x / 0.7x for print (paper.py)."""
+    black ground, big text). paper=True: heavy black cut line on white paper, the other
+    lines at 0.7x, the stitching line thin and grey so the cut line is the one that stands
+    out. texts=False leaves every word out: paper.py places them itself (labels.py), page
+    by page."""
     T = lambda p: (p[0] + ox, p[1] + oy)
     ink = "black" if paper else "white"           # cut line
     k = 0.8 if paper else 1.0                     # text scale
-    lk = 0.7 if paper else 1.0                    # line scale
+    lk = 0.55 if paper else 1.0                   # line scale
     ax.add_patch(plt.Polygon([T(p) for p in pc.cutline], closed=True, facecolor="white",
-                             edgecolor=ink, lw=_pt_lw(2), zorder=1))
+                             edgecolor=ink, lw=2.4 if paper else _pt_lw(2), joinstyle="miter",
+                             zorder=1))
     seam = [T(p) for p in pc.seam] + [T(pc.seam[0])]
-    ax.plot([q[0] for q in seam], [q[1] for q in seam], color=(0.3, 0.3, 0.3) if paper else GREY,
-            lw=_pt_lw(4 * lk), ls=(0, (5, 3)), zorder=2)
+    ax.plot([q[0] for q in seam], [q[1] for q in seam], color=(0.4, 0.4, 0.4) if paper else GREY,
+            lw=1.1 if paper else _pt_lw(4), ls=(0, (5, 3)), zorder=2)
     for pts, st in pc.lines:
         s = STYLE[st]
         ax.plot([T(p)[0] for p in pts], [T(p)[1] for p in pts], color=s["color"],
@@ -184,7 +187,7 @@ def draw_piece(ax, pc, ox, oy, paper=False):
             base = npnt + u * dk
             p0, p1 = base - nrm * 4, base + nrm * (sa_here + 1)
             ax.plot([T(p0)[0], T(p1)[0]], [T(p0)[1], T(p1)[1]], color="black", lw=_pt_lw(5 * lk), zorder=4)
-        if letter:
+        if letter and texts:
             lp = npnt - nrm * (16 if short >= 90 else 11)
             for _ in range(3):                    # slide along the edge if another letter is there
                 if all(np.hypot(*(lp - q)) >= 13 for q in placed):
@@ -208,7 +211,7 @@ def draw_piece(ax, pc, ox, oy, paper=False):
         ang = _upright(math.degrees(math.atan2(-(b_[1] - a[1]), b_[0] - a[0])))
         d = unit(np.asarray(b_) - np.asarray(a))
         n_in = -sgn * np.array([d[1], -d[0]])
-        if np.hypot(*(np.asarray(b_) - np.asarray(a))) > 60:
+        if texts and np.hypot(*(np.asarray(b_) - np.asarray(a))) > 60:
             ax.text(*T(mid + n_in * (18 if short >= 90 else 12)), "PLACE ON FOLD", color="black",
                     fontsize=(20 if short >= 90 else 14) * k, rotation=ang, ha="center", va="center",
                     zorder=5, fontweight="bold")
@@ -218,7 +221,11 @@ def draw_piece(ax, pc, ox, oy, paper=False):
         g0, g1 = pc.grain
         ax.annotate("", xy=T(g1), xytext=T(g0),
                     arrowprops=dict(arrowstyle="<->,head_width=0.5,head_length=0.9", color="black",
-                                    lw=2.6 * lk), zorder=5)
+                                    lw=1.1 if paper else 2.6), zorder=5)
+    if not texts:
+        return
+    if pc.grain is not None:
+        g0, g1 = pc.grain
         gm = (np.asarray(g0) + np.asarray(g1)) / 2
         gd = unit(np.asarray(g1) - np.asarray(g0))
         ang = _upright(math.degrees(math.atan2(-gd[1], gd[0])))
@@ -855,11 +862,30 @@ def parse_width(s):
 def build_garment(gname, raw, m, style=None, name=None):
     """Draft one garment for this person: fit style + corrections applied (fit.prepare), and
     the stamp (name, date, measurement code) set on the garment and every piece."""
+    import design
     st = style if style in fit.FIT_STYLES else fit.style_for(raw, gname)
-    G = BUILDERS[gname](fit.prepare(m, raw, gname, st))
+    D = design.for_garment(raw, gname)
+    mm = fit.prepare(m, raw, gname, st)
+    mm["_design"] = D
+    G = BUILDERS[gname](mm)
     G.fit_style = st
     G.adjust = fit.adjustments(raw)
-    G.stamp = fit.stamp(raw, name or fit.person_name(raw), st)
+    G.design = D
+    G.design_notes, G.design_info = [], []
+    G.design_linked = []
+    if D["edits"]:
+        design.apply_edits(G, D["edits"], link=D["link"])
+    own_design = design.describe(gname, D["options"])
+    if own_design or D["edits"]:
+        # the booklet's "before you sew" list says what was changed and what to watch for
+        G.prep = list(G.prep) + ["Your own design: %s." % "; ".join(
+            own_design + (["%d hand-moved outline point(s)" % len(D["edits"])] if D["edits"] else []))]
+        G.prep += G.design_notes
+    # the stamp code covers this garment's design only: editing the vest does not date the shirt
+    own = {k: v for k, v in raw.items() if k != "design"}
+    if (raw.get("design") or {}).get(gname):
+        own["design"] = {gname: raw["design"][gname]}
+    G.stamp = fit.stamp(own, name or fit.person_name(raw), st)
     for pc in G.pieces:
         pc.stamp = G.stamp
     return G
@@ -945,6 +971,13 @@ def main(argv=None):
     for gname in names:
         G = build_garment(gname, raw, m, args.fit, name)
         say("=== %s: %d pieces, %d steps" % (G.title.upper(), len(G.pieces), len(G.steps)))
+        import design
+        own = design.describe(gname, G.design["options"])
+        if own or G.design["edits"]:
+            say("  DESIGN %s" % "; ".join(own + (["%d outline edit(s)" % len(G.design["edits"])]
+                                                 if G.design["edits"] else [])))
+        for note in G.design_notes:
+            say("  NOTE " + note)
         for label, a, b, tol in G.checks:
             ok = (a >= b) if tol is None else abs(a - b) <= tol
             all_ok &= ok

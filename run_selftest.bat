@@ -9,6 +9,8 @@ rem   6. paper: page scale 1:1, nesting without overlaps, a 2-piece PDF, a 36 in
 rem   7. export: SVG + DXF of the shirt read back: sizes true, same layout in both
 rem   8. safe output: index fit/adjust, shared measurement gate, JPG frames, import order
 rem   9. app helpers: output options, fit merge/clamp, preview, projector geometry, start page
+rem  10. design: every option combination of every garment drafts, outline edits, linked seams,
+rem      the editor's model (no window), the front/back garment sketch
 cd /d "%~dp0"
 echo === keystone selftest ===
 python tools\keystone.py selftest || goto fail
@@ -33,6 +35,10 @@ echo === safe output: index fit/adjust, measurement gate, JPG frames, import ord
 python tools\safe_output_selftest.py || goto fail
 echo === app helpers: output options, fit merge, preview, projector geometry, start page ===
 python tools\p2_selftest.py || goto fail
+echo === design options + outline edits, and the designer's editing model ===
+python tools\design.py || goto fail
+python tools\designer.py --selftest || goto fail
+python tools\preview.py --selftest || goto fail
 echo ALL SELFTESTS HEADLESS PASS
 exit /b 0
 :fail

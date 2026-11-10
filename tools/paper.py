@@ -24,10 +24,15 @@ Output: out\\wardrobe\\<garment>\\print\\<garment>_<paper>.pdf, one PDF per garm
 
 All the pieces of a garment are nested on one virtual sheet (as wide as a few pages) and
 that sheet is cut into page-sized tiles, so a piece that spans several pages continues
-exactly across the frame line. Assembly: cut (or fold back) each page's RIGHT and BOTTOM
-margins on the frame line, lay it over the next page so the frame lines and triangles
-coincide, tape. Then cut out the pieces on the solid black line (seam allowance included;
-the dashed line is the stitching line).
+exactly across the frame line. Assembly (default, no cutting): each page lies ON TOP of
+the shaded strip of the page before it, paper edge on the thick line; small grey X marks
+straddle every join and run straight when the pages are placed right. --trim: the classic
+way, cut the right and bottom margins off. Then cut out the pieces on the heavy black line
+(seam allowance included; the thin grey dashes are the stitching line).
+
+Words never cross a join: labels.py places every label of every piece whole on one page,
+clear of the page number and of the other labels (it shrinks or moves them, and puts a
+label beside a piece with a leader line when the piece is too small to hold it).
 
 The drawing is vector (matplotlib PDF), 1 mm = 1 mm by construction; the test square on
 page 1 catches a printer that scaled the page.
@@ -53,6 +58,7 @@ import numpy as np
 from drafting import MM_PER_IN
 from garments import BUILDERS
 import wardrobe as W
+import labels
 
 PAPERS = {"letter": (215.9, 279.4), "a4": (210.0, 297.0), "a0": (841.0, 1189.0)}   # mm, portrait
 # wide-format rolls: one long page (no taping), cut into several only if longer than ROLL_MAX
@@ -89,6 +95,8 @@ class Geo:
         else:
             self.sx, self.sy = self.vw, self.vh
 GAP = 14.0           # mm between nested pieces on the sheet
+X_ARM = 9.0          # mm: half size of the X register marks across each join
+X_GREY = (0.6, 0.6, 0.6)
 INK = "black"
 
 
@@ -168,14 +176,54 @@ def _page(paper):
     return fig, ax, pw, ph
 
 
-def draw_tile_page(pdf, g, placed, c, r, cols, rows, G, pid_set):
+HEAD_H = 12.0        # mm: height of the page header band (ID badge + small print), top-left
+
+
+def _header_lines(G, g, sub=""):
+    return "%s  —  %s%s  —  print at 100%%%s" % (
+        G.title, g.paper.upper(), ("  —  " + G.stamp) if getattr(G, "stamp", None) else "",
+        ("\n" + sub) if sub else "")
+
+
+def page_cells(g, cols, rows, G=None):
+    """(cells, reserved) in sheet mm for labels.Layout: the printed frame of every page, and
+    the corner of each that its ID badge and small print need."""
+    cells, reserved = [], []
+    hw = 60.0
+    if G is not None:
+        hw = 20.0 + labels.text_size(_header_lines(G, g, "this page goes ON TOP: left edge on AA10, "
+                                                   "top edge on AA10"), 6.5)[0]
+    for r in range(rows):
+        for c in range(cols):
+            x0, y0 = c * g.sx, r * g.sy
+            cells.append((x0, y0, x0 + g.vw, y0 + g.vh))
+            reserved.append((x0, y0, x0 + min(hw, g.vw), y0 + HEAD_H))
+    return cells, reserved
+
+
+def make_layout(g, placed, cols, rows, G):
+    """Place every label of every piece on the sheet, page-aware (labels.py)."""
+    lay = labels.Layout(*page_cells(g, cols, rows, G))
+    for pc, dx, dy in placed:
+        lay.add_piece(pc, dx, dy)
+    lay.solve()
+    return lay
+
+
+def draw_tile_page(pdf, g, placed, c, r, cols, rows, G, pid_set, lay=None):
     paper = g.paper
     fig, ax, pw, ph = _page(paper)
     fx0, fy0, tw, th = g.m, g.m, g.vw, g.vh
     # the pieces, shifted so this page's origin sits at the frame corner, clipped to the frame
     ox, oy = fx0 - c * g.sx, fy0 - r * g.sy
+    view = (c * g.sx, r * g.sy, c * g.sx + tw, r * g.sy + th)
     for pc, dx, dy in placed:
-        W.draw_piece(ax, pc, dx + ox, dy + oy, paper=True)
+        bx0, bx1, by0, by1 = pc.bbox
+        if bx0 + dx > view[2] or bx1 + dx < view[0] or by0 + dy > view[3] or by1 + dy < view[1]:
+            continue
+        W.draw_piece(ax, pc, dx + ox, dy + oy, paper=True, texts=lay is None)
+    if lay is not None:
+        lay.draw(ax, ox, oy, view)
     grey = (0.35, 0.35, 0.35)
     pid = page_id(c, r)
 
@@ -188,11 +236,11 @@ def draw_tile_page(pdf, g, placed, c, r, cols, rows, G, pid_set):
     if g.mode == "notrim":
         # X marks across every join this page touches, at the same sheet positions on both
         # pages; drawn in sheet coordinates and clipped with everything else
-        arm = 14.0
+        arm = X_ARM
         def X(cx, cy):
             for sgn in (1, -1):
                 ax.plot([cx - arm + ox, cx + arm + ox], [cy - sgn * arm + oy, cy + sgn * arm + oy],
-                        color=INK, lw=0.9)
+                        color=X_GREY, lw=0.45, zorder=4.5)
         for cc in (c - 1, c):                        # vertical joins: left and right of this page
             if 0 <= cc < cols - 1:
                 jx = (cc + 1) * g.sx - g.m / 2
@@ -253,12 +301,12 @@ def draw_tile_page(pdf, g, placed, c, r, cols, rows, G, pid_set):
             if txt:
                 ax.text(x, y, txt, fontsize=8, ha="center", va="center", rotation=rot, color=grey)
         sub = ""
-    ax.text(fx0 + 3, fy0 + 3, pid, fontsize=16, fontweight="bold", ha="left", va="top",
-            bbox=dict(boxstyle="square,pad=0.25", facecolor="white", edgecolor=INK, lw=0.8))
-    ax.text(fx0 + 3, fy0 + 13.5, "%s  —  %s%s  —  print at 100%%%s" % (
-            G.title, paper.upper(), ("  —  " + G.stamp) if getattr(G, "stamp", None) else "",
-            ("\n" + sub) if sub else ""), fontsize=6.5, ha="left", va="top", color=grey,
-            bbox=dict(boxstyle="square,pad=0.15", facecolor="white", edgecolor="none"))
+    # page ID + small print: always on top of everything (labels keep out of this corner)
+    ax.text(fx0 + 2.5, fy0 + 2.5, pid, fontsize=15, fontweight="bold", ha="left", va="top", zorder=20,
+            bbox=dict(boxstyle="square,pad=0.2", facecolor="white", edgecolor=INK, lw=0.8))
+    ax.text(fx0 + 18, fy0 + 2.6, _header_lines(G, g, sub), fontsize=6.5, ha="left", va="top",
+            color=grey, zorder=20, linespacing=1.25,
+            path_effects=[labels.pe.withStroke(linewidth=2.0, foreground="white")])
     if not pieces_on_page(placed, c, r, g):
         ax.text(pw / 2, ph / 2, "%s\nnothing on this page" % pid, fontsize=16, ha="center",
                 va="center", color=(0.5, 0.5, 0.5))
@@ -334,10 +382,11 @@ def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece,
                      "along the row; every page says where its edges go." + blank_note),
                     ("Next row: lay A2 on top of A1's shaded bottom strip, its top paper edge on A1's thick line; "
                      "B2 goes on A2 (left edge) and on B1 (top edge) at the same time. "
-                     "CHECK THE X MARKS: at every join, both lines of each X must run straight across. "
+                     "CHECK THE SMALL GREY X MARKS: at every join, both lines of each X must run straight across. "
                      "If an X is broken, slide the top page until it is straight."),
                     ("The pattern lines stop for a few mm at each join (the blank paper edge): just "
-                     "cut straight across the little gap, following the line on either side.")]
+                     "cut straight across the little gap, following the line on either side. No word is "
+                     "printed across a join: if a label looks cut off, a page is in the wrong place.")]
     else:
         assemble = [("ASSEMBLE in rows: A1 B1 C1 ... then A2 B2 ... For each page, cut or fold back the "
                      "RIGHT and BOTTOM margins along the frame line, lay the page over its right / lower "
@@ -347,8 +396,8 @@ def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece,
               "CHECK THE SIZE below: a bank card must fit the card box exactly, and the square must "
               "measure 4 x 4 inches (10.16 cm). If not, fix the printer setting and print this page again."]
              + assemble +
-             ["CUT OUT each piece on the SOLID black line (seam allowance is included). Grey dashes are "
-              "the stitching line. Same letter on two notches = those points meet. PLACE ON FOLD = put "
+             ["CUT OUT each piece on the HEAVY black line (seam allowance is included). Thin grey dashes "
+              "are the stitching line. Same letter on two notches = those points meet. PLACE ON FOLD = put "
               "that edge on the fabric fold.",
               "Only need one piece? Page 2 lists the pages of every piece."])
     for k, t in enumerate(steps):
@@ -466,18 +515,21 @@ def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=True, mo
         for pc in pieces_on_page(placed, c, r, g):
             per_piece.setdefault(pc, []).append(page_id(c, r))
     os.makedirs(os.path.dirname(os.path.abspath(out_pdf)), exist_ok=True)
+    dropped = []
 
     def draw(pdf):
         draw_cover(pdf, g, G, placed, sheet_w, sheet_h, ncols, nrows, set(pids), per_piece,
                    blanks=() if blanks else blank_ids)
+        lay = make_layout(g, placed, ncols, nrows, G)
+        dropped.extend(lay.dropped)
         for c, r in pages:
-            draw_tile_page(pdf, g, placed, c, r, ncols, nrows, G, set(pids))
+            draw_tile_page(pdf, g, placed, c, r, ncols, nrows, G, set(pids), lay)
         d = pdf.infodict()
         d["Title"] = "%s paper pattern (%s)" % (G.title, paper)
 
     _save_pdf(out_pdf, draw)
     return dict(pages=len(pages) + 2, cols=ncols, rows=nrows, sheet=(sheet_w, sheet_h), ids=pids,
-                blank=blank_ids, geo=g, placed=placed)
+                blank=blank_ids, geo=g, placed=placed, dropped=dropped)
 
 
 # ------------------------------------------------------------------ wide-format roll (one long page)
@@ -563,8 +615,12 @@ def make_roll_pdf(G, out_pdf, roll_w, pieces=None):
             ax.text(x + used + 14, y + 44, _wrap(G.blurb, 70), fontsize=9, va="top", color=(0.3, 0.3, 0.3))
             oy = ROLL_MARGIN + ROLL_HEAD
             ax.plot([ROLL_MARGIN, roll_w - ROLL_MARGIN], [oy - 6, oy - 6], color=(0.6, 0.6, 0.6), lw=0.5)
+            lay = labels.Layout()
             for pc, dx, dy in placed:
-                W.draw_piece(ax, pc, dx + ROLL_MARGIN, dy + oy, paper=True)
+                W.draw_piece(ax, pc, dx + ROLL_MARGIN, dy + oy, paper=True, texts=False)
+                lay.add_piece(pc, dx, dy)
+            lay.solve()
+            lay.draw(ax, ROLL_MARGIN, oy)
             d = pdf.infodict()
             d["Title"] = "%s 1:1 pattern sheet (%.0f in roll)" % (G.title, roll_w / MM_PER_IN)
             pdf.savefig(fig)
@@ -638,7 +694,32 @@ def selftest():
     print("  [%s] roll36: %d pieces on %d page(s) %s mm long, 36 in wide; overlaps: %s, inside: %s" % (
         "PASS" if ok5 else "FAIL", n3, len(rep3["pages"]), "+".join("%.0f" % h for h in rep3["pages"]),
         ov3, inside3))
-    ok = ok1 and ok2 and ok3 and ok4 and ok5
+    # labels: on every tiled paper size no label crosses a join, covers a page header or
+    # overlaps another label
+    ok6, n6 = True, 0
+    for gname, paper in (("shirt", "letter"), ("vest", "letter"), ("vest", "a4"), ("pants", "a4")):
+        Gx = BUILDERS[gname](m)
+        gx = Geo(paper, "notrim")
+        wid = max(pc.bbox[1] - pc.bbox[0] for pc in Gx.pieces)
+        ncol = max(3, int(math.ceil((wid + 3 * W.GAP * W.RES) / gx.sx)))
+        pl, sw_, sh_ = shelf_pack(Gx.pieces, gx.vw + (ncol - 1) * gx.sx)
+        cols_, rows_ = page_grid(sw_, sh_, gx)
+        lay = make_layout(gx, pl, cols_, rows_, Gx)
+        cells, reserved = page_cells(gx, cols_, rows_, Gx)
+        boxes = []
+        for d in lay.placed:
+            cs = d["corners"]
+            x0, y0, x1, y1 = cs[:, 0].min(), cs[:, 1].min(), cs[:, 0].max(), cs[:, 1].max()
+            ok6 &= any(a <= x0 and x1 <= c and b <= y0 and y1 <= e for a, b, c, e in cells)
+            ok6 &= not any(x0 < c and x1 > a and y0 < e and y1 > b for a, b, c, e in reserved)
+            ok6 &= not any(labels._sat(cs, q) for q in boxes)
+            boxes.append(cs)
+        ids = [d for d in lay.placed if d["kind"] == "id"]
+        ok6 &= len(ids) == len(Gx.pieces) and len(lay.dropped) <= 4
+        n6 += len(lay.placed)
+    print("  [%s] labels: %d labels on 4 tiled sheets, none across a join, on a page header or on "
+          "another label; every piece has its ID" % ("PASS" if ok6 else "FAIL", n6))
+    ok = ok1 and ok2 and ok3 and ok4 and ok5 and ok6
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

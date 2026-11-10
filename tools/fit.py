@@ -365,7 +365,7 @@ def apply_block(m, g):
 def measurement_code(cfg):
     """6-character code of everything that shapes the pattern: measurements, fit, corrections."""
     keep = {k: v for k, v in (cfg or {}).items()
-            if not str(k).startswith("_") and (k in ("fit", "adjust") or not isinstance(v, (dict, list)))}
+            if not str(k).startswith("_") and (k in ("fit", "adjust", "design") or not isinstance(v, (dict, list)))}
     blob = json.dumps(keep, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha1(blob).hexdigest()[:6].upper()
 

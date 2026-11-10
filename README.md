@@ -85,6 +85,47 @@ All of them come from one body block (`drafting.body_block`) so shoulders, armho
 collars and sleeves agree between garments. Each booklet has the finished measurements,
 what to buy, a cut table, cutting layouts and numbered sewing steps with diagrams.
 
+## Designing your own version
+
+`python tools\designer.py --garment vest` (in the app: **Design a garment...** on the Make
+page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
+
+- **The garment**: beside the board, a flat sketch of the finished garment, front and
+  back, built from the pieces as they are now (`tools/preview.py`). It follows every change.
+- **Details** (every garment; the three fitting muslins have none). Pieces, placement
+  marks, notions, seam checks and the sewing steps are all redrafted for the combination:
+
+  | Garment | What you can switch |
+  |---|---|
+  | T-shirt | short / long sleeves; add a chest pocket |
+  | Shirt | collar on a stand / band collar; long sleeves with cuffs / short; chest pocket |
+  | Trousers, shorts | back welt pockets; belt loops |
+  | Vest | stand-up / point / no collar; zip / buttons (3-9); lower pockets; flaps; chest pocket |
+  | Chore jacket | point / stand-up / no collar; buttons (4-9); lower pockets; chest pocket |
+  | Sport coat | chest welt pocket; flaps on the hip pockets |
+  | Winter coat | lower pockets; flaps; storm flap |
+  | Summer jacket | point collar / collarless; welt pockets |
+  | Work coat (both) | chest pockets; chest flaps; lower pockets; storm flap |
+  | Pajamas | buttons (4-7); chest pocket |
+  | Skirt | in-seam pockets |
+  | Blouse | short / three-quarter sleeves |
+  | Dress | short / three-quarter sleeves; add hip patch pockets |
+  | Pull-on pants | drawstring |
+- **Outlines** (every garment): click the dashed stitching line of a piece to add a point,
+  drag it (1 mm steps; arrow keys nudge). *Reach* sets how much of the seam follows, so a
+  pulled point makes a fair curve. Points on a PLACE ON FOLD edge only slide along the
+  fold. Seam allowance and notches follow. Delete removes a point, Ctrl+Z undoes.
+- **Matching seams move together.** The edge a moved edge is sewn to (front side seam and
+  back side seam, front edge and facing, the two inseams, shoulder and shoulder ...) gets
+  the same move on its own piece, shown with a diamond, so the seam still fits. Untick
+  "Move the matching seams too" to change one side only.
+- A red note appears when something no longer matches: a seam of three or more edges (a
+  collar on a changed neckline, a sleeve in a changed armhole) is not moved automatically.
+
+Save writes the design into the person's file under `"design"` (see `tools/design.py`); the
+next build uses it, lists it under "before you sew" in the booklet, and the stamp code on
+every page changes so an old print is not mixed with the new one.
+
 ## Fitting and corrections
 
 Sew a calico muslin first for anything fitted. Three are in the catalogue as
@@ -127,8 +168,11 @@ closures: buttonholes on the wearer's left.
 **Default: no cutting the pages.** Each page has a shaded 15 mm overlap strip along its right
 and bottom edges. The next page to the right (or below) is laid ON TOP of that strip with its
 paper edge on the thick line at the strip's inner edge: B1 over A1's right strip, A2 over
-A1's bottom strip, B2 over both A2 and B1. That puts every pattern line back in register. X marks straddle every join: if both
-lines of each X run straight across, the page is placed right. The pattern lines stop for
+A1's bottom strip, B2 over both A2 and B1. That puts every pattern line back in register. Small grey X marks straddle every join: if both
+lines of each X run straight across, the page is placed right. **No word is printed across a
+join**: every label is placed whole on one page, clear of the page number and of the other
+labels (`tools/labels.py`); a label that cannot fit inside a small piece sits beside it with a
+leader line. The cut line is the heavy black one; the stitching line is thin grey dashes. The pattern lines stop for
 8 mm at each join (under the top page's blank margin); cut straight across that gap.
 Page 1 has a 4 × 4 in square (quarter-inch and cm ticks) and a bank-card box (85.6 × 54 mm)
 to check the printer scale without a ruler. `--trim` gives the old cut-the-margins layout;
@@ -218,6 +262,10 @@ tools/muslin.py            fitting muslins: top, bodice, trousers
 tools/fit.py               fit styles, 15 corrections, measurement checks
 tools/wardrobe.py          renders pieces, cutting layouts, step diagrams, booklets
 tools/paper.py             print-at-home PDFs (Letter, A4, A0, 24/36 in rolls)
+tools/labels.py            where the words go on a printed page: never across a join
+tools/design.py            design options per garment + outline edits ("design" in a person's file)
+tools/designer.py          the design window: switch details, drag outline points
+tools/preview.py           flat front / back sketch of the garment, built from the pieces
 tools/export.py            SVG + DXF vector pieces
 tools/compare.py           compare a drafted pattern with a garment you own
 tools/keystone.py          projector: gauge, tile, show, calibrate, apply, verify
@@ -247,6 +295,13 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-10** — print: labels are placed page by page (`tools/labels.py`): no word
+  crosses a join or hides a page number, no white boxes over the drawing; heavy cut line,
+  thin grey stitching line, small grey X register marks. Design: `tools/design.py` +
+  `tools/designer.py`: switchable details for every garment (collars, pockets, flaps,
+  closures, sleeve lengths ...), drag-point outline editing with the sewn-to edge moving
+  along, and a live front / back sketch of the garment (`tools/preview.py`).
 
 - **2026-11-07** — app product batch: a Fit and corrections page (style for all garments or
   one, 15 clamped corrections, the three muslins, compare-with-a-garment); inline

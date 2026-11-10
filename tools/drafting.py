@@ -18,6 +18,7 @@ entries, how in
     bias    single layer at 45 deg to the grain
 so the cutting layouts and the cut tables are generated from the same data.
 """
+import contextlib
 import math
 
 import numpy as np
@@ -380,9 +381,35 @@ class Garment:
         """Passes when value >= minimum (stored with tol None)."""
         self.checks.append((label, float(value), float(minimum), None))
 
+    @contextlib.contextmanager
+    def feature(self, on=True):
+        """An optional detail of the design (a pocket, a collar, cuffs ...). Draft it inside
+        the block as usual; when `on` is false everything the block added is taken out
+        again at its end: new pieces, new steps and seam checks, and the marks, notches,
+        notes and step labels it put on pieces that already existed. Pieces and steps
+        added afterwards are numbered as if it had never been there."""
+        if on:
+            yield
+            return
+        np_, ns, nc = len(self.pieces), len(self.steps), len(self.checks)
+        snap = [(pc, list(pc.lines), list(pc.texts), list(pc.buttons), list(pc.holes),
+                 list(pc.notches), list(pc.info), {e: list(v) for e, v in pc.joins.items()})
+                for pc in self.pieces]
+        yield
+        del self.pieces[np_:], self.steps[ns:], self.checks[nc:]
+        for pc, lines, texts, buttons, holes, notches, info, joins in snap:
+            pc.lines, pc.texts, pc.buttons, pc.holes = lines, texts, buttons, holes
+            pc.notches, pc.info, pc.joins = notches, info, joins
+
     def step(self, title, body, sew=(), show=(), marks=()):
+        """Lines of `body` that are empty / None are left out, and so are pieces that are not
+        (or no longer) part of the garment, so a step can name optional details freely."""
         n = len(self.steps) + 1
-        groups = [list(g) for g in sew]
+        has = lambda pc: pc is not None and any(pc is q for q in self.pieces)
+        groups = [[(pc, e) for pc, e in g if has(pc)] for g in sew]
+        groups = [g for g in groups if g]
+        show = [pc for pc in show if has(pc)]
+        body = [body] if isinstance(body, str) else [t for t in body if t]
         for g in groups:
             for pc, e in g:
                 assert e in pc.edges, "%s has no edge %r (has %s)" % (pc.ref, e, pc.edge_names())
@@ -394,8 +421,8 @@ class Garment:
         for pc in list(show) + [pc for g in groups for pc, _ in g]:
             if pc not in pieces:
                 pieces.append(pc)
-        self.steps.append(dict(n=n, title=title, body=list(body) if not isinstance(body, str)
-                               else [body], sew=groups, show=pieces, marks=list(marks)))
+        self.steps.append(dict(n=n, title=title, body=list(body), sew=groups, show=pieces,
+                               marks=list(marks)))
         return n
 
 

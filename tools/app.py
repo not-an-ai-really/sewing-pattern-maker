@@ -882,6 +882,8 @@ def gui():
     go.pack(side="right")
     preview_btn = ttk.Button(bottom, text="Preview fit + fabric")
     preview_btn.pack(side="right", padx=S(8))
+    design_btn = ttk.Button(bottom, text="Design a garment...")
+    design_btn.pack(side="left")
     cancel_btn = ttk.Button(bottom, text="Cancel")
     prog = ttk.Progressbar(bottom, mode="determinate", length=S(180))
     status = lab(bottom, "", 12, colour=C["sub"])
@@ -1206,6 +1208,23 @@ def gui():
     cancel_btn.configure(command=do_cancel)
     go.configure(command=do_make)
     preview_btn.configure(command=open_preview)
+
+    def open_design():
+        """The design editor (designer.py) for the first selected garment: details such as
+        collar, pockets and buttons, and the outlines, dragged with the mouse."""
+        import designer
+        sel = selected()
+        try:
+            designer.open_designer(
+                root, person_path(person.get()), sel[0] if sel else "vest",
+                garments=[(k, t) for k, t, _, _ in ALL_GARMENTS], dark=dark, name=person.get(),
+                save=_write_json, scale=kdpi,
+                on_saved=lambda k: status.configure(text="Design of the %s saved for %s." % (
+                    GLABEL[k].lower(), person.get())))
+        except Exception as ex:
+            messagebox.showerror(APP_NAME, "Could not open the designer:\n%s" % ex)
+
+    design_btn.configure(command=open_design)
 
     def open_muslin(key):
         if key not in chosen:
@@ -1834,12 +1853,22 @@ def gui():
          "printer margins, blank pages, fabric width, nap layout and SVG/DXF export. 'Preview fit + "
          "fabric' shows finished measurements and yardage before anything is written. Long builds show "
          "one garment at a time and a Cancel button."),
+        ("Design your own version", "'Design a garment...' on the Make page opens the pattern "
+         "pieces of the selected garment on a drawing board, with a flat sketch of the finished garment "
+         "(front and back) beside it that follows every change. On the right, switch its details: "
+         "collars, pockets and flaps, zip or buttons and how many, sleeve length, belt loops and more, "
+         "depending on the garment. To reshape an outline, click the dashed stitching line of a piece "
+         "to add a point and drag it; 'Reach' sets how much of the seam follows. The edge it is sewn to "
+         "on the other piece moves with it (diamond marks), so the seam still fits. A red note tells "
+         "you when something no longer matches, for example a collar on a changed neckline. Save, then "
+         "make the patterns as usual: pieces, notions and sewing steps all follow the design."),
         ("4   Print", "Print page 1 first at 100% or 'Actual size' (never 'Fit'). A bank card must fit the "
          "card box exactly and the square must be 4 x 4 inches. Then print the rest."),
         ("5   Put the pages together (no scissors)", "Each page has a shaded strip on its right and bottom. "
          "Lay the next page ON TOP of that strip, its edge on the thick line: B1 over A1, A2 over A1's "
-         "bottom, B2 over both. The X marks across each join must run straight. Tape, then cut out the "
-         "pieces on the solid line."),
+         "bottom, B2 over both. The small grey X marks across each join must run straight. Tape, then cut "
+         "out the pieces on the heavy solid line. No label is printed across a join: every word is "
+         "whole on one page."),
         ("Projector (optional)", "Choose the projector screen. Say whether it points straight down, or is "
          "tilted and measured with 5 tape lengths or 4 corners. The wizard shows the calibration sheet, "
          "then the yardstick gauge, then the pieces. The viewer fills the chosen screen, takes the keyboard, "

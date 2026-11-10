@@ -1,0 +1,984 @@
+#!/usr/bin/env python3
+"""
+designer.py — see a garment's pattern pieces and change the design with the mouse.
+
+    python tools\\designer.py                          # the vest, models\\measurements.json
+    python tools\\designer.py --garment jacket --measurements "C:\\...\\people\\Jeff.json"
+    python tools\\designer.py --selftest               # the editing model, no window
+
+The window shows every piece 1:1 in mm on a grid (cut line solid, stitching line dashed,
+pocket placements, buttons, grain). On the right: the details that can be switched for
+this garment (collar style, zip or buttons and how many, each pocket) and the point that
+is selected.
+
+    click the stitching line      add a point there; drag it to reshape the outline. The edge it
+                                  is sewn to on another piece moves with it (diamond marks), so
+                                  the seam still fits; untick "Move the matching seams too" to
+                                  move one side only
+    drag a point                  move it (1 mm steps; arrow keys nudge, Shift = 5 mm)
+    Reach                         how far along the seam the outline follows the point
+    Delete                        remove the selected point
+    mouse wheel / right-drag      zoom / pan            F  fit everything in the window
+    Ctrl+Z / Ctrl+Y               undo / redo
+
+Everything is redrafted as you go: seam allowances, notches, the cutting layout, the
+notions list and the sewing steps all follow, and so does the flat sketch of the finished
+garment (front and back, preview.py) beside the drawing board. When an edited edge no longer matches the
+edge it is sewn to, the note under the options says by how much. Save writes the design
+into the person's file ("design": see design.py); the next "Make my patterns" uses it.
+"""
+import argparse
+import copy
+import json
+import math
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import numpy as np
+
+import design
+import preview
+
+GAP = 45.0            # mm between pieces on the drawing board
+PICK_PX = 9           # px: how close a click must be to a point or to the stitching line
+DEFAULT_REACH = 120.0
+
+
+class Model:
+    """Everything the window edits, without the window: options + outline points of one
+    garment for one person, redrafted on every change."""
+
+    def __init__(self, raw, m, key, name=None):
+        self.raw, self.m, self.name = raw, m, name
+        self.pos = {}
+        self.load(key)
+
+    # ---- state
+    def load(self, key):
+        self.key = key
+        D = design.for_garment(self.raw, key)
+        self.options, self.edits, self.link = D["options"], D["edits"], D["link"]
+        self.saved = self.state()
+        self.sel = None
+        self.undo, self.redo = [], []
+        self.build(relayout=True)
+
+    def state(self):
+        return copy.deepcopy((self.options, self.edits, self.link))
+
+    def push(self):
+        self.undo.append(self.state())
+        del self.undo[:-100]
+        self.redo = []
+
+    def step(self, back=True):
+        src, dst = (self.undo, self.redo) if back else (self.redo, self.undo)
+        if not src:
+            return False
+        dst.append(self.state())
+        self.options, self.edits, self.link = src.pop()
+        self.sel = None
+        self.build()
+        return True
+
+    @property
+    def dirty(self):
+        live = [e for e in self.edits if math.hypot(*e["d"]) >= 0.05]
+        return (self.options, live, self.link or not live) != (
+            self.saved[0], self.saved[1], self.saved[2] or not self.saved[1])
+
+    def build(self, relayout=False):
+        import wardrobe as W
+        cfg = {k: v for k, v in self.raw.items() if k != "design"}
+        cfg["design"] = {self.key: {"options": self.options, "edits": self.edits, "link": self.link}}
+        self.G = W.build_garment(self.key, cfg, self.m, name=self.name)
+        for pc in self.G.pieces:
+            if not hasattr(pc, "seam0"):
+                pc.seam0 = pc.seam
+        self.notes = list(self.G.design_notes)
+        for label, a, b, tol in self.G.checks:
+            if not ((a >= b) if tol is None else abs(a - b) <= tol):
+                self.notes.append("Seam check failed: %s (%.0f vs %.0f mm)." % (label, a, b))
+        if relayout or {pc.name for pc in self.G.pieces} != set(self.pos):
+            self.layout()
+
+    def layout(self):
+        """Pieces in rows on the drawing board, tallest first; positions stay put while editing."""
+        pcs = sorted(self.G.pieces, key=lambda p: -(p.bbox[3] - p.bbox[2]))
+        area = sum((p.bbox[1] - p.bbox[0] + GAP) * (p.bbox[3] - p.bbox[2] + GAP) for p in pcs)
+        limit = max(max(p.bbox[1] - p.bbox[0] for p in pcs) + 1, 1.5 * math.sqrt(area))
+        self.pos = {}
+        x = y = rowh = 0.0
+        for pc in pcs:
+            bx0, bx1, by0, by1 = pc.bbox
+            if x > 0 and x + (bx1 - bx0) > limit:
+                x, y, rowh = 0.0, y + rowh + GAP, 0.0
+            self.pos[pc.name] = np.array([x - bx0, y - by0])
+            x += bx1 - bx0 + GAP
+            rowh = max(rowh, by1 - by0)
+
+    def piece(self, name):
+        return next((pc for pc in self.G.pieces if pc.name == name), None)
+
+    def extent(self):
+        xs, ys = [], []
+        for pc in self.G.pieces:
+            bx0, bx1, by0, by1 = pc.bbox
+            o = self.pos[pc.name]
+            xs += [bx0 + o[0], bx1 + o[0]]
+            ys += [by0 + o[1], by1 + o[1]]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    # ---- picking (world mm = piece mm + the piece's place on the board)
+    def nearest(self, wx, wy):
+        """Closest point of any stitching line: (distance mm, piece, segment index, t, world xy)."""
+        best = None
+        for pc in self.G.pieces:
+            p = np.array([wx, wy]) - self.pos[pc.name]
+            a = np.array(pc.seam)
+            ab = np.roll(a, -1, axis=0) - a
+            L2 = np.maximum((ab * ab).sum(axis=1), 1e-12)
+            t = np.clip(((p - a) * ab).sum(axis=1) / L2, 0.0, 1.0)
+            q = a + ab * t[:, None]
+            d = np.hypot(*(q - p).T)
+            i = int(np.argmin(d))
+            if best is None or d[i] < best[0]:
+                best = (float(d[i]), pc, i, float(t[i]), q[i] + self.pos[pc.name])
+        return best
+
+    def _index(self, e):
+        pc = self.piece(e["piece"])
+        if pc is None:
+            return None, None
+        s0 = np.array(pc.seam0)
+        d = np.hypot(*(s0 - np.array(e["at"])).T)
+        i = int(np.argmin(d))
+        return (pc, i) if d[i] <= design.STALE else (pc, None)
+
+    def linked(self):
+        """World positions of the points that moved along on the sewn-to edges."""
+        out = []
+        for e in self.G.design_linked:
+            pc, i = self._index(e)
+            if pc is not None and i is not None:
+                out.append(np.asarray(pc.seam[i]) + self.pos[pc.name])
+        return out
+
+    def set_link(self, on):
+        if bool(on) != self.link:
+            self.push()
+            self.link = bool(on)
+            self.build()
+
+    def handle_pos(self, k):
+        """World position of point k as drawn (None when its piece or outline is gone)."""
+        pc, i = self._index(self.edits[k])
+        if pc is None or i is None:
+            return None
+        return np.asarray(pc.seam[i]) + self.pos[pc.name]
+
+    def pick(self, wx, wy, tol):
+        best = None
+        for k in range(len(self.edits)):
+            hp = self.handle_pos(k)
+            if hp is None:
+                continue
+            d = math.hypot(hp[0] - wx, hp[1] - wy)
+            if d <= tol and (best is None or d < best[0]):
+                best = (d, k)
+        return None if best is None else best[1]
+
+    # ---- editing
+    def add_point(self, pc, i, t, reach=DEFAULT_REACH):
+        n = len(pc.seam0)
+        at = np.asarray(pc.seam0[i]) + (np.asarray(pc.seam0[(i + 1) % n]) - np.asarray(pc.seam0[i])) * t
+        self.push()
+        self.edits.append({"piece": pc.name, "at": [float(at[0]), float(at[1])], "d": [0.0, 0.0],
+                           "r": float(reach)})
+        self.sel = len(self.edits) - 1
+        self.build()
+        return self.sel
+
+    def start_drag(self, k):
+        e = self.edits[k]
+        hp = self.handle_pos(k)
+        pc = self.piece(e["piece"])
+        local = hp - self.pos[pc.name]
+        # what the OTHER points add at this spot stays as it is while this one moves
+        self._others = local - np.array(e["at"]) - np.array(e["d"])
+        self._pushed = False
+
+    def drag_to(self, k, wx, wy, snap=1.0):
+        e = self.edits[k]
+        pc = self.piece(e["piece"])
+        d = np.array([wx, wy]) - self.pos[pc.name] - np.array(e["at"]) - self._others
+        if snap:
+            d = np.round(d / snap) * snap
+        self.set_d(k, d[0], d[1], undoable=not getattr(self, "_pushed", True))
+        self._pushed = True
+
+    def set_d(self, k, dx, dy, undoable=True):
+        n = math.hypot(dx, dy)
+        if n > design.MAX_MOVE:
+            dx, dy = dx * design.MAX_MOVE / n, dy * design.MAX_MOVE / n
+        if [dx, dy] == self.edits[k]["d"]:
+            return
+        if undoable:
+            self.push()
+        self.edits[k]["d"] = [float(dx), float(dy)]
+        self.build()
+
+    def set_reach(self, k, r, undoable=True):
+        r = max(design.MIN_R, min(design.MAX_R, float(r)))
+        if r == self.edits[k]["r"]:
+            return
+        if undoable:
+            self.push()
+        self.edits[k]["r"] = r
+        self.build()
+
+    def remove(self, k):
+        self.push()
+        del self.edits[k]
+        self.sel = None
+        self.build()
+
+    def reset_outlines(self):
+        if self.edits:
+            self.push()
+            self.edits = []
+            self.sel = None
+            self.build()
+
+    def set_option(self, key, value):
+        new = design.clean_options(self.key, dict(self.options, **{key: value}))
+        if new != self.options:
+            self.push()
+            self.options = new
+            self.sel = None
+            self.build(relayout=True)
+
+    def commit(self):
+        """Write the design into self.raw (the caller saves the file)."""
+        design.store(self.raw, self.key, self.options, self.edits, link=self.link)
+        D = design.for_garment(self.raw, self.key)
+        self.options, self.edits, self.link = D["options"], D["edits"], D["link"]
+        self.saved = self.state()
+        self.sel = None
+        self.build()
+
+
+def write_json(path, data):
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".design-", suffix=".json", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+LIGHT = dict(bg="#f3f3f3", card="#ffffff", border="#d0d0d0", text="#1a1a1a", sub="#5f5f5f",
+             accent="#0067c0", on_accent="#ffffff", board="#fbfbfb", grid="#e6e9ee", grid2="#d3d8e0",
+             piece="#ffffff", seam="#6a6a6a", warn="#b3261e")
+DARK = dict(bg="#202020", card="#2b2b2b", border="#3a3a3a", text="#f2f2f2", sub="#a8a8a8",
+            accent="#57c8ff", on_accent="#000000", board="#181818", grid="#242628", grid2="#303338",
+            piece="#262626", seam="#9a9a9a", warn="#ff8a80")
+DASH = {"ref": (2, 4), "fold": (8, 4), "cf": (12, 3, 2, 3), "roll": (12, 3, 2, 3), "place": (5, 3),
+        "crease": (14, 4), "balance": (16, 4, 3, 4)}
+
+
+def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=None, name=None,
+                  save=None, scale=1.0):
+    """The designer window (a Toplevel of `parent`). path: the person's JSON file.
+    garments: [(key, title)] offered in the garment list. save(path, data) replaces the
+    default atomic JSON write. Returns the window; win.model is the Model."""
+    import tkinter as tk
+    from tkinter import ttk, messagebox
+    import wardrobe as W
+    from garments import BUILDERS
+
+    C = DARK if dark else LIGHT
+    S = lambda px: int(px * scale)
+    raw, m = W.load_measurements(path)
+    garments = garments or [(k, k.replace("_", " ").capitalize()) for k in BUILDERS]
+    titles = dict(garments)
+    if key not in titles:
+        key = garments[0][0]
+    M = Model(raw, m, key, name)
+
+    win = tk.Toplevel(parent)
+    win.title("Design — %s" % titles[key])
+    win.configure(bg=C["bg"])
+    win.geometry("%dx%d" % (min(S(1500), win.winfo_screenwidth() - 80),
+                            min(S(800), win.winfo_screenheight() - 120)))
+    win.minsize(min(S(900), win.winfo_screenwidth() - 80), min(S(560), win.winfo_screenheight() - 120))
+    FS = ("Segoe UI", 10)
+    st = ttk.Style(win)
+    st.configure("Design.TCheckbutton", font=FS, background=C["card"], foreground=C["text"])
+    st.configure("Design.TButton", font=FS, padding=(10, 4))
+    st.configure("Design.Accent.TButton", font=("Segoe UI", 10, "bold"), padding=(12, 4))
+    win.model = M
+    view = dict(z=0.5, px=40.0, py=40.0, hover=None, drag=None, pan=None)
+
+    side = tk.Frame(win, bg=C["card"], width=S(330), highlightthickness=1, highlightbackground=C["border"])
+    side.pack(side="right", fill="y")
+    side.pack_propagate(False)
+    statusbar = tk.Label(win, text="", anchor="w", bg=C["bg"], fg=C["sub"], padx=S(10), pady=S(4))
+    statusbar.pack(side="bottom", fill="x")
+    pvf = tk.Frame(win, bg=C["card"], width=S(250), highlightthickness=1, highlightbackground=C["border"])
+    pvf.pack(side="right", fill="y")
+    pvf.pack_propagate(False)
+    tk.Label(pvf, text="The garment", bg=C["card"], fg=C["text"], anchor="w",
+             font=("Segoe UI", 11, "bold")).pack(fill="x", padx=S(12), pady=(S(12), 0))
+    tk.Label(pvf, text="a flat sketch built from the pieces as they are now", bg=C["card"], fg=C["sub"],
+             anchor="w", justify="left", wraplength=S(225), font=("Segoe UI", 9)).pack(fill="x", padx=S(12))
+    pv = tk.Canvas(pvf, bg=C["card"], highlightthickness=0)
+    pv.pack(fill="both", expand=True, padx=S(6), pady=S(6))
+    cv = tk.Canvas(win, bg=C["board"], highlightthickness=0, cursor="crosshair")
+    cv.pack(side="left", fill="both", expand=True)
+
+    def L(master, text, bold=False, colour=None, **kw):
+        return tk.Label(master, text=text, bg=C["card"], fg=colour or C["text"], anchor="w",
+                        justify="left", font=("Segoe UI", 10 if not bold else 11, "bold" if bold else "normal"),
+                        **kw)
+
+    pad = dict(padx=S(16))
+    # bottom of the panel first, so it keeps its room when the window is short
+    L(side, "Click the dashed stitching line to add a point, then drag it. Wheel: zoom. "
+      "Right-drag: pan. F: fit. Del: remove the point.", colour=C["sub"],
+      wraplength=S(295)).pack(side="bottom", fill="x", pady=(0, S(10)), **pad)
+    foot = tk.Frame(side, bg=C["card"])
+    foot.pack(side="bottom", fill="x", pady=S(10), **pad)
+    L(side, "Garment", True).pack(fill="x", pady=(S(10), S(2)), **pad)
+    gbox = ttk.Combobox(side, values=[t for _, t in garments], state="readonly", font=FS)
+    gbox.set(titles[key])
+    gbox.pack(fill="x", **pad)
+    L(side, "Details", True).pack(fill="x", pady=(S(10), S(2)), **pad)
+    optf = tk.Frame(side, bg=C["card"])
+    optf.pack(fill="x", **pad)
+    L(side, "Selected point", True).pack(fill="x", pady=(S(10), S(2)), **pad)
+    selinfo = L(side, "", colour=C["sub"], wraplength=S(295))
+    selinfo.pack(fill="x", **pad)
+    selrow = tk.Frame(side, bg=C["card"])
+    selrow.pack(fill="x", pady=(S(4), 0), **pad)
+    vdx, vdy, vr = tk.StringVar(), tk.StringVar(), tk.DoubleVar(value=DEFAULT_REACH)
+    L(selrow, "move  x").pack(side="left")
+    edx = ttk.Entry(selrow, textvariable=vdx, width=6, justify="right", font=FS)
+    edx.pack(side="left", padx=(S(4), S(8)))
+    L(selrow, "y").pack(side="left")
+    edy = ttk.Entry(selrow, textvariable=vdy, width=6, justify="right", font=FS)
+    edy.pack(side="left", padx=(S(4), S(4)))
+    L(selrow, "mm", colour=C["sub"]).pack(side="left")
+    rrow = tk.Frame(side, bg=C["card"])
+    rrow.pack(fill="x", pady=(S(4), 0), **pad)
+    L(rrow, "reach").pack(side="left")
+    rscale = ttk.Scale(rrow, from_=10, to=400, variable=vr, orient="horizontal")
+    rscale.pack(side="left", fill="x", expand=True, padx=S(6))
+    rlab = L(rrow, "120 mm", colour=C["sub"], width=7)
+    rlab.pack(side="left")
+    brow = tk.Frame(side, bg=C["card"])
+    brow.pack(fill="x", pady=(S(8), 0), **pad)
+    b_remove = ttk.Button(brow, text="Remove point", style="Design.TButton")
+    b_remove.pack(side="left")
+    b_reset = ttk.Button(brow, text="Reset outlines", style="Design.TButton")
+    b_reset.pack(side="left", padx=S(6))
+    vlink = tk.BooleanVar(value=M.link)
+    c_link = ttk.Checkbutton(side, text="Move the matching seams too", variable=vlink,
+                             style="Design.TCheckbutton")
+    c_link.pack(fill="x", pady=(S(6), 0), **pad)
+    L(side, "Notes", True).pack(fill="x", pady=(S(10), S(2)), **pad)
+    notes = tk.Text(side, height=6, wrap="word", relief="flat", bg=C["bg"], fg=C["text"],
+                    font=("Segoe UI", 10), padx=S(8), pady=S(6))
+    notes.tag_configure("warn", foreground=C["warn"])
+    notes.pack(fill="both", expand=True, **pad)
+    b_save = ttk.Button(foot, text="Save design", style="Design.Accent.TButton")
+    b_save.pack(side="right")
+    b_close = ttk.Button(foot, text="Close", style="Design.TButton")
+    b_close.pack(side="right", padx=S(6))
+    b_undo = ttk.Button(foot, text="Undo", style="Design.TButton")
+    b_undo.pack(side="left")
+
+    # ---------------------------------------------------------------- view
+    SX = lambda x: x * view["z"] + view["px"]
+    SY = lambda y: y * view["z"] + view["py"]
+    WX = lambda sx: (sx - view["px"]) / view["z"]
+    WY = lambda sy: (sy - view["py"]) / view["z"]
+
+    def fit(*_):
+        cv.update_idletasks()
+        w, h = max(cv.winfo_width(), 200), max(cv.winfo_height(), 200)
+        x0, y0, x1, y1 = M.extent()
+        view["z"] = min((w - 80) / max(x1 - x0, 1), (h - 80) / max(y1 - y0, 1))
+        view["px"] = (w - (x1 - x0) * view["z"]) / 2 - x0 * view["z"]
+        view["py"] = (h - (y1 - y0) * view["z"]) / 2 - y0 * view["z"]
+        redraw()
+
+    def flat(pts, off):
+        out = []
+        for p in pts:
+            out += [SX(p[0] + off[0]), SY(p[1] + off[1])]
+        return out
+
+    def redraw():
+        cv.delete("all")
+        w, h, z = cv.winfo_width(), cv.winfo_height(), view["z"]
+        step = 10.0 if z > 1.4 else (50.0 if z > 0.25 else 100.0)
+        x = math.floor(WX(0) / step) * step
+        while SX(x) < w:
+            major = abs(x / step) % (5 if step == 10 else 2) < 1e-6
+            cv.create_line(SX(x), 0, SX(x), h, fill=C["grid2"] if major else C["grid"])
+            x += step
+        y = math.floor(WY(0) / step) * step
+        while SY(y) < h:
+            major = abs(y / step) % (5 if step == 10 else 2) < 1e-6
+            cv.create_line(0, SY(y), w, SY(y), fill=C["grid2"] if major else C["grid"])
+            y += step
+        cv.create_text(8, h - 8, anchor="sw", fill=C["sub"], font=("Segoe UI", 9),
+                       text="grid %g mm" % step)
+        ink = C["text"]
+        for pc in M.G.pieces:
+            off = M.pos[pc.name]
+            cv.create_polygon(flat(pc.cutline, off), fill=C["piece"], outline=ink, width=2)
+            if getattr(pc, "edited", False):       # the outline as drafted, for comparison
+                cv.create_line(flat(list(pc.seam0) + [pc.seam0[0]], off), fill=C["grid2"], dash=(2, 3))
+            cv.create_line(flat(list(pc.seam) + [pc.seam[0]], off), fill=C["seam"], dash=(5, 3))
+            for pts, st in pc.lines:
+                kw = dict(fill=ink if st != "ref" else C["seam"])
+                if st in DASH:
+                    kw["dash"] = DASH[st]
+                cv.create_line(flat(pts, off), **kw)
+            if pc.grain is not None:
+                cv.create_line(flat(pc.grain, off), fill=C["seam"], arrow="both")
+            for p, r in pc.buttons:
+                cv.create_oval(SX(p[0] + off[0] - r), SY(p[1] + off[1] - r), SX(p[0] + off[0] + r),
+                               SY(p[1] + off[1] + r), outline=ink)
+            for a, b in pc.holes:
+                cv.create_line(flat([a, b], off), fill=ink, width=2)
+            for p, letter, double in pc.notches:
+                cv.create_oval(SX(p[0] + off[0]) - 3, SY(p[1] + off[1]) - 3, SX(p[0] + off[0]) + 3,
+                               SY(p[1] + off[1]) + 3, fill=ink, outline="")
+                if letter and z > 0.3:
+                    cv.create_text(SX(p[0] + off[0]) + 9, SY(p[1] + off[1]) - 9, text=letter, fill=ink,
+                                   font=("Segoe UI", 9, "bold"))
+            for p, txt, size, rot in pc.texts:
+                if z > 0.55:
+                    cv.create_text(SX(p[0] + off[0]), SY(p[1] + off[1]), text=txt, anchor="sw",
+                                   fill=C["sub"], font=("Segoe UI", max(7, int(size * z * 0.75))),
+                                   angle=rot)
+            lab = pc.label_at if pc.label_at is not None else np.mean(np.array(pc.seam), axis=0)
+            name = "%s  %s" % (pc.id, pc.name)
+            bx0, bx1, by0, by1 = pc.bbox
+            room = ((bx1 - bx0) if pc.label_rot == 0 else (by1 - by0)) * z      # px along the text
+            cv.create_text(SX(lab[0] + off[0]), SY(lab[1] + off[1]), text=name, fill=ink,
+                           font=("Segoe UI", -max(9, min(int(17 * scale), int(room / (0.62 * len(name))))),
+                                 "bold"), angle=pc.label_rot)
+            for p in design.seam_points(pc):           # corners: good places to grab
+                x_, y_ = SX(p[0] + off[0]), SY(p[1] + off[1])
+                cv.create_rectangle(x_ - 3, y_ - 3, x_ + 3, y_ + 3, outline=C["seam"], fill=C["piece"])
+        for k, e in enumerate(M.edits):
+            hp = M.handle_pos(k)
+            pc = M.piece(e["piece"])
+            if hp is None or pc is None:
+                continue
+            off = M.pos[pc.name]
+            ax_, ay_ = SX(e["at"][0] + off[0]), SY(e["at"][1] + off[1])
+            hx, hy = SX(hp[0]), SY(hp[1])
+            col = C["accent"]
+            cv.create_line(ax_, ay_, hx, hy, fill=col, dash=(3, 2))
+            cv.create_oval(ax_ - 3, ay_ - 3, ax_ + 3, ay_ + 3, outline=col)
+            r = 7 if k == M.sel else 5
+            cv.create_oval(hx - r, hy - r, hx + r, hy + r, fill=col, outline=C["piece"], width=2)
+            if k == M.sel:
+                cv.create_text(hx + 12, hy - 12, anchor="sw", fill=col, font=("Segoe UI", 10, "bold"),
+                               text="%+.0f, %+.0f mm" % (e["d"][0], e["d"][1]))
+        for hp in M.linked():                         # moved along: not draggable
+            hx, hy = SX(hp[0]), SY(hp[1])
+            cv.create_polygon(hx, hy - 6, hx + 6, hy, hx, hy + 6, hx - 6, hy, fill=C["piece"],
+                              outline=C["accent"], width=2)
+        hv = view["hover"]
+        if hv is not None and view["drag"] is None:
+            x_, y_ = SX(hv[4][0]), SY(hv[4][1])
+            cv.create_oval(x_ - 6, y_ - 6, x_ + 6, y_ + 6, outline=C["accent"], width=2)
+
+    def refresh_side():
+        k = M.sel
+        on = k is not None and k < len(M.edits)
+        for wdg in (edx, edy, rscale, b_remove):
+            wdg.state(["!disabled"] if on else ["disabled"])
+        if on:
+            e = M.edits[k]
+            pc = M.piece(e["piece"])
+            selinfo.configure(text="on %s" % (pc.ref if pc else e["piece"]))
+            vdx.set("%g" % round(e["d"][0], 1))
+            vdy.set("%g" % round(e["d"][1], 1))
+            vr.set(e["r"])
+            rlab.configure(text="%.0f mm" % e["r"])
+        else:
+            selinfo.configure(text="none — click the dashed line of a piece to add one")
+            vdx.set("")
+            vdy.set("")
+            rlab.configure(text="%.0f mm" % vr.get())
+        b_reset.state(["!disabled"] if M.edits else ["disabled"])
+        b_undo.state(["!disabled"] if M.undo else ["disabled"])
+        b_save.state(["!disabled"] if M.dirty else ["disabled"])
+        notes.configure(state="normal")
+        notes.delete("1.0", "end")
+        own = design.describe(M.key, M.options)
+        lines = []
+        if own:
+            lines.append("Design: " + "; ".join(own) + ".")
+        lines.append("%d pieces, %d sewing steps." % (len(M.G.pieces), len(M.G.steps)))
+        for n in M.notes:
+            notes.insert("end", "• " + n + "\n\n", "warn")
+        if M.G.design_info:
+            lines.append("Changed edges: " + "; ".join(M.G.design_info) + ".")
+        if M.G.notions:
+            lines.append("Notions: " + "; ".join(M.G.notions) + ".")
+        notes.insert("end", "\n\n".join(lines))
+        notes.configure(state="disabled")
+        win.title("Design — %s%s" % (titles[M.key], " *" if M.dirty else ""))
+
+    PV_FILL = {"body": C["piece"], "sleeve": C["grid"], "collar": C["grid2"]}
+
+    def draw_preview():
+        pv.delete("all")
+        w, h = max(pv.winfo_width(), 60), max(pv.winfo_height(), 120)
+        try:
+            V = preview.views(M.G)
+        except Exception as ex:                       # a sketch must never stop the editing
+            pv.create_text(w / 2, h / 2, text="no sketch\n(%s)" % ex, fill=C["sub"], width=w - 20)
+            return
+        ext = [preview.extent(V[k]) for k in ("front", "back")]
+        gw = max(e[2] - e[0] for e in ext) or 1.0
+        gh = max(e[3] - e[1] for e in ext) or 1.0
+        cell = (h - 16) / 2
+        z = min((w - 16) / gw, (cell - 30) / gh)
+        for n_, key in enumerate(("front", "back")):
+            x0, y0, x1, y1 = ext[n_]
+            ox = w / 2 - (x0 + x1) / 2 * z
+            oy = n_ * cell + 24 + (cell - 30 - (y1 - y0) * z) / 2 - y0 * z
+            pv.create_text(8, n_ * cell + 10, anchor="w", text=key.upper(), fill=C["sub"],
+                           font=("Segoe UI", 9, "bold"))
+            for kind, q, st in V[key]:
+                xy = []
+                for p in q:
+                    xy += [p[0] * z + ox, p[1] * z + oy]
+                if kind == "fill":
+                    pv.create_polygon(xy, fill=PV_FILL[st], outline="")
+                elif kind == "dot":
+                    r = max(1.5, st * z)
+                    pv.create_oval(xy[0] - r, xy[1] - r, xy[0] + r, xy[1] + r, outline=C["text"])
+                elif len(xy) >= 4:
+                    pv.create_line(xy, fill=C["text"] if kind == "line" else C["seam"],
+                                   **({"dash": (3, 2)} if kind == "dash" else {}))
+
+    def update():
+        redraw()
+        draw_preview()
+        refresh_side()
+
+    opt_vars = {}
+
+    def build_options():
+        for ch in optf.winfo_children():
+            ch.destroy()
+        opt_vars.clear()
+        spec = design.OPTIONS.get(M.key, [])
+        if not spec:
+            L(optf, "This garment has no switchable details yet. You can still reshape "
+              "its outlines.", colour=C["sub"], wraplength=S(295)).pack(fill="x")
+            return
+        for k, label, kind, d, extra in spec:
+            cond = design.WHEN.get(M.key, {}).get(k)
+            off = cond is not None and M.options.get(cond[0]) != cond[1]
+            row = tk.Frame(optf, bg=C["card"])
+            row.pack(fill="x", pady=S(2))
+            if kind == "bool":
+                v = tk.BooleanVar(value=M.options[k])
+                wdg = ttk.Checkbutton(row, text=label, variable=v, style="Design.TCheckbutton",
+                                      command=lambda k=k, v=v: change(k, v.get()))
+                wdg.pack(side="left")
+            elif kind == "int":
+                L(row, label).pack(side="left")
+                v = tk.IntVar(value=M.options[k])
+                wdg = ttk.Spinbox(row, from_=extra[0], to=extra[1], textvariable=v, width=4, font=FS,
+                                  justify="right", command=lambda k=k, v=v: change(k, v.get()))
+                wdg.bind("<Return>", lambda e, k=k, v=v: change(k, v.get()))
+                wdg.bind("<FocusOut>", lambda e, k=k, v=v: change(k, v.get()))
+                wdg.pack(side="right")
+            else:
+                L(row, label).pack(side="left")
+                names = [t for _, t in extra]
+                v = tk.StringVar(value=dict(extra)[M.options[k]])
+                wdg = ttk.Combobox(row, values=names, textvariable=v, state="readonly", width=24,
+                                   font=FS)
+                wdg.bind("<<ComboboxSelected>>", lambda e, k=k, v=v, extra=extra: change(
+                    k, next(c for c, t in extra if t == v.get())))
+                wdg.pack(side="right")
+            if off:
+                wdg.state(["disabled"])
+            opt_vars[k] = v
+
+    def change(k, value):
+        try:
+            before = M.state()
+            M.set_option(k, value)
+        except Exception as ex:                     # a combination that does not draft
+            M.options, M.edits, M.link = before
+            M.build(relayout=True)
+            messagebox.showerror("Design", "That combination could not be drafted:\n%s" % ex, parent=win)
+        win.after_idle(lambda: (build_options(), fit(), update()))
+
+    # ---------------------------------------------------------------- mouse + keys
+    def tol():
+        return PICK_PX / view["z"]
+
+    def on_move(e):
+        wx, wy = WX(e.x), WY(e.y)
+        hv = M.nearest(wx, wy)
+        txt = "x %.0f  y %.0f mm" % (wx, wy)
+        if hv[0] <= tol():
+            pc, i = hv[1], hv[2]
+            en = pc.edges[i]
+            view["hover"] = hv
+            if en:
+                Lm = pc.edge_len(en)
+                txt += "     %s — %s: %.0f mm (%.1f in), seam allowance %.0f mm" % (
+                    pc.ref, en, Lm, Lm / 25.4, pc.sa[i])
+            else:
+                txt += "     %s" % pc.ref
+        else:
+            view["hover"] = None
+        statusbar.configure(text=txt)
+        redraw()
+
+    def on_press(e):
+        cv.focus_set()
+        wx, wy = WX(e.x), WY(e.y)
+        k = M.pick(wx, wy, tol())
+        if k is None:
+            hv = M.nearest(wx, wy)
+            if hv[0] <= tol():
+                k = M.add_point(hv[1], hv[2], hv[3], vr.get())
+        if k is None:
+            M.sel = None
+            view["pan"] = (e.x, e.y, view["px"], view["py"])
+            update()
+            return
+        M.sel = k
+        M.start_drag(k)
+        view["drag"] = k
+        update()
+
+    def on_drag(e):
+        if view["drag"] is not None:
+            M.drag_to(view["drag"], WX(e.x), WY(e.y), snap=0 if (e.state & 0x20000) else 1.0)
+            d = M.edits[view["drag"]]["d"]
+            statusbar.configure(text="moved %+.0f, %+.0f mm (%.0f mm)" % (d[0], d[1], math.hypot(*d)))
+            update()
+        elif view["pan"] is not None:
+            x0, y0, px, py = view["pan"]
+            view["px"], view["py"] = px + e.x - x0, py + e.y - y0
+            redraw()
+
+    def on_release(e):
+        view["drag"] = view["pan"] = None
+        update()
+
+    def pan_start(e):
+        view["pan"] = (e.x, e.y, view["px"], view["py"])
+
+    def on_wheel(e):
+        f = 1.15 if (getattr(e, "delta", 0) > 0 or getattr(e, "num", 0) == 4) else 1 / 1.15
+        z = max(0.05, min(8.0, view["z"] * f))
+        wx, wy = WX(e.x), WY(e.y)
+        view["z"] = z
+        view["px"], view["py"] = e.x - wx * z, e.y - wy * z
+        redraw()
+
+    def nudge(dx, dy):
+        k = M.sel
+        if k is not None:
+            d = M.edits[k]["d"]
+            M.set_d(k, d[0] + dx, d[1] + dy)
+            update()
+
+    def remove(*_):
+        if M.sel is not None:
+            M.remove(M.sel)
+            update()
+
+    def typed(*_):
+        k = M.sel
+        if k is None:
+            return
+        try:
+            M.set_d(k, float(vdx.get().replace(",", ".")), float(vdy.get().replace(",", ".")))
+        except ValueError:
+            pass
+        update()
+
+    def reach_moved(*_):
+        rlab.configure(text="%.0f mm" % vr.get())
+        if M.sel is not None:
+            M.set_reach(M.sel, round(vr.get() / 5) * 5, undoable=False)
+            redraw()
+
+    def undo(back=True):
+        if M.step(back):
+            vlink.set(M.link)
+            build_options()
+            update()
+
+    def do_save(*_):
+        M.commit()
+        (save or write_json)(path, M.raw)
+        update()
+        statusbar.configure(text="Saved. The next 'Make my patterns' uses this design.")
+        if on_saved:
+            on_saved(M.key)
+
+    def do_close(*_):
+        if M.dirty:
+            ans = messagebox.askyesnocancel("Design", "Save the changes to this design?", parent=win)
+            if ans is None:
+                return
+            if ans:
+                do_save()
+        win.destroy()
+
+    def on_garment(*_):
+        new = next(k for k, t in garments if t == gbox.get())
+        if new == M.key:
+            return
+        if M.dirty:
+            ans = messagebox.askyesnocancel("Design", "Save the changes to the %s first?" % titles[M.key],
+                                            parent=win)
+            if ans is None:
+                gbox.set(titles[M.key])
+                return
+            if ans:
+                do_save()
+        M.load(new)
+        vlink.set(M.link)
+        build_options()
+        fit()
+        update()
+
+    cv.bind("<Motion>", on_move)
+    cv.bind("<ButtonPress-1>", on_press)
+    cv.bind("<B1-Motion>", on_drag)
+    cv.bind("<ButtonRelease-1>", on_release)
+    for b in (2, 3):
+        cv.bind("<ButtonPress-%d>" % b, pan_start)
+        cv.bind("<B%d-Motion>" % b, on_drag)
+        cv.bind("<ButtonRelease-%d>" % b, on_release)
+    cv.bind("<MouseWheel>", on_wheel)
+    cv.bind("<Button-4>", on_wheel)
+    cv.bind("<Button-5>", on_wheel)
+    cv.bind("<Configure>", lambda e: redraw())
+    cv.bind("<Delete>", remove)
+    cv.bind("<BackSpace>", remove)
+    cv.bind("<f>", fit)
+    for key_, (dx, dy) in (("Left", (-1, 0)), ("Right", (1, 0)), ("Up", (0, -1)), ("Down", (0, 1))):
+        cv.bind("<%s>" % key_, lambda e, dx=dx, dy=dy: nudge(dx, dy))
+        cv.bind("<Shift-%s>" % key_, lambda e, dx=dx, dy=dy: nudge(5 * dx, 5 * dy))
+    win.bind("<Control-z>", lambda e: undo(True))
+    win.bind("<Control-y>", lambda e: undo(False))
+    win.bind("<Control-s>", do_save)
+    for ent in (edx, edy):
+        ent.bind("<Return>", typed)
+        ent.bind("<FocusOut>", typed)
+    rscale.configure(command=reach_moved)
+    rscale.bind("<ButtonPress-1>", lambda e: M.sel is not None and M.push(), add="+")
+    rscale.bind("<ButtonRelease-1>", lambda e: update(), add="+")
+    c_link.configure(command=lambda: (M.set_link(vlink.get()), update()))
+    pv.bind("<Configure>", lambda e: draw_preview())
+    b_remove.configure(command=remove)
+    b_reset.configure(command=lambda: (M.reset_outlines(), update()))
+    b_undo.configure(command=undo)
+    b_save.configure(command=do_save)
+    b_close.configure(command=do_close)
+    gbox.bind("<<ComboboxSelected>>", on_garment)
+    win.protocol("WM_DELETE_WINDOW", do_close)
+    win.redraw, win.fit, win.update_all, win.build_options = redraw, fit, update, build_options
+
+    build_options()
+    refresh_side()
+    win.after(60, fit)
+    cv.focus_set()
+    return win
+
+
+# ------------------------------------------------------------------ selftest + command line
+
+def selftest():
+    import wardrobe as W
+    raw, m = W.load_measurements(os.path.join(HERE, "..", "models", "measurements.json"))
+    raw.pop("design", None)
+    ok = True
+
+    def check(cond, what):
+        nonlocal ok
+        ok &= bool(cond)
+        print("  [%s] %s" % ("PASS" if cond else "FAIL", what))
+
+    M = Model(raw, m, "vest")
+    fr = M.piece("FRONT")
+    run = fr.edge_runs("side")[0]
+    target = (run[0] + run[-1]) / 2 + M.pos["FRONT"]
+    hit = M.nearest(target[0] + 2, target[1])
+    check(hit[1].name == "FRONT" and hit[1].edges[hit[2]] == "side" and hit[0] < 2.5,
+          "a click 2 mm off the front side seam finds it (%s %s, %.1f mm away)" % (
+              hit[1].name, hit[1].edges[hit[2]], hit[0]))
+    k = M.add_point(hit[1], hit[2], hit[3])
+    M.start_drag(k)
+    M.drag_to(k, target[0] + 25.4, target[1] + 3.2)
+    hp = M.handle_pos(k)
+    d = M.edits[k]["d"]
+    check(abs(hp[0] - (target[0] + 25.4)) <= 0.51 and abs(hp[1] - (target[1] + 3.2)) <= 0.51 and
+          d == [round(d[0]), round(d[1])],
+          "dragging the new point: it follows the mouse in 1 mm steps (moved %s)" % M.edits[k]["d"])
+    # a second point close by: dragging it must not be thrown off by the first one's pull
+    hit2 = M.nearest(hp[0] - 1, hp[1] + 60)
+    k2 = M.add_point(hit2[1], hit2[2], hit2[3], reach=60)
+    M.start_drag(k2)
+    p2 = M.handle_pos(k2)
+    M.drag_to(k2, p2[0] - 10, p2[1])
+    q2 = M.handle_pos(k2)
+    check(abs(q2[0] - (p2[0] - 10)) < 0.6 and abs(q2[1] - p2[1]) < 0.6,
+          "a second point on the already moved outline also lands under the mouse")
+    check(M.pick(q2[0] + 1, q2[1] + 1, 4) == k2 and M.pick(q2[0] + 30, q2[1] + 30, 4) is None,
+          "points are picked within the click tolerance only")
+    n_before = len(M.G.pieces)
+    M.set_option("chest_pocket", False)
+    check(len(M.G.pieces) == n_before - 1 and len(M.edits) == 2 and M.handle_pos(0) is not None,
+          "switching the chest pocket off drops its piece and keeps the outline points")
+    M.set_option("collar", "none")
+    M.set_option("closure", "buttons")
+    M.set_option("buttons", 4)
+    check(len(M.piece("FRONT").buttons) == 4 and M.piece("STAND COLLAR") is None,
+          "collar off, 4 buttons: the front shows 4 buttons and the collar piece is gone")
+    while M.step(True):
+        pass
+    check(not M.edits and M.options == design.defaults("vest") and not M.dirty,
+          "undo walks all the way back to the drafted vest")
+    while M.step(False):
+        pass
+    check(len(M.edits) == 2 and M.options["buttons"] == 4 and M.dirty, "redo restores every change")
+    M.commit()
+    D = design.for_garment(M.raw, "vest")
+    check(not M.dirty and len(D["edits"]) == 2 and D["options"]["collar"] == "none" and
+          "chest_pocket" in M.raw["design"]["vest"]["options"] and
+          "lower_pockets" not in M.raw["design"]["vest"]["options"],
+          "saving stores the edits and only the options that differ from the standard design")
+    M.reset_outlines()
+    for kk, _, _, d, _ in design.OPTIONS["vest"]:
+        M.set_option(kk, d)
+    M.commit()
+    check("design" not in M.raw, "back to standard and saved: nothing is left in the person's file")
+    M.load("vest")
+    fr = M.piece("FRONT")
+    run = fr.edge_runs("side")[0]
+    t = (run[0] + run[-1]) / 2 + M.pos["FRONT"]
+    hit = M.nearest(t[0], t[1])
+    k = M.add_point(hit[1], hit[2], hit[3])
+    back0 = M.piece("BACK").edge_len("side")
+    M.set_d(k, 20, 0)
+    check(len(M.linked()) == 1 and not M.notes and abs(M.piece("BACK").edge_len("side") - back0) > 0.3,
+          "matching seams: one point on the front side seam moves the back's side seam too, no warning")
+    M.set_link(False)
+    check(not M.linked() and M.notes and abs(M.piece("BACK").edge_len("side") - back0) < 1e-6,
+          "with 'move the matching seams too' off only the front moves, and the mismatch is reported")
+    M.commit()
+    check(M.raw["design"]["vest"].get("link") is False and not M.dirty, "the choice is saved with the design")
+    M.set_link(True)
+    M.reset_outlines()
+    M.commit()
+    M.load("muslin_pants")
+    hit = M.nearest(*(np.asarray(M.G.pieces[0].seam[3]) + M.pos[M.G.pieces[0].name]))
+    k = M.add_point(hit[1], hit[2], hit[3])
+    M.set_d(k, 0, 12)
+    check(M.G.pieces[0].edited and not design.OPTIONS.get("muslin_pants"),
+          "the fitting muslins have no switchable details but their outlines can be edited too")
+    print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
+    return 0 if ok else 1
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--garment", default="vest")
+    ap.add_argument("--measurements", default=os.path.join(HERE, "..", "models", "measurements.json"))
+    ap.add_argument("--dark", action="store_true")
+    ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--shot", help=argparse.SUPPRESS)        # test hook: save a screenshot and quit
+    ap.add_argument("--demo", action="store_true", help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
+    if args.selftest:
+        return selftest()
+    import tkinter as tk
+    from tkinter import ttk
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+    root = tk.Tk()
+    root.withdraw()
+    kdpi = max(1.0, root.winfo_fpixels("1i") / 96.0)
+    try:
+        import sv_ttk
+        sv_ttk.set_theme("dark" if args.dark else "light")
+    except Exception:
+        pass
+    path = args.measurements
+    if args.shot:                                            # never touch the real file in a test
+        tmp = os.path.join(tempfile.mkdtemp(), "person.json")
+        with open(path) as f, open(tmp, "w") as g:
+            g.write(f.read())
+        path = tmp
+    win = open_designer(root, path, args.garment, dark=args.dark, scale=kdpi)
+    win.bind("<Destroy>", lambda e: e.widget is win and root.quit())
+    if args.shot:
+        def demo():
+            M = win.model
+            if args.demo:
+                M.set_option("closure", "buttons")
+                M.set_option("collar", "point")
+                fr = M.piece("FRONT")
+                run = fr.edge_runs("side")[0]
+                t = (run[0] + run[-1]) / 2 + M.pos["FRONT"]
+                hit = M.nearest(t[0], t[1])
+                k = M.add_point(hit[1], hit[2], hit[3])
+                M.start_drag(k)
+                M.drag_to(k, t[0] + 30, t[1] + 10)
+            win.geometry("1500x900+0+0")
+            win.attributes("-topmost", True)
+            win.update()
+            win.build_options()
+            win.fit()
+            win.update_all()
+            win.after(600, shoot)
+
+        def shoot():
+            from PIL import ImageGrab
+            win.lift()
+            win.update()
+            x, y = win.winfo_rootx(), win.winfo_rooty()
+            ImageGrab.grab(bbox=(x, y, x + win.winfo_width(), y + win.winfo_height())).save(args.shot)
+            root.quit()
+        win.after(700, demo)
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
