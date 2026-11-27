@@ -33,8 +33,13 @@ link       (default on; "link": false turns it off) everything that has to follo
              collar / collar stand / neckband / hood onto the neckline and a waistband onto
              the waist (stretched along the seam), and whatever is sewn to those in turn
              (the collar on its stand) (attached_seams / refit_attached).
-           Not followed, and reported instead: two-piece sleeves, and lining seams that
-           are not on the shell's line (IMPROVEMENTS.md, 7).
+           * a facing follows its shell wherever it is drawn on the shell's outline, and a
+             lining follows the piece it sits behind also where its seams are not on the
+             shell's line (the centre back moved out for the pleat, a longer neck, a hem
+             that covers part of the shell's): _sync_facings, _sync_linings. A lining cut on
+             the fold cannot follow the shell across its fold; its pleat takes that up and a
+             note says so.
+           Not followed, and reported instead: two-piece sleeves.
 marks      what is drawn INSIDE a piece moves too (marks()):
            * a placement (pocket placement, pocket mouth, slit: lines that touch, with the
              words inside or right beside them) or a piece's row of buttons and buttonholes
@@ -695,6 +700,153 @@ def _sync_layers(G, table, user, layers):
             db[idx] = [np.interp(t[j], ca, da[ia, 0]), np.interp(t[j], ca, da[ia, 1])]
 
 
+LINING_REACH = 30.0                       # mm: how far a lining seam may sit from the shell's
+LINING_ALIAS = {"facing seam": ("inner",)}  # the front lining is sewn to the facing's inner edge
+
+
+def lining_twins(G):
+    """{lining piece: [the pieces it sits behind]}: a piece cut only from lining and named
+    "<X> LINING" sits behind <X> (and <X> FACING, whose inner edge it is sewn to). Both are
+    drafted in the same coordinates, which is what lets the lining follow the shell."""
+    names = {pc.name for pc in G.pieces}
+    out = {}
+    for pc in G.pieces:
+        if pc.name.endswith(" LINING") and {c[0] for c in pc.cuts} == {"lining"}:
+            base = pc.name[:-len(" LINING")]
+            tw = [n for n in (base, base + " FACING") if n in names]
+            if tw:
+                out[pc.name] = tw
+    return out
+
+
+def _lining_match(L, lo, twins):
+    """For every vertex of lining L (drafted points lo): (twin name, segment j, t) of the
+    nearest point of a twin's seam on an edge of the same name (LINING_ALIAS), within
+    LINING_REACH, or None. twins: [(name, piece, drafted points)]."""
+    out = []
+    n = len(lo)
+    for i in range(n):
+        want = set()
+        for e in (L.edges[i - 1], L.edges[i]):
+            if e:
+                want |= {e, *LINING_ALIAS.get(e, ())}
+        best = None
+        for tn, tp, to in twins:
+            m_ = len(to)
+            js = [j for j in range(m_) if tp.edges[j] in want]
+            if not js:
+                continue
+            A = to[js]
+            B = to[[(j + 1) % m_ for j in js]]
+            AB = B - A
+            t = np.clip(((lo[i] - A) * AB).sum(axis=1) / np.maximum((AB * AB).sum(axis=1), 1e-12), 0.0, 1.0)
+            d = np.hypot(*(A + AB * t[:, None] - lo[i]).T)
+            k = int(np.argmin(d))
+            if d[k] <= LINING_REACH and (best is None or d[k] < best[0]):
+                best = (float(d[k]), tn, js[k], float(t[k]))
+        out.append(None if best is None else best[1:])
+    return out
+
+
+def facing_twins(G):
+    """[(facing, shell)]: "<X> FACING" and "<X> NECK FACING" are drafted on <X>'s outline."""
+    names = {pc.name for pc in G.pieces}
+    out = []
+    for n in names:
+        for suffix in (" NECK FACING", " FACING"):
+            if n.endswith(suffix) and n[:-len(suffix)] in names:
+                out.append((n, n[:-len(suffix)]))
+                break
+    return sorted(out)
+
+
+def _sync_facings(G, table, user):
+    """Points of a facing drawn on its shell's outline (within 1 mm, same edge name) move
+    exactly as the shell's do there, also where the facing's edge is only part of the
+    shell's (a facing's shoulder is the neck end of the front's): the piece moved by hand
+    gives its move to the other, else the shell gives. _sync_layers does this only for whole
+    edges drawn on the very same line."""
+    names = {pc.name: pc for pc in G.pieces}
+    for fn, sn in facing_twins(G):
+        if fn in user and sn not in user:
+            src, dst = fn, sn
+        elif sn in user and fn in user:
+            continue
+        else:
+            src, dst = sn, fn
+        if src not in table or not np.abs(table[src][1]).max() > 1e-9:
+            continue
+        D_ = names[dst]
+        if dst not in table:
+            _densify(D_)
+            table[dst] = [np.array(D_.seam), np.zeros((len(D_.seam), 2))]
+        so, sd_ = table[src]
+        do, dd = table[dst]
+        S_ = names[src]
+        m_ = len(so)
+        for i in range(len(do)):
+            want = {e for e in (D_.edges[i - 1], D_.edges[i]) if e}
+            js = [j for j in range(m_) if S_.edges[j] in want]
+            if not js:
+                continue
+            A, B = so[js], so[[(j + 1) % m_ for j in js]]
+            AB = B - A
+            t = np.clip(((do[i] - A) * AB).sum(axis=1) / np.maximum((AB * AB).sum(axis=1), 1e-12), 0.0, 1.0)
+            d = np.hypot(*(A + AB * t[:, None] - do[i]).T)
+            k = int(np.argmin(d))
+            if d[k] <= 1.0:
+                j = js[k]
+                dd[i] = (1 - t[k]) * sd_[j] + t[k] * sd_[(j + 1) % m_]
+
+
+def _sync_linings(G, table, user):
+    """A lining follows the shell it sits behind, also where its seam is NOT on the shell's
+    line: the centre back moved out for the pleat, a neck 10 mm longer for it, a hem that
+    covers only part of the shell's, the front lining's seam to the facing. Every lining
+    point takes the displacement of the matching point of its twin (_lining_match), so the
+    drafted distance between them (pleat, hem difference) is kept exactly. A lining moved by
+    hand is left as it was put. table: name -> [drafted points, displacement].
+    A lining cut on the fold keeps its fold straight: where the shell moves across it by more
+    than 1 mm (a shaped centre back), the lining's pleat takes it up, and a note says so (a
+    seam sewn to that lining edge, the collar on the lining's neck, is then that much off).
+    Returns the notes."""
+    names = {pc.name: pc for pc in G.pieces}
+    notes = []
+    for ln, tws in lining_twins(G).items():
+        if ln in user or not any(t in table and np.abs(table[t][1]).max() > 1e-9 for t in tws):
+            continue
+        L = names[ln]
+        if ln not in table:
+            _densify(L)
+            table[ln] = [np.array(L.seam), np.zeros((len(L.seam), 2))]
+        lo, ld = table[ln]
+        twins = []
+        for t in tws:
+            if t not in table:
+                _densify(names[t])
+                table[t] = [np.array(names[t].seam), np.zeros((len(names[t].seam), 2))]
+            twins.append((t, names[t], table[t][0]))
+        across = {}
+        for i, hit in enumerate(_lining_match(L, lo, twins)):
+            if hit is None:
+                continue
+            tn, j, t = hit
+            td = table[tn][1]
+            ld[i] = (1 - t) * td[j] + t * td[(j + 1) % len(td)]
+            u = _fold_dir(L, lo[i])
+            if u is not None:
+                off = abs(float(ld[i] @ np.array([-u[1], u[0]])))
+                if off > 1.0:
+                    e_ = L.edges[i] or L.edges[i - 1]
+                    across[e_] = max(across.get(e_, 0.0), off)
+                ld[i] = u * float(ld[i] @ u)
+        for e_, off in across.items():
+            notes.append("%s is cut on the fold, so it cannot follow the shell's %s there (up to %.0f mm): "
+                         "its pleat takes up the difference. To follow it exactly, cut the lining with a "
+                         "seam there instead." % (L.ref, e_, off))
+    return notes
+
+
 def seam_pairs(G):
     """{(piece name, edge): [(piece name, edge)]}: edges that must move together.
     1. Edges sewn to each other one to one, from the sewing steps: a group of exactly two
@@ -1119,7 +1271,10 @@ def apply_edits(G, edits, link=True):
                          "(measurements or design options)." % (len(stale), pc.ref))
         table[name] = [orig, disp]
     if link:
-        _sync_layers(G, table, {e["piece"] for e in edits if "from" not in e}, layers)
+        user = {e["piece"] for e in edits if "from" not in e}
+        _sync_layers(G, table, user, layers)
+        _sync_facings(G, table, user)
+        notes += _sync_linings(G, table, user)
     for name, (orig, disp) in table.items():
         pc = names[name]
         if not np.abs(disp).max() > 1e-9 and name not in by_piece:
@@ -1448,7 +1603,8 @@ def selftest():
                 n += 1
                 mis = [x for x in Gx.design_notes if ("too long" in x or "too short" in x or "longer against" in x)
                        and "LINING" not in x]
-                lin += any("LINING" in x for x in Gx.design_notes)
+                lin += (not pn.endswith("LINING") and not any("cut on the fold" in x for x in Gx.design_notes)
+                        and any("LINING" in x for x in Gx.design_notes))
                 if mis:
                     bad.append("%s %s %s: %s" % (g, pn, en, mis[0][:120]))
     for b_ in bad[:8]:
@@ -1456,6 +1612,54 @@ def selftest():
     check(not bad, "all garments: after a 10 mm pull on each of %d edges that a sleeve, collar, hood or "
           "waistband is sewn to, that piece still fits the shell (%d of the pulls leave a note about a "
           "lining seam on the lined coats)" % (n, lin))
+    check(lin == 0, "none of those pulls on a shell piece leaves a lining seam that does not fit "
+                    "(IMPROVEMENTS.md, 7)")
+
+    # linings follow the shell everywhere: after a pull on every edge of every lined shell piece,
+    # each lining point is where it was drafted relative to the shell point it sits behind
+    def lining_offsets(Gx):
+        P_ = {pc.name: pc for pc in Gx.pieces}
+        worst = 0.0
+        for ln, tws in lining_twins(Gx).items():
+            L = P_[ln]
+            lo = np.array(getattr(L, "seam0", L.seam), float)
+            twins = [(t, P_[t], np.array(getattr(P_[t], "seam0", P_[t].seam), float)) for t in tws]
+            for i, hit in enumerate(_lining_match(L, lo, twins)):
+                if hit is None or _fold_dir(L, lo[i]) is not None:     # a fold stays straight
+                    continue
+                tn, j, t = hit
+                T0 = np.array(getattr(P_[tn], "seam0", P_[tn].seam), float)
+                T1 = np.array(P_[tn].seam, float)
+                k = (j + 1) % len(T0)
+                was = lo[i] - ((1 - t) * T0[j] + t * T0[k])
+                now = np.asarray(L.seam[i], float) - ((1 - t) * T1[j] + t * T1[k])
+                if len(L.seam) == len(lo) and len(T1) == len(T0):
+                    worst = max(worst, float(np.hypot(*(now - was))))
+        return worst
+    worst, n7, lin7, fold7 = 0.0, 0, 0, []
+    for g in ("winter_coat", "sport_coat"):
+        G0 = W.build_garment(g, rw, mw)
+        shells = sorted({t for tws in lining_twins(G0).values() for t in tws})
+        for pn in shells:
+            pc0 = next(pc for pc in G0.pieces if pc.name == pn)
+            for en in pc0.edge_names():
+                if max(_pl(r_) for r_ in pc0.edge_runs(en)) < 40:
+                    continue
+                _, _, Gx = pulled(g, pn, en, 10.0)
+                n7 += 1
+                folded = any("cut on the fold" in x for x in Gx.design_notes)
+                odd = [] if folded else [x for x in Gx.design_notes if "LINING" in x]
+                lin7 += bool(odd)
+                for x in odd[:1]:
+                    print("        %s %s %s: %s" % (g, pn, en, x[:150]))
+                fold7 = [x for x in Gx.design_notes if "cut on the fold" in x] or fold7
+                worst = max(worst, lining_offsets(Gx))
+    check(worst <= 2.0 and lin7 == 0,
+          "winter coat and sport coat: after a 10 mm pull on each of %d shell edges, every lining seam is "
+          "still where it was drafted behind the shell (worst %.2f mm off), and every lining note left is "
+          "explained by a lining cut on the fold" % (n7, worst))
+    check(fold7 and "BACK LINING" in fold7[0],
+          "a lining cut on the fold says why it cannot follow a shaped centre back: %s" % (fold7 or ["none"])[0][:100])
     area = lambda pts: abs(sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
                                for i in range(len(pts)))) / 2
     check(area(fr.cutline) > area(fr.seam) > area(fr0.seam), "the cut line follows the edited seam line")

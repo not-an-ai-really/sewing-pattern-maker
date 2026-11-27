@@ -76,7 +76,17 @@ place, and the print labels (`labels.py`) still placed without overlap.
 
 ## 7. Linings follow the shell everywhere
 
-**Partly done.** An edge drawn on the very same line in two layers now moves identically
+**Done 2026-11-27**, more simply than planned below: linings and facings are drafted in the
+same coordinates as the shell piece they sit behind, so instead of re-deriving them from the
+edited shell, every lining point takes the displacement of the matching point of its shell
+twin (`design._sync_linings`: same edge name, within 30 mm), and every facing point drawn on
+the shell's outline moves with it (`design._sync_facings`). The drafted pleat and hem
+differences are kept exactly; the selftest pulls every shell edge of the winter coat and
+sport coat and finds every lining point within 0.02 mm of its drafted place. A lining cut on
+the fold cannot follow the shell across the fold: its pleat takes that up, with a note. No
+builder changed.
+
+**Was partly done.** An edge drawn on the very same line in two layers now moves identically
 (`design.layer_pairs` + `_sync_layers`): back and back lining armhole / side / shoulder,
 sleeve and sleeve lining, front and facing neck. Sleeve linings and hood linings are
 re-fitted with their shell twin (`refit_attached`).

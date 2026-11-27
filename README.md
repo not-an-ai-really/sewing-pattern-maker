@@ -129,7 +129,9 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
   itself). Placements you have not moved follow a reshaped outline near them, fading out over
   80 mm, and fold, hem and centre lines, darts and the grain arrow follow it too.
 - A red note appears when something still does not match: a placement pushed within 6 mm of
-  the stitching line, two-piece sleeves and some lining seams (see `IMPROVEMENTS.md`).
+  the stitching line, a two-piece sleeve in a changed armhole, or a lining cut on the fold
+  that cannot follow a shaped centre back (its pleat takes it up). Facings and linings
+  otherwise follow the shell everywhere, also where their seams are not on its line.
 
 Save writes the design into the person's file under `"design"` (see `tools/design.py`); the
 next build uses it, lists it under "before you sew" in the booklet, and the stamp code on
@@ -304,6 +306,11 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — linings follow the shell everywhere (item 7): every lining point keeps
+  its drafted place behind the shell (the CB pleat, the longer neck, partial hems, the sport
+  coat's side-panel and two-piece sleeve linings), and facings follow the shell wherever
+  they are drawn on its outline.
 
 - **2026-11-27** — pockets fit their piece. Every pocket placement is drafted at least 6 mm
   inside its piece (`drafting.fit_inside`): on a small or short front it moves toward the
