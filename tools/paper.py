@@ -39,6 +39,7 @@ page 1 catches a printer that scaled the page.
 """
 import argparse
 import json
+import copy
 import math
 import os
 import string
@@ -102,32 +103,64 @@ INK = "black"
 
 # ------------------------------------------------------------------ nesting
 
-def shelf_pack(pieces, sheet_w, max_h=20000.0):
-    """Nest the pieces on a sheet `sheet_w` mm wide that grows downward, by TRANSLATION only
-    (no rotation or flip, so every label keeps its orientation and the pattern prints the
-    way it was drafted). Same raster + FFT fit as the fabric layouts in wardrobe.py:
-    largest piece first, each one as high up the sheet as it fits, then as far left; small
-    pieces fall into the gaps beside big ones. Pieces are kept 2 raster cells (10 mm) apart.
-    A piece wider than the sheet widens it. Returns ([(piece, dx, dy)], sheet_w, sheet_h):
-    dx, dy move the piece to its place on the sheet."""
+def turned(pc, k):
+    """A copy of piece pc turned k quarter turns clockwise on the page, its words turned with
+    it (labels.py keeps them upright). On paper a turn changes nothing: the grain arrow, the
+    notches and the fold lines turn with the piece. k = 0 returns pc itself."""
+    k %= 4
+    if not k:
+        return pc
+    q = copy.deepcopy(pc)
+    c, s_ = ((1, 0), (0, 1), (-1, 0), (0, -1))[k]
+    q.transform(lambda p: np.array([c * p[0] - s_ * p[1], s_ * p[0] + c * p[1]]))
+    q.texts = [(p, t, sz, r - 90 * k) for p, t, sz, r in q.texts]
+    q.label_rot = getattr(q, "label_rot", 0) - 90 * k
+    q.turned = 90 * k
+    return q
+
+
+ORDERS = {"area": lambda pc: -(pc.bbox[1] - pc.bbox[0]) * (pc.bbox[3] - pc.bbox[2]),
+          "height": lambda pc: -(pc.bbox[3] - pc.bbox[2]),
+          "width": lambda pc: -(pc.bbox[1] - pc.bbox[0])}
+
+
+def shelf_pack(pieces, sheet_w, max_h=20000.0, turns=(0,), order="area"):
+    """Nest the pieces on a sheet `sheet_w` mm wide that grows downward. Same raster + FFT
+    fit as the fabric layouts in wardrobe.py: in the given order (largest first by default),
+    each piece as high up the sheet as it fits, then as far left; small pieces fall into the
+    gaps beside big ones. Pieces are kept 2 raster cells (10 mm) apart. turns: the quarter
+    turns a piece may take (0 = as drafted); each piece takes the one that ends highest on
+    the sheet. A piece wider than the sheet widens it. Returns ([(piece, dx, dy)], sheet_w,
+    sheet_h): dx, dy move the piece (a turned copy, see turned()) to its place."""
     sheet_w = max(sheet_w, max(pc.bbox[1] - pc.bbox[0] for pc in pieces) + 3 * W.GAP * W.RES)
     # a mask carries GAP cells of padding on each side; the leading pad may hang off the
     # sheet's left edge, the piece itself never passes sheet_w
     rows, cols = int(sheet_w // W.RES) + W.GAP, int(max_h // W.RES)
     occ = np.zeros((rows, cols), np.float32)          # row = across the sheet, col = down it
     placed = []
-    area = lambda pc: (pc.bbox[1] - pc.bbox[0]) * (pc.bbox[3] - pc.bbox[2])
-    for pc in sorted(pieces, key=lambda p: -area(p)):
-        cut = np.array(pc.cutline)
-        lo = cut.min(axis=0)
-        msk = W._raster((cut - lo)[:, ::-1])          # packer x = sheet y (down), y = sheet x
+    for pc0 in sorted(pieces, key=ORDERS[order]):
+        best = None
+        for k in turns:
+            pc = turned(pc0, k)
+            cut = np.array(pc.cutline)
+            lo = cut.min(axis=0)
+            msk = W._raster((cut - lo)[:, ::-1])      # packer x = sheet y (down), y = sheet x
+            h, w = msk.shape
+            if h > rows:
+                continue
+            ov = W.fftconvolve(occ, msk[::-1, ::-1].astype(np.float32), mode="valid")
+            cand = np.argwhere(ov < 0.5)
+            if not len(cand):
+                continue
+            i = np.lexsort((cand[:, 0], cand[:, 1] + w, cand[:, 1]))[0]   # highest, then shortest, then leftmost
+            r, c = cand[i]
+            key = (c + w, c, r)                       # the turn whose piece ends highest
+            if best is None or key < best[0]:
+                best = (key, pc, msk, r, c, lo)
+        if best is None:
+            raise RuntimeError("%s does not fit the sheet" % pc0.ref)
+        _, pc, msk, r, c, lo = best
         h, w = msk.shape
-        ov = W.fftconvolve(occ, msk[::-1, ::-1].astype(np.float32), mode="valid")
-        cand = np.argwhere(ov < 0.5)
-        if not len(cand):
-            raise RuntimeError("%s does not fit the sheet" % pc.ref)
-        k = np.lexsort((cand[:, 0], cand[:, 1] + w, cand[:, 1]))[0]   # highest, then shortest, then leftmost
-        r, c = cand[k]
         occ[r:r + h, c:c + w] += msk
         dx = (r + W.GAP) * W.RES - lo[0]
         dy = (c + W.GAP) * W.RES - lo[1]
@@ -135,6 +168,22 @@ def shelf_pack(pieces, sheet_w, max_h=20000.0):
     sheet_w = max([sheet_w] + [pc.bbox[1] + dx for pc, dx, dy in placed])
     sheet_h = max(pc.bbox[3] + dy for pc, dx, dy in placed)
     return placed, sheet_w, sheet_h
+
+
+def best_pack(pieces, sheet_w, g):
+    """The packing (shelf_pack) that prints on the fewest pages: every order with the pieces
+    as drafted, and every order with quarter turns allowed. Ties go to the fewest pages
+    with something on them, then to pieces as drafted."""
+    best = None
+    for turns in ((0,), (0, 2), (0, 1, 2, 3)):
+        for order in ORDERS:
+            placed, w, h = shelf_pack(pieces, sheet_w, turns=turns, order=order)
+            cols, rows = page_grid(w, h, g)
+            inked = sum(1 for c in range(cols) for r in range(rows) if pieces_on_page(placed, c, r, g))
+            score = (cols * rows, inked, len(turns))
+            if best is None or score < best[0]:
+                best = (score, placed, w, h)
+    return best[1:]
 
 
 def page_grid(sheet_w, sheet_h, g):
@@ -358,7 +407,7 @@ def draw_map(ax, x0, y0, w, h, placed, cols, rows, tile_w, tile_h, pids, min_fon
     return rpc * tile_h * s
 
 
-def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece, blanks=()):
+def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece, blanks=(), note=None):
     paper, tile_w, tile_h = g.paper, g.sx, g.sy
     # ---- page 1: how to print, scale checks, small map
     fig, ax, pw, ph = _page(paper)
@@ -385,6 +434,10 @@ def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece,
     y += 13
     if G.cover_sketch is not None:
         y = max(y, MARGIN + 33)                   # the steps start below the sketch
+    if note:                                      # a changed-pieces PDF says what it replaces
+        nt = _wrap(note, 105)
+        ax.text(x, y, nt, fontsize=8, fontweight="bold", va="top", color=(0.7, 0.1, 0.1), linespacing=1.3)
+        y += 4.2 * (1 + nt.count(chr(10))) + 4
     blank_note = (" Pages with nothing on them are NOT included: %s (leave a gap there)." %
                   ", ".join(blanks)) if blanks else ""
     if g.mode == "notrim":
@@ -455,7 +508,7 @@ def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece,
     y = MARGIN
     ax.text(MARGIN, y, "%s — page map and piece index" % G.title, fontsize=13, fontweight="bold", va="top")
     y += 10
-    n = sum(1 for pc in G.pieces if pc in per_piece)
+    n = sum(1 for pc in G.pieces if pc.id in per_piece)
     table_h = 7 + 3.6 * n
     used = draw_map(ax, MARGIN, y, pw - 2 * MARGIN, ph - 2 * MARGIN - y - table_h - 8, placed,
                     cols, rows, tile_w, tile_h, pids, min_font=5.0)
@@ -463,11 +516,11 @@ def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece,
     ax.text(MARGIN, y, "Pieces and their pages", fontsize=9, fontweight="bold", va="top")
     y += 6
     for pc in G.pieces:
-        if pc not in per_piece:
+        if pc.id not in per_piece:
             continue
         bx0, bx1, by0, by1 = pc.bbox
         line = "%-4s %-22s %-36s %4.0f x %4.0f mm   %s" % (
-            pc.id, pc.name, pc.cut_text()[4:], bx1 - bx0, by1 - by0, " ".join(per_piece[pc]))
+            pc.id, pc.name, pc.cut_text()[4:], bx1 - bx0, by1 - by0, " ".join(per_piece[pc.id]))
         ax.text(MARGIN, y, line, fontsize=6.2, va="top", family="monospace")
         y += 3.6
     pdf.savefig(fig)
@@ -504,8 +557,84 @@ def _save_pdf(out_pdf, draw):
             os.remove(tmp)
 
 
+# ------------------------------------------------------------------ what was printed
+
+def manifest_path(pdf):
+    return os.path.splitext(pdf)[0] + ".manifest.json"
+
+
+def printed_path(pdf):
+    """The manifest of the print you have (the baseline 'changed' is measured against)."""
+    return os.path.splitext(pdf)[0] + ".printed.json"
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _write_json(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+
+
+def write_manifest(G, pdf, rep):
+    """Next to a PDF: its stamp and, per piece (by name: ids can change), its fingerprint
+    (Piece.fingerprint) and the pages it is on."""
+    pages = rep.get("per_piece", {})
+    data = {"garment": G.key, "stamp": getattr(G, "stamp", ""), "pdf": os.path.basename(pdf),
+            "steps": len(G.steps),
+            "pieces": {pc.name: {"id": pc.id, "fingerprint": pc.fingerprint(), "pages": pages.get(pc.id, [])}
+                       for pc in G.pieces}}
+    _write_json(manifest_path(pdf), data)
+    return data
+
+
+def mark_printed(pdf):
+    """You printed this PDF: its manifest becomes the baseline. False when there is none."""
+    data = read_json(manifest_path(pdf))
+    if data is None:
+        return False
+    _write_json(printed_path(pdf), data)
+    return True
+
+
+def changes(G, baseline):
+    """(pieces that differ from the printed baseline or are new, names printed but no longer
+    in the design). baseline: a manifest (write_manifest) or None."""
+    if not baseline:
+        return [], []
+    old = baseline.get("pieces") or {}
+    changed = [pc for pc in G.pieces if (old.get(pc.name) or {}).get("fingerprint") != pc.fingerprint()]
+    names = {pc.name for pc in G.pieces}
+    return changed, [n for n in old if n not in names]
+
+
+def change_note(G, changed, gone, baseline):
+    """Page 1 of a changed-pieces PDF: what it holds and what to throw away."""
+    old = baseline.get("pieces") or {}
+    parts = []
+    for pc in changed:
+        o = old.get(pc.name)
+        parts.append("%s %s (%s)" % (pc.id, pc.name, ("replaces your old %s, pages %s" % (
+            o["id"], " ".join(o["pages"]) or "-")) if o else "new"))
+    t = "ONLY THE PIECES THAT CHANGED since your print (%s): %s." % (baseline.get("stamp", "?"), "; ".join(parts))
+    if gone:
+        t += " No longer in the design, throw away: %s." % ", ".join(
+            ("%s %s" % ((old[n] or {}).get("id", ""), n)).strip() for n in gone)
+    t += " Every other piece of your print is still good."
+    if baseline.get("steps") not in (None, len(G.steps)):
+        t += " The sewing steps were renumbered: follow the new booklet, not the step numbers on old pieces."
+    return t
+
+
 def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=True, mode="notrim",
-             margin=None):
+             margin=None, note=None):
     """One PDF for garment G. mode 'notrim' (default): pages overlap without cutting (see
     Geo); 'trim': cut the margins off. blanks=True keeps the empty grid pages (each says
     'nothing on this page') so the page IDs run without gaps."""
@@ -515,7 +644,7 @@ def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=True, mo
         raise SystemExit("%s: no pieces match %s" % (G.title, pieces))
     widest = max(pc.bbox[1] - pc.bbox[0] for pc in pcs)
     ncol = cols or max(3 if g.pw < 400 else 1, int(math.ceil((widest + 3 * W.GAP * W.RES) / g.sx)))
-    placed, sheet_w, sheet_h = shelf_pack(pcs, g.vw + (ncol - 1) * g.sx)
+    placed, sheet_w, sheet_h = best_pack(pcs, g.vw + (ncol - 1) * g.sx, g)
     ncols, nrows = page_grid(sheet_w, sheet_h, g)
     grid = [(c, r) for r in range(nrows) for c in range(ncols)]
     inked = [(c, r) for c, r in grid if pieces_on_page(placed, c, r, g)]
@@ -525,13 +654,13 @@ def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=True, mo
     per_piece = {}
     for c, r in inked:
         for pc in pieces_on_page(placed, c, r, g):
-            per_piece.setdefault(pc, []).append(page_id(c, r))
+            per_piece.setdefault(pc.id, []).append(page_id(c, r))      # by id: a turned piece is a copy
     os.makedirs(os.path.dirname(os.path.abspath(out_pdf)), exist_ok=True)
     dropped = []
 
     def draw(pdf):
         draw_cover(pdf, g, G, placed, sheet_w, sheet_h, ncols, nrows, set(pids), per_piece,
-                   blanks=() if blanks else blank_ids)
+                   blanks=() if blanks else blank_ids, note=note)
         lay = make_layout(g, placed, ncols, nrows, G)
         dropped.extend(lay.dropped)
         for c, r in pages:
@@ -541,7 +670,7 @@ def make_pdf(G, out_pdf, paper="letter", pieces=None, cols=None, blanks=True, mo
 
     _save_pdf(out_pdf, draw)
     return dict(pages=len(pages) + 2, cols=ncols, rows=nrows, sheet=(sheet_w, sheet_h), ids=pids,
-                blank=blank_ids, geo=g, placed=placed, dropped=dropped)
+                blank=blank_ids, geo=g, placed=placed, dropped=dropped, per_piece=per_piece)
 
 
 # ------------------------------------------------------------------ wide-format roll (one long page)
@@ -731,7 +860,67 @@ def selftest():
         n6 += len(lay.placed)
     print("  [%s] labels: %d labels on 4 tiled sheets, none across a join, on a page header or on "
           "another label; every piece has its ID" % ("PASS" if ok6 else "FAIL", n6))
-    ok = ok1 and ok2 and ok3 and ok4 and ok5 and ok6
+    # reprint only what changed (IMPROVEMENTS.md, 10): print the vest without its chest pocket,
+    # switch the pocket on, build again
+    import contextlib
+    import copy as copy_
+    import io
+    import shutil
+    import tempfile
+    import design
+    tmp = tempfile.mkdtemp()
+    try:
+        r0 = copy_.deepcopy(raw)
+        r0.pop("design", None)
+        design.store(r0, "vest", {"collar": "none", "chest_pocket": False}, [])     # one version
+        pth = os.path.join(tmp, "person.json")
+        with open(pth, "w") as f:
+            json.dump(r0, f)
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(["--only", "vest", "--measurements", pth, "--out", tmp])
+        G0 = W.build_garment("vest", r0, m)
+        full = os.path.join(tmp, *G0.folder.split("/"), "print", "vest_letter.pdf")
+        base_ok = os.path.exists(printed_path(full)) and not os.path.exists(full[:-4] + "_changed.pdf")
+        design.store(r0, "vest", {"collar": "none", "chest_pocket": True}, [])
+        with open(pth, "w") as f:
+            json.dump(r0, f)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            main(["--only", "vest", "--measurements", pth, "--out", tmp])
+        G1 = W.build_garment("vest", r0, m)
+        full1 = os.path.join(tmp, *G1.folder.split("/"), "print", "vest_letter.pdf")
+        changed, gone = changes(G1, read_json(printed_path(full1)))
+        cpdf = full1[:-4] + "_changed.pdf"
+        ok7 = (base_ok and sorted(pc.name for pc in changed) == ["CHEST POCKET", "FRONT"] and not gone
+               and os.path.exists(cpdf))
+        import re
+        out_ = buf.getvalue()
+        n_full = re.search(r"Vest\s+(\d+) pages", out_)
+        n_chg = re.search(r"\((\d+) pages\)", out_)
+        ok7 &= bool(n_full and n_chg and int(n_chg.group(1)) < int(n_full.group(1)))
+        mark_printed(full1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(["--only", "vest", "--measurements", pth, "--out", tmp])
+        ok7 &= not os.path.exists(cpdf)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("  [%s] the vest printed without its chest pocket, then built with it: exactly the front and the "
+          "pocket are reported changed and get a PDF of their own (fewer pages); once that is printed, "
+          "there is nothing to reprint" % ("PASS" if ok7 else "FAIL"))
+    # fewer pages: turning pieces and other orders never use more pages, and the button-front
+    # vest uses fewer
+    rb = copy_.deepcopy(raw)
+    rb.pop("design", None)
+    design.store(rb, "vest", {"closure": "buttons"}, [])
+    Gb = W.build_garment("vest", rb, m)
+    gb = Geo("letter", "notrim")
+    sw0 = gb.vw + 2 * gb.sx
+    a = page_grid(*shelf_pack(Gb.pieces, sw0)[1:], gb)
+    b = page_grid(*best_pack(Gb.pieces, sw0, gb)[1:], gb)
+    ok8 = b[0] * b[1] < a[0] * a[1]
+    print("  [%s] the button-front vest: %d pages instead of %d (pieces may turn on the paper)" % (
+        "PASS" if ok8 else "FAIL", b[0] * b[1], a[0] * a[1]))
+    ok = ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
@@ -757,6 +946,9 @@ def main(argv=None):
                     "if your printer cuts off the page edges)" % NOTRIM_MARGIN)
     ap.add_argument("--force", action="store_true",
                     help="make PDFs even if a measurement looks impossible (see the ERROR lines)")
+    ap.add_argument("--printed", action="store_true",
+                    help="you printed the PDFs as they are now: later builds make a changed-pieces "
+                         "PDF against them (the first build counts as printed)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
     if args.selftest:
@@ -786,8 +978,30 @@ def main(argv=None):
                 G.title, len(rep["pages"]), "" if len(rep["pages"]) == 1 else "s", ROLLS[args.paper],
                 " + ".join("%.0f mm" % h for h in rep["pages"]), out))
             continue
+        if args.printed:
+            print("%-16s %s" % (G.title, "marked as printed" if mark_printed(out) else "no PDF to mark yet"))
+            continue
         rep = make_pdf(G, out, args.paper, pieces=args.pieces, cols=args.cols, blanks=args.blanks,
                        mode="trim" if args.trim else "notrim", margin=args.margin)
+        changed_pdf = os.path.splitext(out)[0] + "_changed.pdf"
+        if not args.pieces:
+            write_manifest(G, out, rep)
+            baseline = read_json(printed_path(out))
+            if baseline is None:
+                mark_printed(out)                 # the first print is the baseline
+            changed, gone = changes(G, baseline)
+            if changed:
+                crep = make_pdf(G, changed_pdf, args.paper, pieces=[pc.id for pc in changed], cols=args.cols,
+                                blanks=args.blanks, mode="trim" if args.trim else "notrim",
+                                margin=args.margin, note=change_note(G, changed, gone, baseline))
+                print("%-16s changed since your print: %s%s -> %s (%d pages)" % (
+                    G.title, ", ".join(pc.ref for pc in changed), ("; gone: " + ", ".join(gone)) if gone else "",
+                    changed_pdf, crep["pages"]))
+            else:
+                if gone:
+                    print("%-16s no longer in the design: %s (nothing to reprint)" % (G.title, ", ".join(gone)))
+                if os.path.exists(changed_pdf):
+                    os.remove(changed_pdf)        # nothing to reprint: no stale partial print
         print("%-16s %3d pages (%d x %d grid, sheet %.0f x %.0f mm%s) -> %s" % (
             G.title, rep["pages"], rep["cols"], rep["rows"], rep["sheet"][0], rep["sheet"][1],
             ("; blank, %s: %s" % ("printed" if args.blanks else "left out", " ".join(rep["blank"])))

@@ -177,6 +177,13 @@ silhouette (selftest: sketch extent differs from the standard vest's), and
 
 ## 10. Reprint only what changed
 
+**Done 2026-11-27**, as planned, with one addition: "changed" is measured against the print
+you have, not the previous build (`.printed.json`: the first build, then whatever you last
+opened from the app's print buttons or marked with `paper.py --printed`), so two builds in a
+row do not hide a change. Pieces are compared by name (ids can shift). Fewer pages: each
+piece may take any quarter turn (on paper the grain arrow shows the grain) and three orders
+are tried (`paper.best_pack`); packing takes ~8 s per garment instead of ~0.5 s.
+
 **Missing.** After a small edit the whole garment is re-nested and every page reprints.
 `paper.py --pieces V2 V4` exists, but you have to know which pieces changed, and their
 pages are a new layout, not replacements for the old ones.

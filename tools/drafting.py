@@ -313,6 +313,35 @@ class Piece:
     def refresh(self):
         self.cutline = offset_outline(self.seam, self.sa)
 
+    def fingerprint(self):
+        """12 hex digits that change when anything printed on the piece changes (cut and
+        stitching lines, notches, marks, words, buttons, grain, how many to cut; to 0.5 mm),
+        except the stamp: a print of the piece is still good while this stays the same."""
+        import hashlib
+        h = hashlib.sha1()
+
+        def add(a):
+            h.update((np.round(np.asarray(a, float) * 2) / 2 + 0.0).tobytes())
+        add(self.cutline)
+        add(self.seam)
+        for p, letter, double in self.notches:
+            add(p)
+            h.update(repr((letter, double)).encode())
+        for pts, st in self.lines:
+            add(pts)
+            h.update(str(st).encode())
+        for p, t, sz, r in self.texts:
+            add(p)
+            h.update(("%s|%s|%s" % (t, sz, r)).encode())
+        for p, r in self.buttons:
+            add(list(p) + [r])
+        for a, b in self.holes:
+            add([a, b])
+        if self.grain is not None:
+            add(self.grain)
+        h.update(repr((self.cuts, self.name)).encode())
+        return h.hexdigest()[:12]
+
     @property
     def bbox(self):
         a = np.array(self.cutline)

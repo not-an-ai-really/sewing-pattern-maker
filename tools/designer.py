@@ -57,8 +57,9 @@ class Model:
     """Everything the window edits, without the window: options + outline points of one
     garment for one person, redrafted on every change."""
 
-    def __init__(self, raw, m, key, name=None):
+    def __init__(self, raw, m, key, name=None, printed=None):
         self.raw, self.m, self.name = raw, m, name
+        self.printed = printed          # (garment, person data) -> manifest of the print, or None
         self.pos = {}
         self.load(key)
 
@@ -151,11 +152,26 @@ class Model:
             if not hasattr(pc, "seam0"):
                 pc.seam0 = pc.seam
         self.notes = list(self.G.design_notes)
+        # pieces that no longer match the print you have (paper.py manifests): None = no print
+        self.changed = None
+        base = self.printed(self.key, self.design_cfg()) if self.printed else None
+        if base:
+            old = base.get("pieces") or {}
+            self.changed = [pc.name for pc in self.G.pieces
+                            if (old.get(pc.name) or {}).get("fingerprint") != pc.fingerprint()]
         for label, a, b, tol in self.G.checks:
             if not ((a >= b) if tol is None else abs(a - b) <= tol):
                 self.notes.append("Seam check failed: %s (%.0f vs %.0f mm)." % (label, a, b))
         if relayout or {pc.name for pc in self.G.pieces} != set(self.pos):
             self.layout()
+
+    def design_cfg(self):
+        """The person's data with the version shown selected (what a build would use)."""
+        cfg = dict(self.raw)
+        if self.version:
+            cfg = __import__("copy").deepcopy(self.raw)
+            design.select_version(cfg, self.key, self.version)
+        return cfg
 
     def layout(self):
         """Pieces in rows on the drawing board, tallest first; positions stay put while editing."""
@@ -451,7 +467,7 @@ DASH = {"ref": (2, 4), "fold": (8, 4), "cf": (12, 3, 2, 3), "roll": (12, 3, 2, 3
 
 
 def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=None, name=None,
-                  save=None, scale=1.0):
+                  save=None, scale=1.0, printed=None):
     """The designer window (a Toplevel of `parent`). path: the person's JSON file.
     garments: [(key, title)] offered in the garment list. save(path, data) replaces the
     default atomic JSON write. Returns the window; win.model is the Model."""
@@ -467,7 +483,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
     titles = dict(garments)
     if key not in titles:
         key = garments[0][0]
-    M = Model(raw, m, key, name)
+    M = Model(raw, m, key, name, printed=printed)
 
     win = tk.Toplevel(parent)
     win.title("Design — %s" % titles[key])
@@ -695,6 +711,8 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
                                    angle=rot)
             lab = pc.label_at if pc.label_at is not None else np.mean(np.array(pc.seam), axis=0)
             name = "%s  %s" % (pc.id, pc.name)
+            if M.changed and pc.name in M.changed:     # differs from the print you have
+                name = "● " + name
             bx0, bx1, by0, by1 = pc.bbox
             room = ((bx1 - bx0) if pc.label_rot == 0 else (by1 - by0)) * z      # px along the text
             cv.create_text(SX(lab[0] + off[0]), SY(lab[1] + off[1]), text=name, fill=ink,
@@ -784,6 +802,11 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
         if own:
             lines.append("Design: " + "; ".join(own) + ".")
         lines.append("%d pieces, %d sewing steps." % (len(M.G.pieces), len(M.G.steps)))
+        if M.changed:
+            lines.append("● Changed since your print (reprint only these): %s." % ", ".join(
+                pc.ref for pc in M.G.pieces if pc.name in M.changed))
+        elif M.changed is not None:
+            lines.append("Every piece still matches your print.")
         for n in M.notes:
             notes.insert("end", "• " + n + "\n\n", "warn")
         if M.G.design_info:
@@ -1253,6 +1276,16 @@ def selftest():
     M.commit()
     check(design.versions(M.raw, "vest") == ["no collar, zip"] and design.current_version(M.raw, "vest") == "no collar, zip",
           "Rename, then Save: the version has its new name")
+
+    # changed since your print (IMPROVEMENTS.md, 10): the print is the standard vest
+    G0 = Model(copy.deepcopy(raw), m, "vest").G
+    base = {"pieces": {pc.name: {"fingerprint": pc.fingerprint()} for pc in G0.pieces}}
+    M = Model(copy.deepcopy(raw), m, "vest", printed=lambda key, cfg: base if key == "vest" else None)
+    same = M.changed == []
+    M.set_option("chest_pocket", False)
+    check(same and M.changed == ["FRONT"],
+          "a print of the standard vest: nothing changed at first; the chest pocket switched off "
+          "marks only the front (%s)" % M.changed)
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

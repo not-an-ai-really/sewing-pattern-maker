@@ -206,6 +206,14 @@ pieces out on the solid line. Grid pages with nothing on them are printed too, m
 garment, about 60–70 for the lined coats; `--paper a4` for A4. Other paper choices are
 `a0`, `roll36` (one 36 in wide sheet for a plotter or copy shop) and `roll24`.
 
+**Reprint only what changed.** Next to every PDF, `<garment>_<paper>.manifest.json` records a
+fingerprint of each piece and the pages it is on. The first build counts as printed
+(`.printed.json`); after a change, the build also writes `<garment>_<paper>_changed.pdf` with
+only the pieces that differ from your print, its page 1 naming the old pages to throw away.
+Opening a PDF from the app counts as printing it (`paper.py --printed` does the same), and
+the design window marks the pieces that no longer match your print with a dot. Pieces may
+be turned on the paper (the grain arrow turns with them) when that saves pages.
+
 The app's **Make patterns** page exposes the same choices: paper, trim, printer margin,
 blank pages, pages across, main fabric width, nap and optional SVG/DXF export. **Preview
 fit + fabric** lists the finished measurements and the yardage before anything is written.
@@ -311,6 +319,10 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — reprint only what changed (item 10): manifests, a changed-pieces PDF, dots
+  in the design window; pieces turn on the paper when it saves pages (702 -> 642 Letter pages
+  for the reference wardrobe; the button-front vest 27 -> 21).
 
 - **2026-11-27** — the garment sketch everywhere (item 9): the booklet opens with the front
   and back of the finished garment, page 1 of every PDF draws it (vector) beside the title,

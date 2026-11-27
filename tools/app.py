@@ -1240,14 +1240,26 @@ def gui():
                 r = tk.Frame(body, bg=C["card"])
                 r.pack(fill="x", pady=(S(8), 0))
                 lab(r, GLABEL[k], 12, "bold").pack(side="left")
+                chg = os.path.splitext(pdf)[0] + "_changed.pdf"
+
+                def open_print(p, full):
+                    os.startfile(p)
+                    try:                                 # opening a print counts as printing it:
+                        import paper                     # later changes are measured against it
+                        paper.mark_printed(full)
+                    except Exception:
+                        pass
                 if os.path.exists(pdf):
                     ttk.Button(r, text="Print PDF", style="Accent.TButton",
-                               command=lambda p=pdf: os.startfile(p)).pack(side="right")
+                               command=lambda p=pdf: open_print(p, p)).pack(side="right")
+                if os.path.exists(chg) and os.path.exists(pdf) and os.path.getmtime(chg) >= os.path.getmtime(pdf) - 5:
+                    ttk.Button(r, text="Only the changed pieces",
+                               command=lambda p=chg, f=pdf: open_print(p, f)).pack(side="right", padx=S(8))
                 if os.path.exists(html):
                     ttk.Button(r, text="Sewing instructions",
                                command=lambda p=html: os.startfile(p)).pack(side="right", padx=S(8))
                 if opts["export"]:
-                    ex = os.path.join(person_out, k, "export")
+                    ex = os.path.join(kdir, "export")
                     if os.path.isdir(ex):
                         ttk.Button(r, text="SVG / DXF",
                                    command=lambda p=ex: os.startfile(p)).pack(side="right", padx=S(8))
@@ -1272,6 +1284,15 @@ def gui():
     go.configure(command=do_make)
     preview_btn.configure(command=open_preview)
 
+    def printed_manifest(key, pdata):
+        """The manifest of the print this person has of a garment's selected version
+        (paper.py), for the designer's 'changed since your print' marks; None if none."""
+        import design
+        import paper
+        pdf = os.path.join(out_dir(), *design.folder(pdata, key).split("/"), "print",
+                           "%s_%s.pdf" % (key, settings.get("paper", "letter")))
+        return paper.read_json(paper.printed_path(pdf))
+
     def open_design():
         """The design editor (designer.py) for the first selected garment: details such as
         collar, pockets and buttons, and the outlines, dragged with the mouse."""
@@ -1281,7 +1302,7 @@ def gui():
             designer.open_designer(
                 root, person_path(person.get()), sel[0] if sel else "vest",
                 garments=[(k, t) for k, t, _, _ in ALL_GARMENTS], dark=dark, name=person.get(),
-                save=_write_json, scale=kdpi,
+                save=_write_json, scale=kdpi, printed=printed_manifest,
                 on_saved=lambda k: (paint_versions(), status.configure(text="Design of the %s saved for %s." % (
                     GLABEL[k].lower(), person.get()))))
         except Exception as ex:
