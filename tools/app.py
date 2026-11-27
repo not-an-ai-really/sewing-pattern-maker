@@ -931,9 +931,41 @@ def gui():
     chosen = {}
     cards = {}
     vlabels = {}            # garment -> label with the selected design version (design.py)
+    thumb_labels = {}       # garment -> (picture label, stock picture)
+    sketch_lock = threading.Lock()      # matplotlib draws one picture at a time
+
+    def picture(path, scale=0.9):
+        key = ("p", path, os.path.getmtime(path), scale)
+        if key not in imgs:
+            im = Image.open(path).convert("RGBA")
+            im = im.resize((max(1, int(im.width * scale * kdpi * 0.8)), max(1, int(im.height * scale * kdpi * 0.8))),
+                           Image.LANCZOS)
+            imgs[key] = ImageTk.PhotoImage(im)
+        return imgs[key]
+
+    def sketch_job(k_, pdata, path):
+        """Draw a person's own design of a garment for its card (a worker thread; the card is
+        updated through the queue). Cached by stamp code: a changed design gets a new file."""
+        try:
+            import make_assets
+            import preview
+            import wardrobe as W
+            m_ = {kk: float(vv) for kk, vv in pdata.items()
+                  if not kk.startswith("_") and not isinstance(vv, (dict, list, str))}
+            with sketch_lock:
+                G = W.build_garment(k_, pdata, m_, name=person.get())
+                make_assets._set_accent(C["accent"])
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                preview.sketch_png(G, path + ".tmp.png", px=(240, 150), titles=False, ink=C["accent"],
+                                   fills=make_assets.thumb_fills(), bg=None, lw=1.1)
+                os.replace(path + ".tmp.png", path)
+            q.put(("thumb", (k_, path)))
+        except Exception:
+            pass
 
     def paint_versions():
         import design
+        import fit as fitmod_
         try:
             pdata = load_person(person.get())
         except Exception:
@@ -941,6 +973,19 @@ def gui():
         for k_, l_ in vlabels.items():
             v = design.current_version(pdata, k_)
             l_.configure(text=("Your design: %s" % v) if v else "")
+            lbl, stock = thumb_labels.get(k_, (None, None))
+            if lbl is None:
+                continue
+            if not v:
+                if stock is not None:
+                    lbl.configure(image=stock)
+                continue
+            code = fitmod_.measurement_code(design.stamp_cfg(pdata, k_))
+            path = os.path.join(data_dir(), "cache", "sketch_%s_%s%s.png" % (k_, code, "_dark" if dark else ""))
+            if os.path.exists(path):
+                lbl.configure(image=picture(path))
+            else:
+                threading.Thread(target=sketch_job, args=(k_, pdata, path), daemon=True).start()
     saved_sel = set(settings.get("garments", ["skirt"]))
 
     def paint(k):
@@ -971,6 +1016,7 @@ def gui():
             f.grid(row=i // COLS, column=i % COLS, sticky="nsew", padx=(0, S(14)), pady=(0, S(14)))
             th = asset("thumbs/%s%s.png" % (k, "_dark" if dark else ""), 0.9)
             ws = [tk.Label(f, image=th, bg=C["card"]) if th else tk.Label(f, text="", bg=C["card"])]
+            thumb_labels[k] = (ws[0], th)
             ws[0].pack(padx=S(12), pady=(S(12), S(4)))
             ws.append(lab(f, title, 13, "bold", display=True))
             ws[-1].pack(anchor="w", padx=S(14))
@@ -1921,7 +1967,11 @@ def gui():
         try:
             while True:
                 kind, val = q.get_nowait()
-                if kind == "log":
+                if kind == "thumb":                      # a person's own design drawn for its card
+                    k_, path_ = val
+                    if k_ in thumb_labels and os.path.exists(path_):
+                        thumb_labels[k_][0].configure(image=picture(path_))
+                elif kind == "log":
                     say(val)
                 elif kind == "progress":
                     i, total, label = val

@@ -312,6 +312,10 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 
 ## Change log
 
+- **2026-11-27** — the garment sketch everywhere (item 9): the booklet opens with the front
+  and back of the finished garment, page 1 of every PDF draws it (vector) beside the title,
+  and the app's cards show garment sketches; a person's own design is drawn on its card.
+
 - **2026-11-27** — named versions of a design (item 8): several designs per garment, one
   selected; each built to its own folder and named in the stamp; old person files unchanged.
 

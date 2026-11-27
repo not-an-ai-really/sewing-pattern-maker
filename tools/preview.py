@@ -8,7 +8,8 @@ options, hand-moved outline points).
 
 A shape is (kind, points, style): kind "fill" (closed, filled), "line", "dash" or "dot"
 (points = [centre], style = radius in mm); coordinates in mm, y down, x = 0 the centre of
-the body. designer.py draws them on a canvas; render_png() draws them with matplotlib.
+the body. designer.py draws them on a canvas; draw() / draw_views() with matplotlib (the
+booklet picture, sketch_png(), the PDF cover, the app's cards).
 
 How it is built (a sketch, not a simulation):
   body      the FRONT (BACK) piece's stitching line, cut off at the centre front (back) and
@@ -307,31 +308,69 @@ def extent(shapes):
 FILL = {"body": "#ffffff", "sleeve": "#f1f1f1", "collar": "#e6e6e6"}
 
 
-def render_png(G, path, dark=False):
+def draw(ax, shapes, x, y, w, h, ink="black", fills=None, lw=1.0):
+    """Draw shapes (one view) into the box x, y, w, h of a matplotlib axes whose y runs down
+    (the pattern pages, render_png), scaled to fit and centred. The one drawing routine of
+    the sketch on paper: the booklet picture, the PDF cover and the app's cards use it.
+    Returns the scale (drawing units per mm)."""
+    import matplotlib.pyplot as plt
+    fills = fills or FILL
+    x0, y0, x1, y1 = extent(shapes)
+    k = min(w / max(x1 - x0, 1e-6), h / max(y1 - y0, 1e-6))
+    ox = x + (w - (x1 - x0) * k) / 2 - x0 * k
+    oy = y + (h - (y1 - y0) * k) / 2 - y0 * k
+    for kind, q, st in shapes:
+        a = np.asarray(q, float) * k + [ox, oy]
+        if kind == "fill":
+            ax.add_patch(plt.Polygon(a, closed=True, facecolor=fills.get(st, "#ffffff"), edgecolor="none"))
+        elif kind == "dot":
+            ax.add_patch(plt.Circle(a[0], st * k, fill=False, edgecolor=ink, lw=0.8 * lw))
+        else:
+            ax.plot(a[:, 0], a[:, 1], color=ink, lw=(1.2 if kind == "line" else 0.8) * lw,
+                    ls="-" if kind == "line" else (0, (4, 3)), solid_capstyle="round")
+    return k
+
+
+def draw_views(ax, V, x, y, w, h, gap=0.08, titles=False, ink="black", fills=None, lw=1.0, which=("front", "back")):
+    """The views side by side in one box (same scale for both), optional FRONT / BACK titles."""
+    ext = [extent(V[v]) for v in which]
+    tw = sum(e[2] - e[0] for e in ext)
+    th = max(e[3] - e[1] for e in ext)
+    room_h = h * (0.88 if titles else 1.0)
+    k = min(w * (1 - gap * (len(which) - 1)) / max(tw, 1e-6), room_h / max(th, 1e-6))
+    cx = x + (w - (tw * k + gap * w * (len(which) - 1))) / 2
+    top = y + (h - room_h)
+    for v, e in zip(which, ext):
+        vw = (e[2] - e[0]) * k
+        draw(ax, V[v], cx, top, vw, room_h, ink=ink, fills=fills, lw=lw)
+        if titles:
+            ax.text(cx + vw / 2, y, v.upper(), ha="center", va="top", fontsize=7, color=ink)
+        cx += vw + gap * w
+    return k
+
+
+def sketch_png(G, path, px=(640, 400), which=("front", "back"), titles=True, ink="black", fills=None,
+               bg="#ffffff", lw=1.0):
+    """A picture of the sketch: the booklet's (both views) or an app card's (front only,
+    transparent: bg None)."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    V = views(G)
-    fig, axs = plt.subplots(1, 2, figsize=(9, 6), dpi=80)
-    for ax, key in zip(axs, ("front", "back")):
-        for kind, q, st in V[key]:
-            a = np.array(q)
-            if kind == "fill":
-                ax.add_patch(plt.Polygon(a, closed=True, facecolor=FILL[st], edgecolor="none"))
-            elif kind == "dot":
-                ax.add_patch(plt.Circle(a[0], st, fill=False, edgecolor="black", lw=0.8))
-            else:
-                ax.plot(a[:, 0], a[:, 1], color="black", lw=1.2 if kind == "line" else 0.8,
-                        ls="-" if kind == "line" else (0, (4, 3)))
-        x0, y0, x1, y1 = extent(V[key])
-        ax.set_xlim(x0 - 30, x1 + 30)
-        ax.set_ylim(y1 + 30, y0 - 30)
-        ax.set_aspect("equal")
-        ax.axis("off")
-        ax.set_title(key.upper(), fontsize=10)
-    fig.patch.set_facecolor("#dddddd")
-    fig.savefig(path)
+    fig = plt.figure(figsize=(px[0] / 100, px[1] / 100), dpi=100)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, px[0])
+    ax.set_ylim(px[1], 0)
+    ax.axis("off")
+    draw_views(ax, views(G), 0.04 * px[0], 0.05 * px[1], 0.92 * px[0], 0.90 * px[1], titles=titles,
+               ink=ink, fills=fills, lw=lw, which=which)
+    if bg:
+        fig.patch.set_facecolor(bg)
+    fig.savefig(path, transparent=bg is None, facecolor=bg if bg else "none")
     plt.close(fig)
+
+
+def render_png(G, path, dark=False):
+    sketch_png(G, path, px=(720, 480), bg="#dddddd")
 
 
 def selftest():
@@ -379,6 +418,44 @@ def selftest():
     design.store(r, "vest", {"collar": "none", "lower_pockets": False, "chest_pocket": False}, [])
     n1 = len(views(W.build_garment("vest", r, m))["front"])
     check(n1 < n0 - 6, "collar and pockets switched off: the front view loses them (%d shapes -> %d)" % (n0, n1))
+
+    # the sketch everywhere (IMPROVEMENTS.md, 9): the booklet and page 1 of the PDF of an
+    # edited vest show the edited silhouette
+    import contextlib
+    import io
+    import json
+    import shutil
+    import tempfile
+    import paper
+    edited = copy.deepcopy(raw)
+    design.store(edited, "vest", {}, [{"piece": "FRONT", "at": list(run[len(run) // 2 - 1] if len(run) > 2 else
+                                                                   (run[0] + run[-1]) / 2), "d": [40, 0], "r": 200}])
+    tmp = tempfile.mkdtemp()
+    try:
+        got = {}
+        for label, cfg in (("standard", raw), ("edited", edited)):
+            pth = os.path.join(tmp, label + ".json")
+            with open(pth, "w") as f:
+                json.dump(cfg, f)
+            out = os.path.join(tmp, label)
+            with contextlib.redirect_stdout(io.StringIO()):
+                W.main(["--only", "vest", "--measurements", pth, "--out", out, "--no-steps"])
+            G = W.build_garment("vest", cfg, m)
+            gdir = os.path.join(out, *G.folder.split("/"))
+            png = os.path.join(gdir, "sketch.png")
+            booklet = open(os.path.join(gdir, "vest.html"), encoding="utf-8").read()
+            paper.make_pdf(G, os.path.join(tmp, label + ".pdf"))
+            got[label] = (os.path.exists(png) and "sketch.png" in booklet,
+                          open(png, "rb").read() if os.path.exists(png) else b"",
+                          extent(G.cover_sketch["front"]) if G.cover_sketch else None)
+        (bs, ps, es), (be, pe, ee) = got["standard"], got["edited"]
+        check(bs and be and ps != pe, "the booklet shows the sketch, and the edited vest's sketch differs from the "
+                                      "standard vest's")
+        check(es and ee and ee[2] - ee[0] > es[2] - es[0] + 20,
+              "page 1 of the PDF draws the sketch, the edited vest's front %.0f mm wider than the standard's" % (
+                  (ee[2] - ee[0]) - (es[2] - es[0]) if es and ee else 0))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

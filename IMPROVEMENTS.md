@@ -146,6 +146,13 @@ person file still loads.
 
 ## 9. The sketch everywhere
 
+**Done 2026-11-27**, except the last bullet (a better sketch of lapels, side panels,
+two-piece sleeves, hoods, cuffs and flaps), which is still open. `preview.draw` /
+`draw_views` / `sketch_png` are the one drawing routine; page 1 has the sketch at the top
+right (under the 4 in square there was no room on Letter paper); the app draws a person's
+own design for its card in a background thread, cached by stamp code in
+`Documents\Sewing Patterns\cache`.
+
 **Missing.** The front / back sketch exists only in the design window.
 
 **Where.** `preview.views(G)` returns shapes; `preview.render_png` draws them with

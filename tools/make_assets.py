@@ -3,7 +3,7 @@
 make_assets.py — images for the app (tools/app.py), written to assets/:
 
     icon.ico, icon.png          the app icon (title bar, taskbar, the .exe)
-    thumbs/<garment>[_dark].png small picture of each garment: its main pattern pieces
+    thumbs/<garment>[_dark].png small picture of each garment: its front and back (preview.py)
     body_upper[_dark].png       measuring diagrams, numbered like the fields in the app
     body_lower[_dark].png       (_dark: drawn in the dark theme's accent colour)
     body_lengths[_dark].png
@@ -107,7 +107,19 @@ def draw_diagram(name, items, path, px=(260, 460)):
 
 # ------------------------------------------------------------------ garment thumbnails
 
+def thumb_fills():
+    r, g, b, a = FILL
+    return {"body": (r, g, b, a), "sleeve": (r, g, b, a * 0.6), "collar": (r, g, b, a * 1.8)}
+
+
 def draw_thumb(G, path, px=(240, 150)):
+    """The finished garment, front and back (preview.py), as the app's cards show a person's
+    own design, so the stock pictures and the designs look alike."""
+    import preview
+    preview.sketch_png(G, path, px=px, titles=False, ink=ACCENT, fills=thumb_fills(), bg=None, lw=1.1)
+
+
+def draw_pieces_thumb(G, path, px=(240, 150)):
     """The garment's biggest pieces (cut lines) side by side, scaled to fit."""
     pcs = sorted(G.pieces, key=lambda pc: -(pc.bbox[1] - pc.bbox[0]) * (pc.bbox[3] - pc.bbox[2]))[:4]
     fig = plt.figure(figsize=(px[0] / 100, px[1] / 100), dpi=100)

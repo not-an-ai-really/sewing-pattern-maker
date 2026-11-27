@@ -9,6 +9,7 @@ pyinstaller --noconfirm --clean --onefile --windowed --name SewingPatternMaker ^
   --hidden-import export --hidden-import compare --hidden-import fit --hidden-import muslin ^
   --hidden-import garments --hidden-import coats --hidden-import womens ^
   --hidden-import labels --hidden-import design --hidden-import designer --hidden-import preview ^
+  --hidden-import make_assets ^
   --hidden-import drafting --hidden-import pattern_tool --hidden-import sv_ttk --collect-data sv_ttk ^
   --add-data "assets;assets" --icon assets\icon.ico --add-data "models\womens_sample.json;models" --add-data "models\mens_sample.json;models" ^
   --exclude-module scipy --exclude-module pandas --exclude-module IPython --exclude-module PyQt5 ^

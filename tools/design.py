@@ -273,6 +273,20 @@ def folder(cfg, garment):
     return garment if not cur else garment + "/" + safe_name(cur)
 
 
+def stamp_cfg(cfg, garment):
+    """What a garment's stamp code is made from (fit.measurement_code): the person's file
+    without designs, plus this garment's selected version only (named, unless it is the
+    old unnamed design), so editing the vest does not date the shirt."""
+    own = {k: v for k, v in (cfg or {}).items() if k != "design"}
+    cur, vers = _entry(cfg, garment)
+    if cur:
+        mine = dict(vers[cur])
+        if cur != OLD_NAME:
+            mine["version"] = cur
+        own["design"] = {garment: mine}
+    return own
+
+
 def for_garment(cfg, garment, version=CURRENT):
     """{'options', 'edits', 'link', 'version'} of a garment's selected version (or of the
     named one; version None = the standard design), cleaned."""

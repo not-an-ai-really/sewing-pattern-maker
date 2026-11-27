@@ -365,14 +365,26 @@ def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece,
     x, y = MARGIN, MARGIN
     ax.text(x, y, "%s — paper pattern (%s)" % (G.title, paper.upper()), fontsize=15,
             fontweight="bold", va="top")
+    # top right: the finished garment, front and back, drawn (vector) from these very pieces,
+    # so a print of one design cannot be mistaken for another
+    G.cover_sketch = None
+    try:
+        import preview
+        V = preview.views(G)
+        preview.draw_views(ax, V, pw - MARGIN - 62, MARGIN - 2, 62, 32, titles=True, ink=INK, lw=0.6)
+        G.cover_sketch = V
+    except Exception:                             # a sketch is a nicety: never fail the PDF for it
+        pass
     y += 9
     if getattr(G, "stamp", None):
         ax.text(x, y - 1.5, "for " + G.stamp + "  (the same on every page and piece)", fontsize=8,
                 va="top", color=(0.3, 0.3, 0.3))
         y += 5
     ax.text(x, y, _wrap("%d pieces on %d pattern pages (%d across x %d down) + these 2 pages. %s" % (
-        len(placed), len(pids), cols, rows, G.blurb), 120), fontsize=7.5, va="top", linespacing=1.3)
+        len(placed), len(pids), cols, rows, G.blurb), 88), fontsize=7.5, va="top", linespacing=1.3)
     y += 13
+    if G.cover_sketch is not None:
+        y = max(y, MARGIN + 33)                   # the steps start below the sketch
     blank_note = (" Pages with nothing on them are NOT included: %s (leave a gap there)." %
                   ", ".join(blanks)) if blanks else ""
     if g.mode == "notrim":

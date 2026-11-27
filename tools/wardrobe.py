@@ -633,9 +633,21 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
     rel = lambda p: os.path.relpath(p, gdir).replace("\\", "/")
     h = ["<!doctype html><html><head><meta charset='utf-8'><title>%s</title><style>%s</style></head><body>"
          % (html.escape(G.title), CSS)]
-    h.append("<p class='small'><a href='../index.html'>&larr; wardrobe</a></p>")
+    up = "../" * (getattr(G, "folder", G.key).count("/") + 1)        # a version is one folder deeper
+    h.append("<p class='small'><a href='%sindex.html'>&larr; wardrobe</a></p>" % up)
     h.append("<h1>%s%s</h1><p>%s</p>" % (html.escape(G.title), (" &mdash; " + html.escape(G.version))
                                          if getattr(G, "version", None) else "", html.escape(G.blurb)))
+    # the finished garment, front and back, drawn from these very pieces (preview.py)
+    try:
+        import preview
+        preview.sketch_png(G, os.path.join(gdir, "sketch.png"))
+        import design
+        own = design.describe(G.key, G.design["options"]) if getattr(G, "design", None) else []
+        h.append("<p><img src='sketch.png' alt='front and back of the finished garment' "
+                 "style='max-width:560px;width:100%%;border:1px solid #ddd'></p>%s" % (
+                     ("<p class='small'>Your design: %s.</p>" % html.escape("; ".join(own))) if own else ""))
+    except Exception as ex:                     # a sketch is a nicety: never fail the booklet for it
+        h.append("<p class='small'>(No sketch: %s)</p>" % html.escape(str(ex)))
     h.append("<h2>1. Finished measurements</h2><table><tr><th>Measurement</th><th>Finished garment</th></tr>")
     for lab, v in G.finished:
         h.append("<tr><td>%s</td><td>%s</td></tr>" % (html.escape(lab), _fmt(v)))
@@ -892,14 +904,7 @@ def build_garment(gname, raw, m, style=None, name=None):
     # date the shirt, and two versions of the vest get different codes and their own folder
     G.version = D["version"]
     G.folder = design.folder(raw, gname)
-    own = {k: v for k, v in raw.items() if k != "design"}
-    if G.version:
-        cur, vers = design._entry(raw, gname)
-        mine = dict(vers[G.version])
-        if G.version != design.OLD_NAME:
-            mine["version"] = G.version
-        own["design"] = {gname: mine}
-    G.stamp = fit.stamp(own, name or fit.person_name(raw), st)
+    G.stamp = fit.stamp(design.stamp_cfg(raw, gname), name or fit.person_name(raw), st)
     if G.version:
         G.stamp += " · " + G.version
     for pc in G.pieces:
