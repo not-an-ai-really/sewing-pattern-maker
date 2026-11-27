@@ -22,7 +22,7 @@ import numpy as np
 
 from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rounded_rect_bottom,
                       Outline, Piece, Garment, GARMENT_BLOCK, body_block, armhole_notch,
-                      sleeve_base, one_piece_sleeve, MM_PER_IN, block)
+                      sleeve_base, one_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN)
 from fit import scaled_ease
 import design
 import garments
@@ -293,6 +293,13 @@ def make_winter_coat(m):
     bk, sxb = basic_back(G, T, b, SA, NSA, HEM, flare=12.0)
     fr, hem_y, sxf = zip_front(G, T, b, SA, NSA, HEM, fd, flare=12.0)
     pw, ph, px, py = 230.0, 250.0, 50.0, wy + 40
+    if has_lp:
+        # a shorter coat: the pocket moves up toward the waist, then gets smaller
+        q, c = fit_inside(fr.seam, lambda q: [x + P(q["px"], q["py"]) for x in rounded_rect_bottom(q["pw"], q["ph"], 30)]
+                          + ([P(q["px"] - 5, q["py"] - 20), P(q["px"] + q["pw"] + 5, q["py"] - 20)] if has_fl else []),
+                          dict(px=px, py=py, pw=pw, ph=ph), [("py", wy - 60), ("ph", 160.0), ("pw", 180.0)])
+        pw, ph, px, py = q["pw"], q["ph"], q["px"], q["py"]
+        G.check_min("winter coat lower pocket inside the front (mm)", c, PLACE_MIN)
     fin = [q + P(px, py) for q in rounded_rect_bottom(pw, ph, 30)]
     if has_lp:
         fr.lines.append((fin + [fin[0]], "place"))
@@ -425,6 +432,11 @@ def make_summer_jacket(m):
     fr, hem_y, sxf = zip_front(G, T, b, SA, NSA, HEM, fd, flare=6.0)
     wl, wy0, wx0 = 170.0, wy + 95, 55.0
     if has_wp:
+        q, c = fit_inside(fr.seam, lambda q: [P(q["x"], q["y"] - 7.5), P(q["x"] + q["l"], q["y"] - 7.5),
+                                              P(q["x"], q["y"] + 7.5), P(q["x"] + q["l"], q["y"] + 7.5)],
+                          dict(x=wx0, y=wy0, l=wl), [("y", wy - 40), ("x", 40.0), ("l", 140.0)])
+        wl, wy0, wx0 = q["l"], q["y"], q["x"]
+        G.check_min("summer jacket welt pocket inside the front (mm)", c, PLACE_MIN)
         welt_marks(fr, wx0, wy0, wl, "WELT POCKET")
     fr.holes.append((P(32, hem_y(32) - 14), P(32, hem_y(32) - 28)))
     fr.texts.append((P(40, hem_y(40) - 20), "CORD EYELET", 9, 0))
@@ -519,11 +531,23 @@ def make_work_coat(m, hood=False):
     bk, sxb = basic_back(G, T, b, SA, NSA, HEM, flare=8.0)
     fr, hem_y, sxf = zip_front(G, T, b, SA, NSA, HEM, fd, flare=8.0)
     pw, ph, px, py = 220.0, 240.0, 50.0, wy + 45
+    if has_lp:
+        q, c = fit_inside(fr.seam, lambda q: [x + P(q["px"], q["py"]) for x in rounded_rect_bottom(q["pw"], q["ph"], 25)],
+                          dict(px=px, py=py, pw=pw, ph=ph), [("py", wy - 60), ("ph", 150.0), ("pw", 170.0)])
+        pw, ph, px, py = q["pw"], q["ph"], q["px"], q["py"]
+        G.check_min("work coat lower pocket inside the front (mm)", c, PLACE_MIN)
     fin = [q + P(px, py) for q in rounded_rect_bottom(pw, ph, 25)]
     if has_lp:
         fr.lines.append((fin + [fin[0]], "place"))
         fr.texts.append((P(px + 12, py + 32), "LOWER POCKET", 13, 0))
     cw, ch, cx, cy = 150.0, 170.0, 70.0, sd - 60
+    if has_cp or has_cf:
+        # a small front: toward the centre front, then lower, then smaller (flap line included)
+        q, c = fit_inside(fr.seam, lambda q: [x + P(q["cx"], q["cy"]) for x in rounded_rect_bottom(q["cw"], q["ch"], 15)]
+                          + ([P(q["cx"] - 5, q["cy"] - 18), P(q["cx"] + q["cw"] + 5, q["cy"] - 18)] if has_cf else []),
+                          dict(cx=cx, cy=cy, cw=cw, ch=ch), [("cx", 40.0), ("cy", sd - 10), ("cw", 110.0), ("ch", 130.0)])
+        cw, ch, cx, cy = q["cw"], q["ch"], q["cx"], q["cy"]
+        G.check_min("work coat chest pocket inside the front (mm)", c, PLACE_MIN)
     cfin = [q + P(cx, cy) for q in rounded_rect_bottom(cw, ch, 15)]
     if has_cp:
         fr.lines.append((cfin + [cfin[0]], "place"))
@@ -758,6 +782,11 @@ def make_pajamas(m):
         fr.buttons.append((P(0, y), 7))
         fr.holes.append((P(0, y - 3), P(0, y + 15)))
     pw, ph, px, py = 130.0, 150.0, 80.0, sd - 60
+    if has_cp:
+        q, c = fit_inside(fr.seam, lambda q: [x + P(q["px"], q["py"]) for x in rounded_rect_bottom(q["pw"], q["ph"], 15)],
+                          dict(px=px, py=py, pw=pw, ph=ph), [("px", 40.0), ("py", sd - 20), ("pw", 100.0), ("ph", 120.0)])
+        pw, ph, px, py = q["pw"], q["ph"], q["px"], q["py"]
+        G.check_min("pajama chest pocket inside the front (mm)", c, PLACE_MIN)
     pk_fin = [q + P(px, py) for q in rounded_rect_bottom(pw, ph, 15)]
     if has_cp:
         fr.lines.append((pk_fin + [pk_fin[0]], "place"))

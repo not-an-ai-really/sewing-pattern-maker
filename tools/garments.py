@@ -24,7 +24,7 @@ import numpy as np
 from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_y, rot,
                       hline_inside, rect, rounded_rect_bottom, mirror_x, Outline, Piece,
                       Garment, GARMENT_BLOCK, body_block, armhole_notch, sleeve_base,
-                      one_piece_sleeve, two_piece_sleeve, MM_PER_IN, block)
+                      one_piece_sleeve, two_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN)
 from fit import scaled_ease
 import design
 
@@ -73,7 +73,12 @@ def rect_piece(T, name, w, h, cuts, sa=10.0, info=None, fold_line=None, vertical
 
 def added_patch_pockets(G, T, fr, x, y, w, h, n, name, where, top=30.0, r=14.0):
     """A patch pocket the standard design does not have: its placement on `fr`, the piece,
-    and its own sewing step (so call this where that step belongs in the order)."""
+    and its own sewing step (so call this where that step belongs in the order). On a
+    piece too small for it, it moves toward x = 0 and down, then gets smaller (fit_inside)."""
+    q, c = fit_inside(fr.seam, lambda q: [p + P(q["x"], q["y"]) for p in rounded_rect_bottom(q["w"], q["h"], r)],
+                      dict(x=x, y=y, w=w, h=h), [("x", min(x, 40.0)), ("y", y + 40), ("w", 0.75 * w), ("h", 0.8 * h)])
+    x, y, w, h = q["x"], q["y"], q["w"], q["h"]
+    G.check_min("%s inside %s (mm)" % (name.lower(), fr.name.lower()), c, PLACE_MIN)
     fin = [q + P(x, y) for q in rounded_rect_bottom(w, h, r)]
     fr.lines.append((fin + [fin[0]], "place"))
     fr.texts.append((P(x + 6, y + 24), name, 11, 0))
@@ -314,7 +319,15 @@ def make_shirt(m):
         fr.buttons.append((P(0, y), 5.5))
         fr.holes.append((P(0, y - 3), P(0, y + 13)))
     pw, ph, px, py = 125.0, 145.0, 75.0, sd - 70
-    pk_fin = [q + P(px, py) for q in [P(0, 0), P(pw, 0), P(pw, ph - 18), P(pw / 2, ph), P(0, ph - 18)]]
+    shape = lambda q: [x + P(q["px"], q["py"]) for x in [P(0, 0), P(q["pw"], 0), P(q["pw"], q["ph"] - 18),
+                                                         P(q["pw"] / 2, q["ph"]), P(0, q["ph"] - 18)]]
+    if has_pocket:
+        # a small front: toward the centre front, then lower, then smaller
+        q, c = fit_inside(fr.seam, shape, dict(px=px, py=py, pw=pw, ph=ph),
+                          [("px", 40.0), ("py", sd - 30), ("pw", 100.0), ("ph", 120.0)])
+        pw, ph, px, py = q["pw"], q["ph"], q["px"], q["py"]
+        G.check_min("shirt chest pocket inside the front (mm)", c, PLACE_MIN)
+    pk_fin = shape(dict(px=px, py=py, pw=pw, ph=ph))
     if has_pocket:
         fr.lines.append((pk_fin + [pk_fin[0]], "place"))
         fr.texts.append((P(px + 8, py + 25), "CHEST POCKET", 11, 0))
@@ -627,16 +640,16 @@ def make_vest(m):
     collar, zipped, nbut = opt["collar"], opt["closure"] == "zip", opt["buttons"]
     lower, chest = opt["lower_pockets"], opt["chest_pocket"]
     flaps = lower and opt["flaps"]
-    pockets = [s for s, on in (("two flapped patch pockets" if flaps else "two patch pockets", lower),
-                               ("a chest pocket", chest)) if on]
+    def blurb():
+        pockets = [s for s, on in (("two flapped patch pockets" if flaps else "two patch pockets", lower),
+                                   ("a chest pocket", chest)) if on]
+        return "%s vest%s%s. Unlined: front and back neck facings, bias-bound armholes." % (
+            "Zip-front" if zipped else "Button-front",
+            {"stand": " with a stand-up collar", "point": " with a point collar", "none": ", collarless"}[collar],
+            (("," if collar != "none" else " with") + " " + " and ".join(pockets)) if pockets else "")
     G = Garment("vest", "Vest", "V",
                 {"self": ("medium-weight twill, canvas, corduroy or wool", 1450),
-                 "interfacing": ("light-medium fusible interfacing", 1120)},
-                "%s vest%s%s. Unlined: front and back neck facings, bias-bound armholes." % (
-                    "Zip-front" if zipped else "Button-front",
-                    {"stand": " with a stand-up collar", "point": " with a point collar",
-                     "none": ", collarless"}[collar],
-                    (("," if collar != "none" else " with") + " " + " and ".join(pockets)) if pockets else ""))
+                 "interfacing": ("light-medium fusible interfacing", 1120)}, blurb())
     T = G.title.upper()
     SA, NSA, HEM = 15.0, 10.0, 15.0
     hy, wy, sd = b["hy"], b["wy"], b["sd"]
@@ -674,7 +687,27 @@ def make_vest(m):
     o.path(b["front_neck"], NSA, "neck")
     fr = G.add(Piece.build(T, "FRONT", o, NSA, [("self", 2, "pair")]))
     fr.notch(P(xf + (sxf - xf) * (wy - sd) / (hy - sd), wy), "A")
+    cw, ch, cx, cy = 130.0, 150.0, 75.0, sd - 15
+    if chest:
+        # a small front: toward the centre front, then lower, then narrower (fit_inside)
+        q, c = fit_inside(fr.seam, lambda q: [x + P(q["cx"], q["cy"]) for x in rounded_rect_bottom(q["cw"], q["ch"], 15)],
+                          dict(cx=cx, cy=cy, cw=cw, ch=ch), [("cx", 32.0), ("cy", sd + 40), ("cw", 90.0), ("ch", 110.0)])
+        cw, ch, cx, cy = q["cw"], q["ch"], q["cx"], q["cy"]
+        G.check_min("vest chest pocket inside the front (mm)", c, PLACE_MIN)
     pw, ph, px, py = 190.0, 210.0, 60.0, wy - 30
+    if lower:
+        # a shorter vest: the pocket moves up toward the waist (never closer than 25 mm to the
+        # chest pocket), then gets smaller; a vest too short for it has none
+        top = max(wy - 120, (cy + ch + 25 + (18 if flaps else 0)) if chest else 0)
+        q, c = fit_inside(fr.seam, lambda q: [x + P(q["px"], q["py"]) for x in rounded_rect_bottom(q["pw"], q["ph"], 30)]
+                          + ([P(q["px"] - 5, q["py"] - 18), P(q["px"] + q["pw"] + 5, q["py"] - 18)] if flaps else []),
+                          dict(px=px, py=py, pw=pw, ph=ph), [("py", min(py, top)), ("ph", 120.0), ("pw", 150.0)])
+        pw, ph, px, py = q["pw"], q["ph"], q["px"], q["py"]
+        if c < PLACE_MIN:
+            lower = flaps = False
+            G.blurb = blurb()
+            G.prep.append("No lower pockets: this vest ends %.0f mm below the waist, too short for them "
+                          "(they would reach the hem)." % (hy - wy))
     if lower:
         fin = [q + P(px, py) for q in rounded_rect_bottom(pw, ph, 30)]
         fr.lines.append((fin + [fin[0]], "place"))
@@ -682,7 +715,6 @@ def make_vest(m):
     if flaps:
         fr.lines.append(([P(px - 5, py - 18), P(px + pw + 5, py - 18)], "pocket"))
         fr.texts.append((P(px + 10, py - 26), "FLAP LINE", 11, 0))
-    cw, ch, cx, cy = 130.0, 150.0, 75.0, sd - 15
     if chest:
         cfin = [q + P(cx, cy) for q in rounded_rect_bottom(cw, ch, 15)]
         fr.lines.append((cfin + [cfin[0]], "place"))
@@ -910,15 +942,15 @@ def make_jacket(m):
     opt = design.opts(m, "jacket")
     collar, nbut, lower, chest = opt["collar"], opt["buttons"], opt["lower_pockets"], opt["chest_pocket"]
     words = {4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
+    def blurb():
+        return "Unlined button-front work jacket: %s, %s buttons, %sone-piece set-in sleeves." % (
+            {"point": "point collar", "stand": "stand-up collar", "none": "no collar"}[collar], words[nbut],
+            {(True, True): "two lower patch pockets and a chest pocket, ",
+             (True, False): "two lower patch pockets, ", (False, True): "a chest pocket, ",
+             (False, False): ""}[(lower, chest)])
     G = Garment("jacket", "Chore jacket", "J",
                 {"self": ("cotton canvas, duck, denim or heavy twill", 1450),
-                 "interfacing": ("medium fusible interfacing", 1120)},
-                "Unlined button-front work jacket: %s, %s buttons, %sone-piece set-in sleeves." % (
-                    {"point": "point collar", "stand": "stand-up collar", "none": "no collar"}[collar],
-                    words[nbut],
-                    {(True, True): "two lower patch pockets and a chest pocket, ",
-                     (True, False): "two lower patch pockets, ", (False, True): "a chest pocket, ",
-                     (False, False): ""}[(lower, chest)]))
+                 "interfacing": ("medium fusible interfacing", 1120)}, blurb())
     T = G.title.upper()
     SA, NSA, HEM = 15.0, 10.0, 35.0
     hy, wy, sd = b["hy"], b["wy"], b["sd"]
@@ -966,12 +998,27 @@ def make_jacket(m):
     for y in by:
         fr.buttons.append((P(0, y), 11))
         fr.holes.append((P(-3, y), P(22, y)))
+    cw, ch, cx, cy = 150.0, 170.0, 60.0, sd - 50
+    if chest:
+        q, c = fit_inside(fr.seam, lambda q: [x + P(q["cx"], q["cy"]) for x in rounded_rect_bottom(q["cw"], q["ch"], 15)],
+                          dict(cx=cx, cy=cy, cw=cw, ch=ch), [("cx", 40.0), ("cy", sd), ("cw", 110.0), ("ch", 130.0)])
+        cw, ch, cx, cy = q["cw"], q["ch"], q["cx"], q["cy"]
+        G.check_min("jacket chest pocket inside the front (mm)", c, PLACE_MIN)
     pw, ph, px, py = 210.0, 230.0, 45.0, wy + 25
+    if lower:
+        top = max(wy - 60, (cy + ch + 25) if chest else 0)
+        q, c = fit_inside(fr.seam, lambda q: [x + P(q["px"], q["py"]) for x in rounded_rect_bottom(q["pw"], q["ph"], 25)],
+                          dict(px=px, py=py, pw=pw, ph=ph), [("py", min(py, top)), ("ph", 140.0), ("pw", 170.0)])
+        pw, ph, px, py = q["pw"], q["ph"], q["px"], q["py"]
+        if c < PLACE_MIN:
+            lower = False
+            G.blurb = blurb()
+            G.prep.append("No lower pockets: this jacket ends %.0f mm below the waist, too short for "
+                          "them (they would reach the hem)." % (hy - wy))
     if lower:
         fin = [q + P(px, py) for q in rounded_rect_bottom(pw, ph, 25)]
         fr.lines.append((fin + [fin[0]], "place"))
         fr.texts.append((P(px + 12, py + 30), "PATCH POCKET", 13, 0))
-    cw, ch, cx, cy = 150.0, 170.0, 60.0, sd - 50
     if chest:
         cfin = [q + P(cx, cy) for q in rounded_rect_bottom(cw, ch, 15)]
         fr.lines.append((cfin + [cfin[0]], "place"))
@@ -1290,7 +1337,8 @@ def make_sport_coat(m):
     fr.lines.append(([R0, Bp], "roll"))
     fr.texts.append(((R0 + Bp) / 2 + P(12, 0), "ROLL LINE", 11, -math.degrees(math.atan2(r[1], r[0]))))
     fr.lines.append(([P(0, b["fnd"] + 40), P(0, hy + fd - 5)], "cf"))
-    for y in (y_break, y_break + 100):
+    # two buttons 100 mm apart, closer on a coat cut short (the second stays 45 mm above the hem)
+    for y in (y_break, y_break + max(60.0, min(100.0, hy - 45 - y_break))):
         fr.buttons.append((P(0, y), 10))
         fr.holes.append((P(-3, y), P(24, y)))
     yp = wy + 75
@@ -1312,9 +1360,17 @@ def make_sport_coat(m):
     for a, c in hline_inside(spoly, yp, X0, X1):
         sp_.lines.append(([P(a + sp_.combined_dx, yp), P(c + sp_.combined_dx, yp)], "pocket"))
     wy0 = sd - 20
+    cwl = 105.0                                   # chest welt length (the CHEST WELT piece)
     if has_chest:
-        fr.lines.append(([P(150, wy0 + 8), P(255, wy0 - 10)], "pocket"))
-        fr.texts.append((P(150, wy0 + 30), "CHEST WELT (LEFT)", 11, 0))
+        # on a narrow front the welt moves toward the centre front, then lower, then gets
+        # shorter, until it is clear of the armhole
+        welt_at = lambda q: [P(q["x"], wy0 + 8 + q["dy"]), P(q["x"] + q["l"], wy0 - 10 + q["dy"])]
+        q, c = fit_inside(fr.seam, welt_at, dict(x=150.0, dy=0.0, l=cwl), [("x", 95.0), ("dy", 45.0), ("x", 45.0),
+                                                                        ("l", 85.0)])
+        cwl = q["l"]
+        G.check_min("sport coat chest welt inside the front (mm)", c, PLACE_MIN)
+        fr.lines.append((welt_at(q), "pocket"))
+        fr.texts.append((P(q["x"], wy0 + 30 + q["dy"]), "CHEST WELT (LEFT)", 11, 0))
     fr.grain = (P(60, 160), P(60, wy - 40))
     fr.label_at = P(118, wy + 200)          # centred in the width below the pocket mouth
     fr.info = ["lapel %.0f mm; break (K) at top button" % Wl, "holes: wearer's LEFT front"]
@@ -1390,13 +1446,13 @@ def make_sport_coat(m):
     jet = G.add(rect_piece(T, "JETTING", pk_len + 40, 50, [("self", 4, "two"), ("interfacing", 4, "two")],
                            info=["fold lengthwise: 5 mm jets"], vertical=False))
     with G.feature(has_chest):
-        welt = G.add(rect_piece(T, "CHEST WELT", 105, 50, [("self", 1, "single"), ("interfacing", 1, "single")],
-                                info=["finished 105 x 25"], fold_line=25, vertical=False))
+        welt = G.add(rect_piece(T, "CHEST WELT", cwl, 50, [("self", 1, "single"), ("interfacing", 1, "single")],
+                                info=["finished %.0f x 25" % cwl], fold_line=25, vertical=False))
     fbag = G.add(rect_piece(T, "FLAP POCKET BAG" if has_flaps else "HIP POCKET BAG", pk_len + 30, 460,
                             [("pocketing", 2, "two")],
                             info=["fold at the middle: 230 deep"], fold_line=230))
     with G.feature(has_chest):
-        cbag = G.add(rect_piece(T, "CHEST POCKET BAG", 135, 330, [("pocketing", 1, "single")],
+        cbag = G.add(rect_piece(T, "CHEST POCKET BAG", cwl + 30, 330, [("pocketing", 1, "single")],
                                 info=["fold at the middle"], fold_line=165))
 
     # ---- LINING
@@ -1509,7 +1565,7 @@ def make_sport_coat(m):
     if has_chest:
         G.step("Chest welt pocket (left front)",
                ["Fold %s right sides together on its fold line, sew the ends at 10 mm, turn, press "
-                "(finished 105 x 25 mm)." % welt.ref,
+                "(finished %.0f x 25 mm)." % (welt.ref, cwl),
                 "Lay it below the chest welt line on the LEFT front, raw edges on the line, and "
                 "stitch at 10 mm. Lay one end of %s above the line and stitch 10 mm away. Cut "
                 "between, snip the corners, turn the bag through, press the welt up, and stitch its "

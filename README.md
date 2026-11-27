@@ -124,8 +124,12 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
   collar stand (and the collar on it), neckband or hood is lengthened or shortened to it;
   change the trouser waist and both waistband halves follow. Facings and linings drawn on
   the same line as the shell move with it.
-- A red note appears when something still does not match: two-piece sleeves and some
-  lining seams are not followed yet (see `IMPROVEMENTS.md`).
+- **Pockets and buttons move too.** Drag a pocket placement (pocket, flap line, welt) to move
+  it, words and all; drag the top or bottom button to respace the row (a row only moves along
+  itself). Placements you have not moved follow a reshaped outline near them, fading out over
+  80 mm, and fold, hem and centre lines, darts and the grain arrow follow it too.
+- A red note appears when something still does not match: a placement pushed within 6 mm of
+  the stitching line, two-piece sleeves and some lining seams (see `IMPROVEMENTS.md`).
 
 Save writes the design into the person's file under `"design"` (see `tools/design.py`); the
 next build uses it, lists it under "before you sew" in the booklet, and the stamp code on
@@ -300,6 +304,14 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — pockets fit their piece. Every pocket placement is drafted at least 6 mm
+  inside its piece (`drafting.fit_inside`): on a small or short front it moves toward the
+  centre front or up toward the waist first, then gets smaller (the pocket piece with it); a
+  lower pocket that still cannot fit is left out with a note. This fixes chest pockets that
+  crossed the armhole on small bodies (shirt, pajamas, jackets, work coat, sport coat welt,
+  which crossed it even on the reference body) and lower pockets that reached past the hem
+  of tops made shorter. Design: pockets and button rows can be dragged (item 6).
 
 - **2026-11-27** — lengths follow height. Tops, jackets and coats used to end a fixed
   distance from the back neck, so the shorter the person, the further the hem hung below

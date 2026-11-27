@@ -33,6 +33,17 @@ by `d`, and the outline within `r` mm along the seam follows.
 
 ## 6. Move what is inside a piece
 
+**Done 2026-11-27.** As planned, with these differences: marks are found from the drawing
+(`design.marks`: placement / pocket / slit lines that lie within 16 mm of each other, the
+words inside them or nearest to them, and each piece's buttons and buttonholes as one row)
+instead of being named by every builder, so no builder had to change for it; lines drawn
+on the outline itself (slant pocket openings, slits, zip ends) are not marks. Placements
+are kept 6 mm inside (not 10), the value the drafts already used. Building it showed that
+many placements did not fit their piece at all on small or short bodies (and the sport
+coat's chest welt crossed the armhole even on the reference body), so builders now place
+pockets with `drafting.fit_inside` and the sweep checks every placement on every body.
+The rest of this item is the original plan, kept for reference.
+
 **Missing.** Dragging an outline point moves only the stitching line (and notches on it).
 Pocket placements, flap lines, buttons, buttonholes, darts, the grain arrow and the label
 anchor stay where they were drafted. A pocket cannot be dragged to a new place, and a side
@@ -251,6 +262,15 @@ four-corner homography (`--corners`) in `keystone.py`; `wardrobe.layout_fabric`.
 4. *Project the cutting layout.* `layout_fabric` already places every piece across the
    fabric width; show it as one strip and step along it by the frame height less an
    overlap, each step showing the previous step's edge so the fabric can be slid to it.
+5. *Switch the room light live.* The three styles (lights on: yellow lines on black; dim
+   room: lines on a grey glow; dark room: white pieces) are the same pixels recoloured, so
+   the viewer can recolour the current frame on a key (L cycles them) instead of the
+   frames being rebuilt per style; remember the last one used.
+6. *Calibrate from a photo.* Take a phone photo of the projected calibration sheet lying on
+   a cutting mat (or with a printed check square beside it); find the four numbered corner
+   brackets and the mat grid in the photo, solve both homographies, and write a `--calib`
+   file that `tile` and the viewer read instead of typed sides or corners. Report the
+   residual and refuse a photo taken too obliquely to trust.
 
 **Done when.** A headless selftest of the viewer model: four nudged corners give the same
 homography as the equivalent `--corners` (within 0.5 mm across the frame); after mirror

@@ -17,6 +17,10 @@ is selected.
                                   re-drafted to fit; untick "Move the matching seams too" to
                                   move one side only
     drag a point                  move it (1 mm steps; arrow keys nudge, Shift = 5 mm)
+    drag a pocket or buttons      move a pocket placement (with its words) inside the piece; a row
+                                  of buttons moves along itself, and dragging its top or bottom
+                                  button respaces the row. Marks you have not moved follow the
+                                  outline when it is reshaped near them.
     Reach                         how far along the seam the outline follows the point
     Delete                        remove the selected point
     mouse wheel / right-drag      zoom / pan            F  fit everything in the window
@@ -175,8 +179,83 @@ class Model:
             self.link = bool(on)
             self.build()
 
+    def marks_of(self, pc):
+        """The movable marks of a piece (design.marks), named as drafted."""
+        return getattr(pc, "marks", None) or design.marks(pc)
+
+    def _mark_handle(self, e):
+        pc = self.piece(e["piece"])
+        g = next((g for g in self.marks_of(pc) if g["name"] == e["mark"]), None) if pc else None
+        if g is None:
+            return None
+        q = design.mark_points(pc, g, with_texts=False)
+        u = design.mark_axis(pc, g["name"]) if e.get("end") else None
+        if u is not None:
+            t = q @ u
+            c = q[int(np.argmin(t))] if e["end"] == "first" else q[int(np.argmax(t))]
+        else:
+            c = (q.min(axis=0) + q.max(axis=0)) / 2
+        return c + self.pos[pc.name]
+
+    def mark_at(self, wx, wy, tol=0.0):
+        """(piece, mark name, end) of the mark under (wx, wy): a button or buttonhole within
+        tol of it (the first / last of a row gives end 'first' / 'last'), else the smallest
+        placement whose box, grown by tol, holds the point. None when there is none."""
+        best = None
+        for pc in self.G.pieces:
+            p = np.array([wx, wy]) - self.pos[pc.name]
+            for g in self.marks_of(pc):
+                if g["kind"] == "buttons":
+                    items = [(np.asarray(pc.buttons[i][0], float), pc.buttons[i][1]) for i in g["buttons"]]
+                    items += [((np.asarray(a, float) + np.asarray(b, float)) / 2,
+                               math.hypot(*(np.asarray(b, float) - np.asarray(a, float))) / 2)
+                              for a, b in (pc.holes[i] for i in g["holes"])]
+                    u = design.mark_axis(pc, g["name"])
+                    for c, r in items:
+                        if math.hypot(*(p - c)) <= r + tol:
+                            end = None
+                            if u is not None:
+                                ts = [float(q @ u) for q, _ in items]
+                                t = float(c @ u)
+                                end = "first" if t <= min(ts) + 1 else ("last" if t >= max(ts) - 1 else None)
+                            return pc, g["name"], end
+                    continue
+                q = design.mark_points(pc, g, with_texts=False)
+                (x0, y0), (x1, y1) = q.min(axis=0) - tol, q.max(axis=0) + tol
+                if x0 <= p[0] <= x1 and y0 <= p[1] <= y1:
+                    area = (x1 - x0) * (y1 - y0)
+                    if best is None or area < best[0]:
+                        best = (area, pc, g["name"], None)
+        return None if best is None else best[1:]
+
+    def mark_box(self, pc, name):
+        """World (x0, y0, x1, y1) of a mark as drawn, or None."""
+        g = next((g for g in self.marks_of(pc) if g["name"] == name), None)
+        if g is None:
+            return None
+        q = design.mark_points(pc, g) + self.pos[pc.name]
+        return q[:, 0].min(), q[:, 1].min(), q[:, 0].max(), q[:, 1].max()
+
+    def mark_edit(self, pc, name, end=None):
+        """Index of the edit that moves this mark; made (d = 0) when there is none yet."""
+        for k, e in enumerate(self.edits):
+            if design.is_mark(e) and e["piece"] == pc.name and e["mark"] == name and e.get("end") == end:
+                self.sel = k
+                return k
+        self.push()
+        e = {"piece": pc.name, "mark": name, "d": [0.0, 0.0]}
+        if end:
+            e["end"] = end
+        self.edits.append(e)
+        self.sel = len(self.edits) - 1
+        self._just_made = True
+        self.build()
+        return self.sel
+
     def handle_pos(self, k):
         """World position of point k as drawn (None when its piece or outline is gone)."""
+        if design.is_mark(self.edits[k]):
+            return self._mark_handle(self.edits[k])
         pc, i = self._index(self.edits[k])
         if pc is None or i is None:
             return None
@@ -204,9 +283,15 @@ class Model:
         self.build()
         return self.sel
 
-    def start_drag(self, k):
+    def start_drag(self, k, wx=None, wy=None):
         e = self.edits[k]
         hp = self.handle_pos(k)
+        if design.is_mark(e):
+            # a mark follows the mouse from where it was grabbed
+            self._grab = (np.array(e["d"], float), np.array([wx, wy], float) if wx is not None else hp)
+            self._pushed = getattr(self, "_just_made", False)
+            self._just_made = False
+            return
         pc = self.piece(e["piece"])
         local = hp - self.pos[pc.name]
         # what the OTHER points add at this spot stays as it is while this one moves
@@ -215,6 +300,18 @@ class Model:
 
     def drag_to(self, k, wx, wy, snap=1.0):
         e = self.edits[k]
+        if design.is_mark(e):
+            d0, m0 = self._grab
+            d = d0 + (np.array([wx, wy], float) - m0)
+            pc = self.piece(e["piece"])
+            u = design.mark_axis(pc, e["mark"]) if pc is not None else None
+            if u is not None:                       # a button row moves along itself only
+                d = u * float(d @ u)
+            if snap:
+                d = np.round(d / snap) * snap
+            self.set_d(k, d[0], d[1], undoable=not getattr(self, "_pushed", True))
+            self._pushed = True
+            return
         pc = self.piece(e["piece"])
         d = np.array([wx, wy]) - self.pos[pc.name] - np.array(e["at"]) - self._others
         if snap:
@@ -234,6 +331,8 @@ class Model:
         self.build()
 
     def set_reach(self, k, r, undoable=True):
+        if design.is_mark(self.edits[k]):
+            return
         r = max(design.MIN_R, min(design.MAX_R, float(r)))
         if r == self.edits[k]["r"]:
             return
@@ -326,7 +425,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
     st.configure("Design.TButton", font=FS, padding=(10, 4))
     st.configure("Design.Accent.TButton", font=("Segoe UI", 10, "bold"), padding=(12, 4))
     win.model = M
-    view = dict(z=0.5, px=40.0, py=40.0, hover=None, drag=None, pan=None)
+    view = dict(z=0.5, px=40.0, py=40.0, hover=None, hover_mark=None, drag=None, pan=None)
 
     side = tk.Frame(win, bg=C["card"], width=S(330), highlightthickness=1, highlightbackground=C["border"])
     side.pack(side="right", fill="y")
@@ -352,7 +451,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
 
     pad = dict(padx=S(16))
     # bottom of the panel first, so it keeps its room when the window is short
-    L(side, "Click the dashed stitching line to add a point, then drag it. Wheel: zoom. "
+    L(side, "Click the dashed stitching line to add a point, then drag it. Drag a pocket or the buttons to move them. Wheel: zoom. "
       "Right-drag: pan. F: fit. Del: remove the point.", colour=C["sub"],
       wraplength=S(295)).pack(side="bottom", fill="x", pady=(0, S(10)), **pad)
     foot = tk.Frame(side, bg=C["card"])
@@ -483,10 +582,30 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
             for p in design.seam_points(pc):           # corners: good places to grab
                 x_, y_ = SX(p[0] + off[0]), SY(p[1] + off[1])
                 cv.create_rectangle(x_ - 3, y_ - 3, x_ + 3, y_ + 3, outline=C["seam"], fill=C["piece"])
+        boxes = []
+        if view["hover_mark"] is not None and view["drag"] is None:
+            boxes.append(view["hover_mark"][:2])
+        if M.sel is not None and M.sel < len(M.edits) and design.is_mark(M.edits[M.sel]):
+            pc_ = M.piece(M.edits[M.sel]["piece"])
+            if pc_ is not None:
+                boxes.append((pc_, M.edits[M.sel]["mark"]))
+        for pc_, name in boxes:
+            bx = M.mark_box(pc_, name)
+            if bx is not None:
+                cv.create_rectangle(SX(bx[0]) - 4, SY(bx[1]) - 4, SX(bx[2]) + 4, SY(bx[3]) + 4,
+                                    outline=C["accent"], dash=(4, 3), width=2)
         for k, e in enumerate(M.edits):
             hp = M.handle_pos(k)
             pc = M.piece(e["piece"])
             if hp is None or pc is None:
+                continue
+            if design.is_mark(e):                      # a moved mark: a square handle
+                hx, hy = SX(hp[0]), SY(hp[1])
+                r = 7 if k == M.sel else 5
+                cv.create_rectangle(hx - r, hy - r, hx + r, hy + r, fill=C["accent"], outline=C["piece"], width=2)
+                if k == M.sel:
+                    cv.create_text(hx + 12, hy - 12, anchor="sw", fill=C["accent"], font=("Segoe UI", 10, "bold"),
+                                   text="%s %+.0f, %+.0f mm" % (e["mark"].lower(), e["d"][0], e["d"][1]))
                 continue
             off = M.pos[pc.name]
             ax_, ay_ = SX(e["at"][0] + off[0]), SY(e["at"][1] + off[1])
@@ -511,18 +630,26 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
     def refresh_side():
         k = M.sel
         on = k is not None and k < len(M.edits)
+        mk = on and design.is_mark(M.edits[k])
         for wdg in (edx, edy, rscale, b_remove):
-            wdg.state(["!disabled"] if on else ["disabled"])
+            wdg.state(["!disabled"] if on and not (mk and wdg is rscale) else ["disabled"])
         if on:
             e = M.edits[k]
             pc = M.piece(e["piece"])
-            selinfo.configure(text="on %s" % (pc.ref if pc else e["piece"]))
+            where = pc.ref if pc else e["piece"]
+            if mk:
+                selinfo.configure(text="%s on %s%s" % (e["mark"].lower(), where, {
+                    "first": " (first one: the row is respaced)", "last": " (last one: the row is respaced)"}.get(
+                        e.get("end"), "")))
+            else:
+                selinfo.configure(text="on %s" % where)
             vdx.set("%g" % round(e["d"][0], 1))
             vdy.set("%g" % round(e["d"][1], 1))
-            vr.set(e["r"])
-            rlab.configure(text="%.0f mm" % e["r"])
+            if not mk:
+                vr.set(e["r"])
+                rlab.configure(text="%.0f mm" % e["r"])
         else:
-            selinfo.configure(text="none — click the dashed line of a piece to add one")
+            selinfo.configure(text="none — click the dashed line of a piece to add a point, or drag a pocket")
             vdx.set("")
             vdy.set("")
             rlab.configure(text="%.0f mm" % vr.get())
@@ -657,6 +784,12 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
                 txt += "     %s" % pc.ref
         else:
             view["hover"] = None
+        view["hover_mark"] = None if view["hover"] is not None else M.mark_at(wx, wy)
+        if view["hover_mark"] is not None:
+            pc, name, end = view["hover_mark"]
+            txt += "     %s on %s: drag to move it%s" % (name.lower(), pc.ref, {
+                "first": " (the first button: respaces the row)", "last": " (the last button: respaces the row)",
+            }.get(end, ""))
         statusbar.configure(text=txt)
         redraw()
 
@@ -665,16 +798,24 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
         wx, wy = WX(e.x), WY(e.y)
         k = M.pick(wx, wy, tol())
         if k is None:
+            hit = M.mark_at(wx, wy)
+            if hit is not None:
+                k = M.mark_edit(*hit)
+        if k is None:
             hv = M.nearest(wx, wy)
             if hv[0] <= tol():
                 k = M.add_point(hv[1], hv[2], hv[3], vr.get())
+        if k is None:
+            hit = M.mark_at(wx, wy, tol())
+            if hit is not None:
+                k = M.mark_edit(*hit)
         if k is None:
             M.sel = None
             view["pan"] = (e.x, e.y, view["px"], view["py"])
             update()
             return
         M.sel = k
-        M.start_drag(k)
+        M.start_drag(k, wx, wy)
         view["drag"] = k
         update()
 
@@ -930,6 +1071,45 @@ def selftest():
     M.set_d(k, 0, 12)
     check(M.G.pieces[0].edited and not design.OPTIONS.get("muslin_pants"),
           "the fitting muslins have no switchable details but their outlines can be edited too")
+
+    # marks: click inside the vest's chest pocket and drag it (IMPROVEMENTS.md, 6)
+    M = Model(copy.deepcopy(raw), m, "vest")
+    fr = M.piece("FRONT")
+    g = next(g for g in M.marks_of(fr) if g["name"] == "CHEST POCKET")
+    q = design.mark_points(fr, g, with_texts=False)
+    inside = (q.min(axis=0) + q.max(axis=0)) / 2 + M.pos["FRONT"]
+    hit = M.mark_at(*inside)
+    check(hit is not None and hit[0].name == "FRONT" and hit[1] == "CHEST POCKET" and M.mark_at(*(inside - 500)) is None,
+          "a click inside the chest pocket finds it, a click on empty board does not")
+    n_undo = len(M.undo)
+    k = M.mark_edit(*hit)
+    M.start_drag(k, *inside)
+    M.drag_to(k, inside[0] + 19.6, inside[1] + 0.3)
+    M.drag_to(k, inside[0] + 20.2, inside[1] - 0.2)
+    q2 = design.mark_points(M.piece("FRONT"), g, with_texts=False)
+    check(M.edits[k]["d"] == [20.0, 0.0] and np.allclose(q2 - q, [20, 0]) and len(M.undo) == n_undo + 1
+          and np.allclose(M.handle_pos(k), inside + [20, 0]),
+          "dragging it: the pocket follows the mouse in 1 mm steps (moved %s), as one undo step" % M.edits[k]["d"])
+    M.step(back=True)
+    check(not M.edits and np.allclose(design.mark_points(M.piece("FRONT"), g, with_texts=False), q),
+          "undo puts the pocket back where it was drafted")
+    M.step(back=False)
+    M.commit()
+    check(M.raw["design"]["vest"]["edits"] == [{"piece": "FRONT", "mark": "CHEST POCKET", "d": [20.0, 0.0]}],
+          "saving stores the moved pocket in the person's file")
+    M.load("vest")
+    check(np.allclose(design.mark_points(M.piece("FRONT"), g, with_texts=False), q + [20, 0]),
+          "opening the design again shows the pocket where it was moved")
+    # a button row: the first button grabbed respaces the row; the row only moves along itself
+    M.set_option("closure", "buttons")
+    fr = M.piece("FRONT")
+    top = min((p_ for p_, _ in fr.buttons), key=lambda p_: p_[1]) + M.pos["FRONT"]
+    hit = M.mark_at(*top)
+    k = M.mark_edit(*hit)
+    M.start_drag(k, *top)
+    M.drag_to(k, top[0] + 15, top[1] + 30)
+    check(hit[1:] == ("buttons", "first") and M.edits[k]["d"] == [0.0, 30.0] and not M.notes,
+          "the top button grabbed: the row is respaced, the drag only goes along the row (%s)" % M.edits[k]["d"])
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
@@ -982,6 +1162,11 @@ def main(argv=None):
                 k = M.add_point(hit[1], hit[2], hit[3])
                 M.start_drag(k)
                 M.drag_to(k, t[0] + 30, t[1] + 10)
+                fr_ = M.piece("FRONT")
+                g_ = next((g for g in M.marks_of(fr_) if g["name"] == "CHEST POCKET"), None)
+                if g_ is not None:                       # and a pocket dragged down and in
+                    c_ = design.mark_points(fr_, g_, with_texts=False).mean(axis=0) + M.pos["FRONT"]
+                    M.set_d(M.mark_edit(*M.mark_at(*c_)), -15, 25)
             win.geometry("1500x900+0+0")
             win.attributes("-topmost", True)
             win.update()

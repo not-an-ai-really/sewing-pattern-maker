@@ -1860,8 +1860,9 @@ def gui():
          "depending on the garment. To reshape an outline, click the dashed stitching line of a piece "
          "to add a point and drag it; 'Reach' sets how much of the seam follows. The edge it is sewn to "
          "on the other piece moves with it (diamond marks), and a sleeve, collar, hood or waistband "
-         "sewn to a changed edge is re-drafted to fit. A red note tells you when something still does "
-         "not match. Save, then "
+         "sewn to a changed edge is re-drafted to fit. Drag a pocket to move it, or the top or bottom "
+         "button to respace the buttons; pockets you have not moved follow a reshaped outline. A red "
+         "note tells you when something still does not match. Save, then "
          "make the patterns as usual: pieces, notions and sewing steps all follow the design."),
         ("4   Print", "Print page 1 first at 100% or 'Actual size' (never 'Fit'). A bank card must fit the "
          "card box exactly and the square must be 4 x 4 inches. Then print the rest."),

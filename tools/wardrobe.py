@@ -878,8 +878,11 @@ def build_garment(gname, raw, m, style=None, name=None):
     own_design = design.describe(gname, D["options"])
     if own_design or D["edits"]:
         # the booklet's "before you sew" list says what was changed and what to watch for
+        n_out = sum(1 for e in D["edits"] if not design.is_mark(e))
+        moved = list(dict.fromkeys(e["mark"].lower() for e in D["edits"] if design.is_mark(e)))
         G.prep = list(G.prep) + ["Your own design: %s." % "; ".join(
-            own_design + (["%d hand-moved outline point(s)" % len(D["edits"])] if D["edits"] else []))]
+            own_design + (["%d hand-moved outline point(s)" % n_out] if n_out else [])
+            + (["moved by hand: %s" % ", ".join(moved)] if moved else []))]
         G.prep += G.design_notes
     # the stamp code covers this garment's design only: editing the vest does not date the shirt
     own = {k: v for k, v in raw.items() if k != "design"}

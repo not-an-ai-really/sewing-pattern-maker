@@ -35,6 +35,19 @@ link       (default on; "link": false turns it off) everything that has to follo
              (the collar on its stand) (attached_seams / refit_attached).
            Not followed, and reported instead: two-piece sleeves, and lining seams that
            are not on the shell's line (IMPROVEMENTS.md, 7).
+marks      what is drawn INSIDE a piece moves too (marks()):
+           * a placement (pocket placement, pocket mouth, slit: lines that touch, with the
+             words inside or right beside them) or a piece's row of buttons and buttonholes
+             can be moved by hand: {"piece": "FRONT", "mark": "CHEST POCKET", "d": [20, 0]}.
+             A row of buttons moves along itself; {"end": "first" | "last"} moves only the
+             top or bottom one and respaces the row between them.
+           * a mark not moved by hand follows the outline: it shifts with the nearest point
+             of the stitching line, by less the further it is from it (none beyond
+             FOLLOW_R), so a pocket near a pulled side seam keeps its distance. Fold, hem
+             and centre lines, darts, words, the grain arrow and the piece name follow
+             point by point (the grain arrow keeps its direction).
+           * a placement that ends up closer than MARK_CLEAR to the stitching line (or a
+             button off the piece) gets a note.
 
 apply_edits() also compares every edited edge with its drafted length and says which
 other edges it is sewn to, so a changed side seam is not forgotten on the other piece.
@@ -42,6 +55,7 @@ designer.py is the window that edits all this with the mouse.
 """
 import copy
 import math
+import re
 
 import numpy as np
 
@@ -132,6 +146,9 @@ MAX_MOVE = 200.0      # mm: a handle is never moved further than this
 MIN_R, MAX_R = 5.0, 600.0
 STALE = 30.0          # mm: an edit whose anchor is further than this from the outline is skipped
 DENSE = 10.0          # mm: edited outlines are resampled to at most this between points
+FOLLOW_R = 80.0       # mm: marks further than this from a moved stitching line stay put
+MARK_CLEAR = 6.0      # mm: a placement is kept at least this far inside the stitching line (drafting.PLACE_CLEAR)
+MARK_STYLES = {"place": "placement", "pocket": "pocket mouth", "slit": "slit"}
 
 
 def defaults(garment):
@@ -157,10 +174,25 @@ def clean_options(garment, given):
     return out
 
 
+def is_mark(e):
+    """True for an edit that moves a mark inside a piece (not the outline)."""
+    return "mark" in e
+
+
 def clean_edits(edits):
     out = []
     for e in edits or []:
         try:
+            if is_mark(e):
+                d = [float(e["d"][0]), float(e["d"][1])]
+                n = math.hypot(*d)
+                if n > MAX_MOVE:
+                    d = [d[0] * MAX_MOVE / n, d[1] * MAX_MOVE / n]
+                me = {"piece": str(e["piece"]), "mark": str(e["mark"]), "d": d}
+                if e.get("end") in ("first", "last"):
+                    me["end"] = e["end"]
+                out.append(me)
+                continue
             at = [float(e["at"][0]), float(e["at"][1])]
             d = [float(e["d"][0]), float(e["d"][1])]
             r = max(MIN_R, min(MAX_R, float(e.get("r", 80.0))))
@@ -191,9 +223,11 @@ def store(cfg, garment, options, edits, link=True):
         if opts:
             allg[garment]["options"] = opts
         if edits:
-            allg[garment]["edits"] = [dict(piece=e["piece"], at=[round(v, 1) for v in e["at"]],
-                                           d=[round(v, 1) for v in e["d"]], r=round(e["r"], 1))
-                                      for e in edits]
+            allg[garment]["edits"] = [
+                dict(e, d=[round(v, 1) for v in e["d"]]) if is_mark(e) else
+                dict(piece=e["piece"], at=[round(v, 1) for v in e["at"]],
+                     d=[round(v, 1) for v in e["d"]], r=round(e["r"], 1))
+                for e in edits]
             if not link:
                 allg[garment]["link"] = False
     else:
@@ -310,6 +344,267 @@ def displacement(pc, edits):
             if u is not None:
                 disp[i] = u * float(disp[i] @ u)
     return disp, stale
+
+
+# ------------------------------------------------------------------ marks inside a piece
+
+def _bbox(pts, grow=0.0):
+    a = np.asarray(pts, float).reshape(-1, 2)
+    return a[:, 0].min() - grow, a[:, 1].min() - grow, a[:, 0].max() + grow, a[:, 1].max() + grow
+
+
+def _bbox_dist(b, p):
+    """Distance from point p to the box b (0 inside)."""
+    dx = max(b[0] - p[0], 0.0, p[0] - b[2])
+    dy = max(b[1] - p[1], 0.0, p[1] - b[3])
+    return math.hypot(dx, dy)
+
+
+def marks(pc):
+    """The movable marks of a piece as it is drawn now, in drawing order:
+    [{'name', 'kind', 'lines', 'texts', 'buttons', 'holes'}], the last four being indices
+    into pc.lines / pc.texts / pc.buttons / pc.holes.
+      kind 'place'    lines in MARK_STYLES within 16 mm of each other (the two lines of a welt) are
+                      one mark, with the words inside it, and the words within 25 mm whose
+                      nearest line is one of its lines; named after its
+                      first word ("CHEST POCKET"), else "placement 2" and so on.
+      kind 'buttons'  every button and buttonhole of the piece: one row, named "buttons"
+                      (when there is a buttonhole or two buttons: a lone circle is a point).
+    Rebuilding the same design gives the same marks with the same names."""
+    def on_seam(pts):
+        # drawn from the outline itself (a slant pocket opening, a slit, zip ends): part of
+        # the outline, not a mark
+        ends = np.array([pts[0], pts[-1]], float)
+        return bool(np.abs(_signed_clear(pc.seam, ends)).min() < 1.0)
+    seeds = [i for i, (pts, st) in enumerate(pc.lines)
+             if st in MARK_STYLES and len(pts) and not on_seam(pts)]
+    boxes = {i: _bbox(pc.lines[i][0]) for i in seeds}
+    parent = {i: i for i in seeds}
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for a_ in range(len(seeds)):
+        for b_ in range(a_ + 1, len(seeds)):
+            i, j = seeds[a_], seeds[b_]
+            bi, bj = boxes[i], boxes[j]
+            if bi[0] - 16 <= bj[2] and bj[0] - 16 <= bi[2] and bi[1] - 16 <= bj[3] and bj[1] - 16 <= bi[3]:
+                parent[root(j)] = root(i)
+    groups = {}
+    for i in seeds:
+        groups.setdefault(root(i), []).append(i)
+    out = []
+    for r_ in sorted(groups):
+        ln = groups[r_]
+        out.append({"kind": "place", "lines": ln, "texts": [], "buttons": [], "holes": [],
+                    "box": _bbox(np.concatenate([np.asarray(pc.lines[i][0], float) for i in ln]))})
+    owner = {i: g for g in out for i in g["lines"]}
+
+    def line_dist(p, pts):
+        A = np.asarray(pts, float)
+        if len(A) == 1:
+            return float(np.hypot(*(A[0] - p)))
+        B, A = A[1:], A[:-1]
+        AB = B - A
+        t = np.clip(((p - A) * AB).sum(axis=1) / np.maximum((AB * AB).sum(axis=1), 1e-12), 0.0, 1.0)
+        return float(np.hypot(*(A + AB * t[:, None] - p).T).min())
+    for t, (p, txt, _, _) in enumerate(pc.texts):
+        p = np.asarray(p, float)
+        inside = [g for g in out if _bbox_dist(g["box"], p) == 0.0]
+        if inside:
+            # words inside a placement belong to it (the smallest, if they nest)
+            min(inside, key=lambda g: (g["box"][2] - g["box"][0]) * (g["box"][3] - g["box"][1]))["texts"].append(t)
+            continue
+        # outside: the words label whichever line is nearest them (a hem or dart label
+        # beside a pocket is not the pocket's)
+        near = min(((line_dist(p, pts), i) for i, (pts, _) in enumerate(pc.lines) if len(pts)), default=None)
+        if near and near[0] <= 25.0 and near[1] in owner:
+            owner[near[1]]["texts"].append(t)
+    used, count = set(), {}
+    for g in out:
+        st = pc.lines[g["lines"][0]][1]
+        words = []
+        if g["texts"]:
+            # no numbers or brackets: a size in the words must not change the mark's name
+            words = re.sub(r"\(.*?\)", " ", str(pc.texts[g["texts"][0]][1])).upper().split()
+            words = [w for w in words if not any(ch.isdigit() for ch in w)]
+        if words:
+            base = " ".join(words)
+        else:
+            count[st] = count.get(st, 0) + 1
+            base = "%s %d" % (MARK_STYLES[st], count[st])
+        name, k = base, 2
+        while name in used:
+            name, k = "%s (%d)" % (base, k), k + 1
+        used.add(name)
+        g["name"] = name
+        del g["box"]
+    if pc.holes or len(pc.buttons) >= 2:     # one circle alone is a point (the bust point)
+        out.append({"name": "buttons", "kind": "buttons", "lines": [], "texts": [],
+                    "buttons": list(range(len(pc.buttons))), "holes": list(range(len(pc.holes)))})
+    return out
+
+
+def mark_points(pc, g, with_texts=True):
+    """Every point of mark g as drawn now (n x 2)."""
+    pts = [np.asarray(q, float) for i in g["lines"] for q in pc.lines[i][0]]
+    if with_texts:
+        pts += [np.asarray(pc.texts[i][0], float) for i in g["texts"]]
+    pts += [np.asarray(pc.buttons[i][0], float) for i in g["buttons"]]
+    pts += [np.asarray(q, float) for i in g["holes"] for q in pc.holes[i]]
+    return np.array(pts).reshape(-1, 2)
+
+
+def _row(pc, g):
+    """A button row: (unit axis, [t of each button], [t of each hole]) or None when the
+    mark is not a row of two or more places."""
+    if g["kind"] != "buttons":
+        return None
+    bt = [np.asarray(pc.buttons[i][0], float) for i in g["buttons"]]
+    ht = [(np.asarray(pc.holes[i][0], float) + np.asarray(pc.holes[i][1], float)) / 2 for i in g["holes"]]
+    P_ = np.array(bt + ht)
+    if len(P_) < 2:
+        return None
+    c = P_.mean(axis=0)
+    _, s, vt = np.linalg.svd(P_ - c)
+    if s[0] < 5.0:
+        return None
+    u = vt[0] if vt[0][1] >= 0 else -vt[0]          # down the piece
+    return u, [float((q - c) @ u) for q in bt], [float((q - c) @ u) for q in ht]
+
+
+def mark_axis(pc, name):
+    """Unit direction a mark may move along (a button row moves along itself), or None."""
+    g = next((g for g in marks(pc) if g["name"] == name), None)
+    r = _row(pc, g) if g else None
+    return None if r is None else r[0]
+
+
+def _shift_mark(pc, g, s):
+    s = np.asarray(s, float)
+    for i in g["lines"]:
+        pts, st = pc.lines[i]
+        pc.lines[i] = ([np.asarray(q, float) + s for q in pts], st)
+    for i in g["texts"]:
+        p, txt, sz, rot = pc.texts[i]
+        pc.texts[i] = (np.asarray(p, float) + s, txt, sz, rot)
+    for i in g["buttons"]:
+        p, r = pc.buttons[i]
+        pc.buttons[i] = (np.asarray(p, float) + s, r)
+    for i in g["holes"]:
+        a, b = pc.holes[i]
+        pc.holes[i] = (np.asarray(a, float) + s, np.asarray(b, float) + s)
+
+
+def _respace(pc, g, d_first, d_last):
+    """Move the first / last place of a button row along the row and respace the rest."""
+    r = _row(pc, g)
+    if r is None:
+        return
+    u, tb, th = r
+    ts = tb + th
+    a, b = min(ts), max(ts)
+    if b - a < 1e-6:
+        return
+    a2, b2 = a + float(np.asarray(d_first) @ u), b + float(np.asarray(d_last) @ u)
+    if b2 - a2 < 10.0:                       # never turn the row inside out
+        return
+    new = lambda t: a2 + (t - a) / (b - a) * (b2 - a2)
+    for i, t in zip(g["buttons"], tb):
+        p, rad = pc.buttons[i]
+        pc.buttons[i] = (np.asarray(p, float) + u * (new(t) - t), rad)
+    for i, t in zip(g["holes"], th):
+        p, q = pc.holes[i]
+        s = u * (new(t) - t)
+        pc.holes[i] = (np.asarray(p, float) + s, np.asarray(q, float) + s)
+
+
+def _signed_clear(seam, pts):
+    """Distance of each point from the closed polyline `seam`, + inside, - outside."""
+    from matplotlib.path import Path as MplPath
+    S = np.asarray(seam, float)
+    A, B = S, np.roll(S, -1, axis=0)
+    AB = B - A
+    L2 = np.maximum((AB * AB).sum(axis=1), 1e-12)
+    out = []
+    inside = MplPath(S).contains_points(pts) if len(pts) else []
+    for p, ins in zip(pts, inside):
+        t = np.clip(((p - A) * AB).sum(axis=1) / L2, 0.0, 1.0)
+        d = float(np.hypot(*(A + AB * t[:, None] - p).T).min())
+        out.append(d if ins else -d)
+    return np.array(out)
+
+
+def mark_clearance(pc, g):
+    """How far mark g is inside the stitching line at its closest point (mm; < 0 outside)."""
+    pts = mark_points(pc, g, with_texts=False)
+    return float(_signed_clear(pc.seam, pts).min()) if len(pts) else 0.0
+
+
+def _required_clear(pc, g):
+    if g["kind"] == "buttons":
+        return 0.0
+    styles = {pc.lines[i][1] for i in g["lines"]}
+    return MARK_CLEAR if styles <= {"place", "pocket"} else -2.0      # a slit starts at an edge
+
+
+def _follow(pc, orig, disp, groups, by_hand):
+    """Move what is drawn inside pc with its outline (orig + disp): marks not moved by hand
+    rigidly, by the largest falloff-weighted displacement of the stitching line near any of
+    their points; every other line, word and the piece name point by point; the grain arrow
+    shifted without turning."""
+    orig = np.asarray(orig, float)
+
+    def at(q):
+        q = np.asarray(q, float)
+        d = np.hypot(*(orig - q).T)
+        j = int(np.argmin(d))
+        if d[j] >= FOLLOW_R:
+            return np.zeros(2)
+        return disp[j] * 0.5 * (1 + math.cos(math.pi * d[j] / FOLLOW_R))
+    in_mark = {"lines": set(), "texts": set()}
+    for g in groups:
+        in_mark["lines"].update(g["lines"])
+        in_mark["texts"].update(g["texts"])
+        if g["name"] in by_hand:
+            continue
+        shifts = [at(q) for q in mark_points(pc, g)]
+        s = max(shifts, key=lambda v: math.hypot(*v)) if shifts else np.zeros(2)
+        if math.hypot(*s) > 1e-9:
+            _shift_mark(pc, g, s)
+    for i, (pts, st) in enumerate(pc.lines):
+        if i not in in_mark["lines"]:
+            pc.lines[i] = ([np.asarray(q, float) + at(q) for q in pts], st)
+    for i, (p, txt, sz, rot) in enumerate(pc.texts):
+        if i not in in_mark["texts"]:
+            pc.texts[i] = (np.asarray(p, float) + at(p), txt, sz, rot)
+    if pc.label_at is not None:
+        pc.label_at = np.asarray(pc.label_at, float) + at(pc.label_at)
+    if pc.grain is not None:
+        g0, g1 = pc.grain
+        s = (at(g0) + at(g1)) / 2
+        pc.grain = (np.asarray(g0, float) + s, np.asarray(g1, float) + s)
+
+
+def _move_marks(pc, groups, edits):
+    """Apply the hand moves of marks on one piece. Returns the edits whose mark is gone."""
+    byname = {g["name"]: g for g in groups}
+    gone = []
+    for e in sorted(edits, key=lambda e: bool(e.get("end"))):      # whole-row moves first
+        g = byname.get(e["mark"])
+        if g is None:
+            gone.append(e)
+            continue
+        d = np.asarray(e["d"], float)
+        row = _row(pc, g)
+        if e.get("end") and row is not None:
+            _respace(pc, g, d if e["end"] == "first" else np.zeros(2),
+                     d if e["end"] == "last" else np.zeros(2))
+        elif not e.get("end"):
+            _shift_mark(pc, g, row[0] * float(d @ row[0]) if row is not None else d)
+    return gone
 
 
 def _same_line(pa, ea, pb, eb):
@@ -780,11 +1075,24 @@ def apply_edits(G, edits, link=True):
     applied. Also sets G.design_notes (the same warnings) and G.design_info (what was
     re-drafted, and every edge whose length changed, old and new)."""
     edits = clean_edits(edits)
+    mark_edits = [e for e in edits if is_mark(e)]
+    edits = [e for e in edits if not is_mark(e)]
     pairs = seam_pairs(G) if link else {}
     layers = layer_pairs(G) if link else []
     G.design_linked = linked_edits(G, edits) if link else []
     edits = edits + G.design_linked
     notes, info = [], []
+    # what is drawn inside each piece, as drafted: the marks keep these names and indices
+    groups = {pc.name: marks(pc) for pc in G.pieces}
+    hand = {}
+    for e in mark_edits:
+        hand.setdefault(e["piece"], []).append(e)
+    clear0, where0 = {}, {}
+    for pc in G.pieces:
+        pc.marks = groups[pc.name]
+        for g in groups[pc.name]:
+            clear0[(pc.name, g["name"])] = mark_clearance(pc, g)
+            where0[(pc.name, g["name"])] = mark_points(pc, g, with_texts=False)
     by_piece = {}
     for e in edits:
         by_piece.setdefault(e["piece"], []).append(e)
@@ -792,6 +1100,9 @@ def apply_edits(G, edits, link=True):
     for name in by_piece:
         if name not in names:
             notes.append("An outline edit for %s was skipped: this design has no such piece." % name)
+    for name in hand:
+        if name not in names:
+            notes.append("A moved mark on %s was skipped: this design has no such piece." % name)
     before = {(pc.name, e): pc.edge_len(e) for pc in G.pieces for e in pc.edge_names()}
     table = {}
     for name, es in by_piece.items():
@@ -826,9 +1137,39 @@ def apply_edits(G, edits, link=True):
             ib = int(np.argmin(np.hypot(*(orig - b).T)))
             fold.append((np.asarray(a, float) + disp[ia], np.asarray(b, float) + disp[ib]))
         pc.fold = fold
+        _follow(pc, orig, disp, groups[name], {e["mark"] for e in hand.get(name, [])})
         pc.refresh()
         pc.edited = True
+    for name, es in hand.items():
+        pc = names.get(name)
+        if pc is None:
+            continue
+        for e in _move_marks(pc, groups[name], es):
+            notes.append("The moved mark %s on %s was skipped: this design does not have it." % (
+                e["mark"], pc.ref))
+        for e in es:
+            if any(g["name"] == e["mark"] for g in groups[name]):
+                info.append("moved by hand: %s on %s (%+.0f, %+.0f mm%s)" % (
+                    e["mark"], pc.ref, e["d"][0], e["d"][1],
+                    {"first": ", first one", "last": ", last one"}.get(e.get("end"), "")))
     refit = refit_attached(G, before, pairs, layers) if link else []
+    for pc in G.pieces:
+        for g in groups.get(pc.name, []):
+            k = (pc.name, g["name"])
+            now = mark_points(pc, g, with_texts=False)
+            if not len(now) or (np.abs(now - where0[k]).max() < 0.05 and not getattr(pc, "edited", False)):
+                continue
+            c1 = mark_clearance(pc, g)
+            if c1 >= min(_required_clear(pc, g), clear0[k] - 0.5):
+                continue
+            what = "Buttons" if g["kind"] == "buttons" else "The %s mark" % g["name"]
+            if g["kind"] == "buttons" or c1 < 0:
+                notes.append("%s on %s now %s the stitching line by %.0f mm: move %s back onto the "
+                             "piece." % (what, pc.ref, "cross" if g["kind"] == "buttons" else "crosses",
+                                         max(abs(c1), 1.0), "them" if g["kind"] == "buttons" else "it"))
+            else:
+                notes.append("%s on %s is now %.0f mm from the stitching line: keep it at least %.0f mm "
+                             "inside." % (what, pc.ref, c1, MARK_CLEAR))
     after = {(pc.name, e): pc.edge_len(e) for pc in G.pieces for e in pc.edge_names()}
     changed = {k for k in before if abs(after[k] - before[k]) >= 1.5}
     for pc in G.pieces:
@@ -1122,6 +1463,88 @@ def selftest():
     r2["design"]["vest"]["edits"].append({"piece": "SLEEVE", "at": [0, 0], "d": [5, 5], "r": 50})
     G = W.build_garment("vest", r2, m)
     check(any("no such piece" in n for n in G.design_notes), "an edit for a piece the design no longer has is skipped and reported")
+
+    # ---- marks inside a piece (IMPROVEMENTS.md, 6)
+    import labels
+    import preview
+
+    def front_mark(G, name):
+        fr_ = next(p for p in G.pieces if p.name == "FRONT")
+        g_ = next(g for g in marks(fr_) if g["name"] == name)
+        return fr_, mark_points(fr_, g_, with_texts=False), g_
+    fr0, cp0, _ = front_mark(base, "CHEST POCKET")
+    r3 = copy.deepcopy(raw)
+    store(r3, "vest", {}, [{"piece": "FRONT", "mark": "CHEST POCKET", "d": [20, 0]}])
+    G = W.build_garment("vest", r3, m)
+    fr3, cp3, g3 = front_mark(G, "CHEST POCKET")
+    lab0 = [t for t in fr0.texts if t[1] == "CHEST POCKET"][0][0]
+    lab3 = [t for t in fr3.texts if t[1] == "CHEST POCKET"][0][0]
+    check(np.allclose(cp3 - cp0, [20, 0]) and np.allclose(np.asarray(lab3) - lab0, [20, 0]) and not G.design_notes
+          and mark_clearance(fr3, g3) >= MARK_CLEAR and np.allclose(fr3.seam, fr0.seam),
+          "the vest's chest pocket dragged 20 mm: its placement and its words moved 20 mm, it is still "
+          "%.0f mm inside the front, and the outline did not change" % mark_clearance(fr3, g3))
+    sketch = lambda G_: [(k_, np.round(np.asarray(q_, float), 1).tolist(), st_) for k_, q_, st_ in preview.views(G_)["front"]]
+    check(sketch(G) != sketch(base) and len(sketch(G)) == len(sketch(base)),
+          "the garment sketch shows the chest pocket in its new place")
+    lay = labels.Layout()
+    lay.add_piece(fr3, 0.0, 0.0)
+    lay.solve()
+    boxes, clash = [], False
+    for d_ in lay.placed:
+        clash |= any(labels._sat(d_["corners"], q_) for q_ in boxes)
+        boxes.append(d_["corners"])
+    check(lay.placed and not clash, "the front's print labels are still placed without overlap (%d labels)" % len(lay.placed))
+    D3 = for_garment(r3, "vest")
+    check(D3["edits"] == [{"piece": "FRONT", "mark": "CHEST POCKET", "d": [20.0, 0.0]}],
+          "a moved mark is saved in the person's file and read back as it was")
+
+    # marks follow the outline: the front side seam pulled in by 25 mm beside the lower pocket
+    _, lp0, _ = front_mark(base, "POCKET")
+    run = fr0.edge_runs("side")[0]
+    ys = lp0[:, 1]
+    at = min(run, key=lambda q: abs(q[1] - (ys.min() + ys.max()) / 2))
+    r4 = copy.deepcopy(raw)
+    store(r4, "vest", {}, [{"piece": "FRONT", "at": [float(at[0]), float(at[1])], "d": [-25, 0], "r": 150}], link=False)
+    G = W.build_garment("vest", r4, m)
+    fr4, lp4, g4 = front_mark(G, "POCKET")
+    _, cp4, _ = front_mark(G, "CHEST POCKET")
+    dx = float(np.mean(lp4[:, 0] - lp0[:, 0]))
+    gap = lambda fr_, q_: min(float(np.hypot(*(np.asarray(r_) - p_))) for r_ in fr_.edge_runs("side")[0] for p_ in q_)
+    g0, g4 = gap(fr0, lp0), gap(fr4, lp4)
+    gr0, gr4 = np.subtract(*fr0.grain[::-1]), np.subtract(*fr4.grain[::-1])
+    check(-25 < dx < -1 and g0 - 25 < g4 < g0 and g4 >= MARK_CLEAR and np.allclose(lp4 - lp0, lp4[0] - lp0[0])
+          and np.abs(cp4 - cp0).max() < 1 and abs(math.atan2(gr0[1], gr0[0]) - math.atan2(gr4[1], gr4[0])) < 1e-6,
+          "the side seam pulled 25 mm in beside the lower pocket (%.0f mm away): the pocket moves %.0f mm with "
+          "it, unchanged in shape, and is still %.0f mm clear; the chest pocket, further away, stays; the grain "
+          "arrow keeps its direction" % (g0, dx, g4))
+    # a mark pushed over the edge gets a note
+    r5 = copy.deepcopy(raw)
+    store(r5, "vest", {}, [{"piece": "FRONT", "mark": "CHEST POCKET", "d": [200, 0]}])
+    G = W.build_garment("vest", r5, m)
+    check(any("CHEST POCKET" in n_ for n_ in G.design_notes),
+          "the chest pocket pushed over the armhole gets a note: %s" % (G.design_notes[:1] or ["none"])[0][:90])
+    # button rows: the top button dragged down 40 mm respaces the row; a sideways drag does nothing
+    rb = copy.deepcopy(raw)
+    store(rb, "vest", {"closure": "buttons", "buttons": 6}, [])
+    Gb0 = W.build_garment("vest", rb, m)
+    store(rb, "vest", {"closure": "buttons", "buttons": 6},
+          [{"piece": "FRONT", "mark": "buttons", "d": [0, 40], "end": "first"},
+           {"piece": "FRONT", "mark": "buttons", "d": [30, 0]}])
+    Gb = W.build_garment("vest", rb, m)
+    yb0 = sorted(p_[1] for p_, _ in next(p for p in Gb0.pieces if p.name == "FRONT").buttons)
+    frb = next(p for p in Gb.pieces if p.name == "FRONT")
+    yb = sorted(p_[1] for p_, _ in frb.buttons)
+    xb = [p_[0] for p_, _ in frb.buttons]
+    gaps = np.diff(yb)
+    check(abs(yb[0] - yb0[0] - 40) < 0.01 and abs(yb[-1] - yb0[-1]) < 0.01 and gaps.max() - gaps.min() < 0.01
+          and max(abs(x_) for x_ in xb) < 0.01 and len(frb.holes) == 6,
+          "the top button dragged 40 mm down: the row is respaced evenly to the bottom one (%.0f -> %.0f mm "
+          "apart), and dragging the row sideways leaves it on the centre front" % (np.diff(yb0)[0], gaps[0]))
+    r6 = copy.deepcopy(raw)
+    store(r6, "vest", {"chest_pocket": False}, [{"piece": "FRONT", "mark": "CHEST POCKET", "d": [10, 0]}])
+    G = W.build_garment("vest", r6, m)
+    check(any("does not have it" in n_ for n_ in G.design_notes),
+          "a moved mark the design no longer has (chest pocket switched off) is skipped and reported")
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

@@ -171,6 +171,50 @@ def hline_inside(poly, y, x0, x1):
     return segs
 
 
+def inside_by(seam, pts):
+    """How far the points lie inside the closed seam line at the closest one (mm); negative
+    when a point is outside it."""
+    from matplotlib.path import Path as MplPath
+    S = np.asarray(seam, float)
+    Q = np.asarray(pts, float).reshape(-1, 2)
+    if not len(Q):
+        return float("inf")
+    AB = np.roll(S, -1, axis=0) - S
+    L2 = np.maximum((AB * AB).sum(axis=1), 1e-12)
+    ins = MplPath(S).contains_points(Q)
+    best = float("inf")
+    for q, i in zip(Q, ins):
+        t = np.clip(((q - S) * AB).sum(axis=1) / L2, 0.0, 1.0)
+        d = float(np.hypot(*(S + AB * t[:, None] - q).T).min())
+        best = min(best, d if i else -d)
+    return best
+
+
+PLACE_CLEAR = 6.0       # mm: pocket placements are drafted at least this far inside a piece
+PLACE_MIN = 3.0         # mm: below this a builder's seam check fails (a pocket over the edge)
+
+
+def fit_inside(seam, make, p, moves, clear=PLACE_CLEAR, step=2.0):
+    """Fit a placement (a pocket, a welt, a flap line) inside a piece. make(p) gives its
+    points for the parameters p (a dict). When it is less than `clear` mm inside the seam
+    line, each (key, limit) of `moves` in turn is stepped toward its limit until it fits:
+    move it first, make it smaller last, so a body the placement fits as drafted keeps it
+    exactly. A move is stopped as soon as a step makes the fit worse (moving a pocket down
+    helps on a narrow front and hurts on a short one). Returns (p, how far inside it is)."""
+    p = dict(p)
+    c = inside_by(seam, make(p))
+    for key, lim in moves:
+        while c < clear and abs(p[key] - lim) > 1e-9:
+            was = p[key]
+            p[key] += max(-step, min(step, lim - p[key]))
+            c2 = inside_by(seam, make(p))
+            if c2 < c - 1e-9:
+                p[key] = was
+                break
+            c = c2
+    return p, c
+
+
 def rect(x0, y0, w, h):
     return [P(x0, y0), P(x0 + w, y0), P(x0 + w, y0 + h), P(x0, y0 + h)]
 

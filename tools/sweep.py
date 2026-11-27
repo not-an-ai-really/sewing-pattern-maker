@@ -16,10 +16,13 @@ very short, plus every fit style and the extreme fit corrections. For each draft
   * every seam check must pass (the same checks as wardrobe.py --check)
   * every piece: finite coordinates, a seam line that does not cross itself, a sane size
   * every piece must fit its fabric folded lengthwise (the cutting layout needs that)
+  * every pocket placement is at least PLACE_MIN inside its piece, buttons are on it, and
+    no two placements overlap (design.marks)
   * the made-up measurements must pass fit.check_measurements without an ERROR (so the
     checker does not reject real people of these sizes)
 
-and, once per garment with a back length: the same man and woman at three heights must get
+and, for the quick bodies, every garment once more with all its optional details switched on
+(options_problems); and, once per garment with a back length: the same man and woman at three heights must get
 a garment that reaches further below the waist the taller they are, in proportion to height
 (length_problems).
 
@@ -36,7 +39,9 @@ sys.path.insert(0, HERE)
 
 import numpy as np
 
+import design
 import fit
+from drafting import PLACE_MIN
 from garments import BUILDERS
 
 RES, GAP = 5.0, 1            # wardrobe.py layout raster (mm, cells)
@@ -164,7 +169,45 @@ def piece_problems(G, pc):
         if across > room:
             out.append("%s: %.0f mm across the grain, even %.0f mm wide %s folded takes only %.0f" % (
                 pc.ref, across, fab, width, room))
+    boxes = []
+    for mk in design.marks(pc):
+        c = design.mark_clearance(pc, mk)
+        if c < (PLACE_MIN if mk["kind"] == "place" else 0.0):
+            out.append("%s: %s %s the stitching line (%.1f mm inside)" % (
+                pc.ref, mk["name"], "crosses" if c < 0 else "is too close to", c))
+        if mk["kind"] == "place":
+            q = design.mark_points(pc, mk, with_texts=False)
+            b = (q[:, 0].min(), q[:, 1].min(), q[:, 0].max(), q[:, 1].max())
+            for nm, o in boxes:
+                if b[0] < o[2] and o[0] < b[2] and b[1] < o[3] and o[1] < b[3]:
+                    out.append("%s: %s overlaps %s" % (pc.ref, mk["name"], nm))
+            boxes.append((mk["name"], b))
     return out
+
+
+def options_problems(names, cases):
+    """[(group, body, garment, message)]: every garment with every on/off detail switched on
+    (all the pockets, flaps, loops ...), on the given bodies."""
+    fails = []
+    for grp, lab, mm, cfg in cases:
+        raw = dict(mm)
+        raw.update(cfg)
+        for gname in names:
+            opts = {k: (True if kind == "bool" else d) for k, _, kind, d, _ in design.OPTIONS.get(gname, [])}
+            if not any(v is True for v in opts.values()):
+                continue
+            try:
+                m = fit.prepare(mm, raw, gname)
+                m["_design"] = {"options": opts, "edits": [], "link": True}
+                G = BUILDERS[gname](m)
+                probs = ["check failed: %s" % label for label, a, b, tol in G.checks
+                         if not ((a >= b) if tol is None else abs(a - b) <= tol)]
+                for pc in G.pieces:
+                    probs += piece_problems(G, pc)
+            except Exception as ex:                      # noqa: BLE001 — report every crash
+                probs = ["CRASH %s: %s" % (type(ex).__name__, ex)]
+            fails += [("all details", lab + ", all details on", gname, p_) for p_ in probs]
+    return fails
 
 
 # ------------------------------------------------------------------ lengths follow height
@@ -263,9 +306,11 @@ def main(argv=None):
         return 0
     names = args.only or list(BUILDERS)
     fails, _ = run(cases, names)
+    of = options_problems(names, bodies(quick=True))
+    print("every optional detail on: %s" % ("ok" if not of else "%d problems" % len(of)))
     lf = length_problems(names)
     print("lengths follow height: %s" % ("ok" if not lf else "%d garments FAIL" % len(lf)))
-    fails += lf
+    fails += of + lf
     for grp, lab, gname, msg in fails[:args.max]:
         print("  [FAIL] %-30s %-15s %s" % (lab, gname, msg))
     if len(fails) > args.max:
