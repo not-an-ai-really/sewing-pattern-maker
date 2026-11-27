@@ -576,6 +576,87 @@ def layout_fabric(G, fabric, nap=False, width=None, stripes=None, uneven=False):
     return dict(fabric=fabric, desc=desc, width=width, placed=placed, total=length, nap=nap)
 
 
+# ------------------------------------------------------------------ paperless: draw it with a ruler
+
+def _simplify(poly, tol=0.4):
+    """Drop the points of a closed polyline that lie on a straight line between their
+    neighbours (within tol mm): what is left are the corners."""
+    pts = [np.asarray(q, float) for q in poly]
+    changed = True
+    while changed and len(pts) > 3:
+        changed = False
+        for i in range(len(pts)):
+            a, b, c = pts[i - 1], pts[i], pts[(i + 1) % len(pts)]
+            ac = c - a
+            L = math.hypot(*ac)
+            if L < 1e-9 or abs(ac[0] * (b - a)[1] - ac[1] * (b - a)[0]) / L <= tol:
+                del pts[i]
+                changed = True
+                break
+    return pts
+
+
+def paperless(pc, max_corners=8):
+    """How to draw a piece's CUT line straight onto fabric with a ruler, or None when it has
+    curves (trace it). ("rectangle", W, H) for a rectangle; ("corners", [(x, y), ...]) for
+    another straight-edged piece: its corners in order, mm from the top-left of its box."""
+    cut = np.array(pc.cutline, float)
+    pts = _simplify(cut)
+    if len(pts) > max_corners:
+        return None
+    # every original point must lie on the simplified outline: no curve was cut away
+    P_ = np.array(pts)
+    A, B = P_, np.roll(P_, -1, axis=0)
+    AB = B - A
+    L2 = np.maximum((AB * AB).sum(axis=1), 1e-12)
+    for q in cut:
+        t = np.clip(((q - A) * AB).sum(axis=1) / L2, 0, 1)
+        if np.hypot(*(A + AB * t[:, None] - q).T).min() > 1.0:
+            return None
+    lo = P_.min(axis=0)
+    rel = [(float(round(x - lo[0])), float(round(y - lo[1]))) for x, y in P_]
+    xs, ys = sorted({x for x, _ in rel}), sorted({y for _, y in rel})
+    if len(pts) == 4 and len(xs) == 2 and len(ys) == 2:
+        return ("rectangle", xs[1] - xs[0], ys[1] - ys[0])
+    return ("corners", rel)
+
+
+def paperless_text(d):
+    """The words the booklet prints for paperless() (and that its selftest reads back)."""
+    if d[0] == "rectangle":
+        return "rectangle %.0f x %.0f mm" % (d[1], d[2])
+    return "corners (mm from the top left): " + " ".join("(%.0f, %.0f)" % xy for xy in d[1])
+
+
+def parse_paperless(text):
+    """paperless_text() back to an outline (mm)."""
+    import re
+    mo = re.match(r"rectangle (\d+) x (\d+) mm", text)
+    if mo:
+        w, h = float(mo.group(1)), float(mo.group(2))
+        return np.array([[0, 0], [w, 0], [w, h], [0, h]])
+    return np.array([[float(a), float(b)] for a, b in re.findall(r"\((-?\d+), (-?\d+)\)", text)])
+
+
+def draw_paperless(pc, d, path):
+    """A small drawing (not to scale) of the piece's corners, numbered, with its sizes."""
+    fig, ax = plt.subplots(figsize=(2.6, 2.0), dpi=80)
+    P_ = np.array([[0, 0], [d[1], 0], [d[1], d[2]], [0, d[2]]]) if d[0] == "rectangle" else np.array(d[1])
+    ax.add_patch(plt.Polygon(P_, closed=True, facecolor="#f4f4f4", edgecolor="black", lw=1))
+    if d[0] == "rectangle":
+        ax.text(d[1] / 2, -0.06 * max(d[1], d[2]), "%.0f mm" % d[1], ha="center", va="bottom", fontsize=8)
+        ax.text(-0.04 * max(d[1], d[2]), d[2] / 2, "%.0f mm" % d[2], ha="right", va="center", fontsize=8, rotation=90)
+    else:
+        for i, (x, y) in enumerate(P_):
+            ax.text(x, y, str(i + 1), fontsize=8, fontweight="bold", color="#b3261e", ha="center", va="center")
+    ax.set_aspect("equal")
+    ax.invert_yaxis()
+    ax.axis("off")
+    ax.margins(0.18)
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
+
+
 ADJUST_GAP = 6.0          # mm between the two lines of a lengthen / shorten pair
 
 
@@ -923,6 +1004,24 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
                  % (pc.id, html.escape(pc.name), html.escape(pc.cut_text()[4:]), bx1 - bx0, by1 - by0,
                     rel(piece_files[pc.id])))
     h.append("</table>")
+
+    simple = [(pc, paperless(pc)) for pc in G.pieces]
+    simple = [(pc, d) for pc, d in simple if d]
+    if simple:
+        h.append("<h3>Draw these with a ruler</h3><p class='small'>No printer or projector needed for these: "
+                 "draw the CUT line straight onto the fabric (seam allowance included), on the grain as the "
+                 "piece shows it, and copy the notches from the piece's picture. Drawings not to scale.</p>"
+                 "<table><tr><th>ID</th><th>Piece</th><th>Draw</th><th></th></tr>")
+        for pc, d in simple:
+            png = os.path.join(gdir, "pieces", "ruler_%s.png" % pc.slug)
+            try:
+                draw_paperless(pc, d, png)
+                img = "<img src='%s' style='height:90px'>" % rel(png)
+            except Exception:
+                img = ""
+            h.append("<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                pc.id, html.escape(pc.name), html.escape(paperless_text(d)), img))
+        h.append("</table>")
 
     h.append("<h2>4. Reading the pattern</h2><ul>"
              "<li><b>White edge</b> = cut line. <b>Grey dashes</b> = stitch line. The gap between them is the seam allowance (already included).</li>"

@@ -294,6 +294,23 @@ def main():
                 bad18.append("%s %s crosses a placement" % (g, nm))
     check("lengthen / shorten lines: on %d groups of pieces sewn together they are the same distance above "
           "the hem, and none crosses a pocket or a dart" % n18, n18 > 10 and not bad18, "; ".join(bad18[:4]))
+    # paperless: draw simple pieces with a ruler (IMPROVEMENTS.md, 19)
+    worst, n19 = 0.0, 0
+    for g in BUILDERS:
+        for pc in W.build_garment(g, raw, m).pieces:
+            d = W.paperless(pc)
+            if not d:
+                continue
+            n19 += 1
+            Q = W.parse_paperless(W.paperless_text(d)) + np.array(pc.cutline).min(axis=0)
+            A, B = Q, np.roll(Q, -1, axis=0)
+            AB = B - A
+            L2 = np.maximum((AB * AB).sum(axis=1), 1e-12)
+            for q in np.array(pc.cutline):
+                t = np.clip(((q - A) * AB).sum(axis=1) / L2, 0, 1)
+                worst = max(worst, float(np.hypot(*(A + AB * t[:, None] - q).T).min()))
+    check("%d pieces can be drawn with a ruler: rebuilt from the printed numbers, each is within 1 mm of "
+          "its cut line (worst %.2f mm)" % (n19, worst), n19 > 20 and worst <= 1.0)
     check("an upper arm out of proportion says what the chest predicts and what to ask",
           msg and "fullest part of the upper arm" in msg[0], str(app.inline_issues(one)))
 

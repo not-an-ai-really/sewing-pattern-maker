@@ -201,6 +201,13 @@ them; they sit at the same height above the hem on pieces sewn together. Thick b
 dashed black = placement and fold lines; circles = buttons; bars = buttonholes. Men's
 closures: buttonholes on the wearer's left.
 
+## Drawing pieces with a ruler
+
+Straight-edged pieces (waistbands, cuffs, bindings, pocket bags, welts, many pockets) need no
+printer or projector: the booklet's **Draw these with a ruler** table gives each one's cut
+size, or its corners in mm from the top left, with a small drawing. Draw the cut line straight
+onto the fabric (allowance included) and copy the notches from the piece's picture.
+
 ## Printing on paper
 
 **Default: no cutting the pages.** Each page has a shaded 15 mm overlap strip along its right
@@ -366,6 +373,9 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — draw simple pieces with a ruler (item 19): the booklet lists every
+  straight-edged piece's dimensions (32 pieces across the wardrobe).
 
 - **2026-11-27** — lengthen / shorten lines (item 18) on bodies, sleeves and trouser legs, at
   the same height above the hem on pieces sewn together, clear of pockets and darts.

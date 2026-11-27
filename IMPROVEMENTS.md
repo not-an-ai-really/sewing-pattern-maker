@@ -451,6 +451,10 @@ hem (selftest), and none crosses a placement mark.
 
 ## 19. Dimensions on the pieces ("paperless")
 
+**Done 2026-11-27**, in the booklet (`wardrobe.paperless`): rectangles as W x H, other
+straight-edged pieces (up to 8 corners, gentle curves as short straight runs within 1 mm) as
+corner coordinates, the rest "trace it". Curves as offsets from a chord are not done.
+
 **Missing.** There are three ways onto fabric: projector, printed pages, 1:1 PNGs.
 FreeSewing's "paperless" option prints the dimensions on each piece so it can be drawn
 straight onto fabric with a ruler: no printer, no projector. It suits the simple pieces
