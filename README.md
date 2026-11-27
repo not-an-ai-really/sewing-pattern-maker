@@ -195,7 +195,9 @@ White piece on a black ground (projection). **White edge** = cut line, seam allo
 included. **Grey dashes** = stitch line. **Lettered notches**: the same letter on two
 pieces means those points meet. **Italic edge labels** such as *SIDE: STEP 9 to H1* name
 the booklet step that sews that edge and the piece it joins. **GRAIN** arrow along the
-selvage; **PLACE ON FOLD** on the fabric fold. Thick black = pocket mouths, slits, darts;
+selvage; **PLACE ON FOLD** on the fabric fold. Two thin parallel lines, **LENGTHEN OR SHORTEN
+HERE**: cut between them and spread (or fold out) the same amount on every piece that has
+them; they sit at the same height above the hem on pieces sewn together. Thick black = pocket mouths, slits, darts;
 dashed black = placement and fold lines; circles = buttons; bars = buttonholes. Men's
 closures: buttonholes on the wearer's left.
 
@@ -364,6 +366,9 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — lengthen / shorten lines (item 18) on bodies, sleeves and trouser legs, at
+  the same height above the hem on pieces sewn together, clear of pockets and darts.
 
 - **2026-11-27** — seam allowance choice (item 17): drafted, 6 mm, 1 cm, 1.5 cm, 5/8 in or none,
   per person; the steps' allowances follow.

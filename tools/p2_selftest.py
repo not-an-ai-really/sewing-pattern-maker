@@ -271,6 +271,29 @@ def main():
     G0_ = W.build_garment("shirt", r0, m)
     left = {(pc.name, e) for pc in G0_.pieces for i, e in enumerate(pc.edges) if pc.sa[i] > 0 and not (e and "hem" in e)}
     check("'none': every edge but the hems is cut on the stitching line", not left, str(sorted(left)[:5]))
+    # lengthen / shorten lines (IMPROVEMENTS.md, 18)
+    bad18, n18 = [], 0
+    for g in BUILDERS:
+        Gl = W.build_garment(g, raw, m)
+        ys = getattr(Gl, "adjust_lines", {})
+        P_ = {pc.name: pc for pc in Gl.pieces}
+        for edge in ("side", "panel seam", "back seam", "inseam"):
+            dist = {}
+            for nm, y in ys.items():
+                pc = P_[nm]
+                main_seam = next((e for e in ("side", "panel seam", "back seam") if e in pc.edges), None)                     if "armhole" in pc.edges or pc.name.endswith(("FACING", "LINING")) and "cap" not in pc.edges else None
+                if (edge == "inseam" and "inseam" in pc.edges) or (edge != "inseam" and main_seam == edge
+                                                                   and "inseam" not in pc.edges):
+                    dist[nm] = W._run_y(pc, edge, "max") - y
+            if len(dist) > 1:
+                n18 += 1
+                if max(dist.values()) - min(dist.values()) > 0.5:
+                    bad18.append("%s %s: %s" % (g, edge, dist))
+        for nm, y in ys.items():
+            if W._blocked(P_[nm], y):
+                bad18.append("%s %s crosses a placement" % (g, nm))
+    check("lengthen / shorten lines: on %d groups of pieces sewn together they are the same distance above "
+          "the hem, and none crosses a pocket or a dart" % n18, n18 > 10 and not bad18, "; ".join(bad18[:4]))
     check("an upper arm out of proportion says what the chest predicts and what to ask",
           msg and "fullest part of the upper arm" in msg[0], str(app.inline_issues(one)))
 

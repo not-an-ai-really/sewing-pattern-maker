@@ -85,6 +85,7 @@ STYLE = {
     "crease": dict(color="black", lw=2.5, ls=(0, (14, 4))),
     "balance": dict(color="black", lw=3.0, ls=(0, (16, 4, 3, 4))),   # muslin balance lines
     "match":  dict(color="black", lw=2.5, ls=(0, (2, 2, 10, 2))),     # stripes / plaids meet here
+    "adjust": dict(color="black", lw=1.6, ls="-"),                     # lengthen / shorten lines
 }
 
 
@@ -573,6 +574,112 @@ def layout_fabric(G, fabric, nap=False, width=None, stripes=None, uneven=False):
                     stripes=stripes, extra=max(0.0, length - plain))
     placed, length = pack(items, width / 2, nap=nap)
     return dict(fabric=fabric, desc=desc, width=width, placed=placed, total=length, nap=nap)
+
+
+ADJUST_GAP = 6.0          # mm between the two lines of a lengthen / shorten pair
+
+
+def _run_y(pc, edge, which):
+    """min / max y of the longest run of an edge, or None."""
+    runs = pc.edge_runs(edge)
+    if not runs:
+        return None
+    r = np.array(max(runs, key=len), float)
+    return float(r[:, 1].min() if which == "min" else r[:, 1].max())
+
+
+def _blocked(pc, y):
+    """True when a lengthen / shorten pair at y would cross a pocket-sized placement or a dart
+    on pc. A row of buttons or a long zip line may be crossed (the buttons are respaced, the
+    zip bought longer), as on commercial patterns."""
+    lo, hi = y - 4, y + ADJUST_GAP + 4
+    for pts, st in pc.lines:
+        if st not in ("dart", "pocket", "place", "slit") or not len(pts):
+            continue
+        a = np.asarray(pts, float)
+        w, h = np.ptp(a[:, 0]), np.ptp(a[:, 1])
+        if st != "dart" and (w < 15 or h > 300):
+            continue
+        if a[:, 1].min() <= hi and a[:, 1].max() >= lo:
+            return True
+    return False
+
+
+def _draw_adjust(pc, y):
+    """The pair of lines across pc at y and y + ADJUST_GAP (clipped to the stitching line)."""
+    path = MplPath(np.array(pc.seam))
+    x0, x1 = pc.bbox[0] - 5, pc.bbox[1] + 5
+    xs = np.arange(x0, x1, 1.0)
+    for yy in (y, y + ADJUST_GAP):
+        inside = path.contains_points(np.c_[xs, np.full(len(xs), yy)])
+        if inside.sum() < 30:
+            return False
+        idx = np.where(inside)[0]
+        runs = np.split(idx, np.where(np.diff(idx) > 1)[0] + 1)
+        run = max(runs, key=len)
+        pc.lines.append(([np.array([xs[run[0]] + 2, yy]), np.array([xs[run[-1]] - 2, yy])], "adjust"))
+    mid = np.array([xs[run[0]] + 0.25 * (xs[run[-1]] - xs[run[0]]), y - 4])
+    pc.texts.append((mid, "LENGTHEN OR SHORTEN HERE", 9, 0))
+    return True
+
+
+def add_adjust_lines(G):
+    """Lengthen / shorten lines, as on commercial patterns: bodies between the underarm and
+    the waist, sleeves between the bicep and the elbow, legs between the knee and the hem.
+    Pieces sewn together get them at the same distance above the hem (so a change on paper
+    keeps the notches matched); facings and linings get the line of the piece they sit on;
+    a pair slides away from a pocket placement or a dart. Returns {piece name: y}."""
+    names = {pc.name: pc for pc in G.pieces}
+    got = {}
+
+    def place(group, ref, d_lo, d_hi, base, at=0.5):
+        """group: the pieces; base(pc) the y that d is measured up from. Tries the distance d
+        from `at` of the way d_lo..d_hi outward until no piece is blocked."""
+        if d_hi - d_lo < 20:
+            return
+        mid = d_lo + at * (d_hi - d_lo)
+        for k in range(0, int((d_hi - d_lo) / 2) + 1, 5):
+            for d in ((mid,) if k == 0 else (mid + k, mid - k)):
+                if not d_lo + 10 <= d <= d_hi - 10:
+                    continue
+                if not any(_blocked(pc, base(pc) - d - ADJUST_GAP) for pc in group):
+                    for pc in group:
+                        if _draw_adjust(pc, base(pc) - d - ADJUST_GAP):
+                            got[pc.name] = base(pc) - d - ADJUST_GAP
+                    return
+    # bodies: pieces with an armhole, a hem and a side (or panel) seam; distances from the
+    # bottom of that seam
+    seam_of = lambda pc: next((e for e in ("side", "panel seam", "back seam") if e in pc.edges), None)
+    body = [pc for pc in G.pieces if "armhole" in pc.edges and "hem" in pc.edges and seam_of(pc)]
+    if body:
+        ref = body[0]
+        side_bot, side_top = _run_y(ref, seam_of(ref), "max"), _run_y(ref, seam_of(ref), "min")
+        waist = next((p_[1] for p_, l_, _ in ref.notches if l_ == "A"), (side_top + side_bot) / 2)
+        group = body + [pc for pc in G.pieces if pc not in body and "hem" in pc.edges and any(
+            pc.name.startswith(b.name + " ") and pc.name.endswith(("FACING", "LINING")) for b in body)]
+        own = {pc.name: _run_y(pc, seam_of(pc), "max") for pc in body}
+        for pc in group:
+            if pc.name not in own:                       # a facing / lining: its piece's base
+                base_pc = next(b for b in body if pc.name.startswith(b.name + " "))
+                own[pc.name] = own[base_pc.name]
+        # two thirds of the way down from the underarm to the waist, below a chest pocket, so
+        # switching one on or off does not move the line on the other pieces
+        place(group, ref, side_bot - waist, side_bot - side_top, lambda pc: own[pc.name], at=0.35)
+    # legs: pieces with an inseam; distances from the hem end of the inseam
+    legs = [pc for pc in G.pieces if "inseam" in pc.edges]
+    if legs:
+        L = min(_run_y(pc, "inseam", "max") - _run_y(pc, "inseam", "min") for pc in legs)
+        if L > 250:
+            place(legs, legs[0], 0.15 * L, 0.45 * L, lambda pc: _run_y(pc, "inseam", "max"))
+    # sleeves: pieces with a cap; distances from the bottom of the piece
+    sl = [pc for pc in G.pieces if "cap" in pc.edges and "hem" in pc.edges]
+    if sl:
+        bottom = lambda pc: pc.bbox[3]
+        span = min(bottom(pc) - _run_y(pc, "cap", "max") for pc in sl)
+        if span > 200:
+            place(sl, sl[0], 0.55 * span, 0.85 * span, bottom)
+    G.adjust_lines = got
+    return got
 
 
 def add_match_lines(G, stripes):
@@ -1067,6 +1174,7 @@ def build_garment(gname, raw, m, style=None, name=None):
     sa = sa_choice(raw)
     if sa is not None:
         set_seam_allowance(G, sa)
+    add_adjust_lines(G)
     own_design = design.describe(gname, D["options"])
     if own_design or D["edits"]:
         # the booklet's "before you sew" list says what was changed and what to watch for

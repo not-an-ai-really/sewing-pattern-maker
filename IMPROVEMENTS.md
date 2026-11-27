@@ -429,6 +429,11 @@ every edge except hems.
 
 ## 18. Lengthen / shorten lines
 
+**Done 2026-11-27** (`wardrobe.add_adjust_lines`, added to every build, no builder changed).
+A pair may cross a row of buttons or a zip line (respace / buy longer, as on commercial
+patterns); short sleeves and shorts legs get none (too short to need them). Skirts have
+none yet.
+
 **Missing.** Commercial patterns carry a pair of parallel lines on the bodice, sleeve and
 leg where length is added or taken out on paper. There are none here, so a length change
 after printing means a rebuild and a reprint.
