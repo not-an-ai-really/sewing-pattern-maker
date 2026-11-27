@@ -539,6 +539,12 @@ shows none of them; the fit ranges read in inches in inch mode.
 
 ## 23. Code health
 
+**Partly done 2026-11-27.** No generated output is tracked (`out/` is ignored;
+`out/xxl wardrob/` was untracked, not deleted); `wardrobe.py` takes its ruler helpers from the
+new `tools/rulers.py`, so `pattern_tool.py` stays only for its own selftest and is not in the
+.exe; the viewer exists once (item 13); the .exe builds (47.6 MB), runs a tool and opens its
+window. Still to do: splitting `app.gui()` into page classes.
+
 **Missing.**
 - `app.py`: `gui()` is one 1,500-line function of closures (406-1933), so `p2_selftest`
   can only reach the helpers outside it.

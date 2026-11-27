@@ -43,7 +43,7 @@ from matplotlib.path import Path as MplPath
 import numpy as np
 from PIL import Image, PngImagePlugin
 
-import pattern_tool as pt   # gauge_canvas / draw_inch_rulers / RULER_BAND
+import rulers as pt          # gauge_canvas / draw_inch_rulers / RULER_BAND
 from drafting import unit, signed_area, offset_outline, plen, cut_lines, hline_inside, MM_PER_IN
 from garments import BUILDERS
 import fit

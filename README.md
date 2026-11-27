@@ -350,7 +350,9 @@ tools/preview.py           flat front / back sketch of the garment, built from t
 tools/export.py            SVG + DXF vector pieces
 tools/compare.py           compare a drafted pattern with a garment you own
 tools/keystone.py          projector: gauge, tile, show, calibrate, apply, verify
-tools/pattern_tool.py      older standalone skirt / waistband / vest generator
+tools/pattern_tool.py      older standalone skirt / waistband / vest generator (not in the .exe)
+tools/rulers.py            the inch-gauge field the 1:1 piece pictures are drawn in
+tools/ui_selftest.py       drives the app window through its SPM_UITEST hook
 tools/sweep.py             every garment for many made-up bodies (selftest)
 tools/p2_selftest.py       app helper checks: options, fit merge, preview, geometry
 docs/brief.md              the original design brief
@@ -381,6 +383,10 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — code health (item 23, part): nothing under `out/` is tracked any more (the
+  superseded `out/xxl wardrob/` stays on disk, untracked); the ruler helpers moved to
+  `tools/rulers.py`, so the older `pattern_tool.py` is no longer built into the .exe.
 
 - **2026-11-27** — app polish (item 22): inches in eighths with fractions accepted, the fit
   ranges in the unit shown, a per-person "pattern block" choice that hides the women's fields

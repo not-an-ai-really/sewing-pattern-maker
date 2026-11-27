@@ -13,3 +13,6 @@ dist/
 *.spec
 out/womens_test/
 out/test_*/
+
+# everything under out/ is generated (README): never tracked
+out/
