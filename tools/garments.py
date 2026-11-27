@@ -99,6 +99,14 @@ POCKET_HOW = ["Overlock the top edge of %s. Fold the top facing to the RIGHT sid
 
 # ================================================================== T-SHIRT
 
+def neckband_ratio(stretch):
+    """Neckband length / neckline for a knit that stretches `stretch` % (100 mm -> 100 + s):
+    a firm knit needs a longer band, a stretchy one a shorter band. 20% -> 0.90, 35% (a
+    usual cotton jersey) -> 0.85, 60% and more -> 0.80."""
+    s = max(20.0, min(60.0, float(stretch)))
+    return 0.90 - (s - 20.0) / 15.0 * 0.05 if s <= 35.0 else 0.85 - (s - 35.0) / 25.0 * 0.05
+
+
 def make_tee(m):
     g = block(m, "tee")
     b = body_block(m, g)
@@ -108,6 +116,10 @@ def make_tee(m):
                 "")
     opt = design.opts(m, "tee")
     long_sl = opt["sleeves"] == "long"
+    stretch = opt["stretch"]
+    G.stretch = stretch                     # page 1 of the PDF prints a gauge for it
+    G.fabrics["self"] = ("cotton or cotton/elastane jersey that stretches about %d%% across "
+                         "(100 mm to %d mm)" % (stretch, 100 + stretch), G.fabrics["self"][1])
     G.blurb = ("Crew-neck T-shirt in knit jersey: front and back on the fold, %s set-in sleeves, a "
                "folded self-fabric neckband%s." % ("long" if long_sl else "short",
                                                    ", a chest pocket" if opt["chest_pocket"] else ""))
@@ -158,9 +170,11 @@ def make_tee(m):
         s = sleeve_base(b, B, B - 30, 240.0, 0.0)
     sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, [("self", 2, "pair")], elbow=False))
 
-    # neckband: half band on the fold at CF, seam at CB; 85% of the neckline so it hugs
+    # neckband: half band on the fold at CF, seam at CB; shorter than the neckline so it hugs
+    # (85% for a usual jersey: neckband_ratio)
     NLh = plen(b["back_neck"]) + plen(b["front_neck"])
-    Lh, bw = 0.85 * NLh, 18.0
+    nbr = neckband_ratio(stretch)
+    Lh, bw = nbr * NLh, 18.0
     nb = G.add(rect_piece(T, "NECKBAND", Lh, 2 * bw, [("self", 1, "fold")], sa=10.0,
                           edges=("long edge", "cb end", "long edge", "cf"), vertical=True,
                           info=["fold lengthwise; stretch runs along the band"]))
@@ -180,7 +194,8 @@ def make_tee(m):
     G.check("tee shoulder back vs front", bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
     G.check("tee side seam back vs front", bk.edge_len("side"), fr.edge_len("side"), 2)
     G.check("tee sleeve cap vs armhole (knit, no ease)", s["cap_len"], b["ah"], 2)
-    G.check("tee neckband = 85% of neckline", 2 * Lh, 0.85 * 2 * NLh, 1)
+    G.check("tee neckband = %.0f%% of neckline (%d%% stretch knit)" % (100 * nbr, stretch), 2 * Lh,
+            nbr * 2 * NLh, 1)
     G.check_min("tee waist ease (finished - body waist)", 2 * (b["side_x"](xb, wy) + b["side_x"](xf, wy)) - m["waist_body"], g["waist_ease"] - 1)
 
     G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20),

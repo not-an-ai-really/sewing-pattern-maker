@@ -244,6 +244,12 @@ the form and on the cover page; the selftest's sample people still pass.
 
 ## 12. Fabric awareness
 
+**Done 2026-11-27.** Stripes and plaids as planned (one matching notch per piece: a rigid
+piece can match one point, so a sleeve matches the front armhole notch, not the back one).
+Knit stretch is a T-shirt design option rather than a fabric setting, so it is saved with
+the person's design; it sets the neckband only (the T-shirt has positive ease, so there is
+no negative ease to scale), and the option's lower limit (20%) is the refusal.
+
 **Missing.** Layouts know width, nap and yardage (`wardrobe.layout_fabric`), nothing about
 stripes, plaids, large prints, or how much a knit stretches.
 

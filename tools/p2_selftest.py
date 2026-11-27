@@ -173,6 +173,37 @@ def main():
     one = copy.deepcopy(raw)
     one["bicep"] = 225.0
     msg = [x for lv, k, x in app.inline_issues(one) if k == "bicep" and "would be about" in x]
+    # fabric awareness (IMPROVEMENTS.md, 12)
+    import numpy as np
+    import design
+    Gv = W.build_garment("vest", raw, m)
+    L = W.layout_fabric(Gv, "self", stripes=(50.0, 0.0))
+    phases = {}
+    for pc, how, poly in L["placed"]:
+        for o_poly, _ok, tmap in W._oriented(pc, how):
+            off = poly.min(axis=0) - o_poly.min(axis=0)
+            if o_poly.shape == poly.shape and np.allclose(o_poly + off, poly, atol=1e-6):
+                for p_, letter, _ in pc.notches:
+                    if letter == "A":
+                        phases[pc.name] = (tmap(p_) + off)[0] % 50.0
+                break
+    d = abs(phases.get("FRONT", -99) - phases.get("BACK", 99))
+    check("a 50 mm stripe repeat puts the vest front's and back's side-seam notch A on the same stripe",
+          min(d, 50 - d) < 0.01 and L["extra"] >= 0, str(phases))
+    W.add_match_lines(Gv, (50.0, 0.0))
+    check("both get a MATCH line through that notch",
+          all(any(st == "match" for _, st in pc.lines) for pc in Gv.pieces if pc.name in ("FRONT", "BACK")))
+    check("the repeat reaches the build: --repeat / --uneven; '2in x 3in' reads as a plaid",
+          app.wardrobe_argv(["vest"], "m.json", "out", repeat="2in", uneven=True)[-3:] == ["--repeat", "2in", "--uneven"]
+          and W.parse_repeat("2in x 3in") == (2 * 25.4, 3 * 25.4) and W.parse_repeat("") is None)
+    nb = {}
+    for st_ in (20, 35, 60):
+        rr = copy.deepcopy(raw)
+        design.store(rr, "tee", {"stretch": st_}, [])
+        Gt = W.build_garment("tee", rr, m)
+        nb[st_] = next(pc for pc in Gt.pieces if pc.name == "NECKBAND").edge_len("long edge")
+    check("the T-shirt's neckband follows the knit's stretch: firmer knit, longer band (%s)" % (
+        ", ".join("%d%%: %.0f mm" % kv for kv in sorted(nb.items()))), nb[20] > nb[35] > nb[60])
     check("an upper arm out of proportion says what the chest predicts and what to ask",
           msg and "fullest part of the upper arm" in msg[0], str(app.inline_issues(one)))
 

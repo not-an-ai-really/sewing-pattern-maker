@@ -95,12 +95,16 @@ FIT_TARGETS = ["All garments"] + [title for _, title, _, _ in ALL_GARMENTS]
 FIT_TARGET_KEY = {"All garments": "all", **{title: key for key, title, _, _ in ALL_GARMENTS}}
 
 
-def wardrobe_argv(keys, measurements, out, nap=False, width=""):
+def wardrobe_argv(keys, measurements, out, nap=False, width="", repeat="", uneven=False):
     argv = ["--only"] + list(keys) + ["--measurements", measurements, "--out", out]
     if nap:
         argv.append("--nap")
     if str(width).strip():
         argv += ["--width", str(width).strip()]
+    if str(repeat).strip():
+        argv += ["--repeat", str(repeat).strip()]
+        if uneven:
+            argv.append("--uneven")
     return argv
 
 
@@ -252,15 +256,16 @@ def format_mm(mm, unit):
     return "%.0f mm" % mm
 
 
-def preview_data(keys, measurements, nap=False, width=None):
+def preview_data(keys, measurements, nap=False, width=None, repeat="", uneven=False):
     """Finished measurements + yardage for the selected garments, without writing files."""
     import wardrobe
     raw, m = wardrobe.load_measurements(measurements)
     width_mm = wardrobe.parse_width(width) if str(width or "").strip() else None
+    stripes = wardrobe.parse_repeat(repeat)
     out = []
     for key in keys:
         G = wardrobe.build_garment(key, raw, m)
-        layouts = wardrobe.garment_layouts(G, nap=nap, width=width_mm)
+        layouts = wardrobe.garment_layouts(G, nap=nap, width=width_mm, stripes=stripes, uneven=uneven)
         out.append(dict(key=key, title=G.title, finished=list(G.finished),
                         yards=wardrobe.yards(layouts[0]["total"]) if layouts else None,
                         notes=list(getattr(G, "layout_notes", []) or [])))
@@ -653,11 +658,11 @@ def gui():
     def out_dir(who=None):
         return os.path.join(data_dir(), who or person.get())
 
-    def build_pieces(keys, who=None, nap=False, width=""):
+    def build_pieces(keys, who=None, nap=False, width="", repeat="", uneven=False):
         import wardrobe
         who = who or person.get()
         return wardrobe.main(wardrobe_argv(keys, person_path(who), out_dir(who),
-                                           nap=nap, width=width)) == 0
+                                           nap=nap, width=width, repeat=repeat, uneven=uneven)) == 0
 
     # ================================================================ page: measurements
     pm = make_page("measure", "Measurements", "Measure over light clothing, tape snug but not tight. "
@@ -911,6 +916,8 @@ def gui():
     cols = tk.StringVar(value=str(settings.get("cols", "")))
     width = tk.StringVar(value=str(settings.get("width", "")))
     nap = tk.BooleanVar(value=settings.get("nap", False))
+    repeat = tk.StringVar(value=str(settings.get("repeat", "")))
+    uneven = tk.BooleanVar(value=settings.get("uneven", False))
     export_vec = tk.BooleanVar(value=settings.get("export", False))
     go = ttk.Button(bottom, text="Make my patterns", style="Big.Accent.TButton")
     go.pack(side="right")
@@ -956,6 +963,13 @@ def gui():
     ttk.Entry(r2, textvariable=cols, width=4, font=F(12), justify="right").pack(side="left")
     lab(r2, "Main fabric width", 12, "bold").pack(side="left", padx=(S(18), S(6)))
     ttk.Entry(r2, textvariable=width, width=8, font=F(12)).pack(side="left")
+    r2b = tk.Frame(copt, bg=C["card"])
+    r2b.pack(fill="x", pady=S(4))
+    lab(r2b, "Stripes / plaid repeat", 12, "bold").pack(side="left", padx=(0, S(6)))
+    ttk.Entry(r2b, textvariable=repeat, width=12, font=F(12)).pack(side="left")
+    ttk.Checkbutton(r2b, text="Uneven (one-way)", variable=uneven).pack(side="left", padx=(S(10), 0))
+    lab(r2b, "(2in, or 2in x 3in for a plaid; blank = plain fabric: the layout matches them at the "
+        "side seams and armholes)", 10, colour=C["sub"]).pack(side="left", padx=(S(8), 0))
     lab(r2, "(45in, 150cm, blank = as drafted)", 11, colour=C["sub"]).pack(side="left", padx=S(6))
     ttk.Checkbutton(r2, text="Napped / one-way fabric", variable=nap).pack(side="left", padx=(S(14), 0))
     r3 = tk.Frame(copt, bg=C["card"])
@@ -1117,11 +1131,13 @@ def gui():
             width_s = width.get().strip()
             if width_s:
                 wardrobe.parse_width(width_s)
+            wardrobe.parse_repeat(repeat.get())
         except ValueError as ex:
             messagebox.showerror(APP_NAME, str(ex))
             return None
         return dict(paper=paper.get(), trim=trim.get(), margin=margin_mm, blanks=blanks.get(),
-                    cols=cols_n, width=width_s, nap=nap.get(), export=export_vec.get())
+                    cols=cols_n, width=width_s, nap=nap.get(), export=export_vec.get(),
+                    repeat=repeat.get().strip(), uneven=uneven.get())
 
     def open_preview():
         if busy["on"]:
@@ -1158,7 +1174,7 @@ def gui():
 
         def job():
             res["rows"] = preview_data(keys, person_path(who), nap=opts["nap"],
-                                       width=opts["width"])
+                                       width=opts["width"], repeat=opts["repeat"], uneven=opts["uneven"])
             return True
 
         def done(ok):
@@ -1225,7 +1241,8 @@ def gui():
         person_out = out_dir(who)
         settings.update(person=who, garments=keys, paper=paper_kind, trim=trim_flag,
                         margin=margin.get(), blanks=opts["blanks"], cols=cols.get(),
-                        width=opts["width"], nap=opts["nap"], export=opts["export"])
+                        width=opts["width"], nap=opts["nap"], export=opts["export"],
+                        repeat=opts["repeat"], uneven=opts["uneven"])
         save_settings(settings)
         for w_ in results.winfo_children():
             w_.destroy()
@@ -1242,7 +1259,8 @@ def gui():
                 if cancel_ev.is_set():
                     return False
                 q.put(("progress", (i - 1, total, "Building " + GLABEL[k])))
-                if not build_pieces([k], who, nap=opts["nap"], width=opts["width"]):
+                if not build_pieces([k], who, nap=opts["nap"], width=opts["width"], repeat=opts["repeat"],
+                                    uneven=opts["uneven"]):
                     return False
                 if cancel_ev.is_set():
                     return False

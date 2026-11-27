@@ -84,6 +84,7 @@ STYLE = {
     "dart":   dict(color="black", lw=3.5, ls="-"),
     "crease": dict(color="black", lw=2.5, ls=(0, (14, 4))),
     "balance": dict(color="black", lw=3.0, ls=(0, (16, 4, 3, 4))),   # muslin balance lines
+    "match":  dict(color="black", lw=2.5, ls=(0, (2, 2, 10, 2))),     # stripes / plaids meet here
 }
 
 
@@ -375,7 +376,8 @@ GAP = 1            # cells kept clear around each piece
 
 def _oriented(pc, how, nap=False):
     """Candidate placements of a piece's cut line with the grain along the fabric length
-    (+x). Returns [(poly mm, fold-ok?)]; poly is shifted so its bbox starts at (0, 0).
+    (+x). Returns [(poly mm, fold-ok?, map)]; poly is shifted so its bbox starts at (0, 0)
+    and map(point) takes a point of the piece to the same place on poly.
     Grain may run either way (no nap); pair/two/fold pieces may also be flipped, since
     the double layer gives both mirror images anyway. nap=True (napped fabric, one-way
     print): every piece keeps its top toward the same end of the fabric, so no 180 degree
@@ -399,8 +401,30 @@ def _oriented(pc, how, nap=False):
             if how == "fold":
                 fp = fold_pts @ Rm.T @ F.T - lo
                 ok = bool(np.all(np.abs(fp[:, 1]) < 2.0))     # fold edge on y = 0
-            out.append((poly, ok))
+            out.append((poly, ok, (lambda q, Rm=Rm, F=F, lo=lo: np.asarray(q, float) @ Rm.T @ F.T - lo)))
     return out
+
+
+MATCH_ORDER = "ABCDEFGHJKLMNPQRSTUVWXYZ"     # side seam (A) first, then the armhole notches
+
+
+def _match_point(pc, phase):
+    """The notch of pc to match to the repeat: the first letter (MATCH_ORDER) that a piece
+    already laid out also has, as (letter, point); None when there is none yet."""
+    have = {}
+    for p_, letter, _ in pc.notches:
+        if letter and letter not in have:
+            have[letter] = p_
+    for letter in MATCH_ORDER:
+        if letter in have and letter in phase:
+            return letter, have[letter]
+    return None
+
+
+def _phase_err(v, ph, rep_):
+    """Signed distance from v to the nearest position with phase ph on a repeat rep_."""
+    e = (v - ph) % rep_
+    return e - rep_ if e > rep_ / 2 else e
 
 
 def _raster(poly):
@@ -415,12 +439,17 @@ def _raster(poly):
     return big
 
 
-def _pack_once(order, rows, cols, nap=False):
+def _pack_once(order, rows, cols, nap=False, match=None):
+    """match: None, or (repeat along the length mm, repeat across mm): each piece's matching
+    notch (_match_point) lands on the same phase of the stripes as the notch of the same
+    letter on a piece laid out before it (across: not for fold pieces, whose fold fixes it)."""
     occ = np.zeros((rows, cols), np.float32)
     placed = []
+    phase = {}                                   # notch letter -> (x phase, y phase)
     for pc, how in order:
         best = None
-        for poly, fold_ok in _oriented(pc, how, nap):
+        mp = _match_point(pc, phase) if match else None
+        for poly, fold_ok, tmap in _oriented(pc, how, nap):
             if not fold_ok:
                 continue
             msk = _raster(poly)
@@ -436,24 +465,47 @@ def _pack_once(order, rows, cols, nap=False):
             cand = np.argwhere(free)
             if not len(cand):
                 continue
+            corr = np.zeros((len(cand), 2))
+            if mp is not None:
+                q = tmap(mp[1])
+                fx, fy = phase[mp[0]]
+                keep = np.ones(len(cand), bool)
+                if match[0]:
+                    ex = ((cand[:, 1] + GAP) * RES + q[0] - fx) % match[0]
+                    ex = np.where(ex > match[0] / 2, ex - match[0], ex)
+                    keep &= np.abs(ex) <= RES / 2 + 1e-6
+                    corr[:, 0] = -ex
+                if match[1] and how != "fold":
+                    ey = ((cand[:, 0] + GAP) * RES + q[1] - fy) % match[1]
+                    ey = np.where(ey > match[1] / 2, ey - match[1], ey)
+                    keep &= np.abs(ey) <= RES / 2 + 1e-6
+                    corr[:, 1] = -ey
+                if keep.any():
+                    cand, corr = cand[keep], corr[keep]
             # leftmost resulting right edge, then leftmost, then nearest the fold
             k = np.lexsort((cand[:, 0], cand[:, 1], cand[:, 1] + w))[0]
             r, c = cand[k]
             score = (c + w, c, r)
             if best is None or score < best[0]:
-                best = (score, r, c, msk, poly)
+                best = (score, r, c, msk, poly, tmap, corr[k])
         if best is None:
             raise RuntimeError("%s does not fit a %.0f mm wide layout" % (pc.ref, rows * RES))
-        _, r, c, msk, poly = best
+        _, r, c, msk, poly, tmap, corr = best
         occ[r:r + msk.shape[0], c:c + msk.shape[1]] += msk
-        # mask cell (GAP, GAP) is the poly's origin; fold masks lost their first GAP rows
-        off = np.array([(c + GAP) * RES, 0.0 if how == "fold" else (r + GAP) * RES])
+        # mask cell (GAP, GAP) is the poly's origin; fold masks lost their first GAP rows; a
+        # matched piece is nudged (under half a raster cell) onto the stripe
+        off = np.array([(c + GAP) * RES, 0.0 if how == "fold" else (r + GAP) * RES]) + corr
         placed.append((pc, how, poly + off))
+        if match:
+            for p_, letter, _ in pc.notches:
+                if letter and letter not in phase:
+                    v = tmap(p_) + off
+                    phase[letter] = (v[0] % match[0] if match[0] else 0.0, v[1] % match[1] if match[1] else 0.0)
     used = np.where(occ.any(axis=0))[0]
     return placed, ((used.max() + 1) * RES if len(used) else 0.0)
 
 
-def pack(items, width_mm, max_len_mm=12000.0, nap=False):
+def pack(items, width_mm, max_len_mm=12000.0, nap=False, match=None):
     """Bottom-left raster packing on the folded fabric (width_mm = half the fabric width).
     items: [(piece, how)]; returns placements [(piece, how, poly_in_fabric_mm)] and the used
     length (mm). Fold pieces always touch the fold (y = 0). Single-layer pieces go last,
@@ -470,17 +522,39 @@ def pack(items, width_mm, max_len_mm=12000.0, nap=False):
     for key in keys:
         main = sorted([it for it in items if it[1] in ("pair", "two", "fold")], key=key)
         rest = sorted([it for it in items if it[1] not in ("pair", "two", "fold")], key=lambda it: -area(it[0]))
-        res = _pack_once(main + rest, rows, cols, nap)
+        res = _pack_once(main + rest, rows, cols, nap, match)
         if best is None or res[1] < best[1] - 1e-6:
             best = res
     return best
 
 
-def layout_fabric(G, fabric, nap=False, width=None):
+def parse_repeat(text):
+    """'50', '2in', '5cm', '2in x 3in' -> (along the length mm, across mm); '' -> None."""
+    t = str(text or "").strip().lower().replace(" ", "")
+    if not t:
+        return None
+    parts = t.split("x")
+
+    def mm(v):
+        for suf, f in (("mm", 1.0), ("cm", 10.0), ("in", MM_PER_IN), ('"', MM_PER_IN)):
+            if v.endswith(suf):
+                return float(v[:-len(suf)]) * f
+        return float(v)
+    along = mm(parts[0]) if parts[0] else 0.0
+    across = mm(parts[1]) if len(parts) > 1 and parts[1] else 0.0
+    if along < 0 or across < 0 or (along == 0 and across == 0):
+        raise ValueError("repeat: give the stripe repeat, e.g. 2in or 2in x 3in")
+    return (along, across)
+
+
+def layout_fabric(G, fabric, nap=False, width=None, stripes=None, uneven=False):
     """Placements for one fabric, all on the fabric folded lengthwise. Mirror pairs, twos
     and fold pieces are cut through both layers; single-layer and bias pieces are packed
     into the gaps and cut from that area after the remnant is unfolded. width (mm)
-    overrides the garment's fabric width; nap=True lays every piece the same way up."""
+    overrides the garment's fabric width; nap=True lays every piece the same way up.
+    stripes=(along, across) mm repeat: the pieces are laid so the stripes meet at their
+    matching notches (uneven stripes are laid one way, like a nap); L["extra"] is the
+    length that costs over a plain layout."""
     desc, width0 = G.fabrics[fabric]
     width = width or width0
     items = []
@@ -492,8 +566,50 @@ def layout_fabric(G, fabric, nap=False, width=None):
                 items += [(pc, how)] * (n // 2) + [(pc, "single")] * (n % 2)
             else:
                 items += [(pc, how)] * n
+    if stripes:
+        placed, length = pack(items, width / 2, nap=nap or uneven, match=stripes)
+        plain = pack(items, width / 2, nap=nap)[1]
+        return dict(fabric=fabric, desc=desc, width=width, placed=placed, total=length, nap=nap or uneven,
+                    stripes=stripes, extra=max(0.0, length - plain))
     placed, length = pack(items, width / 2, nap=nap)
     return dict(fabric=fabric, desc=desc, width=width, placed=placed, total=length, nap=nap)
+
+
+def add_match_lines(G, stripes):
+    """A MATCH line on every piece with a notch that another piece also has, through the
+    first such notch (the one the layout matches), across the grain for stripes along the
+    length (and along it for stripes across): where the stripes must meet."""
+    count = {}
+    for pc in G.pieces:
+        for letter in {l for _, l, _ in pc.notches if l}:
+            count[letter] = count.get(letter, 0) + 1
+    for pc in G.pieces:
+        pts = {}
+        for p_, letter, _ in pc.notches:
+            if letter and count.get(letter, 0) > 1 and letter not in pts:
+                pts[letter] = np.asarray(p_, float)
+        letter = next((l for l in MATCH_ORDER if l in pts), None)
+        if letter is None or pc.grain is None:
+            continue
+        g = np.asarray(pc.grain[1], float) - np.asarray(pc.grain[0], float)
+        g = g / max(np.hypot(*g), 1e-9)
+        path = MplPath(np.array(pc.seam))
+        for d, on in ((np.array([-g[1], g[0]]), stripes[0]), (g, stripes[1])):
+            if not on:
+                continue
+            ts = np.arange(-1500, 1500, 2.0)
+            line = pts[letter][None, :] + ts[:, None] * d[None, :]
+            inside = path.contains_points(line, radius=-1e-6) | (np.abs(ts) < 3)
+            i0 = int(np.argmin(np.abs(ts)))
+            a = b = i0
+            while a > 0 and inside[a - 1]:
+                a -= 1
+            while b < len(ts) - 1 and inside[b + 1]:
+                b += 1
+            if b - a >= 10:
+                pc.lines.append(([line[a], line[b]], "match"))
+                mid = (line[a] + line[b]) / 2
+                pc.texts.append((mid + d * 0 + np.array([6.0, -6.0]), "MATCH STRIPE (%s)" % letter, 10, 0))
 
 
 def yards(mm):
@@ -674,6 +790,12 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
     for fab, (desc, w) in G.fabrics.items():
         if w is None:
             h.append("<tr><td><b>%s</b>: %s</td><td>-</td><td>see notions</td></tr>" % (fab, html.escape(desc)))
+    for L in layouts:
+        if L.get("stripes"):
+            a, c = L["stripes"]
+            h.append("<tr><td colspan='3' class='small'>Stripes / plaid (repeat %s): laid so they meet at the "
+                     "MATCH lines; that takes %.0f mm (%.2f yd) more than plain fabric, included above.</td></tr>" % (
+                         " x ".join("%.0f mm" % v for v in (a, c) if v), L["extra"], L["extra"] / 914.4))
     nap = any(L.get("nap") for L in layouts)
     h.append("</table><p class='small'>Yardage = measured cutting layout + 10%% (straightening, shrinkage, "
              "a recut), %s. Pre-wash washable fabrics first.%s</p>" % (
@@ -926,7 +1048,7 @@ def build_garment(gname, raw, m, style=None, name=None):
 STANDARD_WIDTHS = [1120.0, 1370.0, 1450.0, 1500.0]
 
 
-def garment_layouts(G, nap=False, width=None):
+def garment_layouts(G, nap=False, width=None, stripes=None, uneven=False):
     """Cutting layouts for every fabric the pieces use. width overrides the main fabric. When a
     piece is too wide for the folded fabric (big sizes), the next wider standard width is used
     and G.layout_notes says so, for the booklet's shopping list."""
@@ -941,7 +1063,8 @@ def garment_layouts(G, nap=False, width=None):
         L = err = None
         for w in tries:
             try:
-                L = layout_fabric(G, fab, nap=nap, width=w)
+                L = layout_fabric(G, fab, nap=nap, width=w, stripes=stripes if fab == "self" else None,
+                                  uneven=uneven)
                 break
             except RuntimeError as ex:
                 err = ex
@@ -970,6 +1093,9 @@ def main(argv=None):
     ap.add_argument("--nap", action="store_true",
                     help="napped fabric or one-way print: every piece laid the same way up")
     ap.add_argument("--width", help="main fabric width: 45in, 60in, 115cm, 1500 (mm); default: as drafted")
+    ap.add_argument("--repeat", help="stripes or plaid: the repeat along the length (and across: '2in x 3in'); "
+                                     "the layout matches them at the side seams and armholes")
+    ap.add_argument("--uneven", action="store_true", help="uneven (one-way) stripes or plaid: laid one way")
     ap.add_argument("--force", action="store_true",
                     help="build even if a measurement looks impossible (see the ERROR lines)")
     args = ap.parse_args(argv)
@@ -978,6 +1104,10 @@ def main(argv=None):
     all_ok = True
     log = []
     width = parse_width(args.width)
+    try:
+        stripes = parse_repeat(args.repeat)
+    except ValueError as ex:
+        raise SystemExit(str(ex))
     name = args.name or fit.person_name(raw, args.measurements)
 
     def say(s):
@@ -1001,6 +1131,8 @@ def main(argv=None):
     garments, summaries = [], []
     for gname in names:
         G = build_garment(gname, raw, m, args.fit, name)
+        if stripes:
+            add_match_lines(G, stripes)
         say("=== %s: %d pieces, %d steps" % (G.title.upper(), len(G.pieces), len(G.steps)))
         import design
         own = design.describe(gname, G.design["options"])
@@ -1033,7 +1165,7 @@ def main(argv=None):
             say("  [%s] %-4s %-22s PNG %6.1f x %6.1f mm vs drafted %6.1f x %6.1f%s" % (
                 "PASS" if ok else "FAIL", pc.id, pc.name, w, h, ew, eh,
                 "" if label_px >= 60 else "  (label not visible: %d px)" % label_px))
-        layouts = garment_layouts(G, nap=args.nap, width=width)
+        layouts = garment_layouts(G, nap=args.nap, width=width, stripes=stripes, uneven=args.uneven)
         for note in G.layout_notes:
             say("  NOTE " + note)
         for L in layouts:
@@ -1041,7 +1173,9 @@ def main(argv=None):
             L["png"] = os.path.join(gdir, "layout_%s.png" % fab)
             draw_layout(L, L["png"], "%s — %s (%s, %.0f mm wide)%s" % (G.title, fab, L["desc"], L["width"],
                                                                      "  —  ONE WAY (nap)" if args.nap else ""))
-            say("  layout %-11s %.0f mm -> buy %s yd" % (fab, L["total"], "%g" % yards(L["total"])))
+            say("  layout %-11s %.0f mm -> buy %s yd%s" % (fab, L["total"], "%g" % yards(L["total"]),
+                                                         ("  (matching the stripes: +%.0f mm)" % L["extra"])
+                                                         if L.get("stripes") else ""))
         steps_png = {}
         if not args.no_steps:
             sdir = os.path.join(gdir, "steps")

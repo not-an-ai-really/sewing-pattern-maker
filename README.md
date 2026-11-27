@@ -223,6 +223,14 @@ Opening a PDF from the app counts as printing it (`paper.py --printed` does the 
 the design window marks the pieces that no longer match your print with a dot. Pieces may
 be turned on the paper (the grain arrow turns with them) when that saves pages.
 
+**Stripes and plaids.** `wardrobe.py --repeat 2in` (or `2in x 3in` for a plaid, `--uneven` for
+one-way stripes; the app's *Stripes / plaid repeat* field) lays the main fabric so the stripes
+meet: each piece's matching notch (the side seam A first, then the armhole notches) lands on
+the same phase of the repeat as the piece it is sewn to, a MATCH STRIPE line is printed
+through it, and the shopping list says how much more fabric that takes. **Knits:** the
+T-shirt has a *Knit stretch* option (how far 100 mm stretches; 35% by default, at least 20%):
+the neckband is drafted for it, and page 1 of the PDF has a true-size stretch gauge.
+
 The app's **Make patterns** page exposes the same choices: paper, trim, printer margin,
 blank pages, pages across, main fabric width, nap and optional SVG/DXF export. **Preview
 fit + fabric** lists the finished measurements and the yardage before anything is written.
@@ -328,6 +336,10 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — fabric awareness (item 12): stripe and plaid matching in the layouts with
+  MATCH lines and the extra yardage; the T-shirt's knit stretch sets its neckband, with a
+  stretch gauge on page 1.
 
 - **2026-11-27** — guard the measurements (item 11): second readings (averaged, flagged when
   they disagree), predicted values and questions in the proportion notes, a compare offer

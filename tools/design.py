@@ -110,6 +110,9 @@ OPTIONS.update({
     "tee": [
         ("sleeves", "Sleeves", "choice", "short", _SLEEVES),
         ("chest_pocket", "Chest pocket", "bool", False, None),
+        # how far the knit stretches: 100 mm pulled comfortably across the width becomes
+        # 100 + this many mm (35 = 35%); below 20 a knit is too firm for a pull-on T-shirt
+        ("stretch", "Knit stretch (%)", "int", 35, (20, 100)),
     ],
     "shirt": [
         ("collar", "Collar", "choice", "classic",

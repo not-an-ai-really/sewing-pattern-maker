@@ -439,6 +439,22 @@ def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece,
         wt = _wrap("CHECK BEFORE CUTTING: " + w_, 88)
         ax.text(x, y - 1.5, wt, fontsize=7, fontweight="bold", va="top", color=(0.7, 0.1, 0.1), linespacing=1.25)
         y += 3.6 * (1 + wt.count(chr(10))) + 1.5
+    st_ = getattr(G, "stretch", None)
+    if st_:                                       # a knit: the stretch this pattern assumes
+        if G.cover_sketch is not None:
+            y = max(y, MARGIN + 33)               # below the sketch
+        kt = _wrap("KNIT: drafted for a fabric that stretches %d%%. Hold it on the left tick and stretch "
+                   "100 mm of it across the grain: it should reach the arrow comfortably." % st_, 110)
+        ax.text(x, y - 1.5, kt, fontsize=7, va="top", linespacing=1.25)
+        y += 3.6 * (1 + kt.count(chr(10))) + 3.5
+        ax.plot([x, x + 100 + st_], [y, y], color=INK, lw=0.8)
+        for t_, lab_ in ((0, "0"), (100, "100 mm")):
+            ax.plot([x + t_] * 2, [y - 2.5, y + 2.5], color=INK, lw=0.8)
+            ax.text(x + t_, y + 3, lab_, fontsize=6, ha="center", va="top")
+        ax.annotate("", xy=(x + 100 + st_, y), xytext=(x + 100 + st_, y - 5),
+                    arrowprops=dict(arrowstyle="->", color=INK, lw=0.8))
+        ax.text(x + 100 + st_ + 2, y - 1, "stretch to here (%d mm)" % (100 + st_), fontsize=6, va="center")
+        y += 7
     ax.text(x, y, _wrap("%d pieces on %d pattern pages (%d across x %d down) + these 2 pages. %s" % (
         len(placed), len(pids), cols, rows, G.blurb), 88), fontsize=7.5, va="top", linespacing=1.3)
     y += 13
