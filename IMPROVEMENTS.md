@@ -564,6 +564,12 @@ output is tracked.
 
 ## 24. Mix and match details across garments
 
+**Partly done 2026-11-27:** the first part, sleeves. The T-shirt, blouse, dress and pajamas
+all offer short / three-quarter / long (`design.SLEEVE_KINDS`), sized by one rule
+(`drafting.sleeve_size`: three-quarter = 72% of the arm) with each garment's own hem widths;
+the defaults draft exactly as before. Still to do: a sleeve with a cuff or band as a shared
+part, collars and pockets as shared parts, and builders declaring which parts they take.
+
 **Missing.** Design options belong to one garment each (`design.OPTIONS`): the tee has
 short / long sleeves, the blouse short / three-quarter, the shirt cuffs. All the tops share
 one body block and `sleeve_base`, so a sleeve, collar or pocket drafted for one could be

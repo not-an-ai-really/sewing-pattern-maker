@@ -100,7 +100,7 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
 
   | Garment | What you can switch |
   |---|---|
-  | T-shirt | short / long sleeves; add a chest pocket |
+  | T-shirt | short / three-quarter / long sleeves; add a chest pocket; knit stretch |
   | Shirt | collar on a stand / band collar; long sleeves with cuffs / short; chest pocket |
   | Trousers, shorts | back welt pockets; belt loops |
   | Vest | stand-up / point / no collar; zip / buttons (3-9); lower pockets; flaps; chest pocket |
@@ -109,10 +109,10 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
   | Winter coat | lower pockets; flaps; storm flap |
   | Summer jacket | point collar / collarless; welt pockets |
   | Work coat (both) | chest pockets; chest flaps; lower pockets; storm flap |
-  | Pajamas | buttons (4-7); chest pocket |
+  | Pajamas | short / three-quarter / long sleeves; buttons (4-7); chest pocket |
   | Skirt | in-seam pockets |
-  | Blouse | short / three-quarter sleeves |
-  | Dress | short / three-quarter sleeves; add hip patch pockets |
+  | Blouse | short / three-quarter / long sleeves |
+  | Dress | short / three-quarter / long sleeves; add hip patch pockets |
   | Pull-on pants | drawstring |
 - **Outlines** (every garment): click the dashed stitching line of a piece to add a point,
   drag it (1 mm steps; arrow keys nudge). *Reach* sets how much of the seam follows, so a
@@ -383,6 +383,9 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — one set of sleeves (item 24, part): short / three-quarter / long on the
+  T-shirt, blouse, dress and pajamas, sized by one rule (`drafting.sleeve_size`).
 
 - **2026-11-27** — code health (item 23, part): nothing under `out/` is tracked any more (the
   superseded `out/xxl wardrob/` stays on disk, untracked); the ruler helpers moved to

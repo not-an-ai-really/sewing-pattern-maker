@@ -22,7 +22,8 @@ import numpy as np
 
 from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rounded_rect_bottom,
                       Outline, Piece, Garment, GARMENT_BLOCK, body_block, armhole_notch,
-                      sleeve_base, one_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN)
+                      sleeve_base, one_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
+                      sleeve_size, SLEEVE_WORDS)
 from fit import scaled_ease
 import design
 import garments
@@ -750,9 +751,10 @@ def make_pajamas(m):
                  "interfacing": ("light fusible interfacing (collar)", 1120)},
                 "")
     opt = design.opts(m, "pajamas")
-    nbut, has_cp = opt["buttons"], opt["chest_pocket"]
-    G.blurb = ("Classic pajamas: camp-collar button-front top with %slong sleeves, and "
-               "pull-on pants with an elastic + drawstring casing." % ("a chest pocket and " if has_cp else ""))
+    nbut, has_cp, kind = opt["buttons"], opt["chest_pocket"], opt["sleeves"]
+    G.blurb = ("Classic pajamas: camp-collar button-front top with %s%s sleeves, and "
+               "pull-on pants with an elastic + drawstring casing." % ("a chest pocket and " if has_cp else "",
+                                                                      SLEEVE_WORDS[kind]))
     T = G.title.upper()
     SA, NSA, HEM = 15.0, 10.0, 25.0
     hy, wy, sd, xb, xf = b["hy"], b["wy"], b["sd"], b["xb"], b["xf"]
@@ -810,8 +812,9 @@ def make_pajamas(m):
     col = point_collar(G, T, Lb, Lb + Lf + ext, height=78.0,
                        info=["camp collar: ends at the FRONT EDGE fold line; one interfaced"])
     B = m["bicep"] + 110
-    s = sleeve_base(b, B, 300.0, m["sleeve"] + 10 - g["sh_ext"], 10.0)
-    sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, [("self", 2, "pair")]))
+    s = sleeve_base(b, B, *sleeve_size(kind, m["sleeve"] + 10 - g["sh_ext"],
+                                       {"short": B - 30, "three_quarter": B - 70, "long": 300.0}, 240.0), 10.0)
+    sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, [("self", 2, "pair")], elbow=kind == "long"))
     with G.feature(has_cp):
         cp = G.add(patch_pocket(T, "CHEST POCKET", pw, ph, 15, 30, [("self", 1, "single")], info=["left front"]))
 

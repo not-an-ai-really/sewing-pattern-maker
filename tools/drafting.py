@@ -662,6 +662,22 @@ def sleeve_base(blk, B, Wc, SL, cap_ease):
                 top_notch=top_notch, f_notch=f_notch, b_notch=b_notch)
 
 
+SLEEVE_WORDS = {"short": "short", "three_quarter": "three-quarter", "long": "long"}
+
+
+def sleeve_size(kind, arm, widths, short_len):
+    """(hem width, length from the top of the cap) of a one-piece sleeve of a kind, the
+    same rule for every top that offers them (design.SLEEVE_KINDS): short = short_len,
+    three-quarter = 72% of the arm, long = the arm. arm: the garment's full sleeve length
+    (the sleeve measurement + its allowance - its shoulder extension); widths: {kind: hem
+    width}, the garment's own (a knit's long sleeve is narrower than a woven one's)."""
+    if kind == "long":
+        return widths["long"], arm
+    if kind == "three_quarter":
+        return widths["three_quarter"], 0.72 * arm
+    return widths["short"], short_len
+
+
 def one_piece_sleeve(garment, s, sa_cap, sa_seam, hem, cuts, elbow=True, name="SLEEVE"):
     B, Wc, SL, CH = s["B"], s["Wc"], s["SL"], s["CH"]
     o = Outline(P(-B / 2, CH))

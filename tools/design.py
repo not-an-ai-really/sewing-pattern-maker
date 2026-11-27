@@ -94,8 +94,9 @@ OPTIONS = {
         ("chest_pocket", "Chest pocket", "bool", True, None),
     ],
 }
-_SLEEVES = [("short", "Short sleeves"), ("long", "Long sleeves")]
-_W_SLEEVES = [("short", "Short sleeves"), ("three_quarter", "Three-quarter sleeves")]
+# one set of sleeves for every top drafted with a plain one-piece sleeve (drafting.sleeve_size)
+SLEEVE_KINDS = [("short", "Short sleeves"), ("three_quarter", "Three-quarter sleeves"), ("long", "Long sleeves")]
+_SLEEVES = _W_SLEEVES = SLEEVE_KINDS
 _TROUSERS = [
     ("back_pockets", "Back welt pockets", "bool", True, None),
     ("belt_loops", "Belt loops", "bool", True, None),
@@ -140,6 +141,7 @@ OPTIONS.update({
     "work_coat": list(_WORK_COAT),
     "work_coat_hood": list(_WORK_COAT),
     "pajamas": [
+        ("sleeves", "Sleeves", "choice", "long", SLEEVE_KINDS),
         ("buttons", "Buttons", "int", 5, (4, 7)),
         ("chest_pocket", "Chest pocket", "bool", True, None),
     ],

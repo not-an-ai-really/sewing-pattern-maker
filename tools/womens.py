@@ -26,7 +26,7 @@ import numpy as np
 
 from drafting import (P, unit, cubic, catmull, plen, split_at_y, rect, Outline, Piece, Garment,
                       GARMENT_BLOCK, body_block, armhole_notch, sleeve_base, one_piece_sleeve,
-                      MM_PER_IN, block)
+                      MM_PER_IN, block, sleeve_size, SLEEVE_WORDS)
 from fit import scaled_ease, extra
 import design
 
@@ -297,10 +297,10 @@ def make_blouse(m):
                 {"self": ("light woven: cotton lawn, voile, rayon, crepe, linen", 1120),
                  "interfacing": ("light fusible interfacing (facings)", 1120)},
                 "")
-    tq = design.opts(m, "blouse")["sleeves"] == "three_quarter"
+    kind = design.opts(m, "blouse")["sleeves"]
     G.blurb = ("Pull-on shell blouse: bust darts, gently shaped sides, scoop neck finished with "
                "facings, a back keyhole with a thread loop and button, and %s set-in sleeves." % (
-                   "three-quarter" if tq else "short"))
+                   SLEEVE_WORDS[kind]))
     T = G.title.upper()
     SA, NSA, HEM = 15.0, 10.0, 25.0
     tmp = body_block(w, g)
@@ -318,7 +318,9 @@ def make_blouse(m):
                            [("self", 1, "fold"), ("interfacing", 1, "fold")], centre_depth=slit + 30))
     bf.lines.append(([P(0, 20), P(0, 20 + slit)], "slit"))
     B = w["bicep"] + 60
-    s = sleeve_base(b, B, B - 70 if tq else B - 25, 430.0 if tq else 220.0, 25.0)
+    s = sleeve_base(b, B, *sleeve_size(kind, w["sleeve"] + 15 - g["sh_ext"],
+                                       {"short": B - 25, "three_quarter": B - 70,
+                                        "long": max(w["wrist"] + 80, 230.0)}, 220.0), 25.0)
     sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, [("self", 2, "pair")], elbow=False))
 
     G.check("blouse shoulder back vs front", bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
@@ -381,10 +383,10 @@ def make_dress(m):
                  "interfacing": ("light fusible interfacing (facings)", 1120)},
                 "")
     opt = design.opts(m, "dress")
-    tq, has_pp = opt["sleeves"] == "three_quarter", opt["patch_pockets"]
+    kind, has_pp = opt["sleeves"], opt["patch_pockets"]
     G.blurb = ("Knee-length shift dress: bust darts, side seams shaped to the waist and hip, an "
                "invisible zip in the back seam, a jewel neckline with facings, %s sleeves%s." % (
-                   "three-quarter" if tq else "short", ", two patch pockets at the hip" if has_pp else ""))
+                   SLEEVE_WORDS[kind], ", two patch pockets at the hip" if has_pp else ""))
     T = G.title.upper()
     SA, NSA, HEM = 15.0, 10.0, 40.0
     hem_y = 20.0 + float(w["dress_length"]) + extra(w, "top_length")
@@ -400,7 +402,9 @@ def make_dress(m):
     bf = G.add(neck_facing(G, T, "BACK FACING", b["back_neck"], sdir, 65.0,
                            [("self", 2, "pair"), ("interfacing", 2, "pair")], centre="seam"))
     B = w["bicep"] + 55
-    s = sleeve_base(b, B, B - 70 if tq else B - 25, 430.0 if tq else 240.0, 25.0)
+    s = sleeve_base(b, B, *sleeve_size(kind, w["sleeve"] + 15 - g["sh_ext"],
+                                       {"short": B - 25, "three_quarter": B - 70,
+                                        "long": max(w["wrist"] + 80, 230.0)}, 240.0), 25.0)
     sl = G.add(one_piece_sleeve(T, s, SA, SA, 25.0, [("self", 2, "pair")], elbow=False))
 
     G.check("dress shoulder back vs front", bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)

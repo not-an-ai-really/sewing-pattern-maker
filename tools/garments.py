@@ -24,7 +24,8 @@ import numpy as np
 from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_y, rot,
                       hline_inside, rect, rounded_rect_bottom, mirror_x, Outline, Piece,
                       Garment, GARMENT_BLOCK, body_block, armhole_notch, sleeve_base,
-                      one_piece_sleeve, two_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN)
+                      one_piece_sleeve, two_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
+                      sleeve_size, SLEEVE_WORDS)
 from fit import scaled_ease
 import design
 
@@ -115,13 +116,13 @@ def make_tee(m):
                           "stretch", 1500)},
                 "")
     opt = design.opts(m, "tee")
-    long_sl = opt["sleeves"] == "long"
+    kind = opt["sleeves"]
     stretch = opt["stretch"]
     G.stretch = stretch                     # page 1 of the PDF prints a gauge for it
     G.fabrics["self"] = ("cotton or cotton/elastane jersey that stretches about %d%% across "
                          "(100 mm to %d mm)" % (stretch, 100 + stretch), G.fabrics["self"][1])
     G.blurb = ("Crew-neck T-shirt in knit jersey: front and back on the fold, %s set-in sleeves, a "
-               "folded self-fabric neckband%s." % ("long" if long_sl else "short",
+               "folded self-fabric neckband%s." % (SLEEVE_WORDS[kind],
                                                    ", a chest pocket" if opt["chest_pocket"] else ""))
     T = G.title.upper()
     SA, NSA, HEM = 10.0, 10.0, 25.0
@@ -164,10 +165,9 @@ def make_tee(m):
     fr.label_at = P(xf * 0.55, sd + 60)
 
     B = m["bicep"] + 60
-    if long_sl:
-        s = sleeve_base(b, B, m.get("wrist", 170.0) + 50, m.get("sleeve", 620.0) + 15 - g["sh_ext"], 0.0)
-    else:
-        s = sleeve_base(b, B, B - 30, 240.0, 0.0)
+    Wc, SL = sleeve_size(kind, m.get("sleeve", 620.0) + 15 - g["sh_ext"],
+                         {"short": B - 30, "three_quarter": B - 55, "long": m.get("wrist", 170.0) + 50}, 240.0)
+    s = sleeve_base(b, B, Wc, SL, 0.0)
     sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, [("self", 2, "pair")], elbow=False))
 
     # neckband: half band on the fold at CF, seam at CB; shorter than the neckline so it hugs
