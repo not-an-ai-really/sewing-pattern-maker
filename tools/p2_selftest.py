@@ -140,6 +140,42 @@ def main():
           set(app.TOOL_MODULES) == {"wardrobe", "paper", "keystone", "export", "compare"},
           str(app.TOOL_MODULES))
 
+    # guard the measurements (IMPROVEMENTS.md, 11)
+    import copy
+    import fit
+    import paper
+    import wardrobe as W
+    raw, m = W.load_measurements(os.path.join(PROJECT, "models", "measurements.json"))
+    raw.pop("design", None)
+    two = copy.deepcopy(raw)
+    two["_second"] = {k: raw[k] for k in fit.REQUIRED}            # measured twice, all agree...
+    two["_second"]["chest"] = round(raw["chest"] * 1.06, 1)        # ...but the chest, 6% off
+    issues = app.inline_issues(two)
+    chest_notes = [msg for lv, k, msg in issues if k == "chest"]
+    check("a chest 6% off its second reading is flagged in the form, with the question to ask",
+          chest_notes and "6% apart" in chest_notes[0] and "jumper" in chest_notes[0], str(issues))
+    m2 = fit.numeric(two)
+    check("the pattern is drafted from the average of the two readings",
+          abs(m2["chest"] - raw["chest"] * 1.03) < 0.2 and m2["neck"] == raw["neck"], str(m2.get("chest")))
+    check("second readings are part of the stamp code (they change the pattern)",
+          fit.measurement_code(two) != fit.measurement_code(raw))
+    G = W.build_garment("vest", two, m2)
+    done, todo = G.checked
+    with tempfile.TemporaryDirectory() as tmp:
+        paper.make_pdf(G, os.path.join(tmp, "v.pdf"))
+        made = os.path.getsize(os.path.join(tmp, "v.pdf")) > 0
+    check("the vest's cover page carries the warning and says it was measured twice",
+          made and G.measure_warnings and "chest" in G.measure_warnings[0].lower() and "measured twice" in done,
+          str((G.measure_warnings, done, todo)))
+    check("the sample people still have nothing worse than notes",
+          all(not [i for i in fit.check_measurements(W.load_measurements(os.path.join(PROJECT, "models", f))[0])
+                   if i[0] == "error"] for f in ("mens_sample.json", "womens_sample.json", "measurements.json")))
+    one = copy.deepcopy(raw)
+    one["bicep"] = 225.0
+    msg = [x for lv, k, x in app.inline_issues(one) if k == "bicep" and "would be about" in x]
+    check("an upper arm out of proportion says what the chest predicts and what to ask",
+          msg and "fullest part of the upper arm" in msg[0], str(app.inline_issues(one)))
+
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

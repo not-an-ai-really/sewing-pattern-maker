@@ -429,6 +429,16 @@ def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece,
         ax.text(x, y - 1.5, "for " + G.stamp + "  (the same on every page and piece)", fontsize=8,
                 va="top", color=(0.3, 0.3, 0.3))
         y += 5
+    done, todo = getattr(G, "checked", ([], []))
+    if done or todo:                              # how far to trust this pattern (item 11)
+        ax.text(x, y - 1.5, "Checked: %s.%s" % (", ".join(done) or "nothing yet",
+                                                (" Not yet: %s." % ", ".join(todo)) if todo else ""),
+                fontsize=7, va="top", color=(0.3, 0.3, 0.3))
+        y += 4.5
+    for w_ in getattr(G, "measure_warnings", []):
+        wt = _wrap("CHECK BEFORE CUTTING: " + w_, 88)
+        ax.text(x, y - 1.5, wt, fontsize=7, fontweight="bold", va="top", color=(0.7, 0.1, 0.1), linespacing=1.25)
+        y += 3.6 * (1 + wt.count(chr(10))) + 1.5
     ax.text(x, y, _wrap("%d pieces on %d pattern pages (%d across x %d down) + these 2 pages. %s" % (
         len(placed), len(pids), cols, rows, G.blurb), 88), fontsize=7.5, va="top", linespacing=1.3)
     y += 13

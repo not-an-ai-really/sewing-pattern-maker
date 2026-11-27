@@ -213,6 +213,11 @@ button-front vest drops.
 
 ## 11. Guard the measurements
 
+**Done 2026-11-27**, as planned. "A fitting muslin" counts as done once corrections have
+been recorded on the Fit page; "compared" once the compare dialog has run for a garment
+(`"_checks"` in the person's file). Proportion notes use the existing ratio ranges (not
+standard deviations) and add the predicted value and the question to ask.
+
 **Missing.** `fit.check_measurements` catches impossible values and wrong units, but a
 plausible wrong number (chest taken over a jumper, inseam to the wrong point) passes, and
 that is the usual reason a home-drafted pattern fails.

@@ -576,7 +576,9 @@ def gui():
         hd.pack(fill="x", padx=S(32), pady=(S(26), S(12)))
         t = lab(hd, title, 24, "bold", display=True)
         t.pack(anchor="w")
-        lab(hd, subtitle, 12, colour=C["sub"]).pack(anchor="w", pady=(S(2), 0))
+        sub = lab(hd, subtitle, 12, colour=C["sub"], wraplength=S(700), justify="left")
+        sub.pack(anchor="w", pady=(S(2), 0))
+        hd.bind("<Configure>", lambda e, l_=sub: l_.configure(wraplength=max(S(300), e.width - S(8))))
         pages[key] = (f, t)
         return f
 
@@ -659,7 +661,9 @@ def gui():
 
     # ================================================================ page: measurements
     pm = make_page("measure", "Measurements", "Measure over light clothing, tape snug but not tight. "
-                   "A friend helps with the back ones.")
+                   "A friend helps with the back ones. Measure twice: type a second reading, taken on "
+                   "another day, in the small 2nd box; the pattern uses the average and tells you when "
+                   "the two disagree.")
     bar = tk.Frame(pm, bg=C["bg"])
     bar.pack(side="bottom", fill="x", padx=S(32), pady=S(16))
     unit = tk.StringVar(value=settings.get("unit", "in"))
@@ -678,6 +682,7 @@ def gui():
     sc = Scroll(pm, C["bg"])
     sc.pack(fill="both", expand=True, padx=(S(32), S(12)))
     entries = {}
+    entries2 = {}           # second readings (fit.numeric averages them in)
     warn_labels = {}
     fit_entries = {}
     flab = {k: l for k, l, _ in FIELDS}
@@ -706,6 +711,11 @@ def gui():
             warn_labels[k] = wl
             u = lab(row, "in", 12, colour=C["sub"], width=3)
             u.pack(side="right", anchor="n", pady=S(4))
+            e2 = ttk.Entry(row, width=6, font=F(11), justify="right")
+            e2.pack(side="right", anchor="n", padx=(0, S(6)), pady=(S(2), 0))
+            e2.bind("<KeyRelease>", lambda e: schedule_validation())
+            entries2[k] = e2
+            lab(row, "2nd", 10, colour=C["sub"]).pack(side="right", anchor="n", padx=(S(8), S(3)), pady=S(6))
             e = ttk.Entry(row, width=7, font=F(13), justify="right")
             e.pack(side="right", anchor="n")
             e.bind("<KeyRelease>", lambda e: schedule_validation())
@@ -728,6 +738,11 @@ def gui():
             if v is not None:
                 e.insert(0, ("%.2f" % to_unit(float(v))).rstrip("0").rstrip("."))
             u.configure(text=unit.get())
+            e2 = entries2[k]
+            e2.delete(0, "end")
+            v2 = (d.get("_second") or {}).get(k)
+            if v2 is not None:
+                e2.insert(0, ("%.2f" % to_unit(float(v2))).rstrip("0").rstrip("."))
         msg_m.configure(text="")
         pages["measure"][1].configure(text="Measurements for %s" % person.get())
         validate_form()
@@ -747,6 +762,18 @@ def gui():
                 d[k] = round(float(t) * f, 1)
             except ValueError:
                 raise ValueError("'%s' is not a number (%s)" % (t, flab[k]))
+        second = {}
+        for k, e2 in entries2.items():
+            t = e2.get().strip().replace(",", ".")
+            if t:
+                try:
+                    second[k] = round(float(t) * f, 1)
+                except ValueError:
+                    raise ValueError("'%s' is not a number (%s, second reading)" % (t, flab[k]))
+        if second:
+            d["_second"] = second
+        else:
+            d.pop("_second", None)
         if "chest" in d:
             d["bust"] = d["chest"]
         return d, missing
@@ -799,6 +826,13 @@ def gui():
             e.delete(0, "end")
             e.insert(0, ("%.2f" % to_unit(mm)).rstrip("0").rstrip("."))
             u.configure(text=unit.get())
+        for k, e2 in entries2.items():
+            try:
+                mm = float(e2.get().strip().replace(",", ".")) * f_old
+            except ValueError:
+                continue
+            e2.delete(0, "end")
+            e2.insert(0, ("%.2f" % to_unit(mm)).rstrip("0").rstrip("."))
         for k, (e, u, _rng) in fit_entries.items():
             try:
                 mm = float(e.get().strip().replace(",", ".")) * f_old
@@ -1164,6 +1198,25 @@ def gui():
             return
         if not do_save(quiet=True):
             return
+        pdata = load_person(who)
+        ck = pdata.get("_checks") or {}
+        seen = set(ck.get("compared", [])) | set(ck.get("skipped_compare", []))
+        first = [k for k in keys if not k.startswith("muslin") and k not in seen
+                 and not os.path.isdir(os.path.join(out_dir(who), k))]
+        if first:
+            ans = messagebox.askyesnocancel(
+                APP_NAME, "First time making the %s for %s.\n\nCompare with a garment you own first? It "
+                "takes five minutes with a tape and catches a wrong measurement before you cut.\n\n"
+                "Yes: open the comparison.   No: make them now (you will not be asked again for these)." % (
+                    ", ".join(GLABEL[k].lower() for k in first), who), icon="question")
+            if ans is None:
+                return
+            if ans:
+                open_compare()
+                return
+            pdata.setdefault("_checks", {}).setdefault("skipped_compare", []).extend(first)
+            save_person(who, pdata)
+            current["data"]["_checks"] = pdata["_checks"]
         opts = option_values()
         if opts is None:
             return
@@ -1451,6 +1504,16 @@ def gui():
                 txt.configure(state="disabled")
                 statusc.configure(text="Compare done. Apply if it looks right.", fg=C["sub"])
                 apply_btn.state(["!disabled"])
+                try:                                  # a garment that fits is checked evidence
+                    fresh = load_person(res["who"])
+                    ck = fresh.setdefault("_checks", {}).setdefault("compared", [])
+                    if res["key"] not in ck:
+                        ck.append(res["key"])
+                        save_person(res["who"], fresh)
+                    if person.get() == res["who"]:
+                        current["data"]["_checks"] = fresh["_checks"]
+                except Exception:
+                    pass
 
             work(job, done)
 

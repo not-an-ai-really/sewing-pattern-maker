@@ -648,6 +648,13 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
                      ("<p class='small'>Your design: %s.</p>" % html.escape("; ".join(own))) if own else ""))
     except Exception as ex:                     # a sketch is a nicety: never fail the booklet for it
         h.append("<p class='small'>(No sketch: %s)</p>" % html.escape(str(ex)))
+    done, todo = getattr(G, "checked", ([], []))
+    if done or todo:
+        h.append("<p class='small'><b>Checked:</b> %s.%s</p>" % (
+            html.escape(", ".join(done) or "nothing yet"),
+            (" <b>Not yet:</b> %s." % html.escape(", ".join(todo))) if todo else ""))
+    for w_ in getattr(G, "measure_warnings", []):
+        h.append("<p style='color:#b3261e'><b>Check before cutting:</b> %s</p>" % html.escape(w_))
     h.append("<h2>1. Finished measurements</h2><table><tr><th>Measurement</th><th>Finished garment</th></tr>")
     for lab, v in G.finished:
         h.append("<tr><td>%s</td><td>%s</td></tr>" % (html.escape(lab), _fmt(v)))
@@ -851,10 +858,10 @@ def write_index(out_root, garments, m_raw, summaries):
 # ------------------------------------------------------------------ main
 
 def load_measurements(path):
+    """(the person's file, the measurements to draft from: mm, second readings averaged in)."""
     with open(path) as f:
         raw = json.load(f)
-    return raw, {k: float(v) for k, v in raw.items()
-                 if not k.startswith("_") and not isinstance(v, (dict, list, str))}
+    return raw, fit.numeric(raw)
 
 
 def has_womens(names):
@@ -905,6 +912,9 @@ def build_garment(gname, raw, m, style=None, name=None):
     G.version = D["version"]
     G.folder = design.folder(raw, gname)
     G.stamp = fit.stamp(design.stamp_cfg(raw, gname), name or fit.person_name(raw), st)
+    # how far to trust it: what has been checked, and two readings that disagree (item 11)
+    G.checked = fit.verification(raw)
+    G.measure_warnings = [msg for _, msg in fit.second_issues(raw)]
     if G.version:
         G.stamp += " · " + G.version
     for pc in G.pieces:

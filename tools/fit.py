@@ -160,6 +160,85 @@ RATIOS = [
     ("dress_length", "height", 0.40, 0.86, "That dress length is unusual for the height."),
 ]
 
+# what a usual ratio predicts (RATIOS): (a, b) -> a / b for most people
+TYPICAL = {("neck", "chest"): 0.40, ("shoulder", "chest"): 0.45, ("bicep", "chest"): 0.33,
+           ("wrist", "bicep"): 0.50, ("sleeve", "height"): 0.35, ("inseam", "height"): 0.45,
+           ("nape_waist", "height"): 0.26, ("rise", "height"): 0.15, ("apex_span", "chest"): 0.18,
+           ("apex_depth", "nape_waist"): 0.67}
+
+# the question to ask when a measurement looks off: the usual way it goes wrong
+QUESTIONS = {
+    "chest": "Was the tape over a jumper, or not level across the back?",
+    "bust": "Was the tape over a padded bra or a jumper, or not level across the back?",
+    "waist_body": "Was it at the natural waist (where you bend sideways), breathing out normally?",
+    "seat": "Was it round the fullest part of the seat, tape level all round?",
+    "neck": "Was it round the base of the neck, snug but not tight?",
+    "shoulder": "Was it across the back from shoulder bone to shoulder bone, not over the arm?",
+    "nape_waist": "Was it from the bone at the back of the neck to the natural waist?",
+    "sleeve": "Was it from the shoulder bone to the wrist bone, arm hanging straight?",
+    "bicep": "Was it round the fullest part of the upper arm, arm relaxed?",
+    "wrist": "Was it over the wrist bones?",
+    "inseam": "Was it from the crotch to the floor, without shoes?",
+    "rise": "Were you sitting on a hard chair, measuring from the side of the waist straight down?",
+    "pant_waist": "Was it where your trousers actually sit?",
+    "height": "Was it standing straight, without shoes?",
+}
+
+SECOND_REL, SECOND_ABS = 0.02, 6.0       # two readings further apart than this: measure again
+
+
+def numeric(raw):
+    """The measurements a pattern is drafted from (mm): every number in the person's file
+    (keys starting with _ are notes), and where there is a second reading ("_second"), the
+    average of the two."""
+    m = {k: float(v) for k, v in (raw or {}).items()
+         if not str(k).startswith("_") and not isinstance(v, (dict, list, str, bool)) and v is not None}
+    for k, v in ((raw or {}).get("_second") or {}).items():
+        try:
+            if k in m and float(v) > 0:
+                m[k] = (m[k] + float(v)) / 2
+        except (TypeError, ValueError):
+            pass
+    if "bust" in m and "chest" in (raw or {}).get("_second", {}) and "bust" not in (raw or {}).get("_second", {}):
+        m["bust"] = m.get("chest", m["bust"])
+    return m
+
+
+def second_issues(raw, unit="mm"):
+    """[(key, message)] for measurements whose two readings disagree (more than SECOND_REL,
+    and more than SECOND_ABS mm, apart)."""
+    out = []
+    for k, v2 in sorted(((raw or {}).get("_second") or {}).items()):
+        try:
+            a, b = float(raw[k]), float(v2)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if a <= 0 or b <= 0:
+            continue
+        mean = (a + b) / 2
+        if abs(a - b) > max(SECOND_REL * mean, SECOND_ABS):
+            out.append((k, "%s: your two readings are %s and %s, %.0f%% apart. Measure a third time "
+                           "before cutting; the pattern uses the average (%s). %s" % (
+                               LABEL.get(k, k), _fmt(a, unit), _fmt(b, unit), 100 * abs(a - b) / mean,
+                               _fmt(mean, unit), QUESTIONS.get(k, ""))))
+    return out
+
+
+def verification(raw):
+    """(what has been checked, what not yet): measured twice, compared with a garment you own,
+    a fitting muslin (corrections recorded). For the cover page and the booklet."""
+    raw = raw or {}
+    sec = raw.get("_second") or {}
+    have = [k for k in REQUIRED if k in raw]
+    twice = bool(have) and sum(1 for k in have if k in sec) >= 0.8 * len(have)
+    checks = raw.get("_checks") or {}
+    done, todo = [], []
+    (done if twice else todo).append("measured twice")
+    (done if checks.get("compared") else todo).append("compared with a garment you own")
+    (done if raw.get("adjust") or checks.get("muslin") else todo).append("a fitting muslin")
+    return done, todo
+
+
 UNIT_HINTS = {
     # factor that makes the value plausible -> what probably happened
     "cm": [(2.54, "this looks like INCHES, but Centimetres is selected")],
@@ -184,6 +263,7 @@ def check_measurements(m, unit="mm", women=None):
     typed in ("in", "cm"; "mm" for a json file) so a number in the wrong unit can be named.
     women=None: check the women's measurements only if present."""
     out = []
+    raw_ = m
     m = {k: v for k, v in m.items() if not str(k).startswith("_")}
     vals = {}
     for k, v in m.items():
@@ -228,8 +308,14 @@ def check_measurements(m, unit="mm", women=None):
         if a in v2 and b in v2 and a not in bad and b not in bad:
             r = v2[a] / v2[b]
             if not lo <= r <= hi:
-                out.append(("warning", a, "%s (%s) vs %s (%s): %s Check both." % (
-                    LABEL[a], _fmt(v2[a], unit), LABEL[b].lower(), _fmt(v2[b], unit), why)))
+                t = TYPICAL.get((a, b))
+                pred = (" From your %s, the %s would be about %s." % (
+                    LABEL[b].lower(), LABEL[a].lower(), _fmt(t * v2[b], unit))) if t else ""
+                out.append(("warning", a, ("%s (%s) vs %s (%s): %s%s Check both. %s" % (
+                    LABEL[a], _fmt(v2[a], unit), LABEL[b].lower(), _fmt(v2[b], unit), why, pred,
+                    QUESTIONS.get(a, ""))).rstrip()))
+    for k, msg in second_issues(raw_, unit):
+        out.append(("warning", k, msg))
     if "high_bust" in vals and "high_bust" not in bad:
         bust = vals.get("bust", vals.get("chest"))
         if bust and vals["high_bust"] > bust + 15:
@@ -363,9 +449,11 @@ def apply_block(m, g):
 # ------------------------------------------------------------------ stamp
 
 def measurement_code(cfg):
-    """6-character code of everything that shapes the pattern: measurements, fit, corrections."""
+    """6-character code of everything that shapes the pattern: measurements (and second
+    readings: the pattern uses the average), fit, corrections, design."""
     keep = {k: v for k, v in (cfg or {}).items()
-            if not str(k).startswith("_") and (k in ("fit", "adjust", "design") or not isinstance(v, (dict, list)))}
+            if (not str(k).startswith("_") or k == "_second") and
+            (k in ("fit", "adjust", "design", "_second") or not isinstance(v, (dict, list)))}
     blob = json.dumps(keep, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha1(blob).hexdigest()[:6].upper()
 

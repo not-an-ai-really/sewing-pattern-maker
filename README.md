@@ -163,6 +163,15 @@ corrections.
 
 ## Measurements
 
+**Measure twice.** The app's form has a small *2nd* box beside each measurement for a second
+reading taken on another day (`"_second"` in the person's file). Patterns are drafted from the
+average of the two; two readings more than 2% (and 6 mm) apart are flagged in the form, in the
+booklet and in red on page 1 of the PDF. A measurement out of proportion with the others says
+what they predict and the question to ask ("was the tape over a jumper?"). Before the first
+build of a garment the app offers the compare-with-a-garment-you-own dialog (skipping it is
+a deliberate click, asked once per garment), and the booklet and page 1 say what has been
+checked: measured twice, compared with a garment you own, a fitting muslin.
+
 Thirteen numbers in `models/measurements.json`, all in mm: height, chest, natural waist,
 seat, neck, shoulder (across the back), nape to waist, sleeve (shoulder bone to wrist
 bone), bicep, wrist, pant waist (where the trousers sit), inseam, rise (sitting, side
@@ -319,6 +328,10 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — guard the measurements (item 11): second readings (averaged, flagged when
+  they disagree), predicted values and questions in the proportion notes, a compare offer
+  before a garment's first build, and what has been checked on page 1 and in the booklet.
 
 - **2026-11-27** — reprint only what changed (item 10): manifests, a changed-pieces PDF, dots
   in the design window; pieces turn on the paper when it saves pages (702 -> 642 Letter pages
