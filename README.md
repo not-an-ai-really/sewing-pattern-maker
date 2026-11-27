@@ -356,6 +356,11 @@ out/                       everything generated (safe to delete and rebuild)
 
 ## Verification
 
+`python tools\sweep.py --sample shirt` (or `--sample all`) draws a garment's front for every
+size nested at its top, and for one size at three heights (`out\sample\`): the quickest way
+to see that something grows the way it should. The sweep also checks that every larger size
+is at least as wide as the next smaller one at chest, waist and hem.
+
 `run_selftest.bat` (keystone, pattern, paper, export, measurement, safe-output and app-helper
 checks, plus wardrobe seam checks for every garment). Each `wardrobe.py` build also measures
 every rendered piece in its PNG against the drafted cut line (within 2.5 mm) and writes
@@ -373,6 +378,9 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — sizes side by side (item 20): `sweep.py --sample`, and a nesting check in the
+  sweep.
 
 - **2026-11-27** — draw simple pieces with a ruler (item 19): the booklet lists every
   straight-edged piece's dimensions (32 pieces across the wardrobe).

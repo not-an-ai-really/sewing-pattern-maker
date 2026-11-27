@@ -473,6 +473,9 @@ drafted outline within 1 mm (a selftest parses the numbers back).
 
 ## 20. See sizes and options side by side
 
+**Done 2026-11-27** for sizes and heights (`sweep.py --sample`, `nest_problems`); one option
+across its values in the designer is not done.
+
 **Missing.** `sweep.py` drafts about 50 bodies but only checks that nothing breaks; nobody
 looks at them. FreeSewing's lab can draw one pattern for a range of sizes, or for the
 values of one option, on top of each other, which shows at a glance when something does not

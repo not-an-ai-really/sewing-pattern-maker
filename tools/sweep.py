@@ -227,6 +227,117 @@ def length_problems(names):
     return fails
 
 
+# ------------------------------------------------------------------ sizes side by side
+
+MEN_SIZES = [860, 920, 990, 1060, 1140, 1220, 1320, 1420]
+WOMEN_SIZES = [800, 860, 930, 1000, 1070, 1150, 1250, 1360, 1460]
+
+
+def _is_womens(gname):
+    from womens import WOMENS
+    return gname in WOMENS or gname == "muslin_bodice"
+
+
+def _main_piece(G, name=None):
+    """The piece to compare across sizes: the front (of the body, or a leg), never a sleeve."""
+    if name:
+        return next((pc for pc in G.pieces if pc.name == name), None)
+    byname = {pc.name: pc for pc in G.pieces}
+    for n in ("FRONT", "TOP FRONT", "FRONT AND BACK", "BACK"):
+        if n in byname:
+            return byname[n]
+    pcs = [pc for pc in G.pieces if "cap" not in pc.edges] or G.pieces
+    return max(pcs, key=lambda pc: (pc.bbox[1] - pc.bbox[0]) * (pc.bbox[3] - pc.bbox[2]))
+
+
+def _levels(pc):
+    """Chest, waist and hem heights of a piece: from its side seam and waist notch when it has
+    them, else at 30 / 60 / 95% of its height."""
+    if "side" in pc.edges:
+        r = np.array(max(pc.edge_runs("side"), key=len), float)
+        top, bot = r[:, 1].min(), r[:, 1].max()
+        waist = next((p_[1] for p_, l_, _ in pc.notches if l_ == "A"), (top + bot) / 2)
+        return [top + 15, waist, bot - 5]
+    y0, y1 = pc.bbox[2], pc.bbox[3]
+    return [y0 + f * (y1 - y0) for f in (0.3, 0.6, 0.95)]
+
+
+def _anchor(pc):
+    """The point a piece is nested at: its top (the neck point of a body, the waist of a leg)."""
+    S = np.array(pc.seam, float)
+    top = S[:, 1].min()
+    near = S[S[:, 1] <= top + 0.5]
+    return near[np.argmin(near[:, 0])]
+
+
+def size_series(gname, kind="sizes"):
+    """[(label, piece seam relative to its anchor)] for every size (kind 'sizes') or for one
+    size at several heights (kind 'heights')."""
+    women = _is_womens(gname)
+    if kind == "sizes":
+        bodies_ = [("%d" % c, (woman if women else man)(c)) for c in (WOMEN_SIZES if women else MEN_SIZES)]
+    else:
+        hs = (1500.0, 1630.0, 1800.0) if women else (1600.0, 1780.0, 1990.0)
+        bodies_ = [("%.0f tall" % h, (woman(1000, height=h) if women else man(1060, height=h))) for h in hs]
+    out = []
+    for lab, mm in bodies_:
+        G = BUILDERS[gname](fit.prepare(mm, dict(mm), gname))
+        pc = _main_piece(G)
+        out.append((lab, pc, np.array(pc.seam, float) - _anchor(pc)))
+    return out
+
+
+def _widths(pc, ys):
+    from drafting import hline_inside
+    return [sum(b - a for a, b in hline_inside(pc.seam, y, -5000, 5000)) for y in ys]
+
+
+def nest_problems(names):
+    """[(group, body, garment, message)]: the main piece of each garment drafted for every
+    size must be at least as wide as the next smaller size's at chest, waist and hem
+    (measured at the same fractions of its height from its top)."""
+    fails = []
+    for g in names:
+        series = size_series(g, "sizes")
+        prev = None
+        for lab, pc, rel in series:
+            w = _widths(pc, _levels(pc))
+            if prev and any(a < b - 1.0 for a, b in zip(w, prev[1])):
+                fails.append(("nesting", "size %s" % lab, g, "%s narrower than size %s at chest / waist / hem: "
+                              "%s vs %s mm" % (pc.name, prev[0], " / ".join("%.0f" % v for v in w),
+                                               " / ".join("%.0f" % v for v in prev[1]))))
+            prev = (lab, w)
+    return fails
+
+
+def sample_png(gname, out_dir):
+    """Two pictures of a garment's main piece: every size nested at its top, and one size at
+    three heights. Returns the two paths."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    paths = []
+    for kind in ("sizes", "heights"):
+        series = size_series(gname, kind)
+        fig, ax = plt.subplots(figsize=(7, 8), dpi=90)
+        cmap = plt.get_cmap("viridis")
+        for i, (lab, pc, rel) in enumerate(series):
+            c = cmap(i / max(1, len(series) - 1))
+            q = np.vstack([rel, rel[:1]])
+            ax.plot(q[:, 0], q[:, 1], color=c, lw=1.2, label=lab)
+        ax.set_aspect("equal")
+        ax.invert_yaxis()
+        ax.set_title("%s: %s, %s" % (gname, series[0][1].name, "every size (chest / bust mm)" if kind == "sizes"
+                                     else "one size, three heights"), fontsize=10)
+        ax.legend(fontsize=7, loc="lower right")
+        ax.grid(alpha=0.3)
+        path = os.path.join(out_dir, "%s_%s.png" % (gname, kind))
+        fig.savefig(path)
+        plt.close(fig)
+        paths.append(path)
+    return paths
+
+
 # ------------------------------------------------------------------ driver
 
 def run(cases, names, verbose=True):
@@ -278,7 +389,15 @@ def main(argv=None):
     ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments (default all)")
     ap.add_argument("--list", action="store_true", help="print the made-up bodies and stop")
     ap.add_argument("--max", type=int, default=40, help="failures to print (default 40)")
+    ap.add_argument("--sample", nargs="*", help="garments (or 'all') to draw for every size and height: "
+                                                "PNGs in --sample-out")
+    ap.add_argument("--sample-out", default=os.path.join(HERE, "..", "out", "sample"))
     args = ap.parse_args(argv)
+    if args.sample is not None:
+        os.makedirs(args.sample_out, exist_ok=True)
+        for g in (list(BUILDERS) if not args.sample or args.sample == ["all"] else args.sample):
+            print("  ".join(sample_png(g, args.sample_out)))
+        return 0
     cases = bodies(args.quick)
     if args.list:
         keys = ["height", "chest", "waist_body", "seat", "neck", "shoulder", "sleeve", "inseam", "rise"]
@@ -290,9 +409,11 @@ def main(argv=None):
     fails, _ = run(cases, names)
     of = options_problems(names, bodies(quick=True))
     print("every optional detail on: %s" % ("ok" if not of else "%d problems" % len(of)))
+    nf = nest_problems(names)
+    print("larger sizes nest outside smaller ones: %s" % ("ok" if not nf else "%d problems" % len(nf)))
     lf = length_problems(names)
     print("lengths follow height: %s" % ("ok" if not lf else "%d garments FAIL" % len(lf)))
-    fails += of + lf
+    fails += of + nf + lf
     for grp, lab, gname, msg in fails[:args.max]:
         print("  [FAIL] %-30s %-15s %s" % (lab, gname, msg))
     if len(fails) > args.max:
