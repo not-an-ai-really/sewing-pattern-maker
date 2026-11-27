@@ -92,6 +92,9 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
 
 - **The garment**: beside the board, a flat sketch of the finished garment, front and
   back, built from the pieces as they are now (`tools/preview.py`). It follows every change.
+- **Ease on the sketch**: coloured bands across the front at the chest, the waist (and the hip
+  for the women's garments) give the ease there (garment minus body) and a word for it, from
+  very tight (red) through as drafted (green) to very roomy (blue); they follow every change.
 - **Details** (every garment; the three fitting muslins have none). Pieces, placement
   marks, notions, seam checks and the sewing steps are all redrafted for the combination:
 
@@ -378,6 +381,8 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — ease on the sketch (item 21): chest / waist / hip bands in the design window.
 
 - **2026-11-27** — sizes side by side (item 20): `sweep.py --sample`, and a nesting check in the
   sweep.

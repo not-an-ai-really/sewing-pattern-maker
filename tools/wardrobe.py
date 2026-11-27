@@ -1263,6 +1263,7 @@ def build_garment(gname, raw, m, style=None, name=None):
     mm = fit.prepare(m, raw, gname, st)
     mm["_design"] = D
     G = BUILDERS[gname](mm)
+    G.body = dict(m)                       # the body measured (preview.ease_bands compares with it)
     G.fit_style = st
     G.adjust = fit.adjustments(raw, gname)
     G.design = D

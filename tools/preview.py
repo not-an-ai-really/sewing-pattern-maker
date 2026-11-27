@@ -308,6 +308,73 @@ def extent(shapes):
 FILL = {"body": "#ffffff", "sleeve": "#f1f1f1", "collar": "#e6e6e6"}
 
 
+# ------------------------------------------------------------------ ease on the sketch
+
+# ease (garment minus body) as a share of the ease the garment is drafted with -> a word and
+# a colour: red tight, green as drafted, blue roomy
+EASE_STEPS = [(0.5, "very tight", "#d93025"), (0.8, "close", "#e37400"), (1.25, "as drafted", "#1e8e3e"),
+              (1.6, "roomy", "#4a86e8"), (float("inf"), "very roomy", "#1a4fa0")]
+BLOCK_OF = {"pajamas": "pajama_top", "work_coat_hood": "work_coat", "muslin_top": "shirt",
+            "muslin_bodice": "dress"}
+
+
+def _across(seam, y):
+    """Width of a half body piece's seam line at height y, from its centre line (x = 0) out."""
+    from drafting import hline_inside
+    return sum(b - a for a, b in hline_inside(seam, y, 0.0, 1e5))
+
+
+def ease_bands(G):
+    """[{"what", "y", "ease", "word", "colour"}] across the front sketch at the chest
+    (underarm) and the waist (notch A), and the hip when the garment has a hip ease: the
+    garment's circumference there, measured on the FRONT and BACK pieces as they are now
+    (so a pulled side seam shows), minus the body's (G.body, set by wardrobe.build_garment).
+    Judged against the ease the garment is drafted with (drafting.GARMENT_BLOCK)."""
+    from drafting import GARMENT_BLOCK
+    body = getattr(G, "body", None) or {}
+    block = GARMENT_BLOCK.get(BLOCK_OF.get(G.key, G.key))
+    by = {pc.name: pc for pc in G.pieces}
+    fr = by.get("FRONT") or by.get("TOP FRONT")
+    bk = by.get("BACK") or by.get("TOP BACK")
+    if not (block and body and fr is not None and bk is not None and "side" in fr.edges and "side" in bk.edges):
+        return []
+
+    def side_top(pc):
+        return float(np.array(max(pc.edge_runs("side"), key=len))[:, 1].min())
+
+    def notch_a(pc):
+        return next((float(p[1]) for p, l_, _ in pc.notches if l_ == "A"), None)
+    chest = body.get("bust", body.get("chest")) if G.key in ("blouse", "dress", "muslin_bodice") else body.get("chest")
+    levels = [("chest", side_top(fr) + 15, side_top(bk) + 15, chest, block.get("ease"))]
+    if notch_a(fr) is not None and notch_a(bk) is not None:
+        levels.append(("waist", notch_a(fr), notch_a(bk), body.get("waist_body"),
+                       max(block.get("waist_ease", 0), 60.0)))
+        if block.get("hip_ease") and body.get("seat") and body.get("waist_hip"):
+            levels.append(("hip", notch_a(fr) + body["waist_hip"], notch_a(bk) + body["waist_hip"],
+                           body["seat"], block["hip_ease"]))
+    # the pieces' raw width overstates the garment where a back pleat or a button extension
+    # adds cloth: the builder's finished chest is the truth as drafted, and the geometry
+    # gives what changed since (a pulled seam) and the same offset at the other levels
+    circ_now = lambda yf_, yb_: 2 * (_across(fr.seam, yf_) + _across(bk.seam, yb_))
+    circ_drafted = lambda yf_, yb_: 2 * (_across(getattr(fr, "seam0", fr.seam), yf_) +
+                                         _across(getattr(bk, "seam0", bk.seam), yb_))
+    fin = dict(G.finished)
+    chest_f = next((fin[k] for k in ("chest", "top chest", "bust") if k in fin), None)
+    offset = (chest_f - circ_drafted(levels[0][1], levels[0][2])) if chest_f else 0.0
+    out = []
+    for what, yf, yb, b, ref in levels:
+        if not b or not ref:
+            continue
+        circ = circ_now(yf, yb) + offset
+        if circ <= 0:
+            continue
+        ease = circ - b
+        r = ease / ref
+        word, colour = next((w_, c_) for lim, w_, c_ in EASE_STEPS if r < lim)
+        out.append(dict(what=what, y=yf, ease=ease, word=word, colour=colour, step=[s_[1] for s_ in EASE_STEPS].index(word)))
+    return out
+
+
 def draw(ax, shapes, x, y, w, h, ink="black", fills=None, lw=1.0):
     """Draw shapes (one view) into the box x, y, w, h of a matplotlib axes whose y runs down
     (the pattern pages, render_png), scaled to fit and centred. The one drawing routine of
@@ -418,6 +485,21 @@ def selftest():
     design.store(r, "vest", {"collar": "none", "lower_pockets": False, "chest_pocket": False}, [])
     n1 = len(views(W.build_garment("vest", r, m))["front"])
     check(n1 < n0 - 6, "collar and pockets switched off: the front view loses them (%d shapes -> %d)" % (n0, n1))
+
+    # ease on the sketch (IMPROVEMENTS.md, 21)
+    steps_ = {st: {b["what"]: b["step"] for b in ease_bands(W.build_garment("shirt", raw, m, style=st))}
+              for st in ("slim", "relaxed")}
+    check(steps_["slim"].get("chest", 9) < steps_["relaxed"].get("chest", -9),
+          "the shirt's chest band: slim is at least one step tighter than relaxed (%s)" % steps_)
+    Gv = W.build_garment("vest", raw, m)
+    srun = next(pc for pc in Gv.pieces if pc.name == "FRONT").edge_runs("side")[0]
+    rp = copy.deepcopy(raw)
+    design.store(rp, "vest", {}, [{"piece": "FRONT", "at": list((srun[0] + srun[-1]) / 2), "d": [40, 0], "r": 200}])
+    plain = {b["what"]: b["ease"] for b in ease_bands(Gv)}
+    pulled = {b["what"]: b["ease"] for b in ease_bands(W.build_garment("vest", rp, m))}
+    check(pulled.get("waist", 0) > plain.get("waist", 0) + 40,
+          "a side seam pulled 40 mm out: the waist band shows the extra ease (%+.0f -> %+.0f mm)" % (
+              plain.get("waist", 0), pulled.get("waist", 0)))
 
     # the sketch everywhere (IMPROVEMENTS.md, 9): the booklet and page 1 of the PDF of an
     # edited vest show the edited silhouette

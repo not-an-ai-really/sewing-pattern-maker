@@ -493,6 +493,11 @@ heights. The designer gets the same for one option across its values.
 
 ## 21. Ease on the sketch
 
+**Done 2026-11-27** for the chest, waist and (women's garments) hip, in the design window
+(`preview.ease_bands`): the builder's finished chest is the baseline, the pieces' geometry
+gives what changed since. Bicep and thigh bands, and the bands on the booklet's sketch, are
+not done.
+
 **Missing.** Ease (garment minus body) decides how a garment feels, and the app shows it
 only as numbers in the preview. CLO3D colours fit on an avatar; a flat sketch can do the
 2D version.

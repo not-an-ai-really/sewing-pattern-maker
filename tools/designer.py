@@ -852,6 +852,16 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
                 elif len(xy) >= 4:
                     pv.create_line(xy, fill=C["text"] if kind == "line" else C["seam"],
                                    **({"dash": (3, 2)} if kind == "dash" else {}))
+            if key == "front":                       # ease at chest, waist and hip (preview.py)
+                try:
+                    bands = preview.ease_bands(M.G)
+                except Exception:
+                    bands = []
+                for b in bands:
+                    yy = b["y"] * z + oy
+                    pv.create_line(x0 * z + ox, yy, x1 * z + ox, yy, fill=b["colour"], width=4)
+                    pv.create_text(x1 * z + ox + 4, yy, anchor="w", fill=b["colour"], font=("Segoe UI", 8, "bold"),
+                                   text="%s %+.0f\n%s" % (b["what"], b["ease"], b["word"]))
 
     def update():
         redraw()
