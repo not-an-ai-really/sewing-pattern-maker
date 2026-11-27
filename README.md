@@ -133,6 +133,11 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
   that cannot follow a shaped centre back (its pleat takes it up). Facings and linings
   otherwise follow the shell everywhere, also where their seams are not on its line.
 
+**Versions.** Beside the garment box: the version shown (Standard, or one you saved), and New
+(a copy of what is shown), Rename and Delete. The version shown when you save is the one
+that gets built; each version goes to its own folder (`vest\zip, no collar\`), its name is
+in the stamp on every page, and the app's garment card shows it.
+
 Save writes the design into the person's file under `"design"` (see `tools/design.py`); the
 next build uses it, lists it under "before you sew" in the booklet, and the stamp code on
 every page changes so an old print is not mixed with the new one.
@@ -306,6 +311,9 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — named versions of a design (item 8): several designs per garment, one
+  selected; each built to its own folder and named in the stamp; old person files unchanged.
 
 - **2026-11-27** — linings follow the shell everywhere (item 7): every lining point keeps
   its drafted place behind the shell (the CB pleat, the longer neck, partial hems, the sport

@@ -10,6 +10,12 @@ outlines. Both live in the person's file next to the measurements:
       }
     }
 
+versions   a garment can have several saved designs, one of them selected (the one built):
+             "vest": {"current": "zip, no collar", "versions": {"zip, no collar": {...},
+                                                                "buttons": {...}}}
+           A single design saved before there were versions (the form above) reads as one
+           version called "my design" and is written back in that form. Each version is
+           built into its own folder (folder(): vest/zip, no collar) and named in the stamp.
 OPTIONS    what can be switched per garment: collar style, zip or buttons and how many,
            each pocket and its flaps, sleeve length, belt loops, storm flap, drawstring ...
            Every garment has some (the three fitting muslins have none). The builders in
@@ -210,38 +216,143 @@ def clean_edits(edits):
     return out
 
 
-def for_garment(cfg, garment):
-    """{'options': {...}, 'edits': [...]} of a person's file for one garment (cleaned)."""
+OLD_NAME = "my design"      # what a design saved before there were versions is called
+CURRENT = "<current>"       # for_garment / store: the version the person's file has selected
+
+
+def _entry(cfg, garment):
+    """(selected version or None for the standard design, {name: raw design}) of a garment.
+    The flat form of a single design (before versions) reads as one version, OLD_NAME."""
     d = ((cfg or {}).get("design") or {}).get(garment) or {}
-    return {"options": clean_options(garment, d.get("options")), "edits": clean_edits(d.get("edits")),
-            "link": d.get("link", True) is not False}
+    if "versions" in d:
+        vers = {str(k): (v or {}) for k, v in (d.get("versions") or {}).items()}
+        cur = d.get("current")
+        return (cur if cur in vers else None), vers
+    if any(k in d for k in ("options", "edits", "link")):
+        return OLD_NAME, {OLD_NAME: d}
+    return None, {}
 
 
-def store(cfg, garment, options, edits, link=True):
-    """Write a garment's design into a person's data (in place); defaults are not stored."""
-    dflt = defaults(garment)
-    opts = {k: v for k, v in clean_options(garment, options).items() if v != dflt.get(k)}
-    edits = [e for e in clean_edits(edits) if math.hypot(*e["d"]) >= 0.05]
-    allg = dict((cfg.get("design") or {}))
-    if opts or edits:
-        allg[garment] = {}
-        if opts:
-            allg[garment]["options"] = opts
-        if edits:
-            allg[garment]["edits"] = [
-                dict(e, d=[round(v, 1) for v in e["d"]]) if is_mark(e) else
-                dict(piece=e["piece"], at=[round(v, 1) for v in e["at"]],
-                     d=[round(v, 1) for v in e["d"]], r=round(e["r"], 1))
-                for e in edits]
-            if not link:
-                allg[garment]["link"] = False
-    else:
+def _write(cfg, garment, cur, vers):
+    """Store a garment's versions in the person's data. One version called OLD_NAME that is
+    selected is written in the old flat form, so files from before versions do not change."""
+    allg = dict(cfg.get("design") or {})
+    if not vers:
         allg.pop(garment, None)
+    elif cur == OLD_NAME and list(vers) == [OLD_NAME]:
+        allg[garment] = vers[OLD_NAME]
+    else:
+        allg[garment] = dict({"current": cur} if cur else {}, versions=vers)
     if allg:
         cfg["design"] = allg
     else:
         cfg.pop("design", None)
     return cfg
+
+
+def versions(cfg, garment):
+    """Names of a garment's saved versions, in the order they were made."""
+    return list(_entry(cfg, garment)[1])
+
+
+def current_version(cfg, garment):
+    """The selected version's name, or None for the standard design."""
+    return _entry(cfg, garment)[0]
+
+
+def safe_name(name):
+    """A version name as a folder name (Windows forbids <>:"/ backslash |?* and trailing dots)."""
+    out = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", str(name)).strip().rstrip(".")
+    return out or "version"
+
+
+def folder(cfg, garment):
+    """Where a garment's files go under the person's output folder: <garment> for the
+    standard design, <garment>/<version> for a saved version, so two prints never mix."""
+    cur = current_version(cfg, garment)
+    return garment if not cur else garment + "/" + safe_name(cur)
+
+
+def for_garment(cfg, garment, version=CURRENT):
+    """{'options', 'edits', 'link', 'version'} of a garment's selected version (or of the
+    named one; version None = the standard design), cleaned."""
+    cur, vers = _entry(cfg, garment)
+    v = cur if version == CURRENT else version
+    d = vers.get(v) or {} if v else {}
+    return {"options": clean_options(garment, d.get("options")), "edits": clean_edits(d.get("edits")),
+            "link": d.get("link", True) is not False, "version": v if v in vers else None}
+
+
+def store(cfg, garment, options, edits, link=True, version=CURRENT):
+    """Write a design into a person's data (in place) as the given version (default: the
+    selected one; a design saved while the standard design is selected becomes OLD_NAME) and
+    select it. Defaults are not stored. The unnamed design (OLD_NAME) is dropped when it is
+    the standard design again; a version you named is kept even then."""
+    cur, vers = _entry(cfg, garment)
+    v = cur if version == CURRENT else version
+    dflt = defaults(garment)
+    opts = {k: v_ for k, v_ in clean_options(garment, options).items() if v_ != dflt.get(k)}
+    edits = [e for e in clean_edits(edits) if math.hypot(*e["d"]) >= 0.05]
+    if opts or edits or (v and v != OLD_NAME):
+        v = v or OLD_NAME
+        d = {}
+        if opts:
+            d["options"] = opts
+        if edits:
+            d["edits"] = [
+                dict(e, d=[round(x, 1) for x in e["d"]]) if is_mark(e) else
+                dict(piece=e["piece"], at=[round(x, 1) for x in e["at"]],
+                     d=[round(x, 1) for x in e["d"]], r=round(e["r"], 1))
+                for e in edits]
+            if not link:
+                d["link"] = False
+        vers[v] = d
+        cur = v
+    elif v:
+        vers.pop(v, None)
+        if cur == v:
+            cur = None
+    return _write(cfg, garment, cur, vers)
+
+
+def select_version(cfg, garment, name):
+    """Make a saved version (or None: the standard design) the one that is built."""
+    cur, vers = _entry(cfg, garment)
+    return _write(cfg, garment, name if name in vers else None, vers)
+
+
+def new_version(cfg, garment, name, copy_of=CURRENT):
+    """Save a new version, a copy of the selected one (or of the named one; None = the
+    standard design), and select it. Returns the name actually used (made unique)."""
+    cur, vers = _entry(cfg, garment)
+    src = cur if copy_of == CURRENT else copy_of
+    base, n, k = (str(name).strip() or "new version"), str(name).strip() or "new version", 2
+    while n in vers:
+        n, k = "%s (%d)" % (base, k), k + 1
+    vers[n] = copy.deepcopy(vers.get(src) or {}) if src else {}
+    _write(cfg, garment, n, vers)
+    return n
+
+
+def rename_version(cfg, garment, old, new):
+    """Rename a saved version (keeping its place and whether it is selected). Returns the
+    name used (made unique), or None when there is no such version."""
+    cur, vers = _entry(cfg, garment)
+    if old not in vers:
+        return None
+    base, n, k = (str(new).strip() or old), str(new).strip() or old, 2
+    while n in vers and n != old:
+        n, k = "%s (%d)" % (base, k), k + 1
+    vers = {(n if key == old else key): val for key, val in vers.items()}
+    _write(cfg, garment, n if cur == old else cur, vers)
+    return n
+
+
+def delete_version(cfg, garment, name):
+    """Delete a saved version; when it was selected, the standard design is selected."""
+    cur, vers = _entry(cfg, garment)
+    vers.pop(name, None)
+    return _write(cfg, garment, None if cur == name else cur, vers)
 
 
 def opts(m, garment):
@@ -1749,6 +1860,60 @@ def selftest():
     G = W.build_garment("vest", r6, m)
     check(any("does not have it" in n_ for n_ in G.design_notes),
           "a moved mark the design no longer has (chest pocket switched off) is skipped and reported")
+
+    # ---- named versions of a design (IMPROVEMENTS.md, 8)
+    import contextlib
+    import io
+    import json
+    import shutil
+    import tempfile
+    old = copy.deepcopy(raw)
+    store(old, "vest", {"collar": "none"}, [])
+    flat = json.dumps(old, sort_keys=True)
+    check("versions" not in old["design"]["vest"] and versions(old, "vest") == [OLD_NAME]
+          and for_garment(old, "vest")["options"]["collar"] == "none" and folder(old, "vest") == "vest/" + OLD_NAME,
+          "a design saved before versions reads as one version, '%s', built to its own folder" % OLD_NAME)
+    rv = copy.deepcopy(old)
+    a = new_version(rv, "vest", "no pockets")
+    store(rv, "vest", {"collar": "none", "lower_pockets": False, "chest_pocket": False}, [])
+    b_ = new_version(rv, "vest", "buttons: all pockets", copy_of=None)
+    store(rv, "vest", {"closure": "buttons", "buttons": 6}, [])
+    builds = {}
+    tmp = tempfile.mkdtemp()
+    try:
+        for v in (a, b_):
+            select_version(rv, "vest", v)
+            Gv = W.build_garment("vest", rv, m)
+            pth = os.path.join(tmp, "person.json")
+            with open(pth, "w") as f:
+                json.dump(rv, f)
+            with contextlib.redirect_stdout(io.StringIO()):
+                W.main(["--only", "vest", "--measurements", pth, "--out", tmp, "--no-steps"])
+            d_ = os.path.join(tmp, *Gv.folder.split("/"))
+            builds[v] = (Gv, d_, sorted(os.listdir(os.path.join(d_, "pieces"))) if os.path.isdir(
+                os.path.join(d_, "pieces")) else [])
+        (Ga, da, pa), (Gb, db, pb) = builds[a], builds[b_]
+        code = lambda G_: G_.stamp.split("#")[1].split(" ")[0]
+        check(da != db and pa and pb and len(Ga.pieces) != len(Gb.pieces) and code(Ga) != code(Gb)
+              and Ga.stamp.endswith(a) and Gb.stamp.endswith(b_) and len(pa) != len(pb),
+              "two versions of the vest built one after the other: two folders (%s, %s), %d and %d pieces, "
+              "stamp codes %s and %s, each stamp naming its version" % (
+                  Ga.folder, Gb.folder, len(Ga.pieces), len(Gb.pieces), code(Ga), code(Gb)))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    check(versions(rv, "vest") == [OLD_NAME, a, b_] and current_version(rv, "vest") == b_,
+          "the person's file keeps all three versions and which one is selected")
+    n_ = rename_version(rv, "vest", a, b_)
+    check(n_ == b_ + " (2)" and versions(rv, "vest") == [OLD_NAME, n_, b_],
+          "renaming to a name in use makes it unique ('%s') and keeps the order" % n_)
+    delete_version(rv, "vest", b_)
+    check(current_version(rv, "vest") is None and for_garment(rv, "vest")["options"] == defaults("vest")
+          and folder(rv, "vest") == "vest",
+          "deleting the selected version selects the standard design, built to the plain folder")
+    delete_version(rv, "vest", n_)
+    select_version(rv, "vest", OLD_NAME)
+    check(json.dumps(rv, sort_keys=True) == flat,
+          "back to the one old design: the person's file is written exactly as before versions")
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

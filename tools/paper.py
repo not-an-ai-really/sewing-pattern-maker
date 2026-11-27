@@ -766,7 +766,7 @@ def main(argv=None):
     name = args.name or fit.person_name(raw, args.measurements)
     for gname in names:
         G = W.build_garment(gname, raw, m, args.fit, name)
-        out = os.path.join(args.out, G.key, "print", "%s_%s%s.pdf" % (
+        out = os.path.join(args.out, *G.folder.split("/"), "print", "%s_%s%s.pdf" % (
             G.key, args.paper, ("_" + "_".join(args.pieces)) if args.pieces else ""))
         if args.paper in ROLLS:
             rep = make_roll_pdf(G, out, ROLLS[args.paper], pieces=args.pieces)

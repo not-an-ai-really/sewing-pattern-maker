@@ -117,6 +117,10 @@ the winter coat and the sport coat: after any shell edit, every lining seam is w
 
 ## 8. Named versions of a design
 
+**Done 2026-11-27**, as planned. A version you named is kept even when it is reset to the
+standard design (only the unnamed "my design" disappears then), and a file with only that
+one design is written in the old form, so existing files and their stamp codes do not change.
+
 **Missing.** One design per garment per person. Trying a second vest overwrites the first,
 and there is no way to see what a saved design looked like before.
 

@@ -930,6 +930,17 @@ def gui():
                     variable=export_vec).pack(side="left")
     chosen = {}
     cards = {}
+    vlabels = {}            # garment -> label with the selected design version (design.py)
+
+    def paint_versions():
+        import design
+        try:
+            pdata = load_person(person.get())
+        except Exception:
+            pdata = {}
+        for k_, l_ in vlabels.items():
+            v = design.current_version(pdata, k_)
+            l_.configure(text=("Your design: %s" % v) if v else "")
     saved_sel = set(settings.get("garments", ["skirt"]))
 
     def paint(k):
@@ -963,6 +974,9 @@ def gui():
             ws[0].pack(padx=S(12), pady=(S(12), S(4)))
             ws.append(lab(f, title, 13, "bold", display=True))
             ws[-1].pack(anchor="w", padx=S(14))
+            ws.append(lab(f, "", 11, "bold", colour=C["accent"]))
+            ws[-1].pack(anchor="w", padx=S(14))
+            vlabels[k] = ws[-1]
             ws.append(lab(f, desc, 11, colour=C["sub"], wraplength=S(220), justify="left"))
             ws[-1].pack(anchor="w", padx=S(14))
             tick = lab(f, "", 11, "bold", colour=C["accent"])
@@ -1171,9 +1185,12 @@ def gui():
                            "No print buttons this time: a build or measurement check did not pass."),
                     11, colour=C["sub"], wraplength=S(620), justify="left").pack(anchor="w", pady=(S(8), 0))
                 return
+            import design
+            pdata = load_person(person.get()) if os.path.exists(person_path(person.get())) else {}
             for k in keys:
-                pdf = os.path.join(person_out, k, "print", "%s_%s.pdf" % (k, paper_kind))
-                html = os.path.join(person_out, k, "%s.html" % k)
+                kdir = os.path.join(person_out, *design.folder(pdata, k).split("/"))
+                pdf = os.path.join(kdir, "print", "%s_%s.pdf" % (k, paper_kind))
+                html = os.path.join(kdir, "%s.html" % k)
                 r = tk.Frame(body, bg=C["card"])
                 r.pack(fill="x", pady=(S(8), 0))
                 lab(r, GLABEL[k], 12, "bold").pack(side="left")
@@ -1219,8 +1236,8 @@ def gui():
                 root, person_path(person.get()), sel[0] if sel else "vest",
                 garments=[(k, t) for k, t, _, _ in ALL_GARMENTS], dark=dark, name=person.get(),
                 save=_write_json, scale=kdpi,
-                on_saved=lambda k: status.configure(text="Design of the %s saved for %s." % (
-                    GLABEL[k].lower(), person.get())))
+                on_saved=lambda k: (paint_versions(), status.configure(text="Design of the %s saved for %s." % (
+                    GLABEL[k].lower(), person.get()))))
         except Exception as ex:
             messagebox.showerror(APP_NAME, "Could not open the designer:\n%s" % ex)
 
@@ -1800,9 +1817,11 @@ def gui():
             return
         who = person.get()
         key = settings["pgarment"]
-        pieces = os.path.join(out_dir(who), key, "pieces")
+        import design
+        kdir = os.path.join(out_dir(who), *design.folder(load_person(who), key).split("/"))
+        pieces = os.path.join(kdir, "pieces")
         style = pstyle.get()
-        frames = os.path.join(out_dir(who), key, "frames_%s_%dx%d_%s" % (
+        frames = os.path.join(kdir, "frames_%s_%dx%d_%s" % (
             style, w, h, geom_tag(geom)))
         staging = frames + ".building"
         plog.configure(text="Preparing the pictures for %s..." % GLABEL[key])
@@ -1860,7 +1879,9 @@ def gui():
          "depending on the garment. To reshape an outline, click the dashed stitching line of a piece "
          "to add a point and drag it; 'Reach' sets how much of the seam follows. The edge it is sewn to "
          "on the other piece moves with it (diamond marks), and a sleeve, collar, hood or waistband "
-         "sewn to a changed edge is re-drafted to fit. Drag a pocket to move it, or the top or bottom "
+         "sewn to a changed edge is re-drafted to fit. Keep several versions of a design (New, Rename, "
+         "Delete beside the garment); the one shown when you save is the one that is made, in its own "
+         "folder. Drag a pocket to move it, or the top or bottom "
          "button to respace the buttons; pockets you have not moved follow a reshaped outline. A red "
          "note tells you when something still does not match. Save, then "
          "make the patterns as usual: pieces, notions and sewing steps all follow the design."),
@@ -1890,6 +1911,7 @@ def gui():
     def on_person(*_):
         fill_form()
         fill_fit()
+        paint_versions()
         settings["person"] = person.get()
         save_settings(settings)
 
@@ -1917,6 +1939,7 @@ def gui():
 
     fill_form()
     fill_fit()
+    paint_versions()
     w0, h0 = min(S(1240), root.winfo_screenwidth() - 40), min(S(860), root.winfo_screenheight() - 80)
     root.geometry("%dx%d+%d+%d" % (w0, h0, (root.winfo_screenwidth() - w0) // 2,
                                    max(0, (root.winfo_screenheight() - h0) // 2 - S(20))))

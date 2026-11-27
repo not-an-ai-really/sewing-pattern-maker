@@ -25,6 +25,7 @@ an edge = which booklet step sews that edge, and to which piece.
 """
 import argparse
 import html
+import urllib.parse
 import io
 import json
 import math
@@ -633,7 +634,8 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
     h = ["<!doctype html><html><head><meta charset='utf-8'><title>%s</title><style>%s</style></head><body>"
          % (html.escape(G.title), CSS)]
     h.append("<p class='small'><a href='../index.html'>&larr; wardrobe</a></p>")
-    h.append("<h1>%s</h1><p>%s</p>" % (html.escape(G.title), html.escape(G.blurb)))
+    h.append("<h1>%s%s</h1><p>%s</p>" % (html.escape(G.title), (" &mdash; " + html.escape(G.version))
+                                         if getattr(G, "version", None) else "", html.escape(G.blurb)))
     h.append("<h2>1. Finished measurements</h2><table><tr><th>Measurement</th><th>Finished garment</th></tr>")
     for lab, v in G.finished:
         h.append("<tr><td>%s</td><td>%s</td></tr>" % (html.escape(lab), _fmt(v)))
@@ -733,7 +735,9 @@ def write_index(out_root, garments, m_raw, summaries):
     for G, s in zip(garments, summaries):
         h.append("<tr><td><b>%s</b><br><span class='small'>%s</span></td><td>%d</td><td>%d</td><td>%s yd</td>"
                  "<td><a href='%s/%s.html'>%s.html</a></td></tr>"
-                 % (html.escape(G.title), html.escape(G.blurb), len(G.pieces), len(G.steps), s, G.key, G.key, G.key))
+                 % (html.escape(G.title + ((" — " + G.version) if getattr(G, "version", None) else "")),
+                    html.escape(G.blurb), len(G.pieces), len(G.steps), s,
+                    urllib.parse.quote(getattr(G, "folder", G.key)), G.key, G.key))
     h.append("</table><p>Suggested order: <b>T-shirt</b> and <b>pajamas</b> (simplest) &rarr; <b>shorts</b>, "
              "<b>trousers</b> and <b>shirt</b> (check the fit) &rarr; <b>vest</b>, <b>summer jacket</b> &rarr; "
              "<b>chore jacket</b>, <b>work coat</b> &rarr; <b>winter coat</b> (lined) &rarr; <b>sport coat</b> "
@@ -884,11 +888,20 @@ def build_garment(gname, raw, m, style=None, name=None):
             own_design + (["%d hand-moved outline point(s)" % n_out] if n_out else [])
             + (["moved by hand: %s" % ", ".join(moved)] if moved else []))]
         G.prep += G.design_notes
-    # the stamp code covers this garment's design only: editing the vest does not date the shirt
+    # the stamp code covers this garment's selected design only: editing the vest does not
+    # date the shirt, and two versions of the vest get different codes and their own folder
+    G.version = D["version"]
+    G.folder = design.folder(raw, gname)
     own = {k: v for k, v in raw.items() if k != "design"}
-    if (raw.get("design") or {}).get(gname):
-        own["design"] = {gname: raw["design"][gname]}
+    if G.version:
+        cur, vers = design._entry(raw, gname)
+        mine = dict(vers[G.version])
+        if G.version != design.OLD_NAME:
+            mine["version"] = G.version
+        own["design"] = {gname: mine}
     G.stamp = fit.stamp(own, name or fit.person_name(raw), st)
+    if G.version:
+        G.stamp += " · " + G.version
     for pc in G.pieces:
         pc.stamp = G.stamp
     return G
@@ -988,7 +1001,7 @@ def main(argv=None):
                                            (">= %.1f" % b) if tol is None else "%.1f (tol %.1f)" % (b, tol)))
         if args.check:
             continue
-        gdir = os.path.join(args.out, G.key)
+        gdir = os.path.join(args.out, *G.folder.split("/"))
         pdir = os.path.join(gdir, "pieces")
         os.makedirs(pdir, exist_ok=True)
         for old in os.listdir(pdir):

@@ -419,7 +419,7 @@ def main(argv=None):
     name = args.name or fit.person_name(raw, args.measurements)
     for gname in names:
         G = W.build_garment(gname, raw, m, args.fit, name)
-        files = export_garment(G, os.path.join(args.out, G.key, "export"), args.format)
+        files = export_garment(G, os.path.join(args.out, *G.folder.split("/"), "export"), args.format)
         print("%-24s %s" % (G.title, "  ".join(files)))
     return 0
 

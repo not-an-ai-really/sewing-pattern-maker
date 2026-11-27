@@ -63,14 +63,57 @@ class Model:
         self.load(key)
 
     # ---- state
-    def load(self, key):
+    def load(self, key, version=design.CURRENT):
+        """Open a garment's design: its selected version (or the named one; None = the
+        standard design)."""
         self.key = key
-        D = design.for_garment(self.raw, key)
+        D = design.for_garment(self.raw, key, version)
         self.options, self.edits, self.link = D["options"], D["edits"], D["link"]
+        self.version = D["version"] if version == design.CURRENT else version
         self.saved = self.state()
+        self.saved_version = design.current_version(self.raw, key)
         self.sel = None
         self.undo, self.redo = [], []
         self.build(relayout=True)
+
+    # ---- versions (design.py): the person's data changes at once; Save writes the file
+    def versions(self):
+        return design.versions(self.raw, self.key)
+
+    def select_version(self, name):
+        """Show another saved version (None = the standard design); unsaved changes to the
+        one shown are dropped (the window asks first)."""
+        design.select_version(self.raw, self.key, name)
+        saved = self.saved_version
+        self.load(self.key, name)
+        self.saved_version = saved
+
+    def new_version(self, name):
+        """A new version, a copy of what is shown now (unsaved changes included). Returns its name."""
+        saved = self.saved_version
+        n = design.new_version(self.raw, self.key, name, copy_of=None)
+        design.store(self.raw, self.key, self.options, self.edits, link=self.link, version=n)
+        self.load(self.key, n)
+        self.saved_version = saved
+        return n
+
+    def rename_version(self, name):
+        if not self.version:
+            return None
+        n = design.rename_version(self.raw, self.key, self.version, name)
+        if self.saved_version == self.version:
+            self.saved_version = n
+        self.version = n
+        self._renamed = True
+        return n
+
+    def delete_version(self):
+        if self.version:
+            saved = self.saved_version
+            design.delete_version(self.raw, self.key, self.version)
+            self.load(self.key, None)
+            self.saved_version = saved
+            self._renamed = True
 
     def state(self):
         return copy.deepcopy((self.options, self.edits, self.link))
@@ -93,13 +136,16 @@ class Model:
     @property
     def dirty(self):
         live = [e for e in self.edits if math.hypot(*e["d"]) >= 0.05]
-        return (self.options, live, self.link or not live) != (
+        return ((self.options, live, self.link or not live) != (
             self.saved[0], self.saved[1], self.saved[2] or not self.saved[1])
+            or self.version != self.saved_version or getattr(self, "_renamed", False))
 
     def build(self, relayout=False):
         import wardrobe as W
         cfg = {k: v for k, v in self.raw.items() if k != "design"}
-        cfg["design"] = {self.key: {"options": self.options, "edits": self.edits, "link": self.link}}
+        v = self.version or design.OLD_NAME
+        cfg["design"] = {self.key: {"current": v, "versions": {
+            v: {"options": self.options, "edits": self.edits, "link": self.link}}}}
         self.G = W.build_garment(self.key, cfg, self.m, name=self.name)
         for pc in self.G.pieces:
             if not hasattr(pc, "seam0"):
@@ -363,10 +409,20 @@ class Model:
             self.build(relayout=True)
 
     def commit(self):
-        """Write the design into self.raw (the caller saves the file)."""
-        design.store(self.raw, self.key, self.options, self.edits, link=self.link)
+        """Write the design into self.raw as the version shown, and select it (the caller
+        saves the file). Changes made to the standard design become a new version."""
+        v = self.version
+        if v is None and (self.options != design.defaults(self.key) or
+                          any(math.hypot(*e["d"]) >= 0.05 for e in self.edits)):
+            v = design.new_version(self.raw, self.key, design.OLD_NAME, copy_of=None)
+        if v is None:
+            design.select_version(self.raw, self.key, None)
+        else:
+            design.store(self.raw, self.key, self.options, self.edits, link=self.link, version=v)
         D = design.for_garment(self.raw, self.key)
         self.options, self.edits, self.link = D["options"], D["edits"], D["link"]
+        self.version = self.saved_version = D["version"]
+        self._renamed = False
         self.saved = self.state()
         self.sel = None
         self.build()
@@ -400,7 +456,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
     garments: [(key, title)] offered in the garment list. save(path, data) replaces the
     default atomic JSON write. Returns the window; win.model is the Model."""
     import tkinter as tk
-    from tkinter import ttk, messagebox
+    from tkinter import ttk, messagebox, simpledialog
     import wardrobe as W
     from garments import BUILDERS
 
@@ -460,6 +516,71 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
     gbox = ttk.Combobox(side, values=[t for _, t in garments], state="readonly", font=FS)
     gbox.set(titles[key])
     gbox.pack(fill="x", **pad)
+    # versions of this garment's design: the one shown is the one that gets built
+    STD = "Standard"
+    vrow = tk.Frame(side, bg=C["card"])
+    vrow.pack(fill="x", pady=(S(6), 0), **pad)
+    b_vdel = ttk.Button(vrow, text="Delete", width=6, command=lambda: ver_delete())
+    b_vren = ttk.Button(vrow, text="Rename", width=7, command=lambda: ver_rename())
+    b_vnew = ttk.Button(vrow, text="New", width=4, command=lambda: ver_new())
+    for b_ in (b_vdel, b_vren, b_vnew):                 # buttons first: they keep their size
+        b_.pack(side="right", padx=(S(4), 0))
+    vbox = ttk.Combobox(vrow, state="readonly", font=FS, width=12)
+    vbox.pack(side="left", fill="x", expand=True)
+
+    def paint_versions():
+        vbox.configure(values=[STD] + M.versions())
+        vbox.set(M.version or STD)
+        for b_ in (b_vren, b_vdel):
+            b_.state(["!disabled"] if M.version else ["disabled"])
+
+    def edits_unsaved():
+        live = [e for e in M.edits if math.hypot(*e["d"]) >= 0.05]
+        return (M.options, live, M.link or not live) != (M.saved[0], M.saved[1], M.saved[2] or not M.saved[1])
+
+    def after_version():
+        vlink.set(M.link)
+        build_options()
+        fit()
+        update()
+
+    def on_version(*_):
+        new = None if vbox.get() == STD else vbox.get()
+        if new == M.version:
+            return
+        if edits_unsaved():
+            ans = messagebox.askyesnocancel("Design", "Save the changes to %s first?" % (
+                M.version or "the standard design"), parent=win)
+            if ans is None:
+                paint_versions()
+                return
+            if ans:
+                do_save()
+        M.select_version(new)
+        after_version()
+
+    def ver_new():
+        name = simpledialog.askstring("New version", "A name for the new version (it starts as a copy of "
+                                      "what is shown now), for example 'buttons, no collar':", parent=win)
+        if name and name.strip():
+            M.new_version(name)
+            after_version()
+
+    def ver_rename():
+        if not M.version:
+            return
+        name = simpledialog.askstring("Rename version", "New name for '%s':" % M.version,
+                                      initialvalue=M.version, parent=win)
+        if name and name.strip() and name.strip() != M.version:
+            M.rename_version(name)
+            update()
+
+    def ver_delete():
+        if M.version and messagebox.askyesno("Design", "Delete the version '%s'? The standard design is "
+                                             "shown instead." % M.version, parent=win):
+            M.delete_version()
+            after_version()
+    vbox.bind("<<ComboboxSelected>>", on_version)
     L(side, "Details", True).pack(fill="x", pady=(S(10), S(2)), **pad)
     optf = tk.Frame(side, bg=C["card"])
     optf.pack(fill="x", **pad)
@@ -671,7 +792,9 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
             lines.append("Notions: " + "; ".join(M.G.notions) + ".")
         notes.insert("end", "\n\n".join(lines))
         notes.configure(state="disabled")
-        win.title("Design — %s%s" % (titles[M.key], " *" if M.dirty else ""))
+        win.title("Design — %s%s%s" % (titles[M.key], (" — " + M.version) if M.version else "",
+                                         " *" if M.dirty else ""))
+        paint_versions()
 
     PV_FILL = {"body": C["piece"], "sleeve": C["grid"], "collar": C["grid2"]}
 
@@ -1110,6 +1233,26 @@ def selftest():
     M.drag_to(k, top[0] + 15, top[1] + 30)
     check(hit[1:] == ("buttons", "first") and M.edits[k]["d"] == [0.0, 30.0] and not M.notes,
           "the top button grabbed: the row is respaced, the drag only goes along the row (%s)" % M.edits[k]["d"])
+
+    # versions (IMPROVEMENTS.md, 8)
+    M = Model(copy.deepcopy(raw), m, "vest")
+    M.set_option("collar", "none")
+    n = M.new_version("no collar")
+    check(M.version == n and M.options["collar"] == "none" and M.dirty and " · no collar" in M.G.stamp,
+          "New: a version that starts as a copy of what is shown, unsaved changes included")
+    M.commit()
+    check(not M.dirty and design.current_version(M.raw, "vest") == n, "Save stores it and selects it")
+    M.select_version(None)
+    check(M.version is None and M.options == design.defaults("vest") and M.dirty,
+          "showing the standard design instead is a change to save (it decides what gets built)")
+    M.commit()
+    check(design.current_version(M.raw, "vest") is None and design.versions(M.raw, "vest") == [n] and not M.dirty,
+          "saved: the standard design is built, the version is kept")
+    M.select_version(n)
+    M.rename_version("no collar, zip")
+    M.commit()
+    check(design.versions(M.raw, "vest") == ["no collar, zip"] and design.current_version(M.raw, "vest") == "no collar, zip",
+          "Rename, then Save: the version has its new name")
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
