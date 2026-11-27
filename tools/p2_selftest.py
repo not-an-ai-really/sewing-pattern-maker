@@ -243,6 +243,19 @@ def main():
           "say how much comes from the shape",
           fit.adjustments(both).get("shoulder_slope") == 17.0 and fit.figure_adjust(sl) == {"shoulder_slope": 12.0}
           and fit.measurement_code(sl) != fit.measurement_code(raw))
+    # change a finished measurement directly (IMPROVEMENTS.md, 16)
+    fr = copy.deepcopy(raw)
+    c0 = dict(W.build_garment("shirt", fr, m).finished)["chest"]
+    tee0 = W.build_garment("tee", fr, m)
+    now, key_, val_, _note = W.set_finished(fr, m, "shirt", "chest", c0 + 50)
+    tee1 = W.build_garment("tee", fr, m)
+    check("the shirt's finished chest typed 50 mm larger: the shirt is redrafted to it (%.0f -> %.0f mm), "
+          "the T-shirt is unchanged, stamp code included" % (c0, now),
+          abs(now - (c0 + 50)) <= 2 and key_ == "chest_ease" and fr["adjust_garment"] == {"shirt": {"chest_ease": 50.0}}
+          and dict(tee1.finished)["chest"] == dict(tee0.finished)["chest"] and tee1.stamp == tee0.stamp)
+    rows = app.preview_data(["shirt"], os.path.join(PROJECT, "models", "measurements.json"))
+    check("the preview shows the ease at the chest (finished minus body)",
+          abs(rows[0]["ease"]["chest"] - (c0 - m["chest"])) < 0.5, str(rows[0].get("ease")))
     check("an upper arm out of proportion says what the chest predicts and what to ask",
           msg and "fullest part of the upper arm" in msg[0], str(app.inline_issues(one)))
 

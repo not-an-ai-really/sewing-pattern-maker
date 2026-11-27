@@ -280,7 +280,10 @@ def stamp_cfg(cfg, garment):
     """What a garment's stamp code is made from (fit.measurement_code): the person's file
     without designs, plus this garment's selected version only (named, unless it is the
     old unnamed design), so editing the vest does not date the shirt."""
-    own = {k: v for k, v in (cfg or {}).items() if k != "design"}
+    own = {k: v for k, v in (cfg or {}).items() if k not in ("design", "adjust_garment")}
+    mine_adj = ((cfg or {}).get("adjust_garment") or {}).get(garment)
+    if mine_adj:
+        own["adjust_garment"] = {garment: mine_adj}
     cur, vers = _entry(cfg, garment)
     if cur:
         mine = dict(vers[cur])

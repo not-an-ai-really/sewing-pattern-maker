@@ -380,6 +380,10 @@ choice at its extreme.
 
 ## 16. Change a finished measurement directly
 
+**Done 2026-11-27** in the app's Preview window (`wardrobe.set_finished`, per-garment
+corrections in `"adjust_garment"`, the chest ease shown). Not yet in the design window's
+side panel.
+
 **Missing.** To make a shirt 2 in looser you translate that into "room at chest" or a fit
 style. The preview already lists the finished measurements. Seamly2D and Valentina drive a
 pattern from formulas over the measurements; the home-sewing form of that is typing the

@@ -276,7 +276,9 @@ def preview_data(keys, measurements, nap=False, width=None, repeat="", uneven=Fa
     for key in keys:
         G = wardrobe.build_garment(key, raw, m)
         layouts = wardrobe.garment_layouts(G, nap=nap, width=width_mm, stripes=stripes, uneven=uneven)
-        out.append(dict(key=key, title=G.title, finished=list(G.finished),
+        body = m.get("bust", m.get("chest")) if any(l_ == "bust" for l_, _ in G.finished) else m.get("chest")
+        ease = {l_: v - body for l_, v in G.finished if l_ in ("chest", "top chest", "bust") and body}
+        out.append(dict(key=key, title=G.title, finished=list(G.finished), ease=ease,
                         yards=wardrobe.yards(layouts[0]["total"]) if layouts else None,
                         notes=list(getattr(G, "layout_notes", []) or [])))
     return out
@@ -1268,9 +1270,64 @@ def gui():
         txt = tk.Text(win, wrap="none", font=("Cascadia Mono", 10), bg=C["log"], fg=C["text"],
                       relief="flat", padx=S(12), pady=S(10), insertbackground=C["text"])
         txt.pack(fill="both", expand=True, padx=S(20), pady=(0, S(8)))
+        import fit as fitmod_f
+        ed = tk.Frame(win, bg=C["bg"])
+        ed.pack(fill="x", padx=S(20), pady=(0, S(6)))
+        lab(ed, "Change a finished measurement:", 11, "bold").pack(side="left")
+        g_box = ttk.Combobox(ed, values=[GLABEL[k] for k in keys], state="readonly", width=16, font=F(11))
+        g_box.set(GLABEL[keys[0]])
+        g_box.pack(side="left", padx=S(6))
+        l_box = ttk.Combobox(ed, state="readonly", width=26, font=F(11))
+        l_box.pack(side="left", padx=S(6))
+        v_ent = ttk.Entry(ed, width=7, font=F(11), justify="right")
+        v_ent.pack(side="left")
+        lab(ed, unit.get(), 11, colour=C["sub"]).pack(side="left", padx=S(4))
+        a_btn = ttk.Button(ed, text="Apply to this garment")
+        a_btn.pack(side="left", padx=S(6))
         pstatus = lab(win, "Calculating...", 12, colour=C["sub"])
         pstatus.pack(anchor="w", padx=S(20), pady=(0, S(16)))
         res = {}
+
+        def paint_labels(*_):
+            k_ = next((k for k in keys if GLABEL[k] == g_box.get()), keys[0])
+            row_ = next((r_ for r_ in res.get("rows", []) if r_["key"] == k_), None)
+            labs = [l_ for l_, _ in (row_ or {}).get("finished", []) if l_ in fitmod_f.FINISHED_EDIT]
+            l_box.configure(values=labs)
+            if labs and l_box.get() not in labs:
+                l_box.set(labs[0])
+        g_box.bind("<<ComboboxSelected>>", paint_labels)
+
+        def apply_finished():
+            import wardrobe as W_
+            k_ = next((k for k in keys if GLABEL[k] == g_box.get()), None)
+            if not k_ or not l_box.get():
+                return
+            try:
+                target = float(v_ent.get().replace(",", ".")) * (MM_PER_IN if unit.get() == "in" else 10.0)
+            except ValueError:
+                pstatus.configure(text="Type the finished measurement you want, in %s." % unit.get(), fg="#d93025")
+                return
+            fresh = load_person(who)
+            win.configure(cursor="watch")
+            win.update()
+            try:
+                now, key_, val_, note_ = W_.set_finished(fresh, fitmod_f.numeric(fresh), k_, l_box.get(), target)
+            except Exception as ex:
+                pstatus.configure(text=str(ex), fg="#d93025")
+                return
+            finally:
+                win.configure(cursor="")
+            save_person(who, fresh)
+            current["data"]["adjust_garment"] = fresh.get("adjust_garment", {})
+            if not current["data"]["adjust_garment"]:
+                current["data"].pop("adjust_garment", None)
+            pstatus.configure(text="%s %s is now %s (%s %+.0f mm for this garment only)%s." % (
+                GLABEL[k_], l_box.get(), format_mm(now, unit.get()), fitmod_f.ADJ[key_][1].lower(), val_,
+                ("; " + note_) if note_ else ""), fg=C["accent"])
+            txt.configure(state="normal")
+            txt.delete("1.0", "end")
+            work(job, done)
+        a_btn.configure(command=apply_finished)
 
         def job():
             res["rows"] = preview_data(keys, person_path(who), nap=opts["nap"],
@@ -1290,11 +1347,15 @@ def gui():
                         row["yards"], row["yards"] * 0.9144,
                         "; laid one way for nap" if opts["nap"] else ""))
                 for label, value in row["finished"]:
-                    lines.append("    %-36s %s" % (label, format_mm(value, unit.get())))
+                    e_ = (row.get("ease") or {}).get(label)
+                    lines.append("    %-36s %s%s" % (label, format_mm(value, unit.get()), (
+                        "   (ease %s%s)" % (format_mm(e_, unit.get()), ": tight, below the usual minimum"
+                                            if e_ < 40 else "")) if e_ is not None else ""))
                 for n in row["notes"]:
                     lines.append("  NOTE " + n)
                 lines.append("")
             txt.insert("1.0", "\n".join(lines).rstrip() or "No finished measurements for this selection.")
+            paint_labels()
             txt.configure(state="disabled")
             pstatus.configure(text="Preview only. Press Make my patterns to write the files.")
 

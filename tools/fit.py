@@ -476,11 +476,30 @@ def figure_adjust(cfg):
     return out
 
 
-def adjustments(cfg):
+# a finished measurement you can type in (G.finished label) -> the correction that moves it
+FINISHED_EDIT = {
+    "chest": "chest_ease", "top chest": "chest_ease", "bust": "chest_ease",
+    "length, back neck to hem": "top_length", "length, back neck to hem (CB)": "top_length",
+    "top length, back neck to hem": "top_length",
+    "sleeve length": "sleeve_length", "sleeve length from shoulder": "sleeve_length",
+    "sleeve + cuff from shoulder": "sleeve_length",
+    "hip": "hip_ease", "seat": "seat_ease", "pants seat": "seat_ease",
+    "inseam": "leg_length", "pants inseam": "leg_length", "length, waist to hem": "skirt_length",
+}
+
+
+def adjustments(cfg, garment=None):
     """{key: mm} of the person's fit corrections (the shape presets plus what was typed on the
-    Fit page), clamped to their allowed range."""
+    Fit page, plus, for `garment`, its own corrections from a changed finished measurement:
+    "adjust_garment"), clamped to their allowed range."""
     out = {}
     typed = dict((cfg or {}).get("adjust") or {})
+    own = (((cfg or {}).get("adjust_garment") or {}).get(garment) or {}) if garment else {}
+    for k, v in own.items():
+        try:
+            typed[k] = float(typed.get(k, 0.0) or 0.0) + float(v)
+        except (TypeError, ValueError):
+            pass
     for k in set(typed) | set(figure_adjust(cfg)):
         if k not in ADJ:
             continue
@@ -498,7 +517,7 @@ def prepare(m, cfg, garment, style=None):
     """Measurements for drafting `garment`: corrections that change a measurement are added
     to it; the fit style and the remaining corrections ride along in m["_fit"]."""
     m2 = {k: v for k, v in m.items() if k != "_fit"}
-    adj = adjustments(cfg)
+    adj = adjustments(cfg, garment)
     st = style if style in FIT_STYLES else style_for(cfg, garment)
     fit = {"style": st, "k": FIT_STYLES[st][0]}
     for k, v in adj.items():
@@ -560,7 +579,8 @@ def measurement_code(cfg):
     readings: the pattern uses the average), fit, corrections, design."""
     keep = {k: v for k, v in (cfg or {}).items()
             if (not str(k).startswith("_") or k == "_second") and
-            (k in ("fit", "adjust", "design", "figure", "_second") or not isinstance(v, (dict, list)))}
+            (k in ("fit", "adjust", "adjust_garment", "design", "figure", "_second") or
+             not isinstance(v, (dict, list)))}
     blob = json.dumps(keep, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha1(blob).hexdigest()[:6].upper()
 

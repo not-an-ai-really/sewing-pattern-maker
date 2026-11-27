@@ -359,6 +359,10 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 
 ## Change log
 
+- **2026-11-27** — change a finished measurement (item 16): in the app's Preview, type the
+  finished chest, length, sleeve, hip, seat or inseam you want for one garment; it becomes
+  that garment's own correction ("adjust_garment"), and the preview shows the chest ease.
+
 - **2026-11-27** — your shape (item 15): shoulders, tummy, seat and upper arms preset the
   corrections; the sweep drafts every garment with every choice at its extremes.
 

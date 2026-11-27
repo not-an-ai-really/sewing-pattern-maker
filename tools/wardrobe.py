@@ -1014,7 +1014,7 @@ def build_garment(gname, raw, m, style=None, name=None):
     mm["_design"] = D
     G = BUILDERS[gname](mm)
     G.fit_style = st
-    G.adjust = fit.adjustments(raw)
+    G.adjust = fit.adjustments(raw, gname)
     G.design = D
     G.design_notes, G.design_info = [], []
     G.design_linked = []
@@ -1044,6 +1044,43 @@ def build_garment(gname, raw, m, style=None, name=None):
     for pc in G.pieces:
         pc.stamp = G.stamp
     return G
+
+
+def set_finished(raw, m, gname, label, target, tries=4):
+    """Change a garment's finished measurement (a G.finished label in fit.FINISHED_EDIT) to
+    `target` mm by the correction that moves it, for this garment only ("adjust_garment" in
+    the person's data, changed in place). Rebuilds until it is within 1 mm (or the correction
+    reaches its limit). Returns (finished value now, correction key, its value, note)."""
+    key = fit.FINISHED_EDIT.get(label)
+    if key is None:
+        raise ValueError("%s cannot be changed directly" % label)
+    lo, hi = fit.ADJ[key][5], fit.ADJ[key][6]
+    allg = raw.setdefault("adjust_garment", {})
+    mine = allg.setdefault(gname, {})
+    note = ""
+    now = None
+    for _ in range(tries):
+        G = build_garment(gname, raw, m)
+        now = dict(G.finished).get(label)
+        if now is None:
+            raise ValueError("%s has no %s" % (gname, label))
+        diff = float(target) - now
+        if abs(diff) <= 1.0:
+            break
+        base = fit.adjustments({k: v for k, v in raw.items() if k != "adjust_garment"}).get(key, 0.0)
+        want = mine.get(key, 0.0) + diff
+        total = max(lo, min(hi, base + want))
+        mine[key] = round(total - base, 1)
+        if total in (lo, hi):
+            note = "the %s correction is at its limit (%+.0f mm)" % (fit.ADJ[key][1].lower(), total)
+    if not mine.get(key):
+        mine.pop(key, None)
+    if not mine:
+        allg.pop(gname, None)
+    if not allg:
+        raw.pop("adjust_garment", None)
+    G = build_garment(gname, raw, m)
+    return dict(G.finished).get(label), key, ((raw.get("adjust_garment") or {}).get(gname) or {}).get(key, 0.0), note
 
 
 # usable widths fabric is sold in (mm): 45, 54, 58 and 60 in
