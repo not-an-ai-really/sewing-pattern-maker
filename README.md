@@ -382,6 +382,11 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 
 ## Change log
 
+- **2026-11-27** — app polish (item 22): inches in eighths with fractions accepted, the fit
+  ranges in the unit shown, a per-person "pattern block" choice that hides the women's fields
+  and puts the matching garments first, garments before the folded print options, an
+  advanced switch for trim / pages across / margin; `tools/ui_selftest.py` drives the window.
+
 - **2026-11-27** — ease on the sketch (item 21): chest / waist / hip bands in the design window.
 
 - **2026-11-27** — sizes side by side (item 20): `sweep.py --sample`, and a nesting check in the

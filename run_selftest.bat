@@ -39,6 +39,8 @@ echo === design options + outline edits, and the designer's editing model ===
 python tools\design.py || goto fail
 python tools\designer.py --selftest || goto fail
 python tools\preview.py --selftest || goto fail
+echo === the app window: form read-back, units, bust-dart block, option folds (opens for about 2 s) ===
+python tools\ui_selftest.py || goto fail
 echo ALL SELFTESTS HEADLESS PASS
 exit /b 0
 :fail

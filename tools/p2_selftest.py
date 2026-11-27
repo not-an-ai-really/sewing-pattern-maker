@@ -311,6 +311,20 @@ def main():
                 worst = max(worst, float(np.hypot(*(A + AB * t[:, None] - q).T).min()))
     check("%d pieces can be drawn with a ruler: rebuilt from the printed numbers, each is within 1 mm of "
           "its cut line (worst %.2f mm)" % (n19, worst), n19 > 20 and worst <= 1.0)
+    # app polish (IMPROVEMENTS.md, 22)
+    reads = [round(app.parse_length(t, "in"), 1) for t in ("18 1/8", "18-1/8", '18 1/8"', "18⅛", "18.125")]
+    check("'18 1/8' (and 18-1/8, the 1/8 character, 18.125) reads as 460.4 mm; 42 in shows as 42, 460.4 mm as 18 1/8, "
+          "1/2 in as 1/2", reads == [460.4] * 5 and app.format_length(1066.8, "in") == "42"
+          and app.format_length(460.375, "in") == "18 1/8" and app.format_length(12.7, "in") == "1/2"
+          and app.parse_length("1/2", "in") == 12.7 and app.parse_length("45,5", "cm") == 455.0, str(reads))
+    man_ = json.load(open(os.path.join(PROJECT, "models", "mens_sample.json")))
+    keys_ = [k for k, _, _ in app.FIELDS]
+    check("a person without bust measurements is shown none of the women's fields; with the darted "
+          "block they are all there",
+          not set(app.visible_fields(man_, keys_)) & app.WOMENS_ONLY
+          and set(app.visible_fields(dict(man_, _block="darts"), keys_)) == set(keys_))
+    check("the fit page's ranges read in the unit shown: %s" % app.range_text(-80, 150, "in"),
+          app.range_text(-80, 150, "in") == "-3 1/8..+5 7/8 in" and app.range_text(-80, 150, "mm") == "-80..+150 mm")
     check("an upper arm out of proportion says what the chest predicts and what to ask",
           msg and "fullest part of the upper arm" in msg[0], str(app.inline_issues(one)))
 

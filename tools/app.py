@@ -238,6 +238,72 @@ def fit_write(raw, target, style, adjust):
     return out, notes
 
 
+FRACTIONS = {"\u215b": 0.125, "\u00bc": 0.25, "\u215c": 0.375, "\u00bd": 0.5, "\u215d": 0.625,
+             "\u00be": 0.75, "\u215e": 0.875}
+
+
+def parse_length(text, unit):
+    """A length typed in the form -> mm. Inches take fractions: '18 1/8', '18-1/8', '18 1/8"',
+    '1/2', '18\u215b'; a comma works as a decimal point. Raises ValueError."""
+    t = str(text).strip().replace(",", ".").rstrip('"').strip()
+    if unit != "in":
+        return float(t) * 10.0
+    whole, frac = 0.0, 0.0
+    for ch, v in FRACTIONS.items():
+        if t.endswith(ch):
+            frac, t = v, t[:-1].strip()
+    import re
+    mo = re.fullmatch(r"(?:(\d+(?:\.\d+)?)[ -]+)?(\d+)/(\d+)", t)
+    if mo:
+        whole = float(mo.group(1) or 0)
+        den = float(mo.group(3))
+        if den == 0:
+            raise ValueError("'%s': a fraction needs a number under the line" % text)
+        frac += float(mo.group(2)) / den
+    elif t:
+        whole = float(t)
+    elif not frac:
+        raise ValueError("'%s' is not a length" % text)
+    return (whole + frac) * MM_PER_IN
+
+
+def format_length(mm, unit):
+    """mm -> what the form shows: inches to the nearest eighth ('18 1/8'), cm to 0.1."""
+    if unit != "in":
+        return ("%.1f" % (mm / 10.0)).rstrip("0").rstrip(".")
+    eighths = int(round(mm / MM_PER_IN * 8))
+    sign, eighths = ("-" if eighths < 0 else ""), abs(eighths)
+    w, f = divmod(eighths, 8)
+    if not f:
+        return "%s%d" % (sign, w)
+    from math import gcd
+    g = gcd(f, 8)
+    return "%s%s%d/%d" % (sign, ("%d " % w) if w else "", f // g, 8 // g)
+
+
+def range_text(lo, hi, unit):
+    """A correction's allowed range in the unit shown: '-80..+150 mm' -> '-3 1/8..+5 7/8 in'."""
+    if unit == "mm":
+        return "%+d..%+d mm" % (lo, hi)
+    f = lambda v: ("+" if v > 0 else "") + format_length(v, unit)
+    return "%s..%s %s" % (f(lo), f(hi), unit)
+
+
+def has_bust_block(data):
+    """True when a person's patterns use the women's darted block: chosen on the form
+    ("_block"), or else when any women's measurement is filled in."""
+    b = (data or {}).get("_block")
+    if b in ("darts", "plain"):
+        return b == "darts"
+    return any((data or {}).get(k) is not None for k in ("high_bust", "apex_depth", "apex_span", "waist_hip"))
+
+
+def visible_fields(data, keys):
+    """The measurement fields the form shows for a person: without the women's ones unless
+    the patterns use the darted block."""
+    return [k for k in keys if has_bust_block(data) or k not in WOMENS_ONLY]
+
+
 def update_estimated(old, new):
     """The "_estimated" list after an edit: a value you typed yourself (it differs from the
     estimate by more than 0.3 mm) or measured a second time is no longer an estimate."""
@@ -692,6 +758,11 @@ def gui():
     seg.pack(side="left")
     lab(seg, "Units", 12, colour=C["sub"]).pack(side="left", padx=(0, S(10)))
     segmented(seg, unit, (("in", "Inches"), ("cm", "Centimetres"))).pack(side="left")
+    block_var = tk.StringVar(value="plain")
+    bseg = tk.Frame(bar, bg=C["bg"])
+    bseg.pack(side="left", padx=(S(24), 0))
+    lab(bseg, "Pattern block", 12, colour=C["sub"]).pack(side="left", padx=(0, S(10)))
+    segmented(bseg, block_var, (("plain", "Without bust darts"), ("darts", "With bust darts"))).pack(side="left")
     vbar = tk.Frame(pm, bg=C["bg"])
     vbar.pack(side="bottom", fill="x", padx=S(32), pady=(0, S(4)))
     msg_val = lab(vbar, "", 11, colour=C["sub"], wraplength=S(980), justify="left")
@@ -700,6 +771,7 @@ def gui():
     sc.pack(fill="both", expand=True, padx=(S(32), S(12)))
     entries = {}
     entries2 = {}           # second readings (fit.numeric averages them in)
+    field_rows = {}         # section title -> [(key, row frame)] in order
     warn_labels = {}
     fit_entries = {}
     flab = {k: l for k, l, _ in FIELDS}
@@ -716,6 +788,7 @@ def gui():
         for n, k in enumerate(keys, 1):
             row = tk.Frame(col, bg=C["card"])
             row.pack(fill="x", pady=S(5))
+            field_rows.setdefault(title, []).append((k, row))
             tk.Label(row, text=str(n), font=F(10, "bold"), fg=C["on_accent"], bg=C["accent"], width=2).pack(
                 side="left", anchor="n", pady=S(4))
             txt = tk.Frame(row, bg=C["card"])
@@ -755,6 +828,20 @@ def gui():
         segmented(row, figure_vars[fkey], [(v, t) for v, t, _ in fopts]).pack(side="left")
     current = {"data": {}, "unit": unit.get()}
 
+    def paint_block(*_):
+        """Show only the fields this person's block uses (the women's ones with the darts)."""
+        shown = set(visible_fields({"_block": block_var.get()}, [k for k, _, _ in FIELDS]))
+        for rows_ in field_rows.values():
+            for _k, row_ in rows_:
+                row_.pack_forget()
+            for k_, row_ in rows_:
+                if k_ in shown:
+                    row_.pack(fill="x", pady=S(5))
+        if "reorder_groups" in globals_:
+            globals_["reorder_groups"]()
+    globals_ = {}
+    block_var.trace_add("write", paint_block)
+
     def to_unit(mm):
         return mm / (MM_PER_IN if unit.get() == "in" else 10.0)
 
@@ -765,17 +852,18 @@ def gui():
             d = {}
         current["data"] = d
         current["unit"] = unit.get()
+        block_var.set("darts" if has_bust_block(d) else "plain")
         for k, (e, u) in entries.items():
             e.delete(0, "end")
             v = d.get("bust", d.get("chest")) if k == "chest" else d.get(k)
             if v is not None:
-                e.insert(0, ("%.2f" % to_unit(float(v))).rstrip("0").rstrip("."))
+                e.insert(0, format_length(float(v), unit.get()))
             u.configure(text=unit.get())
             e2 = entries2[k]
             e2.delete(0, "end")
             v2 = (d.get("_second") or {}).get(k)
             if v2 is not None:
-                e2.insert(0, ("%.2f" % to_unit(float(v2))).rstrip("0").rstrip("."))
+                e2.insert(0, format_length(float(v2), unit.get()))
         msg_m.configure(text="")
         for fkey, var in figure_vars.items():
             var.set((d.get("figure") or {}).get(fkey, fitmod_shape.FIG[fkey][3]))
@@ -786,29 +874,39 @@ def gui():
         d = dict(current["data"])
         f = MM_PER_IN if unit.get() == "in" else 10.0
         missing = []
+        old = current["data"] or {}
         for k, (e, u) in entries.items():
-            t = e.get().strip().replace(",", ".")
+            t = e.get().strip()
             if not t:
                 d.pop(k, None)
                 if k not in WOMENS_ONLY:
                     missing.append(k)
                 continue
+            stored = old.get("bust", old.get("chest")) if k == "chest" else old.get(k)
+            if stored is not None and t == format_length(float(stored), unit.get()):
+                d[k] = stored                     # shown rounded, kept exact
+                continue
             try:
-                d[k] = round(float(t) * f, 1)
+                d[k] = round(parse_length(t, unit.get()), 1)
             except ValueError:
-                raise ValueError("'%s' is not a number (%s)" % (t, flab[k]))
+                raise ValueError("'%s' is not a length (%s)" % (t, flab[k]))
         second = {}
         for k, e2 in entries2.items():
-            t = e2.get().strip().replace(",", ".")
+            t = e2.get().strip()
             if t:
+                stored2 = (old.get("_second") or {}).get(k)
+                if stored2 is not None and t == format_length(float(stored2), unit.get()):
+                    second[k] = stored2
+                    continue
                 try:
-                    second[k] = round(float(t) * f, 1)
+                    second[k] = round(parse_length(t, unit.get()), 1)
                 except ValueError:
-                    raise ValueError("'%s' is not a number (%s, second reading)" % (t, flab[k]))
+                    raise ValueError("'%s' is not a length (%s, second reading)" % (t, flab[k]))
         if second:
             d["_second"] = second
         else:
             d.pop("_second", None)
+        d["_block"] = block_var.get()
         fig = {k_: v_.get() for k_, v_ in figure_vars.items() if v_.get() != fitmod_shape.FIG[k_][3]}
         if fig:
             d["figure"] = fig
@@ -865,20 +963,22 @@ def gui():
         f_old = MM_PER_IN if current["unit"] == "in" else 10.0
         for k, (e, u) in entries.items():
             try:
-                mm = float(e.get().strip().replace(",", ".")) * f_old
+                mm = parse_length(e.get(), current["unit"])
             except ValueError:
                 u.configure(text=unit.get())
                 continue
             e.delete(0, "end")
-            e.insert(0, ("%.2f" % to_unit(mm)).rstrip("0").rstrip("."))
+            e.insert(0, format_length(mm, unit.get()))
             u.configure(text=unit.get())
         for k, e2 in entries2.items():
             try:
-                mm = float(e2.get().strip().replace(",", ".")) * f_old
+                mm = parse_length(e2.get(), current["unit"])
             except ValueError:
                 continue
             e2.delete(0, "end")
-            e2.insert(0, ("%.2f" % to_unit(mm)).rstrip("0").rstrip("."))
+            e2.insert(0, format_length(mm, unit.get()))
+        for k, (e, u, rng_) in fit_entries.items():
+            rng_.configure(text=range_text(fitmod.ADJ[k][5], fitmod.ADJ[k][6], unit.get()))
         for k, (e, u, _rng) in fit_entries.items():
             try:
                 mm = float(e.get().strip().replace(",", ".")) * f_old
@@ -1055,14 +1155,16 @@ def gui():
         save_settings(settings)
 
     paper_box.bind("<<ComboboxSelected>>", on_paper)
-    ttk.Checkbutton(r1, text="Trim page margins (old way)", variable=trim).pack(side="left")
-    lab(r1, "Printer margin (mm)", 12, "bold").pack(side="left", padx=(S(18), S(6)))
-    ttk.Entry(r1, textvariable=margin, width=6, font=F(12), justify="right").pack(side="left")
+    adv = tk.BooleanVar(value=settings.get("advanced", False))
+    radv = tk.Frame(copt, bg=C["card"])
+    ttk.Checkbutton(radv, text="Trim page margins (old way)", variable=trim).pack(side="left")
+    lab(radv, "Printer margin (mm)", 12, "bold").pack(side="left", padx=(S(18), S(6)))
+    ttk.Entry(radv, textvariable=margin, width=6, font=F(12), justify="right").pack(side="left")
     r2 = tk.Frame(copt, bg=C["card"])
     r2.pack(fill="x", pady=S(4))
     ttk.Checkbutton(r2, text="Leave out blank pages", variable=blanks).pack(side="left")
-    lab(r2, "Pages across", 12, "bold").pack(side="left", padx=(S(18), S(6)))
-    ttk.Entry(r2, textvariable=cols, width=4, font=F(12), justify="right").pack(side="left")
+    lab(radv, "Pages across", 12, "bold").pack(side="left", padx=(S(18), S(6)))
+    ttk.Entry(radv, textvariable=cols, width=4, font=F(12), justify="right").pack(side="left")
     lab(r2, "Main fabric width", 12, "bold").pack(side="left", padx=(S(18), S(6)))
     ttk.Entry(r2, textvariable=width, width=8, font=F(12)).pack(side="left")
     r2a = tk.Frame(copt, bg=C["card"])
@@ -1118,6 +1220,16 @@ def gui():
     r3.pack(fill="x", pady=(S(6), 0))
     ttk.Checkbutton(r3, text="Also export SVG + DXF (editing, plotter or cutting machine)",
                     variable=export_vec).pack(side="left")
+
+    def paint_adv(*_):
+        settings["advanced"] = adv.get()
+        if adv.get():
+            radv.pack(fill="x", pady=S(4), after=r3)
+        else:
+            radv.pack_forget()
+    ttk.Checkbutton(r3, text="Advanced print options", variable=adv,
+                    command=lambda: (paint_adv(), save_settings(settings))).pack(side="left", padx=(S(18), 0))
+    paint_adv()
     chosen = {}
     cards = {}
     vlabels = {}            # garment -> label with the selected design version (design.py)
@@ -1195,10 +1307,13 @@ def gui():
         status.configure(text="%d selected" % n if n else "")
 
     COLS = 3
+    groups = {}
     for grp in ("Women's", "Men's & unisex", "Fitting muslins"):
-        lab(scg.inner, grp, 16, "bold", display=True).pack(anchor="w", pady=(S(4), S(10)))
+        ghead = lab(scg.inner, grp, 16, "bold", display=True)
+        ghead.pack(anchor="w", pady=(S(4), S(10)))
         grid = tk.Frame(scg.inner, bg=C["bg"])
         grid.pack(fill="x", pady=(0, S(14)))
+        groups[grp] = (ghead, grid)
         items = [g for g in ALL_GARMENTS if g[3] == grp]
         for i, (k, title, desc, _) in enumerate(items):
             f = tk.Frame(grid, bg=C["card"], highlightthickness=1, highlightbackground=C["border"],
@@ -1235,6 +1350,54 @@ def gui():
             paint(k)
         for c in range(COLS):
             grid.columnconfigure(c, weight=1, uniform="g")
+
+    # garments first, the person's own group on top; the options below, folded away
+    out_open = tk.BooleanVar(value=settings.get("out_open", False))
+    opt_rows = list(copt.winfo_children())[1:]
+    opt_info = {}
+
+    def paint_out(*_):
+        settings["out_open"] = out_open.get()
+        if out_open.get():
+            for w_ in opt_rows:
+                if w_ in opt_info:
+                    w_.pack(**opt_info[w_])
+            paint_adv()
+        else:
+            for w_ in opt_rows:
+                if w_.winfo_manager() == "pack":
+                    opt_info[w_] = {k_: v_ for k_, v_ in w_.pack_info().items() if k_ != "in"}
+                w_.pack_forget()
+    head_lbl = list(copt.winfo_children())[0]
+    head_lbl.configure(text="Print and fabric options  (click to %s)" % ("close" if out_open.get() else "open"),
+                       cursor="hand2")
+
+    def toggle_out(*_):
+        out_open.set(not out_open.get())
+        head_lbl.configure(text="Print and fabric options  (click to %s)" % ("close" if out_open.get() else "open"))
+        paint_out()
+        save_settings(settings)
+    head_lbl.bind("<Button-1>", toggle_out)
+    for w_ in opt_rows:
+        opt_info[w_] = {k_: v_ for k_, v_ in w_.pack_info().items() if k_ != "in"} \
+            if w_.winfo_manager() == "pack" else None
+    opt_info = {w_: i_ for w_, i_ in opt_info.items() if i_ is not None}
+    if not out_open.get():
+        paint_out()
+
+    def reorder_groups():
+        first = "Women's" if block_var.get() == "darts" else "Men's & unisex"
+        order = [first] + [g_ for g_ in ("Women's", "Men's & unisex", "Fitting muslins") if g_ != first]
+        oopt.pack_forget()
+        for g_ in order:
+            groups[g_][0].pack_forget()
+            groups[g_][1].pack_forget()
+        for g_ in order:
+            groups[g_][0].pack(anchor="w", pady=(S(4), S(10)))
+            groups[g_][1].pack(fill="x", pady=(0, S(14)))
+        oopt.pack(fill="x", pady=(0, S(14)), padx=(0, S(12)))
+    globals_["reorder_groups"] = reorder_groups
+    reorder_groups()
 
     # details log, hidden until asked for
     logwin = {"w": None}
@@ -1805,7 +1968,7 @@ def gui():
             justify="left").pack(anchor="w")
         fig_notes[key] = lab(txt, "", 10, "bold", colour=C["accent"])
         fig_notes[key].pack(anchor="w")
-        rng = lab(row, "%+d..%+d mm" % (lo, hi), 10, colour=C["sub"], width=14)
+        rng = lab(row, range_text(lo, hi, unit.get()), 10, colour=C["sub"], width=18)
         rng.pack(side="right", padx=(S(8), 0))
         u = lab(row, "in", 12, colour=C["sub"], width=3)
         u.pack(side="right")
@@ -2262,6 +2425,52 @@ def gui():
     root.after(100, pump)
     if os.environ.get("SPM_AUTOMAKE"):        # test hook: press "Make my patterns" at start
         root.after(800, do_make)
+
+    def ui_test():
+        """Test hook (SPM_UITEST): the form reads back exactly, also after switching units;
+        the bust-dart block shows and hides the women's fields; the options fold and the
+        advanced switch work. Prints UITEST PASS / FAIL and closes."""
+        res_ = []
+        try:
+            d0 = dict(current["data"])
+            d1, _ = read_form()
+            keys_ = [k for k, _, _ in FIELDS if d0.get(k) is not None]
+            res_.append(("form reads back exactly", all(d1.get(k) == d0.get(k) for k in keys_)))
+            other = "cm" if unit.get() == "in" else "in"
+            back_ = unit.get()
+            unit.set(other)
+            unit.set(back_)
+            d2, _ = read_form()
+            res_.append(("after a unit round trip too", all(abs(float(d2[k]) - float(d0[k])) < 0.2 for k in keys_)))
+            block_var.set("darts")
+            root.update_idletasks()
+            n_d = sum(1 for rows_ in field_rows.values() for _k, r_ in rows_ if r_.winfo_manager() == "pack")
+            block_var.set("plain")
+            root.update_idletasks()
+            n_p = sum(1 for rows_ in field_rows.values() for _k, r_ in rows_ if r_.winfo_manager() == "pack")
+            res_.append(("the darted block shows %d fields, without %d" % (n_d, n_p), n_d == len(FIELDS) and
+                         n_p == len(FIELDS) - len(WOMENS_ONLY)))
+            was = out_open.get()
+            toggle_out()
+            toggle_out()
+            res_.append(("the options fold opens and closes", out_open.get() == was))
+            if not out_open.get():
+                toggle_out()
+            adv.set(True)
+            paint_adv()
+            shown_adv = radv.winfo_manager() == "pack"
+            adv.set(False)
+            paint_adv()
+            res_.append(("the advanced switch shows the expert options", shown_adv and radv.winfo_manager() != "pack"))
+        except Exception as ex:
+            res_.append(("no error: %r" % ex, False))
+        for name_, ok_ in res_:
+            print("  [%s] %s" % ("PASS" if ok_ else "FAIL", name_))
+        print("UITEST %s" % ("PASS" if all(ok_ for _, ok_ in res_) else "FAIL"))
+        sys.stdout.flush()
+        root.destroy()
+    if os.environ.get("SPM_UITEST"):
+        root.after(1500, ui_test)
     root.mainloop()
 
 

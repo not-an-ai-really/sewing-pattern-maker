@@ -513,6 +513,10 @@ relaxed, and the bands follow a pulled side seam in the designer.
 
 ## 22. App polish
 
+**Done 2026-11-27**, as planned, except that the printer margin stays in mm (it is a printer
+setting, now under "Advanced print options"). `tools/ui_selftest.py` drives the real window
+(the SPM_UITEST hook) since the checks need it.
+
 **Missing** (seen in screenshots, 2026-11-27):
 - Measurements: a man sees the women's fields (high bust, bust depth, ...) among his own,
   empty. Inches show as 18.11 or 14.1; tape measures read in eighths.
