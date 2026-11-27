@@ -6,6 +6,12 @@ sleeves and collars following). Each item below says what is missing, where the 
 a way to do it, and how to know it works. Run `run_selftest.bat` before every commit: it
 must end with `ALL SELFTESTS HEADLESS PASS`.
 
+Items 13-24 were added 2026-11-27 after a review of the app against other pattern tools:
+FreeSewing (made-to-measure in the browser), Pattern Projector (projecting PDFs), Bootstrap
+Fashion / Lekala (custom-fit patterns to order), Seamly2D / Valentina (parametric pattern
+CAD), CLO3D (3D fit) and Tailornova (designs from a library of parts). The same review
+found that garment lengths did not follow height; that is fixed (commit 753fc93).
+
 A note that applies to all of them: **nothing drafted here has been sewn yet.** Whatever
 the first vest teaches (ease, step order, notch positions) outranks this list. Fixes to
 `drafting.body_block` carry over to every garment built on it.
@@ -217,3 +223,244 @@ stripes, plaids, large prints, or how much a knit stretches.
 **Done when.** A layout with a 50 mm stripe repeat puts the A notches of the vest front
 and back on the same stripe (selftest on notch y modulo the repeat), and the tee's
 neckband length changes with the stretch number.
+
+## 13. Projector: steer from the viewer
+
+**Missing.** The viewer goes next / back / first / last / blank and nothing else. A tilted
+projector is calibrated by tape-measuring five lengths and typing them in. Frames are made
+piece by piece; a big piece is tiled and the fabric slid to chalked marks. There is no
+mirror, so the second of a pair cut from a single layer (plaids, one-way prints) cannot be
+projected. The viewer exists twice. Pattern Projector shows what is possible: the projected
+grid's corners are nudged with the arrow keys until they sit on a cutting mat's grid, and
+the pattern can be rotated, flipped, re-centred and measured with a line tool.
+
+**Where.** `keystone.cmd_show` (keystone.py:1018) and `showp` in `app.py` (1693); the
+four-corner homography (`--corners`) in `keystone.py`; `wardrobe.layout_fabric`.
+
+**Direction.**
+1. *One viewer*, in `keystone.py` (or a new `projector_view.py`), used by both.
+2. *Calibrate on the mat.* Project a 1 in / 5 cm grid with four corner handles; Tab picks a
+   corner, arrows move it 1 px (Shift 10 px), the grid is redrawn through the homography on
+   each key. When the projected grid lies on the mat's printed grid, the four display
+   corners and the mat spacing give the same homography `--corners` does, with no tape and
+   no typing. Keep the tape method as the fallback for a floor without a mat.
+3. *Warp at show time.* Render each piece once at a known mm scale and warp it through the
+   current homography in the viewer, so recalibrating never rebuilds a frame folder. Then:
+   arrows pan the pattern by a set step (shown on screen, so the fabric can be slid the
+   same amount), R rotates 90 degrees, M mirrors, C re-centres, +/- line weight.
+4. *Project the cutting layout.* `layout_fabric` already places every piece across the
+   fabric width; show it as one strip and step along it by the frame height less an
+   overlap, each step showing the previous step's edge so the fabric can be slid to it.
+
+**Done when.** A headless selftest of the viewer model: four nudged corners give the same
+homography as the equivalent `--corners` (within 0.5 mm across the frame); after mirror
+and rotate a 100 mm square is still 100 mm; the shirt's layout steps cover every point of
+the layout with overlap.
+
+## 14. Start from a standard size
+
+**Missing.** A new person starts from an empty form, so someone who has not measured yet
+(or is sewing a present) gets nothing. FreeSewing offers standard sizes without an account.
+
+**Where.** `do_new` in `app.py` (845); `sweep.man` / `sweep.woman` already make a full body
+that passes `fit.check_measurements` from chest (or bust) and height.
+
+**Direction.** Move `man` / `woman` into `fit.py` (sweep imports them from there). New
+person offers "Start from a size": men XS-4XL or women US 2-24, plus height. The form is
+filled, the values are listed as estimated in the person's file (`"_estimated": [...]`),
+shown in amber, and the cover page and stamp say "from a standard size" until each is
+replaced by a measured value (ties in with item 11, "record what was verified"). Ask for
+the measurements that matter most first: chest / bust, waist, back length, shoulder.
+
+**Done when.** A person from "men L, 1780 mm" passes the measurement checks and builds
+every garment with "from a standard size" on the cover; typing a chest measurement takes
+"chest" off the estimated list.
+
+## 15. Figure variations up front
+
+**Missing.** The 15 corrections are numbers learned from a muslin. Common figure
+differences (sloping or square shoulders, a rounded upper back, an erect posture, a flat
+or prominent seat, a belly) are known before any muslin, and custom-fit sellers such as
+Bootstrap Fashion / Lekala ask for them with the measurements.
+
+**Where.** `fit.ADJUSTMENTS` (fit.py:55); the Measurements page in `app.py`; pictures from
+`tools/make_assets.py`.
+
+**Direction.** A "Your shape" card after the measurements: a few rows of three small
+pictures (shoulders: sloping / average / square, and so on), each presetting corrections.
+Store the choices on their own (`"figure": {...}`) and add them to the corrections, so a
+number typed on the Fit page after a muslin refines the preset instead of replacing it.
+Sloping shoulders and a belly map onto existing corrections; a rounded upper back (extra
+length at centre back above the chest) and a prominent seat (seat angle, crotch extension)
+need new ones.
+
+**Done when.** Choosing "sloping shoulders" changes the shoulder slope of every top by the
+preset, the Fit page shows it as "from your shape", and the sweep passes with every figure
+choice at its extreme.
+
+## 16. Change a finished measurement directly
+
+**Missing.** To make a shirt 2 in looser you translate that into "room at chest" or a fit
+style. The preview already lists the finished measurements. Seamly2D and Valentina drive a
+pattern from formulas over the measurements; the home-sewing form of that is typing the
+finished number you want.
+
+**Where.** `G.finished` in each builder; `fit.ADJUSTMENTS` (`g:ease`, `x:top_length`, ...);
+`open_preview` in `app.py` (1032); the designer's side panel.
+
+**Direction.** Make chest, waist, hip, length and sleeve length editable in the preview
+and the designer. Store an edit as the correction that produces it, for that garment only:
+finished chest minus drafted chest becomes that garment's `g:ease`, a length becomes its
+`top_length`. That needs per-garment corrections (today corrections apply to every garment,
+while fit styles can already be set per garment: follow that). Show the resulting ease
+(finished minus body) beside the number and warn below the garment's `BLOCK_FLOOR`.
+
+**Done when.** Typing a finished chest 50 mm larger for the shirt rebuilds the shirt with
+its finished chest 50 mm (within 2 mm) larger and leaves the tee unchanged.
+
+## 17. Seam allowance choice
+
+**Missing.** Seam allowances are fixed in each builder (`SA, NSA, HEM` at the top of each,
+for example garments.py:110: 10-15 mm, hems 10-50 mm). Overlocker users want 6-10 mm,
+people tracing from a projector often want the stitching line only, and some want 5/8 in
+to match commercial patterns.
+
+**Where.** The builders' `SA` / `NSA` / `HEM` constants; the per-edge allowance on `Piece`;
+`drafting.offset_outline`.
+
+**Direction.** One setting per person on the Output card: as drafted / 6 mm / 1 cm /
+1.5 cm / 5/8 in / none. Apply it as a rule over the edges after a garment is built instead
+of editing every builder: edges at the builder's main SA get the new value; narrower ones
+(necklines) scale down with it but never above it; hems, folds (SA 0) and fly or welt
+allowances keep theirs. Check the step texts that quote an allowance. Layouts and yardage
+follow on their own.
+
+**Done when.** The shirt at 1 cm has 10 mm on every side, shoulder and sleeve seam, hems
+unchanged and the seam checks passing; at "none" the cut line is the stitching line on
+every edge except hems.
+
+## 18. Lengthen / shorten lines
+
+**Missing.** Commercial patterns carry a pair of parallel lines on the bodice, sleeve and
+leg where length is added or taken out on paper. There are none here, so a length change
+after printing means a rebuild and a reprint.
+
+**Where.** `Piece.lines` and their styles (`wardrobe.STYLE`, the dash table in export.py:38);
+`body_block` (`wy`, `sd`), `sleeve_base`, the trouser builder.
+
+**Direction.** A new line style, "adjust": two thin lines 6 mm apart labelled LENGTHEN OR
+SHORTEN HERE. Bodies between the underarm and the waist, sleeves between bicep and elbow,
+legs between knee and hem; at the same distance from the hem on pieces sewn together, so a
+paper change keeps the notches matched; never through a pocket placement or a dart.
+
+**Done when.** Every front / back pair has its adjust lines at the same height above the
+hem (selftest), and none crosses a placement mark.
+
+## 19. Dimensions on the pieces ("paperless")
+
+**Missing.** There are three ways onto fabric: projector, printed pages, 1:1 PNGs.
+FreeSewing's "paperless" option prints the dimensions on each piece so it can be drawn
+straight onto fabric with a ruler: no printer, no projector. It suits the simple pieces
+best (pockets, waistbands, cuffs, bands, facings, skirt panels).
+
+**Where.** `export.py` (vector output); the booklet in `wardrobe.py`; `Piece.seam` and its
+edges.
+
+**Direction.** A drafting sheet per garment in the booklet: each piece drawn small, not to
+scale, with its corner coordinates from one corner, straight edges as lengths, and curves
+as offsets from their chord every 50 mm. Pieces with more than a set number of measured
+points are marked "trace this one" instead.
+
+**Done when.** Rebuilding every rectangular piece from its printed numbers gives the
+drafted outline within 1 mm (a selftest parses the numbers back).
+
+## 20. See sizes and options side by side
+
+**Missing.** `sweep.py` drafts about 50 bodies but only checks that nothing breaks; nobody
+looks at them. FreeSewing's lab can draw one pattern for a range of sizes, or for the
+values of one option, on top of each other, which shows at a glance when something does not
+grow the way it should. The fixed-length bug fixed on 2026-11-27 would have shown up as
+nested hems going the wrong way.
+
+**Where.** `sweep.bodies`; `preview.py`; the piece rendering in `wardrobe.py`.
+
+**Direction.** `python tools\sweep.py --sample shirt --piece FRONT` writes one PNG with
+the front for every size nested at the neck point, one colour each, and a second for the
+heights. The designer gets the same for one option across its values.
+
+**Done when.** The PNGs exist for every garment, and a nesting check in the sweep passes
+(each larger size outside the smaller one at chest, waist and hem).
+
+## 21. Ease on the sketch
+
+**Missing.** Ease (garment minus body) decides how a garment feels, and the app shows it
+only as numbers in the preview. CLO3D colours fit on an avatar; a flat sketch can do the
+2D version.
+
+**Where.** `preview.views` (preview.py:295); `G.finished`; the person's measurements.
+
+**Direction.** Tint bands across the front sketch at chest, waist, hip, bicep and thigh:
+blue for a lot of ease, green for normal for this garment, red for little or negative, with
+the number beside each. Take "normal" from the garment's `GARMENT_BLOCK` ease.
+
+**Done when.** On the shirt, slim fit makes the chest band at least one step tighter than
+relaxed, and the bands follow a pulled side seam in the designer.
+
+## 22. App polish
+
+**Missing** (seen in screenshots, 2026-11-27):
+- Measurements: a man sees the women's fields (high bust, bust depth, ...) among his own,
+  empty. Inches show as 18.11 or 14.1; tape measures read in eighths.
+- Fit page: corrections are typed in inches but their ranges show in mm (app.py:1437).
+- Make page: the Output card fills the top third before any garment; Women's always comes
+  first; "Printer margin (mm)" stays in mm in inch mode (916); "Nap" is cut off at the
+  right edge at the default window size; "Trim page margins (old way)" and "Pages across"
+  are expert options.
+- The garment cards show flat pattern pieces rather than the garment (item 9).
+
+**Direction.** A per-person choice, "pattern block: with bust darts / without", that hides
+the women's fields and puts the matching garments first. In inch mode show eighths and
+accept fractions ("18 1/8", "18-1/8"). Every field and range in the chosen unit. Garments
+first, with the Output card under a "Print and fabric options" fold that remembers whether
+it was open. An "advanced" switch for trim, pages across and margin (FreeSewing hides
+expert options behind an experience level).
+
+**Done when.** `p2_selftest`: "18 1/8" reads as 460.4 mm; a person without bust fields
+shows none of them; the fit ranges read in inches in inch mode.
+
+## 23. Code health
+
+**Missing.**
+- `app.py`: `gui()` is one 1,500-line function of closures (406-1933), so `p2_selftest`
+  can only reach the helpers outside it.
+- The projector viewer exists twice (item 13).
+- `out/xxl wardrob/` (about 100 tracked PNGs) is superseded by `out/wardrobe/`, as the
+  README says.
+- `pattern_tool.py` (1,445 lines, the older standalone skirt / waistband / vest tool) is
+  still in the selftest and the exe.
+
+**Direction.** Split each app page into a class with its own state, so a page can be built
+and driven headless in a test. Remove `out/xxl wardrob/` from git. Keep from
+`pattern_tool.py` only what the selftest needs, or move it to a `legacy/` folder outside
+the build.
+
+**Done when.** `run_selftest.bat` passes, the exe builds and starts, and no generated
+output is tracked.
+
+## 24. Mix and match details across garments
+
+**Missing.** Design options belong to one garment each (`design.OPTIONS`): the tee has
+short / long sleeves, the blouse short / three-quarter, the shirt cuffs. All the tops share
+one body block and `sleeve_base`, so a sleeve, collar or pocket drafted for one could be
+offered on all. Tailornova builds designs from a library of necklines, sleeves and collars.
+
+**Where.** `design.OPTIONS`; `drafting.sleeve_base` / `one_piece_sleeve`;
+`coats.point_collar`; `garments.patch_pocket`.
+
+**Direction.** A library of parts, each with its own pieces, steps and seam checks: sleeve
+(short / three-quarter / long with cuff / long with band), collar (none / band / point /
+collar on a stand / hood), pocket (none / patch / patch with flap / welt). A builder says
+which parts it accepts. Start with sleeves on the tee, blouse, dress and pajamas.
+
+**Done when.** Every option combination in `design.py`'s selftest drafts, including the
+new sleeves on those four garments.
