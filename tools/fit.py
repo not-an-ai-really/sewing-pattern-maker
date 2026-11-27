@@ -184,6 +184,71 @@ QUESTIONS = {
     "height": "Was it standing straight, without shoes?",
 }
 
+# ------------------------------------------------------------------ standard sizes
+
+def man(chest, height=1780.0, shape="average"):
+    """A man of average proportions for his chest and height (mm), or a shape that breaks
+    patterns: belly, athletic. sweep.py drafts every garment for many of these."""
+    C = float(chest)
+    waist = {"average": 0.87, "belly": 1.16, "athletic": 0.78}[shape] * C
+    seat = {"average": 1.00, "belly": 1.05, "athletic": 0.95}[shape] * C
+    return dict(height=height, chest=C, bust=C, waist_body=waist, seat=seat,
+                neck=0.33 * C + 60, shoulder=0.20 * C + 255, nape_waist=0.26 * height,
+                sleeve=0.36 * height, bicep=0.30 * C + 35, wrist=0.08 * C + 95,
+                pant_waist=0.475 * (waist + seat), inseam=0.455 * height,
+                rise=0.12 * height + 0.05 * seat)
+
+
+def woman(bust, height=1630.0, shape="average", cup=50.0):
+    """A woman of average proportions for her bust and height (mm), or a shape: pear,
+    apple, hourglass; cup = bust - high bust."""
+    B = float(bust)
+    waist = {"average": 0.83, "pear": 0.80, "apple": 1.00, "hourglass": 0.70}[shape] * B
+    seat = {"average": 1.05, "pear": 1.25, "apple": 1.02, "hourglass": 1.08}[shape] * B
+    nape = 0.25 * height
+    return dict(height=height, chest=B, bust=B, high_bust=B - cup, waist_body=waist, seat=seat,
+                neck=0.22 * B + 145, shoulder=0.15 * B + 240, nape_waist=nape,
+                apex_depth=0.62 * nape + 0.05 * cup + 10, apex_span=B / 5.4,
+                waist_hip=0.125 * height, sleeve=0.355 * height, bicep=0.32 * B - 12,
+                wrist=0.07 * B + 90, pant_waist=1.03 * waist, inseam=0.44 * height,
+                rise=0.12 * height + 0.065 * seat, skirt_length=0.38 * height,
+                dress_length=0.58 * height)
+
+
+# chest / bust (mm) of the usual ready-to-wear sizes
+SIZES = {
+    "men": [("XS", 860), ("S", 920), ("M", 990), ("L", 1060), ("XL", 1140), ("XXL", 1220),
+            ("3XL", 1320), ("4XL", 1420)],
+    "women": [("US 2", 820), ("US 4", 845), ("US 6", 870), ("US 8", 895), ("US 10", 920),
+              ("US 12", 955), ("US 14", 990), ("US 16", 1030), ("US 18", 1080), ("US 20", 1130),
+              ("US 22", 1180), ("US 24", 1230)],
+}
+FIRST_TO_MEASURE = ("chest", "waist_body", "nape_waist", "shoulder")   # they shape most of a pattern
+
+
+def standard_body(kind, size, height):
+    """A person's file for a standard size: kind 'men' / 'women', a size from SIZES, height
+    (mm). Every value is listed in "_estimated" until it is measured (the app takes a value
+    off the list when you type your own)."""
+    chest = dict(SIZES[kind])[size]
+    b = (man if kind == "men" else woman)(chest, height=float(height))
+    keys = REQUIRED + (["high_bust", "apex_depth", "apex_span", "waist_hip"] if kind == "women" else [])
+    d = {k: round(float(b[k]), 1) for k in keys}
+    d["bust"] = d["chest"]
+    d["_size"] = "%s %s, %.0f mm tall" % (kind, size, float(height))
+    d["_estimated"] = list(keys)
+    return d
+
+
+def estimated_issues(raw):
+    """[(key, message)]: values still estimated from a standard size."""
+    est = (raw or {}).get("_estimated") or []
+    size = (raw or {}).get("_size", "a standard size")
+    return [(k, "Estimated from %s: measure it%s." % (
+        size, " (one of the four that shape a pattern most: measure these first)" if k in FIRST_TO_MEASURE else ""))
+        for k in est if k in (raw or {})]
+
+
 SECOND_REL, SECOND_ABS = 0.02, 6.0       # two readings further apart than this: measure again
 
 
@@ -233,6 +298,10 @@ def verification(raw):
     twice = bool(have) and sum(1 for k in have if k in sec) >= 0.8 * len(have)
     checks = raw.get("_checks") or {}
     done, todo = [], []
+    est = [k for k in (raw.get("_estimated") or []) if k in raw]
+    if est:
+        todo.append("measuring: %d of the measurements are estimated from %s" % (
+            len(est), raw.get("_size", "a standard size")))
     (done if twice else todo).append("measured twice")
     (done if checks.get("compared") else todo).append("compared with a garment you own")
     (done if raw.get("adjust") or checks.get("muslin") else todo).append("a fitting muslin")
@@ -315,6 +384,8 @@ def check_measurements(m, unit="mm", women=None):
                     LABEL[a], _fmt(v2[a], unit), LABEL[b].lower(), _fmt(v2[b], unit), why, pred,
                     QUESTIONS.get(a, ""))).rstrip()))
     for k, msg in second_issues(raw_, unit):
+        out.append(("warning", k, msg))
+    for k, msg in estimated_issues(raw_):
         out.append(("warning", k, msg))
     if "high_bust" in vals and "high_bust" not in bad:
         bust = vals.get("bust", vals.get("chest"))

@@ -328,6 +328,9 @@ the layout with overlap.
 
 ## 14. Start from a standard size
 
+**Done 2026-11-27**, as planned. The size tables are approximate ready-to-wear chests / busts
+(`fit.SIZES`); the body proportions are the sweep's made-up man and woman.
+
 **Missing.** A new person starts from an empty form, so someone who has not measured yet
 (or is sewing a present) gets nothing. FreeSewing offers standard sizes without an account.
 

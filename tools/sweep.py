@@ -50,29 +50,7 @@ WIDEST = 1500.0              # wardrobe.STANDARD_WIDTHS[-1]: the layouts step up
 
 # ------------------------------------------------------------------ made-up bodies
 
-def man(chest, height=1780.0, shape="average"):
-    C = float(chest)
-    waist = {"average": 0.87, "belly": 1.16, "athletic": 0.78}[shape] * C
-    seat = {"average": 1.00, "belly": 1.05, "athletic": 0.95}[shape] * C
-    return dict(height=height, chest=C, bust=C, waist_body=waist, seat=seat,
-                neck=0.33 * C + 60, shoulder=0.20 * C + 255, nape_waist=0.26 * height,
-                sleeve=0.36 * height, bicep=0.30 * C + 35, wrist=0.08 * C + 95,
-                pant_waist=0.475 * (waist + seat), inseam=0.455 * height,
-                rise=0.12 * height + 0.05 * seat)
-
-
-def woman(bust, height=1630.0, shape="average", cup=50.0):
-    B = float(bust)
-    waist = {"average": 0.83, "pear": 0.80, "apple": 1.00, "hourglass": 0.70}[shape] * B
-    seat = {"average": 1.05, "pear": 1.25, "apple": 1.02, "hourglass": 1.08}[shape] * B
-    nape = 0.25 * height
-    return dict(height=height, chest=B, bust=B, high_bust=B - cup, waist_body=waist, seat=seat,
-                neck=0.22 * B + 145, shoulder=0.15 * B + 240, nape_waist=nape,
-                apex_depth=0.62 * nape + 0.05 * cup + 10, apex_span=B / 5.4,
-                waist_hip=0.125 * height, sleeve=0.355 * height, bicep=0.32 * B - 12,
-                wrist=0.07 * B + 90, pant_waist=1.03 * waist, inseam=0.44 * height,
-                rise=0.12 * height + 0.065 * seat, skirt_length=0.38 * height,
-                dress_length=0.58 * height)
+man, woman = fit.man, fit.woman            # made-up bodies (fit.py: the app's standard sizes too)
 
 
 def bodies(quick=False):

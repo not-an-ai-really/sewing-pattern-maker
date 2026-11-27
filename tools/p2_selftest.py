@@ -204,6 +204,23 @@ def main():
         nb[st_] = next(pc for pc in Gt.pieces if pc.name == "NECKBAND").edge_len("long edge")
     check("the T-shirt's neckband follows the knit's stretch: firmer knit, longer band (%s)" % (
         ", ".join("%d%%: %.0f mm" % kv for kv in sorted(nb.items()))), nb[20] > nb[35] > nb[60])
+    # start from a standard size (IMPROVEMENTS.md, 14)
+    from garments import BUILDERS
+    std = fit.standard_body("men", "L", 1780)
+    errs = [i for i in fit.check_measurements(std) if i[0] == "error"]
+    built, stamped = 0, True
+    for g in BUILDERS:
+        Gs = W.build_garment(g, std, fit.numeric(std))
+        built += bool(Gs.pieces)
+        stamped &= Gs.stamp.endswith("from a standard size")
+    check("a person from 'men L, 1780 mm' passes the checks and builds all %d garments, each stamped "
+          "'from a standard size'" % len(BUILDERS), not errs and built == len(BUILDERS) and stamped, str(errs))
+    typed = dict(std, chest=std["chest"] + 25.4)
+    left = app.update_estimated(std, typed)
+    check("typing a chest measurement takes chest off the estimated list (and nothing else)",
+          "chest" not in left and len(left) == len(std["_estimated"]) - 1)
+    check("the form marks the estimates, chest / waist / back length / shoulder first",
+          any(k == "nape_waist" and "measure these first" in msg for lv, k, msg in app.inline_issues(std)))
     check("an upper arm out of proportion says what the chest predicts and what to ask",
           msg and "fullest part of the upper arm" in msg[0], str(app.inline_issues(one)))
 

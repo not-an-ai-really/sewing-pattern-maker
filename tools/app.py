@@ -238,6 +238,16 @@ def fit_write(raw, target, style, adjust):
     return out, notes
 
 
+def update_estimated(old, new):
+    """The "_estimated" list after an edit: a value you typed yourself (it differs from the
+    estimate by more than 0.3 mm) or measured a second time is no longer an estimate."""
+    est = list((old or {}).get("_estimated") or [])
+    sec = (new or {}).get("_second") or {}
+    keep = [k for k in est
+            if k in new and k in old and abs(float(new[k]) - float(old[k])) <= 0.3 and k not in sec]
+    return keep
+
+
 def inline_issues(values, unit="mm"):
     """Validation messages for values already in mm, without the 'is missing' lines: the form
     shows empty fields itself and only comments on what has been typed."""
@@ -779,6 +789,12 @@ def gui():
             d["_second"] = second
         else:
             d.pop("_second", None)
+        est = update_estimated(current["data"], d)
+        if est:
+            d["_estimated"] = est
+        else:
+            d.pop("_estimated", None)
+            d.pop("_size", None)
         if "chest" in d:
             d["bust"] = d["chest"]
         return d, missing
@@ -882,6 +898,9 @@ def gui():
         return True
 
     def do_new():
+        """A new person: from a standard size (every value marked as estimated until it is
+        measured) or from the sample man / woman."""
+        import fit as fitmod
         name = simpledialog.askstring(APP_NAME, "Name for the new person (for example: Mary):", parent=root)
         name = "".join(c for c in (name or "") if c not in '\\/:*?"<>|').strip()
         if not name:
@@ -889,16 +908,74 @@ def gui():
         if os.path.exists(person_path(name)):
             messagebox.showerror(APP_NAME, "%s already exists." % name)
             return
-        women = messagebox.askyesno(APP_NAME, "Start from the sample WOMAN's measurements?\n\n"
-                                    "(No = start from the sample man's.)")
-        shutil.copy(os.path.join(BUNDLED_MODELS, "womens_sample.json" if women else "mens_sample.json"),
-                    person_path(name))
+        dlg = tk.Toplevel(root)
+        dlg.title("New person: %s" % name)
+        dlg.configure(bg=C["bg"])
+        dlg.transient(root)
+        body = tk.Frame(dlg, bg=C["bg"])
+        body.pack(fill="both", expand=True, padx=S(24), pady=S(20))
+        lab(body, "Start %s from a standard size" % name, 16, "bold", display=True).pack(anchor="w")
+        lab(body, "Every number is an estimate until you measure it; the form marks them, and the "
+            "patterns say \"from a standard size\" until they are all measured. Measure chest, waist, "
+            "back length and shoulder first: they shape a pattern most.", 11, colour=C["sub"],
+            wraplength=S(520), justify="left").pack(anchor="w", pady=(S(4), S(12)))
+        row = tk.Frame(body, bg=C["bg"])
+        row.pack(fill="x")
+        kind = tk.StringVar(value="men")
+        size = tk.StringVar(value="L")
+        hgt = tk.StringVar(value="70" if unit.get() == "in" else "178")
+        kbox = ttk.Combobox(row, values=["Men's", "Women's"], state="readonly", width=9, font=F(12))
+        kbox.set("Men's")
+        kbox.pack(side="left")
+        sbox = ttk.Combobox(row, values=[s_ for s_, _ in fitmod.SIZES["men"]], state="readonly", width=7,
+                            font=F(12), textvariable=size)
+        sbox.pack(side="left", padx=S(8))
+        lab(row, "height", 12).pack(side="left", padx=(S(10), S(4)))
+        ttk.Entry(row, textvariable=hgt, width=6, font=F(12), justify="right").pack(side="left")
+        lab(row, unit.get(), 12, colour=C["sub"]).pack(side="left", padx=S(4))
+
+        def on_kind(*_):
+            kind.set("women" if kbox.get().startswith("W") else "men")
+            vals = [s_ for s_, _ in fitmod.SIZES[kind.get()]]
+            sbox.configure(values=vals)
+            size.set("US 10" if kind.get() == "women" else "L")
+            hgt.set(("64" if unit.get() == "in" else "163") if kind.get() == "women" else
+                    ("70" if unit.get() == "in" else "178"))
+        kbox.bind("<<ComboboxSelected>>", on_kind)
+        res = {}
+
+        def create(sample=False):
+            if sample:
+                women = kind.get() == "women"
+                shutil.copy(os.path.join(BUNDLED_MODELS, "womens_sample.json" if women else "mens_sample.json"),
+                            person_path(name))
+            else:
+                try:
+                    h_mm = float(hgt.get().replace(",", ".")) * (MM_PER_IN if unit.get() == "in" else 10.0)
+                except ValueError:
+                    messagebox.showerror(APP_NAME, "Height: type a number.", parent=dlg)
+                    return
+                if not 1400 <= h_mm <= 2150:
+                    messagebox.showerror(APP_NAME, "Height: %s %s is not a usual adult height." % (
+                        hgt.get(), unit.get()), parent=dlg)
+                    return
+                save_person(name, fitmod.standard_body(kind.get(), size.get(), h_mm))
+            res["ok"] = True
+            dlg.destroy()
+        btns = tk.Frame(body, bg=C["bg"])
+        btns.pack(fill="x", pady=(S(18), 0))
+        ttk.Button(btns, text="Start from this size", style="Accent.TButton", command=create).pack(side="right")
+        ttk.Button(btns, text="Use the sample person instead", command=lambda: create(True)).pack(
+            side="right", padx=S(8))
+        ttk.Button(btns, text="Cancel", command=dlg.destroy).pack(side="left")
+        dlg.grab_set()
+        root.wait_window(dlg)
+        if not res.get("ok"):
+            return
         pick["values"] = list_people()
         person.set(name)
         on_person()
         show("measure")
-        messagebox.showinfo(APP_NAME, "Now replace the sample numbers with %s's own measurements "
-                            "and press Save." % name)
 
     ttk.Button(side, text="+  New person", command=do_new).pack(fill="x", padx=S(16), pady=(S(8), 0))
 

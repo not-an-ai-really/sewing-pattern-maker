@@ -163,6 +163,11 @@ corrections.
 
 ## Measurements
 
+**No measurements yet?** The app's **New person** starts from a standard size (men XS-4XL,
+women US 2-24, and a height): every number is marked as estimated, the patterns say "from a
+standard size" in the stamp, and each value stops being an estimate when you type your own.
+Measure chest, waist, back length and shoulder first: they shape a pattern most.
+
 **Measure twice.** The app's form has a small *2nd* box beside each measurement for a second
 reading taken on another day (`"_second"` in the person's file). Patterns are drafted from the
 average of the two; two readings more than 2% (and 6 mm) apart are flagged in the form, in the
@@ -347,6 +352,9 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — start from a standard size (item 14): `fit.standard_body`, the New person
+  dialog, estimates marked until measured, "from a standard size" in the stamp.
 
 - **2026-11-27** — projector (item 13, part): calibration on a cutting mat (`matcal`,
   `--calib`), one viewer for the app and `keystone show` with a live room-light switch (L),

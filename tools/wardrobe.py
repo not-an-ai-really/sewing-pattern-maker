@@ -1039,6 +1039,8 @@ def build_garment(gname, raw, m, style=None, name=None):
     G.measure_warnings = [msg for _, msg in fit.second_issues(raw)]
     if G.version:
         G.stamp += " · " + G.version
+    if [k for k in (raw.get("_estimated") or []) if k in raw]:
+        G.stamp += " · from a standard size"
     for pc in G.pieces:
         pc.stamp = G.stamp
     return G
