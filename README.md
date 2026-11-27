@@ -234,6 +234,12 @@ Opening a PDF from the app counts as printing it (`paper.py --printed` does the 
 the design window marks the pieces that no longer match your print with a dot. Pieces may
 be turned on the paper (the grain arrow turns with them) when that saves pages.
 
+**Seam allowance.** The app's Output card (saved with the person as `"pattern": {"sa": mm}`)
+offers the drafted allowances, 6 mm (overlocker), 1 cm, 1.5 cm, 5/8 in, or none (cut on the
+stitching line, for tracing from the projector and adding your own). The main seams get the
+new value, narrower ones (necklines, collars) scale down with it, hems and folds keep theirs,
+and the sewing steps' "at N mm" follow.
+
 **Stripes and plaids.** `wardrobe.py --repeat 2in` (or `2in x 3in` for a plaid, `--uneven` for
 one-way stripes; the app's *Stripes / plaid repeat* field) lays the main fabric so the stripes
 meet: each piece's matching notch (the side seam A first, then the armhole notches) lands on
@@ -358,6 +364,9 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — seam allowance choice (item 17): drafted, 6 mm, 1 cm, 1.5 cm, 5/8 in or none,
+  per person; the steps' allowances follow.
 
 - **2026-11-27** — change a finished measurement (item 16): in the app's Preview, type the
   finished chest, length, sleeve, hip, seat or inseam you want for one garment; it becomes

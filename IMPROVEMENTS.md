@@ -404,6 +404,10 @@ its finished chest 50 mm (within 2 mm) larger and leaves the tee unchanged.
 
 ## 17. Seam allowance choice
 
+**Done 2026-11-27**, as planned (`wardrobe.set_seam_allowance`; the main allowance is the
+biggest one on a garment's main seams; scaled allowances are rounded to 0.5 mm and the
+steps' numbers to whole mm).
+
 **Missing.** Seam allowances are fixed in each builder (`SA, NSA, HEM` at the top of each,
 for example garments.py:110: 10-15 mm, hems 10-50 mm). Overlocker users want 6-10 mm,
 people tracing from a projector often want the stitching line only, and some want 5/8 in

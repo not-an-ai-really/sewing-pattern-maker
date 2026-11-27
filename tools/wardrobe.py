@@ -1004,6 +1004,50 @@ def parse_width(s):
     return v * MM_PER_IN if v < 80 else v          # a bare 45 or 60 means inches
 
 
+# the edges of a garment's main seams: their allowance is "the" seam allowance of the draft
+MAIN_SEAMS = {"side", "shoulder", "armhole", "inseam", "outseam", "underarm front", "underarm back",
+              "cap", "panel seam", "back seam", "front seam", "crotch", "seat seam"}
+SA_CHOICES, sa_choice = fit.SA_CHOICES, fit.sa_choice      # the person's seam allowance
+
+
+def set_seam_allowance(G, new):
+    """Give garment G another seam allowance, as a rule over its edges: an edge at the
+    draft's main allowance (the biggest on its main seams) gets `new`; a narrower one (a
+    neckline, a collar) scales down with it but never above what it was; hems, folds (0) and
+    wider special allowances keep theirs. new = 0: every edge but the hems on the stitching
+    line. The sewing steps' "at N mm" follow."""
+    import re
+    main = max([pc.sa[i] for pc in G.pieces for i, e in enumerate(pc.edges) if e in MAIN_SEAMS and pc.sa[i] > 0]
+               or [0.0])
+    if main <= 0:
+        return main
+    scale = lambda v: min(v, v * new / main) if v < main - 0.01 else (new if v <= main + 0.01 else v)
+    for pc in G.pieces:
+        for i, e in enumerate(pc.edges):
+            v = pc.sa[i]
+            if v <= 0 or (e and "hem" in e):
+                continue
+            pc.sa[i] = 0.0 if new == 0 else round(scale(v) * 2) / 2      # to 0.5 mm
+        pc.refresh()
+    if new > 0:
+        # "at 15 mm" and "the 10 mm allowances": the numbers that are allowances
+        pat = re.compile(r"(?P<pre>\bat )(?P<v>\d+(?:\.\d+)?) mm|(?P<v2>\d+(?:\.\d+)?) mm(?P<post> allowances?)")
+
+        def one(mo):
+            v = float(mo.group("v") or mo.group("v2"))
+            if v > main + 0.01:
+                return mo.group(0)
+            return "%s%g mm%s" % (mo.group("pre") or "", round(scale(v)), mo.group("post") or "")
+        for st in G.steps:
+            st["body"] = [pat.sub(one, t) for t in st["body"]]
+    else:
+        G.prep = list(G.prep) + ["The pieces have NO seam allowance (cut line = stitching line): add "
+                                 "your own when you cut, and sew at that allowance wherever a step says "
+                                 "'at N mm'."]
+    G.sa_main = (main, new)
+    return main
+
+
 def build_garment(gname, raw, m, style=None, name=None):
     """Draft one garment for this person: fit style + corrections applied (fit.prepare), and
     the stamp (name, date, measurement code) set on the garment and every piece."""
@@ -1020,6 +1064,9 @@ def build_garment(gname, raw, m, style=None, name=None):
     G.design_linked = []
     if D["edits"]:
         design.apply_edits(G, D["edits"], link=D["link"])
+    sa = sa_choice(raw)
+    if sa is not None:
+        set_seam_allowance(G, sa)
     own_design = design.describe(gname, D["options"])
     if own_design or D["edits"]:
         # the booklet's "before you sew" list says what was changed and what to watch for

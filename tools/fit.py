@@ -249,6 +249,20 @@ def estimated_issues(raw):
         for k in est if k in (raw or {})]
 
 
+# the seam allowance a person chose ("pattern": {"sa": mm}); wardrobe.set_seam_allowance applies it
+SA_CHOICES = [(None, "As drafted"), (6.0, "6 mm (overlocker)"), (10.0, "1 cm"), (15.0, "1.5 cm"),
+              (15.9, "5/8 in"), (0.0, "None: stitching line only")]
+
+
+def sa_choice(raw):
+    """The person's seam allowance (mm; 0 = none), or None for the drafted ones."""
+    v = ((raw or {}).get("pattern") or {}).get("sa")
+    try:
+        return None if v is None else max(0.0, float(v))
+    except (TypeError, ValueError):
+        return None
+
+
 SECOND_REL, SECOND_ABS = 0.02, 6.0       # two readings further apart than this: measure again
 
 
@@ -579,7 +593,7 @@ def measurement_code(cfg):
     readings: the pattern uses the average), fit, corrections, design."""
     keep = {k: v for k, v in (cfg or {}).items()
             if (not str(k).startswith("_") or k == "_second") and
-            (k in ("fit", "adjust", "adjust_garment", "design", "figure", "_second") or
+            (k in ("fit", "adjust", "adjust_garment", "design", "figure", "pattern", "_second") or
              not isinstance(v, (dict, list)))}
     blob = json.dumps(keep, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha1(blob).hexdigest()[:6].upper()

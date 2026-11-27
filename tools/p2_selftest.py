@@ -256,6 +256,21 @@ def main():
     rows = app.preview_data(["shirt"], os.path.join(PROJECT, "models", "measurements.json"))
     check("the preview shows the ease at the chest (finished minus body)",
           abs(rows[0]["ease"]["chest"] - (c0 - m["chest"])) < 0.5, str(rows[0].get("ease")))
+    # seam allowance choice (IMPROVEMENTS.md, 17)
+    G15 = W.build_garment("shirt", raw, m)
+    hem_sa = lambda G_: sorted((pc.name, e, pc.sa[i]) for pc in G_.pieces for i, e in enumerate(pc.edges) if e and "hem" in e)
+    r10 = dict(copy.deepcopy(raw), pattern={"sa": 10})
+    G10 = W.build_garment("shirt", r10, m)
+    main10 = {pc.sa[i] for pc in G10.pieces for i, e in enumerate(pc.edges)
+              if e in ("side", "shoulder", "armhole", "underarm front", "underarm back", "cap")}
+    ok10 = all((a >= b) if t is None else abs(a - b) <= t for _, a, b, t in G10.checks)
+    check("the shirt at 1 cm: every side, shoulder, armhole and sleeve seam has 10 mm, the hems keep "
+          "theirs, the seam checks pass, the stamp code changes",
+          main10 == {10.0} and hem_sa(G10) == hem_sa(G15) and ok10 and G10.stamp != G15.stamp, str(main10))
+    r0 = dict(copy.deepcopy(raw), pattern={"sa": 0})
+    G0_ = W.build_garment("shirt", r0, m)
+    left = {(pc.name, e) for pc in G0_.pieces for i, e in enumerate(pc.edges) if pc.sa[i] > 0 and not (e and "hem" in e)}
+    check("'none': every edge but the hems is cut on the stitching line", not left, str(sorted(left)[:5]))
     check("an upper arm out of proportion says what the chest predicts and what to ask",
           msg and "fullest part of the upper arm" in msg[0], str(app.inline_issues(one)))
 

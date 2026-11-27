@@ -1065,6 +1065,46 @@ def gui():
     ttk.Entry(r2, textvariable=cols, width=4, font=F(12), justify="right").pack(side="left")
     lab(r2, "Main fabric width", 12, "bold").pack(side="left", padx=(S(18), S(6)))
     ttk.Entry(r2, textvariable=width, width=8, font=F(12)).pack(side="left")
+    r2a = tk.Frame(copt, bg=C["card"])
+    r2a.pack(fill="x", pady=S(4))
+    import fit as W_sa
+    SA_LABEL = {v: t for v, t in W_sa.SA_CHOICES}
+    lab(r2a, "Seam allowance", 12, "bold").pack(side="left", padx=(0, S(6)))
+    sa_box = ttk.Combobox(r2a, values=[t for _, t in W_sa.SA_CHOICES], state="readonly", width=24, font=F(12))
+    sa_box.set(SA_LABEL[None])
+    sa_box.pack(side="left")
+    lab(r2a, "(saved with the person: it changes the pieces, so the stamp code changes too)", 10,
+        colour=C["sub"]).pack(side="left", padx=(S(8), 0))
+
+    def paint_sa():
+        try:
+            v = W_sa.sa_choice(load_person(person.get()))
+        except Exception:
+            v = None
+        sa_box.set(SA_LABEL.get(v, SA_LABEL[None]))
+
+    def store_sa(who):
+        """Write the chosen seam allowance into the person's file (before a build)."""
+        v = next((v_ for v_, t in W_sa.SA_CHOICES if t == sa_box.get()), None)
+        pdata = load_person(who)
+        old = (pdata.get("pattern") or {}).get("sa")
+        if old == v:
+            return
+        pat = dict(pdata.get("pattern") or {})
+        if v is None:
+            pat.pop("sa", None)
+        else:
+            pat["sa"] = v
+        if pat:
+            pdata["pattern"] = pat
+        else:
+            pdata.pop("pattern", None)
+        save_person(who, pdata)
+        if person.get() == who:
+            if pat:
+                current["data"]["pattern"] = pat
+            else:
+                current["data"].pop("pattern", None)
     r2b = tk.Frame(copt, bg=C["card"])
     r2b.pack(fill="x", pady=S(4))
     lab(r2b, "Stripes / plaid repeat", 12, "bold").pack(side="left", padx=(0, S(6)))
@@ -1255,6 +1295,7 @@ def gui():
             return
         if not do_save(quiet=True):
             return
+        store_sa(who)
         opts = option_values()
         if opts is None:
             return
@@ -1375,6 +1416,7 @@ def gui():
             return
         if not do_save(quiet=True):
             return
+        store_sa(who)
         pdata = load_person(who)
         ck = pdata.get("_checks") or {}
         seen = set(ck.get("compared", [])) | set(ck.get("skipped_compare", []))
@@ -2172,6 +2214,7 @@ def gui():
         fill_form()
         fill_fit()
         paint_versions()
+        paint_sa()
         settings["person"] = person.get()
         save_settings(settings)
 
@@ -2204,6 +2247,7 @@ def gui():
     fill_form()
     fill_fit()
     paint_versions()
+    paint_sa()
     w0, h0 = min(S(1240), root.winfo_screenwidth() - 40), min(S(860), root.winfo_screenheight() - 80)
     root.geometry("%dx%d+%d+%d" % (w0, h0, (root.winfo_screenwidth() - w0) // 2,
                                    max(0, (root.winfo_screenheight() - h0) // 2 - S(20))))
