@@ -84,6 +84,10 @@ def bodies(quick=False):
             for lab, mm in (("man chest 990", man(990)), ("man belly 1220", man(1220, shape="belly")),
                             ("woman bust 1000", woman(1000)), ("woman pear 1360", woman(1360, shape="pear"))):
                 out.append(("fit " + st, "%s %s" % (lab, st), mm, {"fit": {"all": st}}))
+        for pick, name in ((0, "first"), (2, "last")):
+            fig = {k: opts[pick][0] for k, _, opts, _ in fit.FIGURES}
+            for lab, mm in (("man belly 1220", man(1220, shape="belly")), ("woman pear 1360", woman(1360, shape="pear"))):
+                out.append(("figure", "%s, every shape %s" % (lab, name), mm, {"figure": fig}))
         for sign, name in ((1, "max"), (-1, "min")):
             adj = {a[0]: (a[6] if sign > 0 else a[5]) for a in fit.ADJUSTMENTS}
             for lab, mm in (("man chest 1060", man(1060)), ("woman bust 1070", woman(1070))):

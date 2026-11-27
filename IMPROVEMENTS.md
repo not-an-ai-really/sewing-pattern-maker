@@ -350,6 +350,14 @@ every garment with "from a standard size" on the cover; typing a chest measureme
 
 ## 15. Figure variations up front
 
+**Partly done 2026-11-27.** Shoulders, tummy, seat and upper arms are chosen on the
+Measurements page (`fit.FIGURES`, `"figure"` in the person's file), preset existing
+corrections, add to what is typed on the Fit page (which says what comes from the shape),
+are part of the stamp code, and the sweep drafts every garment with all of them at their
+extremes. Still to do: pictures instead of words for the choices, and the two shapes that
+need new drafting (a rounded upper back: extra centre-back length above the chest line; a
+prominent seat: the seat angle and crotch extension of the trousers).
+
 **Missing.** The 15 corrections are numbers learned from a muslin. Common figure
 differences (sloping or square shoulders, a rounded upper back, an erect posture, a flat
 or prominent seat, a belly) are known before any muslin, and custom-fit sellers such as

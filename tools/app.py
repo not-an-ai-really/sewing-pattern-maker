@@ -735,6 +735,22 @@ def gui():
             e.pack(side="right", anchor="n")
             e.bind("<KeyRelease>", lambda e: schedule_validation())
             entries[k] = (e, u)
+    import fit as fitmod_shape
+    figure_vars = {}
+    outer, body = card(sc.inner)
+    outer.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
+    col = tk.Frame(body, bg=C["card"])
+    col.pack(side="left", fill="both", expand=True)
+    lab(col, "Your shape", 16, "bold", display=True).pack(anchor="w")
+    lab(col, "Known before any test garment: each choice presets corrections on the Fit page "
+        "(what you type there later adds on top).", 11, colour=C["sub"], wraplength=S(700),
+        justify="left").pack(anchor="w", pady=(S(2), S(8)))
+    for fkey, flabel, fopts, fdefault in fitmod_shape.FIGURES:
+        row = tk.Frame(col, bg=C["card"])
+        row.pack(fill="x", pady=S(4))
+        lab(row, flabel, 12, "bold", width=14, anchor="w").pack(side="left")
+        figure_vars[fkey] = tk.StringVar(value=fdefault)
+        segmented(row, figure_vars[fkey], [(v, t) for v, t, _ in fopts]).pack(side="left")
     current = {"data": {}, "unit": unit.get()}
 
     def to_unit(mm):
@@ -759,6 +775,8 @@ def gui():
             if v2 is not None:
                 e2.insert(0, ("%.2f" % to_unit(float(v2))).rstrip("0").rstrip("."))
         msg_m.configure(text="")
+        for fkey, var in figure_vars.items():
+            var.set((d.get("figure") or {}).get(fkey, fitmod_shape.FIG[fkey][3]))
         pages["measure"][1].configure(text="Measurements for %s" % person.get())
         validate_form()
 
@@ -789,6 +807,11 @@ def gui():
             d["_second"] = second
         else:
             d.pop("_second", None)
+        fig = {k_: v_.get() for k_, v_ in figure_vars.items() if v_.get() != fitmod_shape.FIG[k_][3]}
+        if fig:
+            d["figure"] = fig
+        else:
+            d.pop("figure", None)
         est = update_estimated(current["data"], d)
         if est:
             d["_estimated"] = est
@@ -1668,6 +1691,7 @@ def gui():
     lab(cf2, "Positive numbers add room or length. Leave a field blank for no correction. A "
         "correction is limited to its safe range and saved in millimetres.", 11, colour=C["sub"],
         wraplength=S(820), justify="left").pack(anchor="w", pady=(S(2), S(10)))
+    fig_notes = {}
     for key, label, help_text, direction, tgt, lo, hi in fitmod.ADJUSTMENTS:
         row = tk.Frame(cf2, bg=C["card"])
         row.pack(fill="x", pady=S(4))
@@ -1676,6 +1700,8 @@ def gui():
         lab(txt, label, 12, "bold").pack(anchor="w")
         lab(txt, "%s (%s)" % (help_text, direction), 10, colour=C["sub"], wraplength=S(620),
             justify="left").pack(anchor="w")
+        fig_notes[key] = lab(txt, "", 10, "bold", colour=C["accent"])
+        fig_notes[key].pack(anchor="w")
         rng = lab(row, "%+d..%+d mm" % (lo, hi), 10, colour=C["sub"], width=14)
         rng.pack(side="right", padx=(S(8), 0))
         u = lab(row, "in", 12, colour=C["sub"], width=3)
@@ -1718,7 +1744,17 @@ def gui():
             if v:
                 e.insert(0, ("%.2f" % (v / factor)).rstrip("0").rstrip("."))
             u.configure(text=unit.get())
+        paint_fig_notes()
         fit_msg.configure(text="")
+
+    def paint_fig_notes(*_):
+        pre = fitmod.figure_adjust({"figure": {k_: v_.get() for k_, v_ in figure_vars.items()}})
+        for key, l_ in fig_notes.items():
+            v = pre.get(key)
+            l_.configure(text=("%+.0f mm from your shape (Measurements page); what you type here adds on top"
+                               % v) if v else "")
+    for v_ in figure_vars.values():
+        v_.trace_add("write", paint_fig_notes)
 
     def save_fit():
         target = FIT_TARGET_KEY.get(fit_target.get(), "all")

@@ -443,18 +443,54 @@ def style_for(cfg, garment):
     return s if s in FIT_STYLES else "regular"
 
 
-def adjustments(cfg):
-    """{key: mm} of the person's fit corrections, clamped to their allowed range."""
+# Your shape: figure differences known before any muslin, chosen from three each; a choice
+# presets corrections (ADJUSTMENTS), and the corrections typed on the Fit page add on top.
+# (key, label, [(value, label, {correction: mm})], default)
+FIGURES = [
+    ("shoulders", "Shoulders", [("sloping", "Sloping", {"shoulder_slope": 12.0}),
+                                ("average", "Average", {}),
+                                ("square", "Square", {"shoulder_slope": -12.0})], "average"),
+    ("tummy", "Tummy", [("flat", "Flat", {"waist_ease": -20.0}),
+                        ("average", "Average", {}),
+                        ("round", "Round", {"waist_ease": 40.0})], "average"),
+    ("seat", "Seat", [("flat", "Flat", {"seat_ease": -15.0}),
+                      ("average", "Average", {}),
+                      ("full", "Full", {"seat_ease": 25.0, "rise": 8.0})], "average"),
+    ("arms", "Upper arms", [("slim", "Slim", {"bicep_room": -8.0}),
+                            ("average", "Average", {}),
+                            ("full", "Full / muscular", {"bicep_room": 20.0})], "average"),
+]
+FIG = {f[0]: f for f in FIGURES}
+
+
+def figure_adjust(cfg):
+    """{correction: mm} that the person's shape choices ("figure") preset."""
     out = {}
-    for k, v in ((cfg or {}).get("adjust") or {}).items():
-        if k in ADJ:
-            try:
-                f = float(v)
-            except (TypeError, ValueError):
-                continue
-            lo, hi = ADJ[k][5], ADJ[k][6]
-            if f:
-                out[k] = max(lo, min(hi, f))
+    for key, value in ((cfg or {}).get("figure") or {}).items():
+        if key not in FIG:
+            continue
+        for v, _label, adj in FIG[key][2]:
+            if v == value:
+                for k, mm in adj.items():
+                    out[k] = out.get(k, 0.0) + mm
+    return out
+
+
+def adjustments(cfg):
+    """{key: mm} of the person's fit corrections (the shape presets plus what was typed on the
+    Fit page), clamped to their allowed range."""
+    out = {}
+    typed = dict((cfg or {}).get("adjust") or {})
+    for k in set(typed) | set(figure_adjust(cfg)):
+        if k not in ADJ:
+            continue
+        try:
+            f = float(typed.get(k, 0.0) or 0.0) + figure_adjust(cfg).get(k, 0.0)
+        except (TypeError, ValueError):
+            continue
+        lo, hi = ADJ[k][5], ADJ[k][6]
+        if f:
+            out[k] = max(lo, min(hi, f))
     return out
 
 
@@ -524,7 +560,7 @@ def measurement_code(cfg):
     readings: the pattern uses the average), fit, corrections, design."""
     keep = {k: v for k, v in (cfg or {}).items()
             if (not str(k).startswith("_") or k == "_second") and
-            (k in ("fit", "adjust", "design", "_second") or not isinstance(v, (dict, list)))}
+            (k in ("fit", "adjust", "design", "figure", "_second") or not isinstance(v, (dict, list)))}
     blob = json.dumps(keep, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha1(blob).hexdigest()[:6].upper()
 

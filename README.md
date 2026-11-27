@@ -151,6 +151,12 @@ Pin out the folds, measure what you changed, and record it on the app's **Fit an
 corrections** page (or in the `fit` and `adjust` sections of the person's JSON when using
 the command line). Every garment built after that is drafted with the correction.
 
+**Your shape** (the Measurements page, `"figure"` in the person's file): shoulders sloping /
+average / square, tummy flat / average / round, seat flat / average / full, upper arms slim /
+average / full. Each choice presets corrections before any muslin (sloping shoulders: 12 mm
+more slope); the Fit page shows what comes from your shape, and what you type there adds on
+top.
+
 The fit style is `slim` (about two thirds of the drafted ease), `regular` or `relaxed`
 (about a third more), set for all garments or for one garment. The 15 corrections cover
 chest/waist/hip/seat room, shoulder width and slope, armhole depth, neck size, back waist,
@@ -352,6 +358,9 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — your shape (item 15): shoulders, tummy, seat and upper arms preset the
+  corrections; the sweep drafts every garment with every choice at its extremes.
 
 - **2026-11-27** — start from a standard size (item 14): `fit.standard_body`, the New person
   dialog, estimates marked until measured, "from a standard size" in the stamp.

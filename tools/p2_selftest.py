@@ -221,6 +221,28 @@ def main():
           "chest" not in left and len(left) == len(std["_estimated"]) - 1)
     check("the form marks the estimates, chest / waist / back length / shoulder first",
           any(k == "nape_waist" and "measure these first" in msg for lv, k, msg in app.inline_issues(std)))
+    # your shape (IMPROVEMENTS.md, 15): sloping shoulders drop every top's shoulder point
+    def shoulder_drop(G):
+        bk = next((pc for pc in G.pieces if pc.name in ("BACK", "TOP BACK") and "shoulder" in pc.edges), None)
+        if bk is None:
+            return None
+        run = max(bk.edge_runs("shoulder"), key=len)
+        return max(run[0][1], run[-1][1]) - min(run[0][1], run[-1][1])
+    sl = copy.deepcopy(raw)
+    sl["figure"] = {"shoulders": "sloping"}
+    diffs = {}
+    for g in ("tee", "shirt", "vest", "jacket", "winter_coat", "summer_jacket", "work_coat", "pajamas",
+              "blouse", "dress"):
+        a_, b_ = shoulder_drop(W.build_garment(g, raw, m)), shoulder_drop(W.build_garment(g, sl, m))
+        if a_ is not None:
+            diffs[g] = round(b_ - a_, 1)
+    check("sloping shoulders: every top's back shoulder drops by the preset 12 mm (%s)" % diffs,
+          diffs and all(abs(v - 12.0) < 0.6 for v in diffs.values()), str(diffs))
+    both = dict(sl, adjust={"shoulder_slope": 5})
+    check("the shape preset and a typed correction add up (12 + 5 = 17 mm), and the Fit page can "
+          "say how much comes from the shape",
+          fit.adjustments(both).get("shoulder_slope") == 17.0 and fit.figure_adjust(sl) == {"shoulder_slope": 12.0}
+          and fit.measurement_code(sl) != fit.measurement_code(raw))
     check("an upper arm out of proportion says what the chest predicts and what to ask",
           msg and "fullest part of the upper arm" in msg[0], str(app.inline_issues(one)))
 
