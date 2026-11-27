@@ -12,8 +12,9 @@ this garment (collar style, zip or buttons and how many, each pocket) and the po
 is selected.
 
     click the stitching line      add a point there; drag it to reshape the outline. The edge it
-                                  is sewn to on another piece moves with it (diamond marks), so
-                                  the seam still fits; untick "Move the matching seams too" to
+                                  is sewn to on another piece moves with it (diamond marks), and
+                                  a sleeve, collar, hood or waistband sewn to a changed edge is
+                                  re-drafted to fit; untick "Move the matching seams too" to
                                   move one side only
     drag a point                  move it (1 mm steps; arrow keys nudge, Shift = 5 mm)
     Reach                         how far along the seam the outline follows the point
@@ -894,6 +895,27 @@ def selftest():
     M.set_d(k, 20, 0)
     check(len(M.linked()) == 1 and not M.notes and abs(M.piece("BACK").edge_len("side") - back0) > 0.3,
           "matching seams: one point on the front side seam moves the back's side seam too, no warning")
+    M.remove(k)
+    sl0 = M.piece("SLEEVE") if M.piece("SLEEVE") else None
+    M.load("shirt")
+    run = M.piece("FRONT").edge_runs("armhole")[0]
+    t = run[len(run) // 2] + M.pos["FRONT"]
+    hit = M.nearest(t[0], t[1])
+    cap0 = M.piece("SLEEVE").edge_len("cap")
+    k = M.add_point(hit[1], hit[2], hit[3], reach=90)
+    M.set_d(k, -15, 0)
+    k2 = M.add_point(*M.nearest(*(np.asarray(M.piece("SLEEVE").seam[5]) + M.pos["SLEEVE"]))[1:4])
+    check(abs(M.piece("SLEEVE").edge_len("cap") - cap0) > 2 and not M.notes and M.handle_pos(k2) is not None,
+          "a deeper armhole re-drafts the sleeve cap as you drag (%.0f -> %.0f mm), and the re-drafted "
+          "sleeve can still be picked and given a point" % (cap0, M.piece("SLEEVE").edge_len("cap")))
+    M.load("vest")
+    fr = M.piece("FRONT")
+    run = fr.edge_runs("side")[0]
+    t = (run[0] + run[-1]) / 2 + M.pos["FRONT"]
+    hit = M.nearest(t[0], t[1])
+    k = M.add_point(hit[1], hit[2], hit[3])
+    back0 = M.piece("BACK").edge_len("side")
+    M.set_d(k, 20, 0)
     M.set_link(False)
     check(not M.linked() and M.notes and abs(M.piece("BACK").edge_len("side") - back0) < 1e-6,
           "with 'move the matching seams too' off only the front moves, and the mismatch is reported")

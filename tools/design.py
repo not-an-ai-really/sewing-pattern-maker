@@ -21,11 +21,20 @@ edits      "handles" on a piece's seam line: the point `at` (piece mm, on the ou
            smoothly (cosine falloff), so a pulled point makes a fair curve, not a spike.
            Points on a PLACE ON FOLD edge only slide along the fold, so the fold stays
            straight. The seam allowance, notches and edge names ride along.
-link       (default on; "link": false turns it off) the edge a moved edge is SEWN TO moves
-           the same way on its own piece, so the seam still fits: front side seam -> back
-           side seam, front edge -> facing, shoulder -> shoulder, inseam -> inseam ...
-           (seam_pairs / linked_edits). Seams of three or more edges (a collar on a
-           neckline, a sleeve in an armhole) are not moved automatically: they get a note.
+link       (default on; "link": false turns it off) everything that has to follow a moved
+           edge follows:
+           * the edge it is SEWN TO one to one moves the same way on its own piece: front
+             side seam -> back side seam, shoulder -> shoulder, inseam -> inseam ...
+             (seam_pairs / linked_edits);
+           * the same edge in another layer (facing, lining) gets the identical move
+             (layer_pairs / _sync_layers);
+           * a piece sewn ON to several edges is re-drafted to the new seam length: the
+             sleeve cap into the armhole (made taller or flatter, as it is drafted), a
+             collar / collar stand / neckband / hood onto the neckline and a waistband onto
+             the waist (stretched along the seam), and whatever is sewn to those in turn
+             (the collar on its stand) (attached_seams / refit_attached).
+           Not followed, and reported instead: two-piece sleeves, and lining seams that
+           are not on the shell's line (IMPROVEMENTS.md, 7).
 
 apply_edits() also compares every edited edge with its drafted length and says which
 other edges it is sewn to, so a changed side seam is not forgotten on the other piece.
@@ -303,12 +312,111 @@ def displacement(pc, edits):
     return disp, stale
 
 
+def _same_line(pa, ea, pb, eb):
+    """True when edge ea of pa and edge eb of pb are drawn on the very same line."""
+    from drafting import plen, point_at
+    ra, rb = pa.edge_runs(ea), pb.edge_runs(eb)
+    if not ra or not rb:
+        return False
+    a, b = max(ra, key=plen), max(rb, key=plen)
+    La, Lb = plen(a), plen(b)
+    if La < 20 or abs(La - Lb) > 2.0:
+        return False
+    ends = min(math.hypot(*(a[0] - b[0])) + math.hypot(*(a[-1] - b[-1])),
+               math.hypot(*(a[0] - b[-1])) + math.hypot(*(a[-1] - b[0])))
+    return ends < 3.0 and math.hypot(*(point_at(a, La / 2) - point_at(b, Lb / 2))) < 2.0
+
+
+def layer_pairs(G):
+    """[((piece, edge), (piece, edge))]: the same edge in two layers (see seam_pairs, 2.)."""
+    sewn = {(pc.name, e) for st in G.steps for grp in st["sew"] for pc, e in grp}
+    out = []
+    for i, pa in enumerate(G.pieces):
+        for pb in G.pieces[i + 1:]:
+            for e in pa.edge_names():
+                if e in pb.edges and ((pa.name, e) in sewn or (pb.name, e) in sewn) and _same_line(pa, e, pb, e):
+                    out.append(((pa.name, e), (pb.name, e)))
+    return out
+
+
+def _run_idx(pc, edge):
+    """Vertex indices of the longest contiguous run of `edge` (in seam order)."""
+    n = len(pc.seam)
+    start = next((i for i in range(n) if pc.edges[i] != edge), 0)
+    runs, cur = [], []
+    for k in range(n):
+        i = (start + 1 + k) % n
+        if pc.edges[i] == edge:
+            if not cur:
+                cur = [i]
+            cur.append((i + 1) % n)
+        elif cur:
+            runs.append(cur)
+            cur = []
+    if cur:
+        runs.append(cur)
+    if not runs:
+        return []
+    seam = np.array(pc.seam)
+    return max(runs, key=lambda r_: float(np.hypot(*(seam[r_[1:]] - seam[r_[:-1]]).T).sum()))
+
+
+def _sync_layers(G, table, user, layers):
+    """Edges drawn on the same line in two layers get exactly the same displacement: the
+    piece the user moved (else the one that comes first: shell before facing and lining)
+    gives its displacement along that edge to the other. table: name -> [orig, disp]."""
+    names = {pc.name: pc for pc in G.pieces}
+    for a, b in layers:
+        if (a[0] in user) != (b[0] in user):
+            src, dst = (a, b) if a[0] in user else (b, a)
+        elif a[0] in user:
+            continue                      # both moved by hand: leave them as they were put
+        else:
+            src, dst = a, b
+        if src[0] not in table:
+            continue
+        ia = _run_idx(names[src[0]], src[1])
+        oa, da = table[src[0]]
+        if len(ia) < 2 or not np.abs(da[ia]).max() > 1e-9:
+            continue
+        if dst[0] not in table:
+            pc = names[dst[0]]
+            _densify(pc)
+            table[dst[0]] = [np.array(pc.seam), np.zeros((len(pc.seam), 2))]
+        ib = _run_idx(names[dst[0]], dst[1])
+        ob, db = table[dst[0]]
+        if len(ib) < 2:
+            continue
+        ca = np.concatenate([[0.0], np.cumsum(np.hypot(*(oa[ia[1:]] - oa[ia[:-1]]).T))])
+        cb = np.concatenate([[0.0], np.cumsum(np.hypot(*(ob[ib[1:]] - ob[ib[:-1]]).T))])
+        if ca[-1] < 1e-6 or cb[-1] < 1e-6:
+            continue
+        same = (math.hypot(*(oa[ia[0]] - ob[ib[0]])) + math.hypot(*(oa[ia[-1]] - ob[ib[-1]])) <=
+                math.hypot(*(oa[ia[0]] - ob[ib[-1]])) + math.hypot(*(oa[ia[-1]] - ob[ib[0]])))
+        t = cb / cb[-1] * ca[-1]
+        if not same:
+            t = ca[-1] - t
+        for j, idx in enumerate(ib):
+            db[idx] = [np.interp(t[j], ca, da[ia, 0]), np.interp(t[j], ca, da[ia, 1])]
+
+
 def seam_pairs(G):
-    """{(piece name, edge): [(piece name, edge)]}: edges sewn to each other one to one. Taken
-    from the sewing steps: a group of exactly two edges whose drafted lengths agree within
-    4% (two hems worked in one step are in a group together but are not sewn to each other)."""
+    """{(piece name, edge): [(piece name, edge)]}: edges that must move together.
+    1. Edges sewn to each other one to one, from the sewing steps: a group of exactly two
+       edges whose drafted lengths agree within 4% (two hems worked in one step are in a
+       group together but are not sewn to each other).
+    2. The same edge in another layer: two pieces with an edge of the same name drawn on the
+       very same line (front and front facing neck, back and back lining armhole, sleeve
+       and sleeve lining ...)."""
     names = {pc.name: pc for pc in G.pieces}
     out = {}
+    sewn = {(pc.name, e) for st in G.steps for grp in st["sew"] for pc, e in grp}
+    for i, pa in enumerate(G.pieces):
+        for pb in G.pieces[i + 1:]:
+            for e in pa.edge_names():
+                if e in pb.edges and ((pa.name, e) in sewn or (pb.name, e) in sewn) and _same_line(pa, e, pb, e):
+                    out.setdefault((pa.name, e), []).append((pb.name, e))
+                    out.setdefault((pb.name, e), []).append((pa.name, e))
     for st in G.steps:
         for grp in st["sew"]:
             mem = list(dict.fromkeys((pc.name, e) for pc, e in grp))
@@ -407,6 +515,9 @@ def linked_edits(G, edits):
         queue = [e0]
 
         def derive(e, pc, edge, opc, oedge, at2, tA, nA, tB, nB, coincide, near):
+            # one derived point per place on a piece, whichever route got there first: a
+            # second one from another route would move the same stretch of seam twice
+            near = max(near, 0.5 * e["r"])
             if any(n_ == opc.name and math.hypot(*(at2 - q)) < near for n_, q in made):
                 return
             d = np.array(e["d"])
@@ -492,13 +603,185 @@ def linked_edits(G, edits):
     return out
 
 
+def attached_seams(G, L):
+    """Seams of three or more edges where ONE piece is sewn on to several others: a sleeve
+    cap into the front + back armhole, a collar / neckband / hood onto the neckline, a
+    waistband onto the front + back waist. L = {(piece, edge): drafted length}.
+    -> [(attached (piece, edge), [the edges it is sewn to], step number, 'add' | 'ratio')]
+    'add': the drafted difference is ease and is kept (sleeve cap = armhole + 10);
+    'ratio': the drafted proportion is kept (a T-shirt neckband = 85% of the neckline)."""
+    from drafting import plen
+    names = {pc.name: pc for pc in G.pieces}
+
+    def once(k):
+        # a folded band has the seam edge twice (both long edges): it is sewn on once
+        runs = names[k[0]].edge_runs(k[1])
+        ls = [plen(r_) for r_ in runs]
+        same = len(ls) > 1 and max(ls) - min(ls) < 0.05 * max(ls)
+        return L[k] / (len(ls) if same else 1)
+    out, seen = [], set()
+    for st in G.steps:
+        for grp in st["sew"]:
+            mem = list(dict.fromkeys((pc.name, e) for pc, e in grp))
+            if len(mem) < 3 or tuple(sorted(mem)) in seen:
+                continue
+            seen.add(tuple(sorted(mem)))
+            best = None
+            for k in mem:
+                oth = [x for x in mem if x != k]
+                tot = sum(L[x] for x in oth)
+                r = abs(once(k) - tot) / max(once(k), 1.0)
+                if r < 0.2 and (best is None or r < best[0]):
+                    best = (r, k, oth)
+            if best:
+                out.append((best[1], best[2], st["n"], "add" if best[0] < 0.08 else "ratio"))
+    return out
+
+
+BODY_EDGES = {"side", "armhole", "shoulder", "inseam", "hem", "panel seam", "cap", "crotch", "seat seam"}
+
+
+def _refit(pc, edge, target=None, k=None):
+    """Re-shape a piece so its `edge` is `target` mm long (or by a given factor k).
+    A sleeve's cap: the cap is made taller or flatter, the way it is drafted (the sleeve
+    keeps its length and width, the underarm point moves). Anything else (collar, stand,
+    neckband, hood, waistband): the piece is stretched along that edge, away from its
+    fold / centre-back end. Marks, notches and the grain line ride along. Returns k."""
+    from drafting import plen
+    runs = pc.edge_runs(edge)
+    if not runs:
+        return None
+    run = max(runs, key=plen)
+    if edge == "cap" and "hem" in pc.edges and len(runs) == 1:
+        y0 = min(q[1] for q in run)
+        ch = (run[0][1] + run[-1][1]) / 2
+        sl = max(q[1] for r_ in pc.edge_runs("hem") for q in r_)
+        if ch - y0 < 5 or sl - ch < 5:
+            return None
+
+        def fn(k_):
+            def f(q):
+                q = np.asarray(q, float)
+                if q[1] <= ch:
+                    return np.array([q[0], y0 + k_ * (q[1] - y0)])
+                return np.array([q[0], q[1] + (k_ - 1) * (ch - y0) * max(0.0, sl - q[1]) / (sl - ch)])
+            return f
+    else:
+        # only pieces that are a band along that seam may be stretched: never a body piece
+        if BODY_EDGES & set(pc.edges):
+            return None
+        a, b = run[0], run[-1]
+        if _fold_dir(pc, b) is not None and _fold_dir(pc, a) is None:
+            a, b = b, a
+        u = (b - a) / max(math.hypot(*(b - a)), 1e-9)
+
+        def fn(k_):
+            return lambda q: np.asarray(q, float) + u * ((k_ - 1) * float((np.asarray(q, float) - a) @ u))
+    length = lambda k_: sum(plen([fn(k_)(q) for q in r_]) for r_ in runs)
+    if k is None:
+        lo, hi = 0.5, 2.0
+        if not (length(lo) <= target <= length(hi)):
+            return None
+        for _ in range(40):
+            k = (lo + hi) / 2
+            if length(k) < target:
+                lo = k
+            else:
+                hi = k
+    if not hasattr(pc, "seam0"):
+        pc.seam0 = [np.array(q) for q in pc.seam]      # as drafted, same indices (designer.py)
+    pc.transform(fn(k))
+    pc.refitted = True
+    return k
+
+
+def refit_attached(G, before, pairs, layers=()):
+    """After the outlines moved: every sewn-on piece (attached_seams) whose seam no longer
+    fits is re-shaped to the new length, and what is sewn to IT one to one follows (the
+    collar on a re-fitted collar stand; the other waistband half). -> info lines."""
+    names = {pc.name: pc for pc in G.pieces}
+    L = lambda k: names[k[0]].edge_len(k[1])
+    info, done = [], set()
+    two = {}                      # every seam of exactly two edges, whatever their lengths
+    for st in G.steps:
+        for grp in st["sew"]:
+            mem = list(dict.fromkeys((pc.name, e) for pc, e in grp))
+            if len(mem) == 2:
+                two.setdefault(mem[0], []).append(mem[1])
+                two.setdefault(mem[1], []).append(mem[0])
+
+    def follow(pc, lens0, k):
+        # the one-to-one partners of the piece's edges, and its LEFT / RIGHT twin
+        for e in pc.edge_names():
+            dl = pc.edge_len(e) - lens0[e]
+            if abs(dl) < 0.5:
+                continue
+            for oname, oedge in list(dict.fromkeys(pairs.get((pc.name, e), []) + two.get((pc.name, e), []))):
+                if oname in done or oname == pc.name:
+                    continue
+                opc = names[oname]
+                l0 = {x: opc.edge_len(x) for x in opc.edge_names()}
+                # same length: keep the difference (ease); a collar on PART of its stand's top
+                # edge: keep the proportion
+                close = abs(l0[oedge] - lens0[e]) <= 0.04 * max(l0[oedge], lens0[e])
+                k2 = _refit(opc, oedge, target=l0[oedge] + dl if close else l0[oedge] * pc.edge_len(e) / lens0[e])
+                if k2 is not None:
+                    done.add(oname)
+                    info.append("%s %s re-drafted to %.0f mm (was %.0f) to fit %s" % (
+                        opc.ref, oedge, opc.edge_len(oedge), l0[oedge], pc.ref))
+                    follow(opc, l0, k2)
+        for a_, b_ in (("LEFT", "RIGHT"), ("RIGHT", "LEFT")):
+            twin = names.get(pc.name.replace(a_, b_)) if a_ in pc.name else None
+            if twin is not None and twin.name not in done:
+                done.add(twin.name)
+                e = next((x for x in twin.edge_names() if abs(pc.edge_len(x) - lens0.get(x, 0)) >= 0.5
+                          and x in lens0), None)
+                if e is not None and _refit(twin, e, k=k) is not None:
+                    info.append("%s re-drafted the same way" % twin.ref)
+
+    seams = attached_seams(G, before)
+    inner = lambda oth: sum(("LINING" in x[0]) or ("FACING" in x[0]) for x in oth)
+    for att, oth, n, mode in seams:
+        pc = names[att[0]]
+        if pc.name in done:
+            continue
+        # a collar sewn to the coat AND to the facing / lining unit is fitted to the coat
+        if any(a2 == att and inner(o2) < inner(oth) for a2, o2, _, _ in seams):
+            continue
+        tot0, tot1 = sum(before[x] for x in oth), sum(L(x) for x in oth)
+        target = before[att] + (tot1 - tot0) if mode == "add" else before[att] * tot1 / max(tot0, 1e-9)
+        if abs(target - L(att)) < 0.5:
+            continue
+        l0 = {x: pc.edge_len(x) for x in pc.edge_names()}
+        k = _refit(pc, att[1], target=target)
+        if k is None:
+            continue
+        done.add(pc.name)
+        info.append("%s %s re-drafted to %.0f mm (was %.0f) to fit %s (step %d)" % (
+            pc.ref, att[1], L(att), l0[att[1]], " + ".join("%s %s" % (names[x[0]].ref, x[1]) for x in oth), n))
+        for a_, b_ in layers:               # its twin in another layer (hood lining, sleeve lining)
+            tw = b_ if a_ == att else (a_ if b_ == att else None)
+            if tw is not None and tw[0] not in done and _refit(names[tw[0]], tw[1], k=k) is not None:
+                done.add(tw[0])
+                info.append("%s re-drafted the same way" % names[tw[0]].ref)
+        follow(pc, l0, k)
+    return info
+
+
 def apply_edits(G, edits, link=True):
-    """Move the outlines of G's pieces as the edits say; with link, the edges they are sewn
-    to follow (linked_edits; kept in G.design_linked). Returns the warnings (text): seams
-    that no longer match the edge they are sewn to, and edits that could not be applied.
-    Also sets G.design_notes (the same warnings) and G.design_info (every edge whose
-    length changed, old and new)."""
+    """Move the outlines of G's pieces as the edits say. With link (the default) everything
+    that has to follow does:
+      * the edge a moved edge is sewn to one to one, and the same edge in another layer
+        (facing, lining) get the same move (linked_edits; kept in G.design_linked);
+      * a piece that is sewn ON to changed edges (sleeve into the armhole, collar /
+        neckband / hood onto the neckline, waistband onto the waist) is re-drafted to the
+        new seam length (refit_attached).
+    Returns the warnings (text): seams that still do not fit, and edits that could not be
+    applied. Also sets G.design_notes (the same warnings) and G.design_info (what was
+    re-drafted, and every edge whose length changed, old and new)."""
     edits = clean_edits(edits)
+    pairs = seam_pairs(G) if link else {}
+    layers = layer_pairs(G) if link else []
     G.design_linked = linked_edits(G, edits) if link else []
     edits = edits + G.design_linked
     notes, info = [], []
@@ -510,6 +793,7 @@ def apply_edits(G, edits, link=True):
         if name not in names:
             notes.append("An outline edit for %s was skipped: this design has no such piece." % name)
     before = {(pc.name, e): pc.edge_len(e) for pc in G.pieces for e in pc.edge_names()}
+    table = {}
     for name, es in by_piece.items():
         pc = names.get(name)
         if pc is None:
@@ -522,6 +806,13 @@ def apply_edits(G, edits, link=True):
         if stale:
             notes.append("%d outline edit(s) on %s were skipped: the outline there has changed "
                          "(measurements or design options)." % (len(stale), pc.ref))
+        table[name] = [orig, disp]
+    if link:
+        _sync_layers(G, table, {e["piece"] for e in edits if "from" not in e}, layers)
+    for name, (orig, disp) in table.items():
+        pc = names[name]
+        if not np.abs(disp).max() > 1e-9 and name not in by_piece:
+            continue
         pc.seam0 = [orig[i] for i in range(len(orig))]      # as drafted, same indices (designer.py)
         pc.seam = [orig[i] + disp[i] for i in range(len(orig))]
         moved = []
@@ -537,6 +828,7 @@ def apply_edits(G, edits, link=True):
         pc.fold = fold
         pc.refresh()
         pc.edited = True
+    refit = refit_attached(G, before, pairs, layers) if link else []
     after = {(pc.name, e): pc.edge_len(e) for pc in G.pieces for e in pc.edge_names()}
     changed = {k for k in before if abs(after[k] - before[k]) >= 1.5}
     for pc in G.pieces:
@@ -544,30 +836,53 @@ def apply_edits(G, edits, link=True):
             if (pc.name, e) in changed:
                 info.append("%s %s: %.0f mm (drafted %.0f)" % (pc.ref, e, after[(pc.name, e)],
                                                                before[(pc.name, e)]))
-    # seams: two edges sewn together must still differ by what they were drafted to differ
-    # (ease); with three or more in a seam (collar to front + back neck) just say so
+    ref = lambda k: "%s %s" % (names[k[0]].ref, k[1])
+    tol = lambda *ks: max(2.0, 0.006 * max(after[k] for k in ks))    # more than eases in unnoticed
+    # seams: two edges sewn together must still differ by what they were drafted to differ (ease)
     seen = set()
     for st in G.steps:
         for grp in st["sew"]:
             mem = list(dict.fromkeys((pc.name, e) for pc, e in grp))
             key = tuple(sorted(mem))
-            if len(mem) < 2 or key in seen or not any(k in changed for k in mem):
+            if len(mem) != 2 or key in seen or not any(k in changed for k in mem):
                 continue
             seen.add(key)
-            ref = lambda k: "%s %s" % (names[k[0]].ref, k[1])
-            if len(mem) == 2:
-                a, b = mem
-                if abs(before[a] - before[b]) > 0.04 * max(before[a], before[b]):
-                    continue        # worked in the same step but not sewn to each other (hems)
-                off = (after[a] - after[b]) - (before[a] - before[b])
-                if abs(off) >= max(2.0, 0.006 * max(after[a], after[b])):    # more than eases in unnoticed
-                    lo, hi = (b, a) if off > 0 else (a, b)
-                    notes.append("%s (%.0f mm) is now %.0f mm longer against %s (%.0f mm) than it was "
-                                 "drafted; they are sewn together in step %d. Move one of them to "
-                                 "match, or ease the difference in." % (
-                                     ref(hi), after[hi], abs(off), ref(lo), after[lo], st["n"]))
-            else:
-                ch = [k for k in mem if k in changed]
+            a, b = mem
+            if abs(before[a] - before[b]) > 0.04 * max(before[a], before[b]):
+                continue        # worked in the same step but not sewn to each other (hems)
+            off = (after[a] - after[b]) - (before[a] - before[b])
+            if abs(off) >= tol(a, b):
+                lo, hi = (b, a) if off > 0 else (a, b)
+                notes.append("%s (%.0f mm) is now %.0f mm longer against %s (%.0f mm) than it was "
+                             "drafted; they are sewn together in step %d. Move one of them to "
+                             "match, or ease the difference in." % (
+                                 ref(hi), after[hi], abs(off), ref(lo), after[lo], st["n"]))
+    # a piece sewn on to several edges: does it still fit them?
+    for att, oth, n, mode in attached_seams(G, before):
+        if att not in changed and not any(k in changed for k in oth):
+            continue
+        tot0, tot1 = sum(before[x] for x in oth), sum(after[x] for x in oth)
+        want = before[att] + (tot1 - tot0) if mode == "add" else before[att] * tot1 / max(tot0, 1e-9)
+        off = after[att] - want
+        if abs(off) >= tol(att):
+            notes.append("%s (%.0f mm) is %.0f mm too %s for %s (step %d): it could not be re-drafted "
+                         "automatically%s." % (
+                             ref(att), after[att], abs(off), "long" if off > 0 else "short",
+                             " + ".join(ref(x) for x in oth), n,
+                             "" if link else " because 'move the matching seams too' is off"))
+    # other seams of three or more edges (two-piece sleeve caps ...): say so unless every
+    # changed edge has a partner that changed with it
+    fitted = {tuple(sorted([a] + o)) for a, o, _, _ in attached_seams(G, before)}
+    for st in G.steps:
+        for grp in st["sew"]:
+            mem = list(dict.fromkeys((pc.name, e) for pc, e in grp))
+            key = tuple(sorted(mem))
+            if len(mem) < 3 or key in seen or key in fitted:
+                continue
+            seen.add(key)
+            ch = [k for k in mem if k in changed and not any(
+                abs((after[k] - before[k]) - (after[q] - before[q])) < 2.0 for q in pairs.get(k, []))]
+            if ch:
                 notes.append("%s changed length (%s); in step %d it is sewn with %s: check that they "
                              "still fit." % (
                                  " and ".join(ref(k) for k in ch),
@@ -576,7 +891,7 @@ def apply_edits(G, edits, link=True):
     if G.design_linked:
         moved = list(dict.fromkeys(names[e["piece"]].ref for e in G.design_linked if e["piece"] in names))
         info.insert(0, "moved along with your points, so the seams still fit: " + ", ".join(moved))
-    G.design_notes, G.design_info = notes, info
+    G.design_notes, G.design_info = notes, refit + info
     return notes
 
 
@@ -727,13 +1042,79 @@ def selftest():
             n += 1
             # (a pull that reaches round a corner into a three-edge seam, e.g. the neckline
             # under a collar, still gets its "check that they fit" note: that is not a mismatch)
-            mis = [x for x in Gx.design_notes if "longer against" in x or "skipped" in x]
+            mis = [x for x in Gx.design_notes if ("longer against" in x or "skipped" in x) and "LINING" not in x]
             if mis or not Gx.design_linked:
                 bad.append("%s %s %s: %s" % (g, pn, en, (mis or ["nothing linked"])[0][:110]))
     for b_ in bad[:8]:
         print("        " + b_)
     check(not bad, "all garments: a 12 mm outward pull on each of %d seam edges moves its partner "
           "too and leaves no two-edge seam mismatched" % n)
+    # sewn-on pieces follow: sleeve cap, collar on its stand, hood, waistband
+    def pulled(g, piece, edge, d=14.0, cfg=None, frac=0.5):
+        cfg = cfg or rw
+        G0 = W.build_garment(g, cfg, mw)
+        pc0 = next(pc for pc in G0.pieces if pc.name == piece)
+        run = max(pc0.edge_runs(edge), key=_pl)
+        t_, nrm = _frame(pc0, run, frac * _pl(run), _pl(run))
+        rr = copy.deepcopy(cfg)
+        opts_ = ((cfg.get("design") or {}).get(g) or {}).get("options") or {}
+        store(rr, g, opts_, [{"piece": piece, "at": list(_pa(run, frac * _pl(run))), "d": list(nrm * d), "r": 90}])
+        Gx = W.build_garment(g, rr, mw)
+        return ({pc.name: pc for pc in G0.pieces}, {pc.name: pc for pc in Gx.pieces}, Gx)
+    a0, a1, Gx = pulled("shirt", "FRONT", "armhole", -14.0)
+    ah = lambda P_: sum(P_[n_].edge_len("armhole") for n_ in ("FRONT", "YOKE", "BACK"))
+    check(abs((a1["SLEEVE"].edge_len("cap") - ah(a1)) - (a0["SLEEVE"].edge_len("cap") - ah(a0))) < 0.3
+          and abs(ah(a1) - ah(a0)) > 3 and not Gx.design_notes and
+          abs(a1["SLEEVE"].edge_len("underarm front") - a1["SLEEVE"].edge_len("underarm back")) < 0.5,
+          "shirt armhole scooped 14 mm deeper (+%.0f mm): the sleeve cap is re-drafted to it (%.0f -> %.0f mm, "
+          "same ease), underarm seams still equal, no warning" % (
+              ah(a1) - ah(a0), a0["SLEEVE"].edge_len("cap"), a1["SLEEVE"].edge_len("cap")))
+    a0, a1, Gx = pulled("shirt", "FRONT", "neck", -10.0, frac=0.4)
+    nk = lambda P_: P_["FRONT"].edge_len("neck") + P_["YOKE"].edge_len("neck")
+    check(abs(a1["COLLAR STAND"].edge_len("neck") - a0["COLLAR STAND"].edge_len("neck") - (nk(a1) - nk(a0))) < 0.3
+          and abs(nk(a1) - nk(a0)) > 2 and not Gx.design_notes and
+          abs(a1["COLLAR"].edge_len("neck") / a1["COLLAR STAND"].edge_len("top") -
+              a0["COLLAR"].edge_len("neck") / a0["COLLAR STAND"].edge_len("top")) < 0.002,
+          "shirt neckline lowered 10 mm (+%.0f mm): the collar stand follows, and the collar follows the "
+          "stand (%.0f -> %.0f mm)" % (nk(a1) - nk(a0), a0["COLLAR"].edge_len("neck"), a1["COLLAR"].edge_len("neck")))
+    a0, a1, Gx = pulled("tee", "FRONT", "neck", -12.0)
+    nk = lambda P_: P_["FRONT"].edge_len("neck") + P_["BACK"].edge_len("neck")
+    check(abs(a1["NECKBAND"].edge_len("long edge") / 2 / nk(a1) - 0.85) < 0.004 and nk(a1) - nk(a0) > 2
+          and not Gx.design_notes,
+          "T-shirt neckline lowered: the neckband is still 85%% of it (%.0f mm of %.0f)" % (
+              a1["NECKBAND"].edge_len("long edge") / 2, nk(a1)))
+    a0, a1, Gx = pulled("pants", "BACK", "waist", 12.0)
+    wst = lambda P_: P_["FRONT"].edge_len("waist") + P_["BACK"].edge_len("waist")
+    dw = wst(a1) - wst(a0)
+    check(abs(a1["WAISTBAND LEFT"].edge_len("waist seam") - a0["WAISTBAND LEFT"].edge_len("waist seam") - dw) < 0.3
+          and abs(a1["WAISTBAND RIGHT"].edge_len("waist seam") - a0["WAISTBAND RIGHT"].edge_len("waist seam") - dw) < 1.0
+          and abs(dw) > 1 and not any("WAISTBAND" in x for x in Gx.design_notes),
+          "trouser back waist raised (%+.0f mm): both waistband halves follow" % dw)
+    a0, a1, Gx = pulled("winter_coat", "BACK", "armhole", -12.0)
+    check(abs(a1["BACK LINING"].edge_len("armhole") - a1["BACK"].edge_len("armhole")) < 0.5 and
+          abs(a1["SLEEVE LINING"].edge_len("cap") - a1["SLEEVE"].edge_len("cap")) < 0.5 and
+          abs(a1["SLEEVE"].edge_len("cap") - a0["SLEEVE"].edge_len("cap")) > 2 and not Gx.design_notes,
+          "winter coat back armhole deepened: the back lining follows the shell, and sleeve and sleeve "
+          "lining are both re-drafted (cap %.0f -> %.0f mm)" % (
+              a0["SLEEVE"].edge_len("cap"), a1["SLEEVE"].edge_len("cap")))
+    bad, n, lin = [], 0, 0
+    for g in BUILDERS:
+        G0 = W.build_garment(g, rw, mw)
+        L0 = {(pc.name, e): pc.edge_len(e) for pc in G0.pieces for e in pc.edge_names()}
+        for att, oth, n_, mode in attached_seams(G0, L0):
+            for pn, en in oth:
+                _, _, Gx = pulled(g, pn, en, 10.0)
+                n += 1
+                mis = [x for x in Gx.design_notes if ("too long" in x or "too short" in x or "longer against" in x)
+                       and "LINING" not in x]
+                lin += any("LINING" in x for x in Gx.design_notes)
+                if mis:
+                    bad.append("%s %s %s: %s" % (g, pn, en, mis[0][:120]))
+    for b_ in bad[:8]:
+        print("        " + b_)
+    check(not bad, "all garments: after a 10 mm pull on each of %d edges that a sleeve, collar, hood or "
+          "waistband is sewn to, that piece still fits the shell (%d of the pulls leave a note about a "
+          "lining seam on the lined coats)" % (n, lin))
     area = lambda pts: abs(sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
                                for i in range(len(pts)))) / 2
     check(area(fr.cutline) > area(fr.seam) > area(fr0.seam), "the cut line follows the edited seam line")

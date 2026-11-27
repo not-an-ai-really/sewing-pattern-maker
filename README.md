@@ -119,8 +119,13 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
   back side seam, front edge and facing, the two inseams, shoulder and shoulder ...) gets
   the same move on its own piece, shown with a diamond, so the seam still fits. Untick
   "Move the matching seams too" to change one side only.
-- A red note appears when something no longer matches: a seam of three or more edges (a
-  collar on a changed neckline, a sleeve in a changed armhole) is not moved automatically.
+- **Sewn-on pieces are re-drafted.** Change an armhole and the sleeve cap is made taller
+  or flatter until it fits again with the same ease; change a neckline and the collar,
+  collar stand (and the collar on it), neckband or hood is lengthened or shortened to it;
+  change the trouser waist and both waistband halves follow. Facings and linings drawn on
+  the same line as the shell move with it.
+- A red note appears when something still does not match: two-piece sleeves and some
+  lining seams are not followed yet (see `IMPROVEMENTS.md`).
 
 Save writes the design into the person's file under `"design"` (see `tools/design.py`); the
 next build uses it, lists it under "before you sew" in the booklet, and the stamp code on
@@ -295,6 +300,10 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-10** — design: sleeves, collars, stands, neckbands, hoods and waistbands are
+  re-drafted to a changed armhole / neckline / waist, and facings and linings on the
+  shell's line move with it. `IMPROVEMENTS.md` lists what is still to do.
 
 - **2026-11-10** — print: labels are placed page by page (`tools/labels.py`): no word
   crosses a join or hides a page number, no white boxes over the drawing; heavy cut line,
