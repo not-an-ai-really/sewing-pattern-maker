@@ -1856,74 +1856,14 @@ def gui():
         return i, geom, w, h
 
     def showp(path, i):
+        """The shared projector viewer (keystone.Viewer): B blanks, L switches the room light."""
+        import keystone
         files = viewer_files(path)
         if not files:
             messagebox.showerror(APP_NAME, "No pictures to show in %s." % path)
             return
-        x, y, w, h, _ = mons[i]
-        view = tk.Toplevel(root)
-        view.overrideredirect(True)
-        view.geometry("%dx%d+%d+%d" % (w, h, x, y))
-        view.configure(bg="black", cursor="none")
-        view.attributes("-topmost", True)
-        image_label = tk.Label(view, bg="black", bd=0, highlightthickness=0)
-        image_label.pack(fill="both", expand=True)
-        state = {"i": 0, "blank": False}
-
-        def load(n):
-            state["i"] = n % len(files)
-            state["blank"] = False
-            im = Image.open(files[state["i"]]).convert("RGB")
-            if im.size != (w, h):
-                scale = min(w / im.width, h / im.height)
-                sized = im.resize((max(1, int(round(im.width * scale))),
-                                   max(1, int(round(im.height * scale)))), Image.LANCZOS)
-                canvas = Image.new("RGB", (w, h))
-                canvas.paste(sized, ((w - sized.width) // 2, (h - sized.height) // 2))
-                im = canvas
-            photo = ImageTk.PhotoImage(im)
-            image_label.configure(image=photo)
-            image_label.image = photo
-            plog.configure(text="Showing %d/%d: %s on screen %d.  Right/Space = next, Left = back, "
-                           "B = blank, Esc = close." % (state["i"] + 1, len(files),
-                                                        os.path.basename(files[state["i"]]), i + 1))
-
-        def blank_screen():
-            if state["blank"]:
-                load(state["i"])
-                return
-            state["blank"] = True
-            image_label.configure(image="")
-            image_label.image = None
-            plog.configure(text="Screen blanked. Press B to bring the picture back.")
-
-        def close_view():
-            try:
-                view.grab_release()
-            except Exception:
-                pass
-            view.destroy()
-            plog.configure(text="Viewer closed.")
-
-        for key_ in ("<Right>", "<space>", "<Next>", "<Down>"):
-            view.bind(key_, lambda e: load(state["i"] + 1))
-        for key_ in ("<Left>", "<BackSpace>", "<Prior>", "<Up>"):
-            view.bind(key_, lambda e: load(state["i"] - 1))
-        view.bind("<Home>", lambda e: load(0))
-        view.bind("<End>", lambda e: load(len(files) - 1))
-        view.bind("<b>", lambda e: blank_screen())
-        view.bind("<B>", lambda e: blank_screen())
-        view.bind("<Escape>", lambda e: close_view())
-        view.bind("q", lambda e: close_view())
-        view.bind("Q", lambda e: close_view())
-        view.protocol("WM_DELETE_WINDOW", close_view)
-        load(0)
-        view.update_idletasks()
-        view.focus_force()
-        try:
-            view.grab_set()
-        except Exception:
-            pass
+        keystone.Viewer(files, mons[i][:4], parent=root, style=pstyle.get(), grab=True,
+                        status=lambda t: plog.configure(text=t + "  (screen %d)" % (i + 1)))
 
     def do_calibrate():
         try:
@@ -1968,9 +1908,7 @@ def gui():
         import design
         kdir = os.path.join(out_dir(who), *design.folder(load_person(who), key).split("/"))
         pieces = os.path.join(kdir, "pieces")
-        style = pstyle.get()
-        frames = os.path.join(kdir, "frames_%s_%dx%d_%s" % (
-            style, w, h, geom_tag(geom)))
+        frames = os.path.join(kdir, "frames_%dx%d_%s" % (w, h, geom_tag(geom)))
         staging = frames + ".building"
         plog.configure(text="Preparing the pictures for %s..." % GLABEL[key])
 
@@ -1982,7 +1920,7 @@ def gui():
             if os.path.isdir(staging):
                 shutil.rmtree(staging)
             try:
-                ks.main(["tile"] + geom + ["--w", str(w), "--h", str(h), "--style", style,
+                ks.main(["tile"] + geom + ["--w", str(w), "--h", str(h), "--style", "classic",
                          "--out", staging, pieces])
             except (Exception, SystemExit):
                 shutil.rmtree(staging, ignore_errors=True)

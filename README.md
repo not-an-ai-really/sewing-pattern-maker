@@ -281,6 +281,17 @@ cannot mix old and new rulers.
 Any viewer that shows a picture full-screen without cropping works: a laptop over HDMI,
 a USB stick in the projector, or screen-casting.
 
+**Cutting-mat method.** `python tools\keystone.py matcal W H --mat 24x18in --out calib.json`
+projects a grid the size of a rectangle of your cutting mat through four corners: Tab picks a
+corner, the arrow keys move it (Shift: 10 px) until every projected line lies on the mat's
+printed line, Enter saves. Then use `--calib calib.json` instead of `--span` with `gauge` and
+`tile`. No tape and no typing; it handles a tilted projector like the tape method.
+
+**The viewer** (`keystone.py show`, and the app's): Right/Space next, Left back, Home/End,
+**B** blank, **L** room light (classic, bright, worklight; frames are made in the classic style
+and recoloured on the spot), Esc close. `tile --mirror` adds a mirror image of every piece,
+for the second of a pair cut from a single layer (its words read backwards).
+
 **Tape method (tilted projector).** A yardstick shows tilt but can't fix it. Project
 `python tools\keystone.py calibrate W H --out out\calib.png`, tape-measure the 5 lengths
 between the numbered corner brackets in mm (sides 1→2, 2→3, 3→4, 4→1 and the diagonal
@@ -336,6 +347,10 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — projector (item 13, part): calibration on a cutting mat (`matcal`,
+  `--calib`), one viewer for the app and `keystone show` with a live room-light switch (L),
+  `tile --mirror`.
 
 - **2026-11-27** — fabric awareness (item 12): stripe and plaid matching in the layouts with
   MATCH lines and the extra yardage; the T-shirt's knit stretch sets its neckband, with a

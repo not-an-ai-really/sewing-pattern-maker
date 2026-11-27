@@ -468,8 +468,59 @@ def cmd_calibrate(args):
           (path, args.w, args.h))
 
 
+def parse_mat(text):
+    """'24x18in', '60x45cm', '600x450' (mm) -> (width mm, height mm)."""
+    t = str(text).strip().lower().replace(" ", "")
+    unit = 1.0
+    for suf, f in (("mm", 1.0), ("cm", 10.0), ("in", MM_PER_INCH)):
+        if t.endswith(suf):
+            t, unit = t[:-len(suf)], f
+            break
+    try:
+        a, b = (float(v) * unit for v in t.split("x"))
+    except ValueError:
+        raise SystemExit("mat size: like 24x18in, 60x45cm or 600x450 (mm)")
+    if a <= 0 or b <= 0:
+        raise SystemExit("mat size must be positive")
+    return a, b
+
+
+def mat_quad(pts_px, mat_mm, w, h):
+    """Calibration on a cutting mat: pts_px are the display positions (px) that land on the
+    corners of a mat_mm = (W, H) rectangle of the mat's printed grid (1 top-left, 2 top-right,
+    3 bottom-right, 4 bottom-left, seen from where you stand). The mat defines the fabric
+    coordinates; returns the fabric quad (mm) of the display's four corners, what --corners
+    gives, so everything downstream (gauge, tile) works the same."""
+    Wm, Hm = mat_mm
+    H, _ = solve_homography(np.asarray(pts_px, float), np.array([[0, 0], [Wm, 0], [Wm, Hm], [0, Hm]], float))
+    return np.asarray(apply_homography(H, np.array(display_corners(w, h), float)), float)
+
+
+def write_calib(path, quad, w, h, how):
+    import json
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"w": int(w), "h": int(h), "quad": np.asarray(quad, float).round(3).tolist(), "how": how}, f, indent=1)
+
+
+def read_calib(path, w=None, h=None):
+    import json
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    if w and h and (int(d["w"]), int(d["h"])) != (int(w), int(h)):
+        raise SystemExit("%s was made for a %d x %d display, not %d x %d" % (path, d["w"], d["h"], w, h))
+    q = np.array(d["quad"], float)
+    ok, msg = quads_well_ordered(q, "calibration file")
+    if not ok:
+        raise SystemExit(msg)
+    return q
+
+
 def _fabric_quad(args):
-    """4 fabric corners (mm) from --span (level projector), --corners or --sides."""
+    """4 fabric corners (mm) from --span (level projector), --corners, --sides or --calib."""
+    if getattr(args, "calib", None):
+        if any(getattr(args, n, None) for n in ("span", "corners", "sides")):
+            raise SystemExit("give only one of --span, --corners, --sides, --calib")
+        return read_calib(args.calib, args.w, args.h)
     given = [n for n in ("span", "corners", "sides") if getattr(args, n, None)]
     if not given:
         raise SystemExit("say how big the light is on the floor: --span WIDTH_MM (level "
@@ -1015,6 +1066,117 @@ def list_monitors():
     return [(0, 0, w, h, True)]
 
 
+STYLE_ORDER = ("classic", "bright", "worklight")
+
+
+class Viewer:
+    """The full-screen projector viewer, for keystone show and the app. Each frame fills the
+    monitor exactly (no zoom, crop or transition). Keys: Right / Space / Down / PgDn next,
+    Left / Backspace / Up / PgUp back, Home / End, B blank the light, L room light (classic
+    -> bright -> worklight: frames made in the classic style are recoloured on the spot,
+    frames.json beside them gives their scale), Esc / Q close.
+    rect: (x, y, w, h) of the monitor. parent: a Tk window (the app) or None (a root of its
+    own). status(text): where to say what is shown."""
+
+    def __init__(self, files, rect, parent=None, style=None, status=None, on_close=None, grab=False):
+        import json
+        import tkinter as tk
+        self.files, self.status, self.on_close = list(files), status or (lambda t: None), on_close
+        self.x, self.y, self.w, self.h = rect
+        meta = {}
+        try:
+            with open(os.path.join(os.path.dirname(self.files[0]), "frames.json"), encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError, IndexError):
+            pass
+        self.base = meta.get("style", "classic")
+        self.ppm = meta.get("px_per_mm")
+        self.style = style if (style in STYLES and self.base == "classic" and self.ppm) else self.base
+        self.i, self.blank = 0, False
+        self.own_root = parent is None
+        self.win = tk.Tk() if parent is None else tk.Toplevel(parent)
+        if parent is not None:
+            self.win.overrideredirect(True)
+            self.win.attributes("-topmost", True)
+        self.win.configure(bg="black", cursor="none")
+        self.win.geometry("%dx%d+%d+%d" % (self.w, self.h, self.x, self.y))
+        if parent is None:
+            self.win.update_idletasks()
+            self.win.attributes("-fullscreen", True)
+        self.label = tk.Label(self.win, bg="black", bd=0, highlightthickness=0)
+        self.label.pack(fill="both", expand=True)
+        for k in ("<Right>", "<space>", "<Next>", "<Down>"):
+            self.win.bind(k, lambda e: self.load(self.i + 1))
+        for k in ("<Left>", "<BackSpace>", "<Prior>", "<Up>"):
+            self.win.bind(k, lambda e: self.load(self.i - 1))
+        self.win.bind("<Home>", lambda e: self.load(0))
+        self.win.bind("<End>", lambda e: self.load(len(self.files) - 1))
+        for k in ("b", "B"):
+            self.win.bind(k, lambda e: self.toggle_blank())
+        for k in ("l", "L"):
+            self.win.bind(k, lambda e: self.next_style())
+        for k in ("<Escape>", "q", "Q"):
+            self.win.bind(k, lambda e: self.close())
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        self.load(0)
+        self.win.update_idletasks()
+        self.win.focus_force()
+        if grab:
+            try:
+                self.win.grab_set()
+            except Exception:
+                pass
+
+    def frame(self, n):
+        """The picture for frame n as shown (PIL RGB, the monitor's size)."""
+        im = Image.open(self.files[n % len(self.files)]).convert("RGB")
+        if self.style != self.base and self.ppm:
+            im = Image.fromarray(restyle(np.asarray(im), self.style, self.ppm))
+        if im.size != (self.w, self.h):
+            s_ = min(self.w / im.width, self.h / im.height)
+            r = im.resize((max(1, int(round(im.width * s_))), max(1, int(round(im.height * s_)))), Image.LANCZOS)
+            im = Image.new("RGB", (self.w, self.h))
+            im.paste(r, ((self.w - r.width) // 2, (self.h - r.height) // 2))
+        return im
+
+    def load(self, n):
+        from PIL import ImageTk
+        self.i, self.blank = n % len(self.files), False
+        photo = ImageTk.PhotoImage(self.frame(self.i))
+        self.label.configure(image=photo)
+        self.label.image = photo
+        self.status("Showing %d/%d: %s (%s light). Right/Space = next, Left = back, B = blank, "
+                    "L = room light, Esc = close." % (self.i + 1, len(self.files),
+                                                     os.path.basename(self.files[self.i]), self.style))
+
+    def toggle_blank(self):
+        if self.blank:
+            self.load(self.i)
+            return
+        self.blank = True
+        self.label.configure(image="")
+        self.label.image = None
+        self.status("Screen blanked. Press B to bring the picture back.")
+
+    def next_style(self):
+        if self.base != "classic" or not self.ppm:
+            self.status("These frames were made in the %s style: remake them in the classic style to "
+                        "switch the room light here." % self.base)
+            return
+        self.style = STYLE_ORDER[(STYLE_ORDER.index(self.style) + 1) % len(STYLE_ORDER)]
+        self.load(self.i)
+
+    def close(self):
+        try:
+            self.win.grab_release()
+        except Exception:
+            pass
+        self.win.destroy()
+        self.status("Viewer closed.")
+        if self.on_close:
+            self.on_close()
+
+
 def cmd_show(args):
     """Full-screen viewer for the projector: each frame fills the chosen monitor exactly
     (no zoom, crop, transition or cursor). Right/Space = next, Left/Backspace = back,
@@ -1045,50 +1207,121 @@ def cmd_show(args):
               "(fine if the calibration sheet was shown the same way), but for the sharpest "
               "lines calibrate and tile at %d x %d." % (fw, fh, idx, w, h, w, h))
 
+    v = Viewer(files, (x, y, w, h), style=getattr(args, "style", None), status=print)
+    if args.auto_close:
+        v.win.after(int(args.auto_close * 1000), v.win.destroy)
+    v.win.mainloop()
+
+
+def cmd_matcal(args):
+    """Calibrate on a cutting mat: a grid the size of a rectangle of the mat (--mat) is
+    projected through four movable corners. Tab picks a corner, the arrow keys move it 1 px
+    (Shift: 10), until every projected line lies on the mat's printed line; Enter saves the
+    calibration (--out, for gauge / tile --calib), Esc leaves without saving."""
     import tkinter as tk
-    from PIL import ImageTk
+    mons = list_monitors()
+    idx = args.monitor if args.monitor is not None else next((i for i, m in enumerate(mons) if not m[4]), 0)
+    x, y, w, h, _ = mons[idx]
+    if (args.w, args.h) != (w, h):
+        print("NOTE: monitor %d is %d x %d; calibrating for %d x %d as asked." % (idx, w, h, args.w, args.h))
+    W_, H_ = args.w, args.h
+    mat = parse_mat(args.mat)
+    metric = args.mat.strip().lower().endswith(("cm", "mm"))
+    step = 10.0 if metric else MM_PER_INCH
+    a = mat[0] / mat[1]
+    bw = min(0.6 * W_, 0.6 * H_ * a)
+    bh = bw / a
+    pts = [[(W_ - bw) / 2, (H_ - bh) / 2], [(W_ + bw) / 2, (H_ - bh) / 2],
+           [(W_ + bw) / 2, (H_ + bh) / 2], [(W_ - bw) / 2, (H_ + bh) / 2]]
     root = tk.Tk()
     root.configure(bg="black", cursor="none")
     root.geometry("%dx%d+%d+%d" % (w, h, x, y))
     root.update_idletasks()
     root.attributes("-fullscreen", True)
-    lab = tk.Label(root, bg="black", bd=0, highlightthickness=0)
-    lab.pack(fill="both", expand=True)
-    state = {"i": 0}
+    cv = tk.Canvas(root, bg="black", highlightthickness=0)
+    cv.pack(fill="both", expand=True)
+    st = {"k": 0, "saved": False}
 
-    def load(i):
-        state["i"] = i % len(files)
-        im = Image.open(files[state["i"]]).convert("RGB")
-        if im.size != (w, h):
-            s = min(w / im.width, h / im.height)
-            r = im.resize((int(round(im.width * s)), int(round(im.height * s))), Image.LANCZOS)
-            im = Image.new("RGB", (w, h))
-            im.paste(r, ((w - r.width) // 2, (h - r.height) // 2))
-        tkimg = ImageTk.PhotoImage(im)
-        lab.configure(image=tkimg)
-        lab.image = tkimg
-        print("[%d/%d] %s" % (state["i"] + 1, len(files), os.path.basename(files[state["i"]])))
+    def draw():
+        cv.delete("all")
+        Hf, _ = solve_homography(np.array([[0, 0], [mat[0], 0], [mat[0], mat[1]], [0, mat[1]]], float),
+                                 np.array(pts, float))
+        lines = []
+        for t in np.arange(0, mat[0] + 0.01, step):
+            lines.append(([t, 0], [t, mat[1]]))
+        for t in np.arange(0, mat[1] + 0.01, step):
+            lines.append(([0, t], [mat[0], t]))
+        for a_, b_ in lines:
+            q = apply_homography(Hf, np.array([a_, b_], float))
+            cv.create_line(q[0][0], q[0][1], q[1][0], q[1][1], fill="#ffeb00", width=1)
+        for i, (px, py) in enumerate(pts):
+            r = 12 if i == st["k"] else 7
+            cv.create_oval(px - r, py - r, px + r, py + r, outline="#ffeb00" if i == st["k"] else "#888888", width=3)
+            cv.create_text(px + 16, py + 16, text=str(i + 1), fill="#ffeb00", font=("Segoe UI", 16, "bold"))
+        cv.create_text(W_ / 2, 30, fill="#ffffff", font=("Segoe UI", 14),
+                       text="Lay the projected grid on the mat's lines: Tab = next corner, arrows = move 1 px "
+                            "(Shift: 10), Enter = save, Esc = cancel. Corner 1 = top left of the %s x %s rectangle."
+                            % (("%.0f cm" % (mat[0] / 10)) if metric else ("%.0f in" % (mat[0] / MM_PER_INCH)),
+                               ("%.0f cm" % (mat[1] / 10)) if metric else ("%.0f in" % (mat[1] / MM_PER_INCH))))
 
-    for key in ("<Right>", "<space>", "<Next>", "<Down>"):
-        root.bind(key, lambda e: load(state["i"] + 1))
-    for key in ("<Left>", "<BackSpace>", "<Prior>", "<Up>"):
-        root.bind(key, lambda e: load(state["i"] - 1))
-    root.bind("<Home>", lambda e: load(0))
-    for key in ("<Escape>", "q", "Q"):
-        root.bind(key, lambda e: root.destroy())
+    def move(dx, dy, big):
+        f = 10 if big else 1
+        pts[st["k"]][0] += dx * f
+        pts[st["k"]][1] += dy * f
+        draw()
+
+    def nxt(e=None):
+        st["k"] = (st["k"] + 1) % 4
+        draw()
+        return "break"
+
+    def save(e=None):
+        q = mat_quad(pts, mat, W_, H_)
+        ok, msg = quads_well_ordered(q, "mat calibration")
+        if not ok:
+            print(msg)
+            return
+        write_calib(args.out, q, W_, H_, "mat %s" % args.mat)
+        st["saved"] = True
+        root.destroy()
+
+    for key, (dx, dy) in (("Left", (-1, 0)), ("Right", (1, 0)), ("Up", (0, -1)), ("Down", (0, 1))):
+        root.bind("<%s>" % key, lambda e, dx=dx, dy=dy: move(dx, dy, bool(e.state & 0x1)))
+    root.bind("<Tab>", nxt)
+    root.bind("<Return>", save)
+    root.bind("<Escape>", lambda e: root.destroy())
     if args.auto_close:
-        root.after(int(args.auto_close * 1000), root.destroy)
-    load(0)
+        root.after(int(args.auto_close * 1000), save)
+    draw()
     root.focus_force()
     root.mainloop()
+    print("calibration saved: %s (use --calib %s with gauge and tile)" % (args.out, args.out)
+          if st["saved"] else "not saved")
+
+
+def _mirrored(path, tmpdir):
+    """A left-right mirror image of a pattern PNG (same dpi), for the second piece of a pair
+    cut from a single layer."""
+    im = Image.open(path)
+    dpi = im.info.get("dpi")
+    out = os.path.join(tmpdir, os.path.splitext(os.path.basename(path))[0] + "_MIRRORED.png")
+    im.transpose(Image.FLIP_LEFT_RIGHT).save(out, **({"dpi": dpi} if dpi else {}))
+    return out
 
 
 def cmd_tile(args):
+    import json
+    import tempfile
     corners = _fabric_quad(args)
     os.makedirs(args.out, exist_ok=True)
     ext = args.ext.lower().lstrip(".")
     total = 0
-    for path in _expand_patterns(args.patterns):
+    paths = _expand_patterns(args.patterns)
+    if getattr(args, "mirror", False):
+        tmpdir = tempfile.mkdtemp()
+        paths = [q for p_ in paths for q in (p_, _mirrored(p_, tmpdir))]
+    rep = None
+    for path in paths:
         frames, rep = render_tiles(path, corners, args.w, args.h, dpi=args.dpi,
                                    rotate=args.rotate, overlap=args.overlap, margin=args.margin,
                                    rulers=not args.no_rulers)
@@ -1103,6 +1336,10 @@ def cmd_tile(args):
             stem, rep["content_mm"][0], rep["content_mm"][1], len(frames),
             "" if len(frames) == 1 else "s", rep["nx"], rep["ny"],
             ", rotated 90 deg" if rep["rot"] else ""))
+    if rep is not None:                           # the viewer recolours classic frames live (L)
+        with open(os.path.join(args.out, "frames.json"), "w", encoding="utf-8") as f:
+            json.dump({"style": args.style or "classic", "px_per_mm": rep["px_per_mm"],
+                       "w": args.w, "h": args.h}, f)
     print("usable area per frame %.0f x %.0f mm%s; %d frames in %s" %
           (rep["usable_mm"][0], rep["usable_mm"][1],
            "" if args.no_rulers else " (inch rulers along the bottom and left)", total, args.out))
@@ -1475,6 +1712,62 @@ def cmd_selftest(args):
         "bottom edge y=500mm within 2mm (got row %d)" % t1: bot_ok,
         "asymmetric marker not mirrored": marker_ok,
     }
+    # IMPROVEMENTS.md, 13: calibration on a cutting mat, calibration files, the viewer's
+    # room-light switch, mirrored frames
+    import json
+    import tempfile
+    import types
+    Wd, Hd = 1920, 1080
+    truth = np.array([[-35.0, 12.0], [1180.0, -20.0], [1215.0, 690.0], [-10.0, 655.0]])   # a tilted light
+    Ht, _ = solve_homography(np.array(display_corners(Wd, Hd), float), truth)
+    Hinv = np.linalg.inv(Ht)
+    a0, b0, mw, mh = 140.0, 95.0, 24 * MM_PER_INCH, 18 * MM_PER_INCH                       # where the mat lies
+    nudged = apply_homography(Hinv, np.array([[a0, b0], [a0 + mw, b0], [a0 + mw, b0 + mh], [a0, b0 + mh]]))
+    got = mat_quad(nudged, parse_mat("24x18in"), Wd, Hd) + [a0, b0]
+    mat_err = float(np.abs(got - truth).max())
+    tmpd = tempfile.mkdtemp()
+    cf = os.path.join(tmpd, "calib.json")
+    write_calib(cf, got - [a0, b0], Wd, Hd, "mat 24x18in")
+    via = _fabric_quad(types.SimpleNamespace(calib=cf, span=None, corners=None, sides=None, w=Wd, h=Hd))
+    wrong_size = False
+    try:
+        read_calib(cf, 1280, 720)
+    except SystemExit:
+        wrong_size = True
+    checks["a grid laid on a 24 x 18 in cutting mat gives the projector's quad (max %.3f mm off)" % mat_err] = \
+        mat_err < 0.5
+    checks["the calibration file reads back through --calib, and refuses another display size"] = \
+        bool(np.allclose(via, got - [a0, b0], atol=0.01) and wrong_size)
+    # the viewer recolours a classic frame for the room light (no window needed for this)
+    fr_ = np.zeros((120, 160, 3), np.uint8)
+    fr_[20:100, 30:130] = 255
+    fr_[59:61, 40:120] = 0                    # a 2 px line drawn on the piece
+    fpath = os.path.join(tmpd, "f_frame.png")
+    Image.fromarray(fr_).save(fpath)
+    with open(os.path.join(tmpd, "frames.json"), "w") as f:
+        json.dump({"style": "classic", "px_per_mm": 1.0}, f)
+    v = Viewer.__new__(Viewer)
+    v.files, v.w, v.h, v.base, v.ppm, v.style = [fpath], 160, 120, "classic", 1.0, "bright"
+    bright = np.asarray(v.frame(0))
+    v.style = "classic"
+    plain = np.asarray(v.frame(0))
+    checks["the viewer's L key: a classic frame shown in the bright-room style (yellow lines on black)"] = \
+        bool(plain[50, 80].sum() > 600 and bright[50, 80].sum() < 60 and bright[60, 80][0] > 200 and bright[60, 80][2] < 60)
+    # tile --mirror: a mirrored copy of every piece, and frames.json for the viewer
+    pat = os.path.join(tmpd, "piece.png")
+    pim = Image.new("RGB", (400, 300), "black")
+    ImageDraw.Draw(pim).polygon([(40, 40), (360, 40), (360, 260), (100, 260)], fill="white")
+    pim.save(pat, dpi=(100, 100))
+    outd = os.path.join(tmpd, "frames")
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):
+        cmd_tile(types.SimpleNamespace(patterns=[pat], calib=cf, span=None, corners=None, sides=None, w=Wd, h=Hd,
+                                       dpi=None, rotate="0", overlap=40.0, margin=15.0, no_rulers=False, ext="png",
+                                       style="classic", mirror=True, out=outd))
+    made = sorted(os.listdir(outd))
+    checks["tile --mirror: each piece and its mirror image, plus frames.json for the viewer (%s)" % ", ".join(made)] = \
+        "piece_frame.png" in made and "piece_MIRRORED_frame.png" in made and "frames.json" in made
     for name, okk in checks.items():
         print("  [%s] %s" % ("PASS" if okk else "FAIL", name))
     ok_all = all(checks.values())
@@ -1507,6 +1800,7 @@ def main(argv=None):
                        help='5 tape-measured lengths "s12 s23 s34 s41 d13" in mm '
                             "(the 4 sides in 1->2->3->4 order + the 1->3 "
                             "diagonal) — solves the keystone of a tilted projector")
+        p.add_argument("--calib", help="a calibration file from matcal (or the app)")
         p.add_argument("--w", type=int, required=True, help="projector width in px")
         p.add_argument("--h", type=int, required=True, help="projector height in px")
 
@@ -1538,6 +1832,9 @@ def main(argv=None):
     ptl.add_argument("--ext", default="png", choices=("png", "jpg"), help="frame file type")
     ptl.add_argument("--style", default="classic", choices=list(STYLES),
                      help="; ".join("%s = %s" % (k, v[0]) for k, v in STYLES.items()))
+    ptl.add_argument("--mirror", action="store_true",
+                     help="also a mirror image of every piece (the second of a pair cut from a single "
+                          "layer; its words read backwards)")
     ptl.add_argument("--out", default="frames", help="output folder")
     ptl.set_defaults(fn=cmd_tile)
 
@@ -1553,8 +1850,18 @@ def main(argv=None):
     psh.add_argument("--monitor", type=int, default=None,
                      help="display index from --list (default: first non-primary display)")
     psh.add_argument("--list", action="store_true", help="list displays and their resolutions")
+    psh.add_argument("--style", choices=list(STYLES), help="room light to start with (L switches it)")
     psh.add_argument("--auto_close", type=float, default=0.0, help=argparse.SUPPRESS)
     psh.set_defaults(fn=cmd_show)
+
+    pm = sub.add_parser("matcal", help="calibrate by laying a projected grid on a cutting mat")
+    pm.add_argument("w", type=int, help="projector width in px")
+    pm.add_argument("h", type=int, help="projector height in px")
+    pm.add_argument("--mat", default="24x18in", help="the mat rectangle to line up: 24x18in, 60x45cm")
+    pm.add_argument("--monitor", type=int, default=None)
+    pm.add_argument("--out", default="calib.json")
+    pm.add_argument("--auto_close", type=float, default=0.0, help=argparse.SUPPRESS)
+    pm.set_defaults(fn=cmd_matcal)
 
     pv = sub.add_parser("verify", help="200 mm square + D100 circle scale-test sheet")
     calib_args(pv)

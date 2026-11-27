@@ -276,6 +276,16 @@ neckband length changes with the stretch number.
 
 ## 13. Projector: steer from the viewer
 
+**Partly done 2026-11-27.** Done: 1 (one viewer: `keystone.Viewer`, used by `show` and the
+app), 2 (calibrate on the mat: `keystone.py matcal`, a `--calib` file for gauge / tile; the
+selftest recovers a tilted projector's quad exactly from the four nudged corners), 5 (switch
+the room light live: L; frames are made in the classic style, `frames.json` beside them
+gives their scale), and a mirror image of every piece (`tile --mirror`, made before the warp
+so it is true on the fabric). Still to do: the mat calibration in the app (a fourth "aiming"
+choice; `matcal` opens a Tk root of its own, so it needs a Toplevel version), 3 (warp at
+show time, so the pattern can be panned and turned live), 4 (project the cutting layout),
+6 (calibrate from a photo).
+
 **Missing.** The viewer goes next / back / first / last / blank and nothing else. A tilted
 projector is calibrated by tape-measuring five lengths and typing them in. Frames are made
 piece by piece; a big piece is tiled and the fabric slid to chalked marks. There is no
