@@ -46,7 +46,7 @@ start out\wardrobe\index.html                   :: booklets: what to buy, how to
 | Paper patterns to tape together | — | `python tools\paper.py [--only ...] [--paper a4] [--pieces H3 H6] [--no-blanks]` | `out\wardrobe\<garment>\print\<garment>_letter.pdf` |
 | Project onto fabric (level projector) | — | `python tools\keystone.py gauge --span 1200 --w 1920 --h 1080 --out out\gauge.png` then `python tools\keystone.py tile --span 1200 --w 1920 --h 1080 --out out\wardrobe\shirt\frames out\wardrobe\shirt\pieces` | a yardstick gauge sheet, then full-screen frames with inch rulers; show with `python tools\keystone.py show <folder>` |
 | Project with a tilted projector | — | the same with `--sides "s12 s23 s34 s41 d13"` after `keystone.py calibrate W H` | frames corrected for the keystone |
-| Looser / tighter fit, longer / shorter | `GARMENT_BLOCK` in `tools\drafting.py` (ease, armhole depth, shoulder, back length per garment) | `python tools\wardrobe.py --check`, then build | seam checks first, then the files |
+| Looser / tighter fit, longer / shorter | `GARMENT_BLOCK` in `tools\drafting.py` (ease, armhole depth, shoulder, back length per garment; the back length is for a 1880 mm tall reference body, and the part below the waist scales with each person's height) | `python tools\wardrobe.py --check`, then build | seam checks first, then the files |
 | Pocket sizes, hems, cuffs, collar height, sleeve length | the constants at the top of that garment's builder in `tools\garments.py` or `tools\coats.py` | same | same |
 | A new garment | a `make_<name>(m)` builder (copy the nearest one) registered in `BUILDERS` | same | it appears everywhere automatically |
 | Just the skirt / waistband block | — | `python tools\pattern_tool.py make-skirt ...` | single PNGs, see `--help` |
@@ -300,6 +300,14 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-27** — lengths follow height. Tops, jackets and coats used to end a fixed
+  distance from the back neck, so the shorter the person, the further the hem hung below
+  the waist (a shirt reached 384 mm below the waist at 1600 mm tall, 283 mm at 1990 mm).
+  Now the waist is at the person's back length and the length below it scales with height
+  (`drafting.garment_length`); the 1880 mm reference body's patterns are unchanged. The
+  blouse's waist-to-hip default is 12.3% of height instead of 200 mm. `sweep.py` checks
+  every garment at three heights.
 
 - **2026-11-10** — design: sleeves, collars, stands, neckbands, hoods and waistbands are
   re-drafted to a changed armhole / neckline / waist, and facings and linings on the

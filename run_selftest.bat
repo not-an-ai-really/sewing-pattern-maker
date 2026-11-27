@@ -3,7 +3,7 @@ rem Headless self-tests (no projector needed):
 rem   1. keystone: homography + inverse warp round-trip, --sides handedness, fit, tiling
 rem   2. pattern_tool: rendered skirt / vest / collar / jacket geometry vs drafted dimensions
 rem   3. wardrobe: seam-length checks for every garment (no files written)
-rem   4. sweep: every garment for ~50 made-up bodies (sizes, shapes, fit styles)
+rem   4. sweep: every garment for ~50 made-up bodies (sizes, shapes, fit styles); lengths follow height
 rem   5. fit: the sample measurement files pass the measurement checks
 rem   6. paper: page scale 1:1, nesting without overlaps, a 2-piece PDF, a 36 in roll
 rem   7. export: SVG + DXF of the shirt read back: sizes true, same layout in both

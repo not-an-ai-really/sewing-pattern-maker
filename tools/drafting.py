@@ -433,8 +433,9 @@ GARMENT_BLOCK = {
     # body waist (the side seams flare for a belly when the chest width can't give it);
     # sd_extra deepens the armhole;
     # sh_ext extends (+) / narrows (-) the shoulder; sh_drop = shoulder slope; cb_len =
-    # nape to hem.
-    "tee":        dict(ease=90, waist_ease=60, sd_extra=15, neck_extra=12, fnd_extra=22, sh_ext=10,
+    # nape to hem ON THE REFERENCE BODY (LENGTH_REF below): every other body gets
+    # garment_length(), so these are not the lengths a person's pattern comes out at.
+    "tee":       dict(ease=90, waist_ease=60, sd_extra=15, neck_extra=12, fnd_extra=22, sh_ext=10,
                        sh_drop=50, cb_len=780),
     "shirt":      dict(ease=150, waist_ease=100, sd_extra=20, neck_extra=2, fnd_extra=0, sh_ext=15,
                        sh_drop=50, cb_len=800),
@@ -447,10 +448,31 @@ GARMENT_BLOCK = {
 }
 
 
+# The body the cb_len values were drafted and size-checked on (2026-10-17 review).
+LENGTH_REF = dict(height=1880.0, nape_waist=508.0)
+
+
+def garment_length(m, cb_len):
+    """Nape-to-hem length (mm) for this body of a garment that is cb_len long on LENGTH_REF.
+    The waist is drafted at the person's own back length, so that part is theirs; the part
+    below the waist scales with height. (A fixed nape-to-hem length did the opposite: the
+    longer the back, the less was left below the waist, so the shorter the person, the
+    longer the shirt tail.) The reference body gets cb_len unchanged."""
+    h, nw = m.get("height"), m.get("nape_waist")
+    if not h or not nw:
+        return float(cb_len)
+    below = (cb_len - LENGTH_REF["nape_waist"]) * float(h) / LENGTH_REF["height"]
+    return float(nw) + below
+
+
 def block(m, key):
-    """GARMENT_BLOCK[key] (a copy) under the person's fit style and fit corrections, which
-    fit.prepare() put in m["_fit"]. Builders draft from this, never from GARMENT_BLOCK."""
-    return fit.apply_block(m, GARMENT_BLOCK[key])
+    """GARMENT_BLOCK[key] (a copy), its length scaled to the body (garment_length), under the
+    person's fit style and fit corrections, which fit.prepare() put in m["_fit"]. Builders
+    draft from this, never from GARMENT_BLOCK."""
+    g = dict(GARMENT_BLOCK[key])
+    if g.get("cb_len"):
+        g["cb_len"] = garment_length(m, g["cb_len"])
+    return fit.apply_block(m, g)
 
 
 def body_block(m, g):

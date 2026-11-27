@@ -15,7 +15,7 @@ Extra measurements these use (all optional, mm; sensible defaults from the other
   high_bust      under the arms, above the bust: bust - high_bust sets the bust dart size
   apex_depth     high shoulder point (by the neck) straight down to the bust point
   apex_span      bust point to bust point
-  waist_hip      natural waist down to the fullest hip ("seat"), default 200
+  waist_hip      natural waist down to the fullest hip ("seat"), default 12.3% of height (200 mm at 1630)
   skirt_length   waist to hem for the skirt, default 37% of height
   dress_length   back neck to hem for the dress, default 56% of height
 Every builder registers itself in garments.BUILDERS.
@@ -47,7 +47,7 @@ def womens_measurements(m):
     w.setdefault("high_bust", w["bust"] - 50.0)
     w.setdefault("apex_depth", 0.62 * m["nape_waist"] + 10.0)
     w.setdefault("apex_span", w["bust"] / 5.4)
-    w.setdefault("waist_hip", 200.0)
+    w.setdefault("waist_hip", round(0.123 * m["height"]))      # 200 mm at 1630 mm tall
     w.setdefault("skirt_length", round(0.37 * m["height"]) + extra(m, "skirt_length"))
     w.setdefault("dress_length", round(0.56 * m["height"]))
     return w

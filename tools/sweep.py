@@ -19,6 +19,10 @@ very short, plus every fit style and the extreme fit corrections. For each draft
   * the made-up measurements must pass fit.check_measurements without an ERROR (so the
     checker does not reject real people of these sizes)
 
+and, once per garment with a back length: the same man and woman at three heights must get
+a garment that reaches further below the waist the taller they are, in proportion to height
+(length_problems).
+
 Prints a garment x body-group table and the first failures; ends SWEEP PASS / SWEEP FAIL.
 """
 import argparse
@@ -163,6 +167,41 @@ def piece_problems(G, pc):
     return out
 
 
+# ------------------------------------------------------------------ lengths follow height
+
+LENGTH_BODIES = [("man chest 1060", lambda h: man(1060, height=h), (1600.0, 1780.0, 1990.0)),
+                 ("woman bust 1000", lambda h: woman(1000, height=h), (1500.0, 1630.0, 1800.0))]
+
+
+def length_problems(names):
+    """[(group, body, garment, message)]: for every garment that reports a back-neck-to-hem
+    length, the length below the waist must grow with height and stay within 5% of the same
+    fraction of height (a fixed nape-to-hem length once made short people's tops longer)."""
+    fails = []
+    for label, body, heights in LENGTH_BODIES:
+        for gname in names:
+            below = []
+            for h in heights:
+                mm = body(h)
+                try:
+                    G = BUILDERS[gname](fit.prepare(mm, dict(mm), gname))
+                except Exception:                        # noqa: BLE001 — run() reports crashes
+                    below = []
+                    break
+                L = [v for lab, v in G.finished if "back neck to hem" in lab]
+                if not L:
+                    break
+                below.append(L[0] - mm["nape_waist"])
+            if len(below) != len(heights):
+                continue
+            frac = [b / h for b, h in zip(below, heights)]
+            grows = all(b1 > b0 for b0, b1 in zip(below, below[1:]))
+            if not grows or max(frac) > 1.05 * min(frac):
+                fails.append(("length", label, gname, "below the waist at %s mm tall: %s mm" % (
+                    " / ".join("%.0f" % h for h in heights), " / ".join("%.0f" % b for b in below))))
+    return fails
+
+
 # ------------------------------------------------------------------ driver
 
 def run(cases, names, verbose=True):
@@ -224,6 +263,9 @@ def main(argv=None):
         return 0
     names = args.only or list(BUILDERS)
     fails, _ = run(cases, names)
+    lf = length_problems(names)
+    print("lengths follow height: %s" % ("ok" if not lf else "%d garments FAIL" % len(lf)))
+    fails += lf
     for grp, lab, gname, msg in fails[:args.max]:
         print("  [FAIL] %-30s %-15s %s" % (lab, gname, msg))
     if len(fails) > args.max:
