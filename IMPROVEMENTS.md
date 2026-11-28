@@ -596,8 +596,14 @@ output is tracked.
 **Partly done 2026-11-27:** the first part, sleeves. The T-shirt, blouse, dress and pajamas
 all offer short / three-quarter / long (`design.SLEEVE_KINDS`), sized by one rule
 (`drafting.sleeve_size`: three-quarter = 72% of the arm) with each garment's own hem widths;
-the defaults draft exactly as before. Still to do: a sleeve with a cuff or band as a shared
-part, collars and pockets as shared parts, and builders declaring which parts they take.
+the defaults draft exactly as before. 2026-11-28: the sleeve ends too: the shirt's buttoned
+cuff (placket, pleats, CUFF) and a SLEEVE BAND (woven: slips over the hand, the sleeve
+gathered into it; knit: 80% of the sleeve end, sized to the knit's stretch) are drafted once,
+with their steps (`garments.sleeve_with_end`, `sleeve_end_steps`); the shirt uses the shared
+cuff and is unchanged to the last step. The tops declare the sleeves they take
+(`design.PARTS`, `design.TAKES`, `design.takes()` builds their option): the blouse, dress and
+pajamas add long with cuffs and long with a band, the T-shirt a knit band. Still to do: collars
+and pockets as shared parts in the same way.
 
 **Missing.** Design options belong to one garment each (`design.OPTIONS`): the tee has
 short / long sleeves, the blouse short / three-quarter, the shirt cuffs. All the tops share

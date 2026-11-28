@@ -94,9 +94,23 @@ OPTIONS = {
         ("chest_pocket", "Chest pocket", "bool", True, None),
     ],
 }
-# one set of sleeves for every top drafted with a plain one-piece sleeve (drafting.sleeve_size)
+# Shared parts (IMPROVEMENTS.md, 24): each kind is drafted once (garments.sleeve_with_end) and
+# a garment says which kinds it takes; its "sleeves" option lists exactly those.
 SLEEVE_KINDS = [("short", "Short sleeves"), ("three_quarter", "Three-quarter sleeves"), ("long", "Long sleeves")]
-_SLEEVES = _W_SLEEVES = SLEEVE_KINDS
+PARTS = {"sleeve": dict(SLEEVE_KINDS + [("long_cuff", "Long sleeves with buttoned cuffs"),
+                                        ("long_band", "Long sleeves with a band")])}
+_WOVEN_SLEEVES = ["short", "three_quarter", "long", "long_cuff", "long_band"]
+TAKES = {
+    "tee": {"sleeve": ["short", "three_quarter", "long", "long_band"]},     # a knit band, stretched on
+    "blouse": {"sleeve": _WOVEN_SLEEVES},
+    "dress": {"sleeve": _WOVEN_SLEEVES},
+    "pajamas": {"sleeve": _WOVEN_SLEEVES},
+}
+
+
+def takes(garment, part):
+    """[(kind, label)] of a shared part that a garment takes (TAKES)."""
+    return [(k, PARTS[part][k]) for k in TAKES.get(garment, {}).get(part, [])]
 _TROUSERS = [
     ("back_pockets", "Back welt pockets", "bool", True, None),
     ("belt_loops", "Belt loops", "bool", True, None),
@@ -109,7 +123,7 @@ _WORK_COAT = [
 ]
 OPTIONS.update({
     "tee": [
-        ("sleeves", "Sleeves", "choice", "short", _SLEEVES),
+        ("sleeves", "Sleeves", "choice", "short", takes("tee", "sleeve")),
         ("chest_pocket", "Chest pocket", "bool", False, None),
         # how far the knit stretches: 100 mm pulled comfortably across the width becomes
         # 100 + this many mm (35 = 35%); below 20 a knit is too firm for a pull-on T-shirt
@@ -141,14 +155,14 @@ OPTIONS.update({
     "work_coat": list(_WORK_COAT),
     "work_coat_hood": list(_WORK_COAT),
     "pajamas": [
-        ("sleeves", "Sleeves", "choice", "long", SLEEVE_KINDS),
+        ("sleeves", "Sleeves", "choice", "long", takes("pajamas", "sleeve")),
         ("buttons", "Buttons", "int", 5, (4, 7)),
         ("chest_pocket", "Chest pocket", "bool", True, None),
     ],
     "skirt": [("pockets", "In-seam pockets", "bool", True, None)],
-    "blouse": [("sleeves", "Sleeves", "choice", "short", _W_SLEEVES)],
+    "blouse": [("sleeves", "Sleeves", "choice", "short", takes("blouse", "sleeve"))],
     "dress": [
-        ("sleeves", "Sleeves", "choice", "short", _W_SLEEVES),
+        ("sleeves", "Sleeves", "choice", "short", takes("dress", "sleeve")),
         ("patch_pockets", "Patch pockets at the hip", "bool", False, None),
     ],
     "womens_pants": [("drawstring", "Drawstring (with the elastic)", "bool", True, None)],
@@ -1584,6 +1598,28 @@ def selftest():
         walk(0, {})
     check(ok, "%d option combinations of %d garments draft with every seam check passing" % (
         combos, len(OPTIONS)))
+    # shared parts (IMPROVEMENTS.md, 24): the tops take the sleeve kinds TAKES lists, each
+    # drafted once (garments.sleeve_with_end): a cuffed blouse has the shirt's cuff, and the
+    # finished sleeve is as long hemmed, cuffed or banded
+    offered = {g: [v for v, _ in dict((o[0], o[4]) for o in OPTIONS[g])["sleeves"]] for g in TAKES}
+    shirt_cuff = next(pc for pc in W.build_garment("shirt", raw, m).pieces if pc.name == "CUFF")
+    lens, same_cuff = {}, True
+    for g in TAKES:
+        for k in offered[g]:
+            if not k.startswith("long"):
+                continue
+            r = copy.deepcopy(raw)
+            store(r, g, {"sleeves": k}, [])
+            G = W.build_garment(g, r, m)
+            fin = dict(G.finished)
+            lens.setdefault(g, set()).add(round(fin.get("sleeve length", fin.get("sleeve length from shoulder", 0)), 1))
+            cuff = next((pc for pc in G.pieces if pc.name == "CUFF"), None)
+            if k == "long_cuff":
+                same_cuff &= cuff is not None and abs(cuff.edge_len("sleeve edge") - shirt_cuff.edge_len("sleeve edge")) < 0.01
+    check(offered == {g: TAKES[g]["sleeve"] for g in TAKES} and same_cuff and
+          all(len(v) == 1 for g, v in lens.items() if g != "pajamas"),
+          "the tops offer the sleeves they take (%s); a cuffed sleeve has the shirt's cuff; long, cuffed and "
+          "banded sleeves finish the same length" % ", ".join("%s %d" % (g, len(v)) for g, v in offered.items()))
     r = copy.deepcopy(raw)
     store(r, "vest", {"collar": "none", "lower_pockets": False, "chest_pocket": False}, [])
     G = W.build_garment("vest", r, m)

@@ -2655,8 +2655,8 @@ def gui():
             cw_.compare_box.set("Sleeves")
             cw_.compare_now()
             rows_ = cw_.compare_data.get("rows") or []
-            res_.append(("the design window compares the tee's three sleeve lengths (%s)" % ", ".join(n for n, _ in rows_),
-                         [n for n, _ in rows_] == ["SLEEVE"] and len(rows_[0][1]) == 3 and
+            res_.append(("the design window compares the tee's four sleeves (%s)" % ", ".join(n for n, _ in rows_),
+                         [n for n, _ in rows_] == ["SLEEVE", "SLEEVE BAND"] and len(rows_[0][1]) == 4 and
                          len(cw_.winfo_children()) >= 3))
             cw_.destroy()
             dw.destroy()

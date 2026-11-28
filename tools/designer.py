@@ -1546,10 +1546,12 @@ def selftest():
     labs, rows = M.compare("sleeves")
     sl = dict(rows).get("SLEEVE")
     lens = [float(np.ptp(q[:, 1])) for q in sl] if sl and all(q is not None for q in sl) else []
-    check([n for n, _ in rows] == ["SLEEVE"] and len(lens) == 3 and lens[0] < lens[1] < lens[2] and
-          M.options["sleeves"] == "short",
-          "compare the tee's sleeves: only the sleeve changes, short < three-quarter < long (%s mm), and the "
-          "design shown is left as it was" % ", ".join("%.0f" % v for v in lens))
+    band = [q is not None for q in dict(rows).get("SLEEVE BAND", [])]
+    check([n for n, _ in rows] == ["SLEEVE", "SLEEVE BAND"] and len(lens) == 4 and lens[0] < lens[1] < lens[2]
+          and lens[3] < lens[2] and band == [False, False, False, True] and M.options["sleeves"] == "short",
+          "compare the tee's sleeves: the sleeve changes, short < three-quarter < long (%s mm), the banded one "
+          "is shorter by its band, which only it has; the design shown is left as it was"
+          % ", ".join("%.0f" % v for v in lens))
     labs, rows = Model(copy.deepcopy(raw), m, "vest").compare("collar")
     check(labs[0].startswith("Stand") and {n: [q is not None for q in ser] for n, ser in rows} ==
           {"STAND COLLAR": [True, False, False], "COLLAR": [False, True, False]},

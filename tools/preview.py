@@ -561,6 +561,9 @@ def _view(G, back):
             cuff = None
             if "CUFF" in by:
                 cuff = (_short_side(by["CUFF"]), by["CUFF"].edge_len("sleeve edge") / 2 or dims["hw"])
+            elif "SLEEVE BAND" in by:                   # folded in half: both long edges are sewn on
+                bd = by["SLEEVE BAND"]
+                cuff = (bd.edge_len("end") / 4, bd.edge_len("sleeve edge") / 4 or dims["hw"])
             for kind, q, st in _sleeve(dims, arm, back, cuff):
                 shapes += [(kind, q, st), (kind, _mir(q), st)]
         # ---- body

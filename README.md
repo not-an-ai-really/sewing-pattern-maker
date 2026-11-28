@@ -100,7 +100,7 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
 
   | Garment | What you can switch |
   |---|---|
-  | T-shirt | short / three-quarter / long sleeves; add a chest pocket; knit stretch |
+  | T-shirt | short / three-quarter / long sleeves, long with a knit band; add a chest pocket; knit stretch |
   | Shirt | collar on a stand / band collar; long sleeves with cuffs / short; chest pocket |
   | Trousers, shorts | back welt pockets; belt loops |
   | Vest | stand-up / point / no collar; zip / buttons (3-9); lower pockets; flaps; chest pocket |
@@ -109,10 +109,10 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
   | Winter coat | lower pockets; flaps; storm flap |
   | Summer jacket | point collar / collarless; welt pockets |
   | Work coat (both) | chest pockets; chest flaps; lower pockets; storm flap |
-  | Pajamas | short / three-quarter / long sleeves; buttons (4-7); chest pocket |
+  | Pajamas | short / three-quarter / long sleeves, long with buttoned cuffs or a band; buttons (4-7); chest pocket |
   | Skirt | in-seam pockets |
-  | Blouse | short / three-quarter / long sleeves |
-  | Dress | short / three-quarter / long sleeves; add hip patch pockets |
+  | Blouse | short / three-quarter / long sleeves, long with buttoned cuffs or a band |
+  | Dress | short / three-quarter / long sleeves, long with buttoned cuffs or a band; add hip patch pockets |
   | Pull-on pants | drawstring |
 - **Outlines** (every garment): click the dashed stitching line of a piece to add a point,
   drag it (1 mm steps; arrow keys nudge). *Reach* sets how much of the seam follows, so a
@@ -154,11 +154,14 @@ Pin out the folds, measure what you changed, and record it on the app's **Fit an
 corrections** page (or in the `fit` and `adjust` sections of the person's JSON when using
 the command line). Every garment built after that is drafted with the correction.
 
-**Your shape** (the Measurements page, `"figure"` in the person's file): shoulders sloping /
-average / square, tummy flat / average / round, seat flat / average / full, upper arms slim /
-average / full. Each choice presets corrections before any muslin (sloping shoulders: 12 mm
-more slope); the Fit page shows what comes from your shape, and what you type there adds on
-top.
+**Your shape** (the Measurements page, `"figure"` in the person's file, a picture for each
+choice): shoulders sloping / average / square, upper back erect / average / rounded, tummy
+flat / average / round, seat flat / average / full, upper arms slim / average / full. Each
+choice presets corrections before any muslin (sloping shoulders: 12 mm more slope; a rounded
+back: 12 mm more length at the centre back neck, turned about the shoulder point so the
+neckline, the collar and the shoulder seam stay the same; a full seat: the trousers' back
+seam raised and slanted and the back crotch point longer); the Fit page shows what comes
+from your shape, and what you type there adds on top.
 
 The fit style is `slim` (about two thirds of the drafted ease), `regular` or `relaxed`
 (about a third more), set for all garments or for one garment. The 15 corrections cover
@@ -300,21 +303,31 @@ inch rulers along its bottom and left edge.
    ruler whenever you like; if it drifts the projector moved, so put the gauge up again.
 
 The app's **Projector** page walks through the same steps: choose the projector screen, say
-whether it points straight down or is tilted (5 tape lengths or 4 corners), show the
-calibration sheet, show the yardstick gauge, then show the pieces. Its viewer fills the chosen
-screen and takes the keyboard: Right/Space/Down = next, Left/Backspace/Prior/Up = back,
-Home/End = first/last, **B** = blank the light, Esc/Q = close. Frames are rebuilt into a
-separate folder for each garment, style, screen size and geometry, so changing the setup
-cannot mix old and new rulers.
+whether it points straight down, lights a cutting mat (calibrate on the mat, below) or is
+tilted (5 tape lengths or 4 corners), show the yardstick gauge, then show the pieces or the
+cutting layout. The app shows them **live** (`keystone.LiveModel`, also `keystone.py live
+--span .. --w .. --h .. <pieces folder>`): each piece is warped through the calibration as it
+is shown, so nothing is rebuilt after recalibrating. A big piece comes in overlapping parts:
+Space shows the next one and the light says which way to slide the fabric, with the last
+part's edge dashed; Backspace goes back. The arrows move the pattern 50 mm on the floor
+(Shift: 10 mm; the fabric moves with it, the crosses every 150 mm move with the pattern), R
+turns it 90 degrees, M mirrors it (the second of a pair cut from one layer), C puts it back,
++/- line weight, **L** room light, **B** blank, Esc close. **Show the cutting layout** steps
+along every fabric's layout the same way, so the whole layout can be chalked and cut.
+Corners measured with y toward you or away from you give the same picture (the frame is
+turned into one floor frame); before 2026-11-28 the first way, and the mat calibration,
+projected a mirror image.
 
 Any viewer that shows a picture full-screen without cropping works: a laptop over HDMI,
 a USB stick in the projector, or screen-casting.
 
-**Cutting-mat method.** `python tools\keystone.py matcal W H --mat 24x18in --out calib.json`
-projects a grid the size of a rectangle of your cutting mat through four corners: Tab picks a
-corner, the arrow keys move it (Shift: 10 px) until every projected line lies on the mat's
-printed line, Enter saves. Then use `--calib calib.json` instead of `--span` with `gauge` and
-`tile`. No tape and no typing; it handles a tilted projector like the tape method.
+**Cutting-mat method.** In the app: aiming "On a cutting mat", then "Calibrate on the mat".
+On the command line: `python tools\keystone.py matcal W H --mat 24x18in --out calib.json`.
+Either projects a grid the size of a rectangle of your cutting mat through four corners: Tab
+picks a corner, the arrow keys move it (Shift: 10 px) until every projected line lies on the
+mat's printed line, Enter saves. Then use `--calib calib.json` instead of `--span` with
+`gauge`, `tile` and `live`. No tape and no typing; it handles a tilted projector like the tape
+method.
 
 **The viewer** (`keystone.py show`, and the app's): Right/Space next, Left back, Home/End,
 **B** blank, **L** room light (classic, bright, worklight; frames are made in the classic style
@@ -383,6 +396,28 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-28** — shared sleeve ends (item 24, part): the shirt's buttoned cuff and a sleeve
+  band are drafted once (`garments.sleeve_with_end`); `design.TAKES` says which sleeves each
+  top takes: the blouse, dress and pajamas add long sleeves with buttoned cuffs or a band, the
+  T-shirt a knit band sized to its stretch. The shirt's pattern is unchanged.
+
+- **2026-11-28** — the design window (items 16, 20): type a finished measurement under the
+  sketch (for that garment only, undoable); **Compare...** shows one detail across its values,
+  the pieces it changes overlaid.
+
+- **2026-11-28** — your shape (item 15): pictures for the choices; a rounded or erect upper
+  back (`drafting.round_back`) and a full or flat seat in the trousers. Default patterns are
+  unchanged.
+
+- **2026-11-28** — projector (item 13): pieces and cutting layouts shown live (moved, turned,
+  mirrored on the floor), the mat calibration in the app. Fixed: corners measured with y
+  toward you, and every mat calibration, projected a mirror image.
+
+- **2026-11-28** — the sketch (item 9): the sport coat's lapel, side panel and centre back,
+  sleeves that fill the armhole and two-piece sleeves at their full width, cuffs, hoods, pocket
+  flaps, welts and storm flaps. Fixed with it: the sport coat's pocket mouth was shorter or
+  longer sewn than its 170 mm flap (the waist shaping at the side panel seam).
 
 - **2026-11-27** — one set of sleeves (item 24, part): short / three-quarter / long on the
   T-shirt, blouse, dress and pajamas, sized by one rule (`drafting.sleeve_size`).

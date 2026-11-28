@@ -72,6 +72,126 @@ def rect_piece(T, name, w, h, cuts, sa=10.0, info=None, fold_line=None, vertical
     return pc
 
 
+# ------------------------------------------------------------------ shared parts: sleeve ends
+# (IMPROVEMENTS.md, 24) a top takes the sleeves design.TAKES says; one drafting of each kind
+
+CUFF_H, CUFF_UNDER, CUFF_PLEATS = 60.0, 20.0, 30.0     # barrel cuff: height, underlap, two 15 mm pleats
+BAND_H = 40.0                                          # finished height of a sleeve band
+
+
+def sleeve_with_end(G, T, b, m, kind, arm, widths, short_len, B, cap_ease, SA, HEM, cuts, elbow=False,
+                    knit=False):
+    """A one-piece sleeve of any kind a top takes: short / three-quarter / long, hemmed
+    (drafting.sleeve_size); long with a buttoned cuff ("long_cuff": the shirt's placket slit
+    and binding, two pleats, a barrel CUFF); long with a band ("long_band": a folded SLEEVE
+    BAND with no opening, that slips over the hand; a woven sleeve is gathered into it, a
+    knit band is stretched onto the sleeve; knit = how far the knit stretches, 0.35 for 35%).
+    arm: the garment's full sleeve length; the cuff
+    or band takes its height off the sleeve. Returns (sleeve, sleeve base, end): end is None
+    for a hemmed sleeve, else what sleeve_end_steps() and the finished list need."""
+    if kind == "long_cuff":
+        cuff_c = m["wrist"] + 80
+        Wc, SL = cuff_c + CUFF_PLEATS, arm - CUFF_H
+        s = sleeve_base(b, B, Wc, SL, cap_ease)
+        sl = G.add(one_piece_sleeve(T, s, SA, SA, 10.0, cuts, elbow=elbow))
+        sx = Wc / 4                                  # placket slit, back half
+        sl.lines.append(([P(sx, SL), P(sx, SL - 130)], "slit"))
+        sl.texts.append((P(sx + 5, SL - 135), "PLACKET SLIT 130", 11, -90))
+        for k, x0 in enumerate((sx - 35, sx - 70)):
+            for x in (x0, x0 + 15):
+                sl.lines.append(([P(x, SL), P(x, SL - 30)], "dart"))
+            sl.texts.append((P(x0 - 4, SL - 36), "PLEAT", 9, 0))
+        sl.texts = [t for t in sl.texts if t[1] != "HEM LINE"] + [(P(-60, SL - 8), "CUFF SEAM", 12, 0)]
+        sl.info.append("pleats fold toward the slit; slit on the BACK half")
+        cw = cuff_c + CUFF_UNDER
+        cuff = G.add(rect_piece(T, "CUFF", cw, CUFF_H, [("self", 4, "two"), ("interfacing", 2, "two")],
+                                edges=("sleeve edge", "end", "outer", "end"), vertical=False,
+                                info=["finished %.0f x %.0f mm; outer cuffs interfaced" % (cw, CUFF_H)]))
+        cuff.holes.append((P(5, CUFF_H / 2), P(20, CUFF_H / 2)))
+        cuff.buttons.append((P(cw - 10, CUFF_H / 2), 5.5))
+        cuff.label_at = P(cw * 0.5, CUFF_H * 0.45)
+        pl = G.add(rect_piece(T, "PLACKET BINDING", 2 * 130 + 20, 40, [("self", 2, "two")], sa=0.0,
+                              vertical=False, info=["no extra SA: fold lines at 10 / 20 / 30 mm"]))
+        for y in (10, 20, 30):
+            pl.lines.append(([P(0, y), P(280, y)], "fold"))
+        pl.label_at = P(140, 22)
+        G.check("%s cuff = sleeve hem - pleats + underlap" % G.key.replace("_", " "), cw,
+                Wc - CUFF_PLEATS + CUFF_UNDER, 0.5)
+        return sl, s, dict(kind=kind, sl=sl, cuff=cuff, pl=pl, cuff_c=cuff_c, SL=SL, length=SL + CUFF_H)
+    if kind == "long_band":
+        # woven: the band must slip over the hand, and the sleeve gathers 40 mm into it; knit:
+        # the band is 80% of the sleeve end (stretched on) and must stretch over the hand, so
+        # a firm knit gets a longer band and a wider sleeve end
+        hand = m["wrist"] + 75.0
+        if knit:
+            band = max(0.8 * widths["long"], hand / (1.0 + float(knit)))
+            Wc = band / 0.8
+        else:
+            band = max(m["wrist"] + 110, 250.0)
+            Wc = band + 40.0
+        SL = arm - BAND_H
+        s = sleeve_base(b, B, Wc, SL, cap_ease)
+        sl = G.add(one_piece_sleeve(T, s, SA, SA, 10.0, cuts, elbow=elbow))
+        sl.texts = [t for t in sl.texts if t[1] != "HEM LINE"] + [(P(-60, SL - 8), "BAND SEAM", 12, 0)]
+        bd = G.add(rect_piece(T, "SLEEVE BAND", band, 2 * BAND_H, [("self", 2, "two")],
+                              edges=("sleeve edge", "end", "sleeve edge", "end"), fold_line=BAND_H, vertical=False,
+                              info=["fold lengthwise; the ends sew into a ring" +
+                                    ("; stretch runs along the band" if knit else "")]))
+        bd.notch(P(band / 2, 0), "U")
+        bd.notch(P(band / 2, 2 * BAND_H), "U")
+        G.check_min("%s sleeve band slips over the hand (mm)" % G.key.replace("_", " "),
+                    band * (1.0 + float(knit or 0.0)), hand - 0.5)
+        return sl, s, dict(kind=kind, sl=sl, band=bd, band_len=band, knit=knit, SL=SL, length=SL + BAND_H)
+    s = sleeve_base(b, B, *sleeve_size(kind, arm, widths, short_len), cap_ease)
+    sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, cuts, elbow=elbow))
+    return sl, s, None
+
+
+def sleeve_end_steps(G, end, when):
+    """The steps of a cuff or band: when="before" (cuff placket and pleats, sewn flat before
+    the sleeve is set in) or "after" (the cuff or band, once the underarm seam is sewn)."""
+    if not end:
+        return
+    sl = end["sl"]
+    if end["kind"] == "long_cuff":
+        cuff, pl = end["cuff"], end["pl"]
+        if when == "before":
+            G.step("Sleeve plackets",
+                   ["Cut %s up the PLACKET SLIT line. Spread the slit into a straight line and sew one "
+                    "long edge of a %s to it, right sides together, at 10 mm (the stitching only just "
+                    "catches the top of the slit)." % (sl.ref, pl.ref),
+                    "Press the binding over the allowance to the inside along its fold lines and "
+                    "edgestitch it down. At the top, fold the front half of the binding to the inside "
+                    "and stitch a small diagonal across the top of the placket."],
+                   sew=[[(sl, "hem")]], show=[pl])
+            G.step("Sleeve pleats",
+                   ["Fold the two 15 mm PLEATS at the cuff edge toward the placket (each pair of lines "
+                    "meets) and baste them at 8 mm. The cuff edge now measures %.0f mm plus the "
+                    "placket underlap." % end["cuff_c"]],
+                   sew=[[(sl, "hem")]])
+        else:
+            G.step("Cuffs",
+                   ["Sew each cuff pair (one interfaced) right sides together along the ends and "
+                    "outer edge at 10 mm; trim, turn, press.",
+                    "Sew the PLAIN cuff's sleeve edge to the sleeve's wrong side at 10 mm, cuff ends "
+                    "flush with the placket edges. Turn the interfaced cuff's edge under 10 mm, bring "
+                    "it over the seam on the outside and edgestitch all around the cuff."],
+                   sew=[[(cuff, "sleeve edge"), (sl, "hem")], [(cuff, "end"), (cuff, "outer")]])
+    elif when == "after":
+        bd = end["band"]
+        G.step("Sleeve bands",
+               ["Sew the ends of each %s right sides together at 10 mm into a ring and press the seam "
+                "open. Fold it in half lengthwise, wrong sides together, raw edges matching." % bd.ref,
+                ("Pin the band to the sleeve end on the right side, raw edges together, its seam on the "
+                 "underarm seam and the U notch opposite; stretch the band to fit as you sew at 10 mm with "
+                 "a stretch stitch or a serger.") if end["knit"] else
+                ("Gather the sleeve end with two rows of long stitches until it is as long as the band. "
+                 "Pin the band to it on the right side, raw edges together, its seam on the underarm seam "
+                 "and the U notch opposite, and sew at 10 mm."),
+                "Finish the allowances together and press them toward the sleeve."],
+               sew=[[(bd, "end")], [(bd, "sleeve edge"), (sl, "hem")]])
+
+
 def added_patch_pockets(G, T, fr, x, y, w, h, n, name, where, top=30.0, r=14.0):
     """A patch pocket the standard design does not have: its placement on `fr`, the piece,
     and its own sewing step (so call this where that step belongs in the order). On a
@@ -165,10 +285,9 @@ def make_tee(m):
     fr.label_at = P(xf * 0.55, sd + 60)
 
     B = m["bicep"] + 60
-    Wc, SL = sleeve_size(kind, m.get("sleeve", 620.0) + 15 - g["sh_ext"],
-                         {"short": B - 30, "three_quarter": B - 55, "long": m.get("wrist", 170.0) + 50}, 240.0)
-    s = sleeve_base(b, B, Wc, SL, 0.0)
-    sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, [("self", 2, "pair")], elbow=False))
+    sl, s, send = sleeve_with_end(G, T, b, m, kind, m.get("sleeve", 620.0) + 15 - g["sh_ext"],
+                                  {"short": B - 30, "three_quarter": B - 55, "long": m.get("wrist", 170.0) + 50},
+                                  240.0, B, 0.0, SA, HEM, [("self", 2, "pair")], elbow=False, knit=stretch / 100.0)
 
     # neckband: half band on the fold at CF, seam at CB; shorter than the neckline so it hugs
     # (85% for a usual jersey: neckband_ratio)
@@ -202,7 +321,7 @@ def make_tee(m):
     G.check_min("tee waist ease (finished - body waist)", 2 * (b["side_x"](xb, wy) + b["side_x"](xf, wy)) - m["waist_body"], g["waist_ease"] - 1)
 
     G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20),
-                  ("sleeve length from shoulder", s["SL"]), ("neckline", 2 * NLh)]
+                  ("sleeve length from shoulder", send["length"] if send else s["SL"]), ("neckline", 2 * NLh)]
     G.notions = ["ballpoint or stretch machine needle (75/11 or 80/12)",
                  "%.0f mm of 6 mm clear elastic or stay tape for the shoulders" % (2 * bk.edge_len("shoulder") + 40),
                  "polyester thread (a serger is optional: every seam is 10 mm)"]
@@ -241,14 +360,15 @@ def make_tee(m):
             "Sew at 10 mm with the body on top; press toward the body."],
            sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")]])
     G.step("Side seams and underarms in one",
-           ["Right sides together, sew from the sleeve hem through the underarm to the "
-            "body hem at 10 mm, matching the armhole seams and the A notches."],
+           ["Right sides together, sew from the sleeve %s through the underarm to the "
+            "body hem at 10 mm, matching the armhole seams and the A notches." % ("end" if send else "hem")],
            sew=[[(fr, "side"), (bk, "side")], [(sl, "underarm front"), (sl, "underarm back")]])
+    sleeve_end_steps(G, send, "after")
     G.step("Hems",
-           ["Press 25 mm up on the sleeves and body along the HEM LINE.",
+           ["Press 25 mm up on the %s along the HEM LINE." % ("body" if send else "sleeves and body"),
             "Stitch 20 mm from the fold with a twin needle or a long narrow zigzag, from the "
             "right side."],
-           sew=[[(sl, "hem")], [(fr, "hem"), (bk, "hem")]])
+           sew=([] if send else [[(sl, "hem")]]) + [[(fr, "hem"), (bk, "hem")]])
     return G
 
 
@@ -411,41 +531,16 @@ def make_shirt(m):
         co.grain = (P(30, -hc + 8), P(30, -8))
         co.label_at = P(Ltop * 0.5, -hc * 0.5)
 
-    # ---- SLEEVE
+    # ---- SLEEVE: short and hemmed, or long with the shared barrel cuff (sleeve_with_end)
     B = m["bicep"] + 100
-    cuff_h, cuff_c, under = 60.0, m["wrist"] + 80, 20.0
-    Wc = cuff_c + 30.0                          # two 15 mm pleats
-    SL = m["sleeve"] + 25 - g["sh_ext"] - cuff_h
     if short_sl:
         s = sleeve_base(b, B, B - 40, 260.0, 10.0)
         sl = G.add(one_piece_sleeve(T, s, SA, SA, 25.0, [("self", 2, "pair")], elbow=False))
+        end = cuff = None
     else:
-        s = sleeve_base(b, B, Wc, SL, 10.0)
-        sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, [("self", 2, "pair")]))
-    with G.feature(not short_sl):
-        sx = Wc / 4                                  # placket slit, back half
-        sl.lines.append(([P(sx, SL), P(sx, SL - 130)], "slit"))
-        sl.texts.append((P(sx + 5, SL - 135), "PLACKET SLIT 130", 11, -90))
-        for k, x0 in enumerate((sx - 35, sx - 70)):
-            for x in (x0, x0 + 15):
-                sl.lines.append(([P(x, SL), P(x, SL - 30)], "dart"))
-            sl.texts.append((P(x0 - 4, SL - 36), "PLEAT", 9, 0))
-        sl.texts = [t for t in sl.texts if t[1] != "HEM LINE"] + [(P(-60, SL - 8), "CUFF SEAM", 12, 0)]
-        sl.info.append("pleats fold toward the slit; slit on the BACK half")
-
-        cuff = G.add(rect_piece(T, "CUFF", cuff_c + under, cuff_h,
-                                [("self", 4, "two"), ("interfacing", 2, "two")],
-                                edges=("sleeve edge", "end", "outer", "end"), vertical=False,
-                                info=["finished %.0f x %.0f mm; outer cuffs interfaced" % (cuff_c + under, cuff_h)]))
-        cuff.holes.append((P(5, cuff_h / 2), P(20, cuff_h / 2)))
-        cuff.buttons.append((P(cuff_c + under - 10, cuff_h / 2), 5.5))
-        cuff.label_at = P((cuff_c + under) * 0.5, cuff_h * 0.45)
-
-        pl = G.add(rect_piece(T, "PLACKET BINDING", 2 * 130 + 20, 40, [("self", 2, "two")], sa=0.0,
-                              vertical=False, info=["no extra SA: fold lines at 10 / 20 / 30 mm"]))
-        for y in (10, 20, 30):
-            pl.lines.append(([P(0, y), P(280, y)], "fold"))
-        pl.label_at = P(140, 22)
+        sl, s, end = sleeve_with_end(G, T, b, m, "long_cuff", m["sleeve"] + 25 - g["sh_ext"], None, None, B,
+                                     10.0, SA, HEM, [("self", 2, "pair")], elbow=True)
+        cuff = end["cuff"]
 
     with G.feature(has_pocket):
         o = Outline(P(0, -30))
@@ -469,14 +564,12 @@ def make_shirt(m):
     if has_collar:
         G.check("shirt collar neck edge vs stand top (CB->CF)", co.edge_len("neck"), Ltop, 1.5)
     G.check("shirt collar size - neck = ~20 mm ease", 2 * NLh - m["neck"], 20, 12)
-    if not short_sl:
-        G.check("shirt cuff = sleeve hem - pleats + underlap", cuff_c + under, Wc - 30 + under, 0.5)
     G.check_min("shirt waist ease (finished - body waist)", 2 * (b["side_x"](xb, wy) + b["side_x"](xf, wy)) - m["waist_body"], g["waist_ease"] - 1)
 
     G.finished = [("chest", b["Cf"]), ("collar size (button to buttonhole)", 2 * NLh),
                   ("length, back neck to hem (CB)", hy - 20)]
     G.finished += ([("sleeve length from shoulder", s["SL"])] if short_sl else
-                   [("sleeve + cuff from shoulder", SL + cuff_h), ("cuff", cuff_c)])
+                   [("sleeve + cuff from shoulder", end["length"]), ("cuff", end["cuff_c"])])
     G.notions = [("%d shirt buttons 11 mm (front %d + stand 1 + 2 spare)" % (nbtn + 3, nbtn)) if short_sl else
                  "%d shirt buttons 11 mm (front %d + stand 1 + cuffs 2 + 2 spare)" % (nbtn + 5, nbtn),
                  "0.6 m light shirt-weight fusible interfacing",
@@ -550,20 +643,7 @@ def make_shirt(m):
             "10 mm, bring it to the outside just covering the stitching, and edgestitch all "
             "around the stand."],
            sew=[[(st, "neck"), (fr, "neck"), (yk, "neck")]])
-    if not short_sl:
-        G.step("Sleeve plackets",
-               ["Cut %s up the PLACKET SLIT line. Spread the slit into a straight line and sew one "
-                "long edge of a %s to it, right sides together, at 10 mm (the stitching only just "
-                "catches the top of the slit)." % (sl.ref, pl.ref),
-                "Press the binding over the allowance to the inside along its fold lines and "
-                "edgestitch it down. At the top, fold the front half of the binding to the inside "
-                "and stitch a small diagonal across the top of the placket."],
-               sew=[[(sl, "hem")]], show=[pl])
-        G.step("Sleeve pleats",
-               ["Fold the two 15 mm PLEATS at the cuff edge toward the placket (each pair of lines "
-                "meets) and baste them at 8 mm. The cuff edge now measures %.0f mm plus the "
-                "placket underlap." % cuff_c],
-               sew=[[(sl, "hem")]])
+    sleeve_end_steps(G, end, "before")
     G.step("Set in the sleeves (flat)",
            ["Pin %s to the armhole right sides together: D to the shoulder seam, single B to "
             "the front, double C to the back; ease the cap between B and C. Sew at 15 mm." % sl.ref,
@@ -575,14 +655,7 @@ def make_shirt(m):
             "15 mm, matching the armhole seams and the A notches; flat-fell or overlock." % (
                 "sleeve hem" if short_sl else "cuff")],
            sew=[[(fr, "side"), (bk, "side")], [(sl, "underarm front"), (sl, "underarm back")]])
-    if not short_sl:
-        G.step("Cuffs",
-               ["Sew each cuff pair (one interfaced) right sides together along the ends and "
-                "outer edge at 10 mm; trim, turn, press.",
-                "Sew the PLAIN cuff's sleeve edge to the sleeve's wrong side at 10 mm, cuff ends "
-                "flush with the placket edges. Turn the interfaced cuff's edge under 10 mm, bring "
-                "it over the seam on the outside and edgestitch all around the cuff."],
-               sew=[[(cuff, "sleeve edge"), (sl, "hem")], [(cuff, "end"), (cuff, "outer")]])
+    sleeve_end_steps(G, end, "after")
     G.step("Hems" if short_sl else "Hem",
            ["Turn the curved hem up 5 mm and again 5 mm (a narrow double hem) and stitch, "
             "folding the button band ends neatly at the front.",

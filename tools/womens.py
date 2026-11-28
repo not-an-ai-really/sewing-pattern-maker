@@ -318,10 +318,10 @@ def make_blouse(m):
                            [("self", 1, "fold"), ("interfacing", 1, "fold")], centre_depth=slit + 30))
     bf.lines.append(([b["nape"], b["nape"] + P(0, slit)], "slit"))
     B = w["bicep"] + 60
-    s = sleeve_base(b, B, *sleeve_size(kind, w["sleeve"] + 15 - g["sh_ext"],
-                                       {"short": B - 25, "three_quarter": B - 70,
-                                        "long": max(w["wrist"] + 80, 230.0)}, 220.0), 25.0)
-    sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, [("self", 2, "pair")], elbow=False))
+    sl, s, send = garments.sleeve_with_end(G, T, b, w, kind, w["sleeve"] + 15 - g["sh_ext"],
+                                           {"short": B - 25, "three_quarter": B - 70,
+                                            "long": max(w["wrist"] + 80, 230.0)}, 220.0, B, 25.0, SA, HEM,
+                                           [("self", 2, "pair")], elbow=False)
 
     G.check("blouse shoulder back vs front", bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
     G.check("blouse side seam back vs front (dart closed)", bk.edge_len("side"), fr.edge_len("side"), 3)
@@ -332,9 +332,11 @@ def make_blouse(m):
     neckline = 2 * (plen(b["back_neck"]) + plen(b["front_neck"]))
     G.check_min("blouse neckline + keyhole vs 600 mm (fits over the head)", neckline + 2 * slit, 600)
     G.finished = [("bust", b["Cf"]), ("waist", 2 * (d["xwb"] + d["xwf"])), ("hip", 2 * (d["xhb"] + d["xhf"])),
-                  ("length, back neck to hem", hem_y - 20), ("sleeve length", s["SL"])]
+                  ("length, back neck to hem", hem_y - 20), ("sleeve length", send["length"] if send else s["SL"])]
     G.notions = ["1 small button (10-12 mm) for the back neck", "0.3 m light fusible interfacing",
                  "polyester thread"]
+    if send and send["kind"] == "long_cuff":
+        G.notions[-1:-1] = ["2 buttons 11 mm for the cuffs (+ 0.2 m fusible interfacing)"]
     G.prep = ["Seam allowances: 15 mm seams, 10 mm neckline, 25 mm hems.",
               "Interface the facings. Finish the side and shoulder edges with zigzag or a serger.",
               "Mark the dart legs and the tip (a pin through the tip, chalk both sides)."]
@@ -357,19 +359,21 @@ def make_blouse(m):
             "Work a thread loop (or a small fabric loop) at the top of the keyhole and sew the button "
             "on the other side."],
            sew=[[(ff, "neck"), (bf, "neck"), (fr, "neck"), (bk, "neck")]])
+    garments.sleeve_end_steps(G, send, "before")
     G.step("Sleeves",
            ["Run two rows of long stitches over the sleeve cap between the B and C notches. Pin %s into "
             "the armhole right sides together: D to the shoulder seam, B to the front, C to the back. Pull "
             "up the long stitches so the cap eases in without tucks, sew at 15 mm." % sl.ref],
            sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")]])
     G.step("Side seams",
-           ["Sew from the sleeve hem through the underarm down to the body hem in one seam, A notches "
-            "matching, the darts pressed down."],
+           ["Sew from the sleeve %s through the underarm down to the body hem in one seam, A notches "
+            "matching, the darts pressed down." % ("end" if send else "hem")],
            sew=[[(fr, "side"), (bk, "side")], [(sl, "underarm front"), (sl, "underarm back")]])
+    garments.sleeve_end_steps(G, send, "after")
     G.step("Hems",
-           ["Press the sleeve and body hems up 25 mm, tuck the raw edge under 10 mm and stitch. Tack the "
-            "facings to the shoulder seams by hand."],
-           sew=[[(sl, "hem")], [(fr, "hem"), (bk, "hem")]])
+           ["Press the %s up 25 mm, tuck the raw edge under 10 mm and stitch. Tack the "
+            "facings to the shoulder seams by hand." % ("body hem" if send else "sleeve and body hems")],
+           sew=([] if send else [[(sl, "hem")]]) + [[(fr, "hem"), (bk, "hem")]])
     return G
 
 
@@ -402,10 +406,10 @@ def make_dress(m):
     bf = G.add(neck_facing(G, T, "BACK FACING", b["back_neck"], unit(b["sp"] - b["hps_b"]), 65.0,
                            [("self", 2, "pair"), ("interfacing", 2, "pair")], centre="seam"))
     B = w["bicep"] + 55
-    s = sleeve_base(b, B, *sleeve_size(kind, w["sleeve"] + 15 - g["sh_ext"],
-                                       {"short": B - 25, "three_quarter": B - 70,
-                                        "long": max(w["wrist"] + 80, 230.0)}, 240.0), 25.0)
-    sl = G.add(one_piece_sleeve(T, s, SA, SA, 25.0, [("self", 2, "pair")], elbow=False))
+    sl, s, send = garments.sleeve_with_end(G, T, b, w, kind, w["sleeve"] + 15 - g["sh_ext"],
+                                           {"short": B - 25, "three_quarter": B - 70,
+                                            "long": max(w["wrist"] + 80, 230.0)}, 240.0, B, 25.0, SA, 25.0,
+                                           [("self", 2, "pair")], elbow=False)
 
     G.check("dress shoulder back vs front", bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
     G.check("dress side seam back vs front (dart closed)", bk.edge_len("side"), fr.edge_len("side"), 3)
@@ -414,9 +418,11 @@ def make_dress(m):
     G.check_min("dress hip ease", 2 * (d["xhb"] + d["xhf"]) - w["seat"], 50)
     G.check_min("dress waist ease", 2 * (d["xwb"] + d["xwf"]) - w["waist_body"], 40)
     G.finished = [("bust", b["Cf"]), ("waist", 2 * (d["xwb"] + d["xwf"])), ("hip", 2 * (d["xhb"] + d["xhf"])),
-                  ("length, back neck to hem", hem_y - 20), ("sleeve length", s["SL"])]
+                  ("length, back neck to hem", hem_y - 20), ("sleeve length", send["length"] if send else s["SL"])]
     G.notions = ["22 in (56 cm) invisible zip and an invisible-zip presser foot",
                  "0.3 m light fusible interfacing", "a hook and eye for the top of the zip", "polyester thread"]
+    if send and send["kind"] == "long_cuff":
+        G.notions[-1:-1] = ["2 buttons 11 mm for the cuffs (+ 0.2 m fusible interfacing)"]
     G.prep = ["Seam allowances: 15 mm seams (the zip seam too), 10 mm neckline, 40 mm hem.",
               "Interface the facings. Finish all the seam edges with zigzag or a serger before sewing.",
               "Mark the dart legs and tips and the Z notch at the bottom of the zip."]
@@ -445,18 +451,21 @@ def make_dress(m):
             "the curve, turn, understitch, press. Hand-tack the facing ends to the zip tape and sew the "
             "hook and eye at the top."],
            sew=[[(ff, "neck"), (bf, "neck"), (fr, "neck"), (bk, "neck")]])
+    garments.sleeve_end_steps(G, send, "before")
     G.step("Sleeves",
            ["Ease-stitch the sleeve cap between B and C. Set %s into the armhole: D to the shoulder seam, "
             "B front, C back; sew at 15 mm." % sl.ref],
            sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")]])
     G.step("Side seams",
-           ["Sew from the sleeve hem through the underarm to the dress hem, A notches matching. Try the "
-            "dress on now: take the side seams in or let them out at the waist if you need to."],
+           ["Sew from the sleeve %s through the underarm to the dress hem, A notches matching. Try the "
+            "dress on now: take the side seams in or let them out at the waist if you need to."
+            % ("end" if send else "hem")],
            sew=[[(fr, "side"), (bk, "side")], [(sl, "underarm front"), (sl, "underarm back")]])
-    G.step("Hems",
-           ["Sleeves: press up 25 mm, tuck under 10 mm, stitch. Dress: press up 40 mm, tuck the raw edge "
-            "under, and hem by hand with a blind stitch or by machine."],
-           sew=[[(sl, "hem")], [(fr, "hem"), (bk, "hem")]])
+    garments.sleeve_end_steps(G, send, "after")
+    G.step("Hem" if send else "Hems",
+           [("" if send else "Sleeves: press up 25 mm, tuck under 10 mm, stitch. ") +
+            "Dress: press up 40 mm, tuck the raw edge under, and hem by hand with a blind stitch or by machine."],
+           sew=([] if send else [[(sl, "hem")]]) + [[(fr, "hem"), (bk, "hem")]])
     return G
 
 

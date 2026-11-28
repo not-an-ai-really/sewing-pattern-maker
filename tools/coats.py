@@ -27,7 +27,7 @@ from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rou
 from fit import scaled_ease, extra
 import design
 import garments
-from garments import patch_pocket, rect_piece, stock_zip, inch
+from garments import patch_pocket, rect_piece, stock_zip, inch, sleeve_with_end, sleeve_end_steps
 
 GARMENT_BLOCK.update({
     # ease = finished chest - body chest; coats go over a sweater
@@ -815,9 +815,9 @@ def make_pajamas(m):
     col = point_collar(G, T, Lb, Lb + Lf + ext, height=78.0,
                        info=["camp collar: ends at the FRONT EDGE fold line; one interfaced"])
     B = m["bicep"] + 110
-    s = sleeve_base(b, B, *sleeve_size(kind, m["sleeve"] + 10 - g["sh_ext"],
-                                       {"short": B - 30, "three_quarter": B - 70, "long": 300.0}, 240.0), 10.0)
-    sl = G.add(one_piece_sleeve(T, s, SA, SA, HEM, [("self", 2, "pair")], elbow=kind == "long"))
+    sl, s, send = sleeve_with_end(G, T, b, m, kind, m["sleeve"] + 10 - g["sh_ext"],
+                                  {"short": B - 30, "three_quarter": B - 70, "long": 300.0}, 240.0, B, 10.0, SA, HEM,
+                                  [("self", 2, "pair")], elbow=kind.startswith("long"))
     with G.feature(has_cp):
         cp = G.add(patch_pocket(T, "CHEST POCKET", pw, ph, 15, 30, [("self", 1, "single")], info=["left front"]))
 
@@ -841,6 +841,8 @@ def make_pajamas(m):
     G.notions = ["%d buttons 15 mm" % nbut, "%.1f m of 32 mm knit elastic (cut to %s + 20 mm)" % (
         (m["pant_waist"] + 100) / 1000, inch(m["pant_waist"])), "1.6 m cotton drawstring",
         "0.3 m light fusible interfacing (collar)", "polyester thread"]
+    if send and send["kind"] == "long_cuff":
+        G.notions[-1:-1] = ["2 buttons 11 mm for the cuffs (+ 0.2 m fusible interfacing)"]
     G.prep = ["Seam allowances: 15 mm seams, 10 mm neck and collar, 25 mm top hem, 30 mm pants hems; the "
               "pants' top edge has no allowance: the extension IS the casing.",
               "French seams or flat-felled seams suit pajamas (no lining, worn against the skin)."]
@@ -860,13 +862,16 @@ def make_pajamas(m):
             "and top; clip, turn the facings to the inside, press. Turn the facing edge under 10 mm and "
             "edgestitch it down from the hem to the shoulder; stitch in the ditch of the shoulder seams." % nf.ref],
            sew=[[(fr, "neck"), (nf, "neck")], [(fr, "facing edge")]])
+    sleeve_end_steps(G, send, "before")
     G.step("Top: sleeves, sides, hem, buttons",
-           ["Set each %s flat (D to the shoulder seam, B front, C back), 15 mm. Sew from the cuff through "
-            "the underarm to the hem in one seam, A notches matching." % sl.ref,
-            "Press the hem and cuffs up 25 mm, turn under 10, stitch. Vertical buttonholes on the CF of the "
-            "wearer's LEFT front; buttons on the RIGHT front."],
+           ["Set each %s flat (D to the shoulder seam, B front, C back), 15 mm. Sew from the %s through "
+            "the underarm to the hem in one seam, A notches matching." % (sl.ref, "sleeve end" if send else "cuff"),
+            "Press the hem %sup 25 mm, turn under 10, stitch. Vertical buttonholes on the CF of the "
+            "wearer's LEFT front; buttons on the RIGHT front." % ("" if send else "and cuffs ")],
            sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")], [(fr, "side"), (bk, "side")],
-                [(sl, "underarm front"), (sl, "underarm back")], [(fr, "hem"), (bk, "hem")], [(sl, "hem")]])
+                [(sl, "underarm front"), (sl, "underarm back")], [(fr, "hem"), (bk, "hem")]] +
+               ([] if send else [[(sl, "hem")]]))
+    sleeve_end_steps(G, send, "after")
     G.step("Pants: seams",
            ["Work the two DRAWSTRING HOLES (vertical buttonholes) on the fronts where marked, through a "
             "small patch of interfacing.",

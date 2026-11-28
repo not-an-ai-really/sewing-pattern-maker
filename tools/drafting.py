@@ -698,7 +698,8 @@ def sleeve_base(blk, B, Wc, SL, cap_ease):
                 top_notch=top_notch, f_notch=f_notch, b_notch=b_notch)
 
 
-SLEEVE_WORDS = {"short": "short", "three_quarter": "three-quarter", "long": "long"}
+SLEEVE_WORDS = {"short": "short", "three_quarter": "three-quarter", "long": "long",
+                "long_cuff": "long, buttoned-cuff", "long_band": "long, banded"}
 
 
 def sleeve_size(kind, arm, widths, short_len):
