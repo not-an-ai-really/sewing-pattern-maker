@@ -683,6 +683,21 @@ alone; the app's Projector page opens a PDF.
 
 ## 26. Fabric shrinkage and saved fabrics
 
+**Done 2026-11-28**, with two changes from the plan. (1) Shrinkage is applied to what is cut,
+not to what is designed: `wardrobe.add_shrinkage(G, along, across)` scales every main-fabric
+piece about its middle by 1 / (1 - s) along its own grain arrow and across it, called by
+`wardrobe.py`, `paper.py` and `export.py` (`--shrink 4` or `4x1`, from the app's *Shrinkage
+(%)* field) and the app's preview and live cutting layout, but not by `build_garment`: the design
+window's edits are anchored to the drafted outline (STALE = 30 mm, and a 4% stretch moves a
+hem 30 mm), so it keeps the drafted size. Its "changed since your print" dots stay right: a
+PDF's manifest records the shrinkage, and the window compares a shrunk copy. A test square
+(250 mm, washed, measured again) gives the %, `wardrobe.shrink_from_square`. Before the first
+wash an edge along the grain is longer than one across it by the difference; the booklet's
+"before you sew" says to ease it on (a waistband, cuffs). (2) Saved fabrics live in the app's
+settings, not in the person's file: the fabric shelf belongs to whoever sews at this computer,
+not to a body (`app.fabric_save / fabric_get / fabric_delete`; the Make page's *Saved fabric*,
+*Save as...*, *Delete*). They keep the width, nap, stripes and shrinkage.
+
 **Missing.** Shrinkage is only in the shopping list's extra 10% (`wardrobe.py` yardage); the
 pieces are cut at their drafted size. Unwashed denim, linen or wool that shrinks 3-5% after
 cutting makes the garment that much smaller. And each fabric's properties (width, nap,

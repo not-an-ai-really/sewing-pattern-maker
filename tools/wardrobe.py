@@ -1426,6 +1426,70 @@ def parse_width(s):
     return v * MM_PER_IN if v < 80 else v          # a bare 45 or 60 means inches
 
 
+# ------------------------------------------------------------------ fabric that shrinks (item 26)
+
+SHRINK_MAX = 15.0          # % : more than this is a measuring mistake, not a fabric
+
+
+def parse_shrink(s):
+    """'4', '4%' -> (4.0, 0.0): % along the grain; '4x1', '4 x 1', '4%/1%' -> (4.0, 1.0): along
+    and across; '' or '0' -> None."""
+    t = str(s or "").strip().lower().replace("%", "").replace(" ", "")
+    if not t:
+        return None
+    parts = [p for p in t.replace("/", "x").replace("*", "x").split("x")]
+    try:
+        vals = [float(p.replace(",", ".")) for p in parts]
+    except ValueError:
+        raise ValueError("Shrinkage: give the %% along the grain, or along x across, e.g. 4 or 4x1 (not %r)" % s)
+    if len(vals) not in (1, 2) or any(v < 0 or v > SHRINK_MAX for v in vals):
+        raise ValueError("Shrinkage: between 0 and %g %% along (x across), e.g. 4 or 4x1 (not %r)" % (SHRINK_MAX, s))
+    along, across = vals[0], (vals[1] if len(vals) == 2 else 0.0)
+    return (along, across) if (along or across) else None
+
+
+def shrink_from_square(before, after_along, after_across=None):
+    """A test square: `before` mm each way, measured again after washing and drying, along and
+    across the grain -> (% along, % across), to one decimal."""
+    pct = lambda a: round(max(0.0, (before - a) / before * 100.0), 1)
+    return pct(after_along), pct(after_along if after_across is None else after_across)
+
+
+def add_shrinkage(G, along, across=0.0, fabric="self"):
+    """Fabric that shrinks in its first wash: every piece cut from `fabric` is made larger by
+    1 / (1 - s) along its grain arrow (s = along %) and across it (s = across %), about its own
+    middle, so the garment comes out at its drafted size once washed. The yardage and every
+    printed or projected picture follow (they are made from the pieces). Applied to what is cut,
+    never to what is designed: the design window keeps the drafted size. Returns the pieces
+    made larger."""
+    ka, kc = 1.0 / (1.0 - along / 100.0), 1.0 / (1.0 - across / 100.0)
+    if abs(ka - 1) < 1e-9 and abs(kc - 1) < 1e-9:
+        return []
+    done = []
+    for pc in G.pieces:
+        if not any(c[0] == fabric for c in pc.cuts):
+            continue
+        g0, g1 = ((np.asarray(pc.grain[0], float), np.asarray(pc.grain[1], float)) if pc.grain
+                  else (np.zeros(2), np.array([0.0, 1.0])))
+        u = (g1 - g0) / max(float(np.hypot(*(g1 - g0))), 1e-9)
+        n = np.array([-u[1], u[0]])
+        c = np.mean(np.array(pc.seam, float), axis=0)
+        pc.transform(lambda p, c=c, u=u, n=n: c + u * (float(np.dot(np.asarray(p, float) - c, u)) * ka)
+                     + n * (float(np.dot(np.asarray(p, float) - c, n)) * kc))
+        done.append(pc)
+    if done:
+        G.notes["shrink"] = [float(along), float(across)]
+        G.prep = list(G.prep) + [
+            "Shrinkage: the %s pieces are cut %.1f%% longer along the grain%s, so the garment comes out at its "
+            "drafted size after its first wash; wash it before you wear it. (Better still: wash the fabric "
+            "before cutting and make the patterns without shrinkage.)%s" % (
+                fabric, (ka - 1) * 100, (" and %.1f%% wider across it" % ((kc - 1) * 100)) if kc != 1 else "",
+                (" Until that wash, an edge that runs along the grain is %.1f%% longer than one across it: where "
+                 "they are sewn together (a waistband or cuff to its opening, a collar stand to the neckline) "
+                 "ease the longer one on." % abs((ka - kc) * 100)) if abs(ka - kc) > 1e-9 else "")]
+    return done
+
+
 # the edges of a garment's main seams: their allowance is "the" seam allowance of the draft
 MAIN_SEAMS = {"side", "shoulder", "armhole", "inseam", "outseam", "underarm front", "underarm back",
               "cap", "panel seam", "back seam", "front seam", "crotch", "seat seam"}
@@ -1606,6 +1670,8 @@ def main(argv=None):
     ap.add_argument("--repeat", help="stripes or plaid: the repeat along the length (and across: '2in x 3in'); "
                                      "the layout matches them at the side seams and armholes")
     ap.add_argument("--uneven", action="store_true", help="uneven (one-way) stripes or plaid: laid one way")
+    ap.add_argument("--shrink", help="main fabric not washed before cutting: %% it shrinks along the grain, or "
+                                     "along x across ('4' or '4x1'); the pieces are cut that much larger")
     ap.add_argument("--force", action="store_true",
                     help="build even if a measurement looks impossible (see the ERROR lines)")
     args = ap.parse_args(argv)
@@ -1616,6 +1682,7 @@ def main(argv=None):
     width = parse_width(args.width)
     try:
         stripes = parse_repeat(args.repeat)
+        shrink = parse_shrink(args.shrink)
     except ValueError as ex:
         raise SystemExit(str(ex))
     name = args.name or fit.person_name(raw, args.measurements)
@@ -1641,6 +1708,8 @@ def main(argv=None):
     garments, summaries = [], []
     for gname in names:
         G = build_garment(gname, raw, m, args.fit, name)
+        if shrink:
+            add_shrinkage(G, *shrink)
         if stripes:
             add_match_lines(G, stripes)
         say("=== %s: %d pieces, %d steps" % (G.title.upper(), len(G.pieces), len(G.steps)))

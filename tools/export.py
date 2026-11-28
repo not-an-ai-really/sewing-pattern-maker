@@ -399,10 +399,16 @@ def main(argv=None):
     ap.add_argument("--name")
     ap.add_argument("--force", action="store_true",
                     help="export even if a measurement looks impossible (see the ERROR lines)")
+    ap.add_argument("--shrink", help="main fabric not washed before cutting: %% along the grain, or along x "
+                                     "across ('4' or '4x1'); the pieces are exported that much larger")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
     if args.selftest:
         return selftest()
+    try:
+        shrink = W.parse_shrink(args.shrink)
+    except ValueError as ex:
+        raise SystemExit(str(ex))
     raw, m = W.load_measurements(args.measurements)
     names = args.only or list(BUILDERS)
     try:
@@ -419,6 +425,8 @@ def main(argv=None):
     name = args.name or fit.person_name(raw, args.measurements)
     for gname in names:
         G = W.build_garment(gname, raw, m, args.fit, name)
+        if shrink:
+            W.add_shrinkage(G, *shrink)
         files = export_garment(G, os.path.join(args.out, *G.folder.split("/"), "export"), args.format)
         print("%-24s %s" % (G.title, "  ".join(files)))
     return 0

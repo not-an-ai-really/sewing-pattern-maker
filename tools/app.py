@@ -36,12 +36,13 @@ MM_PER_IN = 25.4
 
 TOOL_MODULES = {
     "wardrobe": "wardrobe", "paper": "paper", "keystone": "keystone",
-    "export": "export", "compare": "compare",
+    "export": "export", "compare": "compare", "pdfpattern": "pdfpattern",
 }
 
 
 def run_tool(argv):
-    """--tool <wardrobe|paper|keystone|export|compare> args... : a command-line tool, in-process."""
+    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern> args... : a command-line tool,
+    in-process (pdfpattern --selftest checks the PDF libraries made it into the .exe)."""
     name, rest = argv[0], argv[1:]
     import matplotlib
     matplotlib.use("Agg")
@@ -96,7 +97,11 @@ FIT_TARGETS = ["All garments"] + [title for _, title, _, _ in ALL_GARMENTS]
 FIT_TARGET_KEY = {"All garments": "all", **{title: key for key, title, _, _ in ALL_GARMENTS}}
 
 
-def wardrobe_argv(keys, measurements, out, nap=False, width="", repeat="", uneven=False):
+def _shrink_argv(shrink):
+    return ["--shrink", str(shrink).strip()] if str(shrink or "").strip() else []
+
+
+def wardrobe_argv(keys, measurements, out, nap=False, width="", repeat="", uneven=False, shrink=""):
     argv = ["--only"] + list(keys) + ["--measurements", measurements, "--out", out]
     if nap:
         argv.append("--nap")
@@ -106,13 +111,47 @@ def wardrobe_argv(keys, measurements, out, nap=False, width="", repeat="", uneve
         argv += ["--repeat", str(repeat).strip()]
         if uneven:
             argv.append("--uneven")
-    return argv
+    return argv + _shrink_argv(shrink)
+
+
+# saved fabrics (IMPROVEMENTS.md 26): the Make page's fabric fields under a name, kept in the
+# app's settings (the fabric shelf belongs to whoever sews on this computer, not to one body)
+FABRIC_FIELDS = ("width", "nap", "repeat", "uneven", "shrink")
+
+
+def fabric_names(settings):
+    return sorted((settings.get("fabrics") or {}), key=str.lower)
+
+
+def fabric_save(settings, name, fields):
+    """Keep the fabric fields under `name` (replacing one of that name)."""
+    name = str(name or "").strip()
+    if not name:
+        raise ValueError("Give the fabric a name.")
+    fab = dict(settings.get("fabrics") or {})
+    fab[name] = {k: fields.get(k, False if k in ("nap", "uneven") else "") for k in FABRIC_FIELDS}
+    settings["fabrics"] = fab
+    return fab[name]
+
+
+def fabric_get(settings, name):
+    """The saved fields of a fabric (all of FABRIC_FIELDS), or None."""
+    f = (settings.get("fabrics") or {}).get(name)
+    if f is None:
+        return None
+    return {k: f.get(k, False if k in ("nap", "uneven") else "") for k in FABRIC_FIELDS}
+
+
+def fabric_delete(settings, name):
+    fab = dict(settings.get("fabrics") or {})
+    fab.pop(name, None)
+    settings["fabrics"] = fab
 
 
 def paper_argv(keys, measurements, out, paper, trim=False, margin=None, blanks=True, cols=None,
-               pieces=None):
+               pieces=None, shrink=""):
     argv = ["--only"] + list(keys) + ["--measurements", measurements, "--out", out,
-                                      "--paper", paper]
+                                      "--paper", paper] + _shrink_argv(shrink)
     if trim:
         argv.append("--trim")
     if margin not in (None, ""):
@@ -126,9 +165,9 @@ def paper_argv(keys, measurements, out, paper, trim=False, margin=None, blanks=T
     return argv
 
 
-def export_argv(keys, measurements, out, formats=("svg", "dxf")):
+def export_argv(keys, measurements, out, formats=("svg", "dxf"), shrink=""):
     return (["--only"] + list(keys) + ["--measurements", measurements, "--out", out,
-                                       "--format"] + list(formats))
+                                       "--format"] + list(formats) + _shrink_argv(shrink))
 
 
 def parse_float_opt(text, what):
@@ -333,15 +372,18 @@ def format_mm(mm, unit):
     return "%.0f mm" % mm
 
 
-def preview_data(keys, measurements, nap=False, width=None, repeat="", uneven=False):
+def preview_data(keys, measurements, nap=False, width=None, repeat="", uneven=False, shrink=""):
     """Finished measurements + yardage for the selected garments, without writing files."""
     import wardrobe
     raw, m = wardrobe.load_measurements(measurements)
     width_mm = wardrobe.parse_width(width) if str(width or "").strip() else None
     stripes = wardrobe.parse_repeat(repeat)
+    shrink_ = wardrobe.parse_shrink(shrink)
     out = []
     for key in keys:
         G = wardrobe.build_garment(key, raw, m)
+        if shrink_:
+            wardrobe.add_shrinkage(G, *shrink_)          # the yardage of the larger pieces
         layouts = wardrobe.garment_layouts(G, nap=nap, width=width_mm, stripes=stripes, uneven=uneven)
         body = m.get("bust", m.get("chest")) if any(l_ == "bust" for l_, _ in G.finished) else m.get("chest")
         ease = {l_: v - body for l_, v in G.finished if l_ in ("chest", "top chest", "bust") and body}
@@ -768,11 +810,11 @@ def gui():
     def out_dir(who=None):
         return os.path.join(data_dir(), who or person.get())
 
-    def build_pieces(keys, who=None, nap=False, width="", repeat="", uneven=False):
+    def build_pieces(keys, who=None, nap=False, width="", repeat="", uneven=False, shrink=""):
         import wardrobe
         who = who or person.get()
-        return wardrobe.main(wardrobe_argv(keys, person_path(who), out_dir(who),
-                                           nap=nap, width=width, repeat=repeat, uneven=uneven)) == 0
+        return wardrobe.main(wardrobe_argv(keys, person_path(who), out_dir(who), nap=nap, width=width,
+                                           repeat=repeat, uneven=uneven, shrink=shrink)) == 0
 
     # ================================================================ page: measurements
     pm = make_page("measure", "Measurements", "Measure over light clothing, tape snug but not tight. "
@@ -1155,6 +1197,7 @@ def gui():
     nap = tk.BooleanVar(value=settings.get("nap", False))
     repeat = tk.StringVar(value=str(settings.get("repeat", "")))
     uneven = tk.BooleanVar(value=settings.get("uneven", False))
+    shrink = tk.StringVar(value=str(settings.get("shrink", "")))
     export_vec = tk.BooleanVar(value=settings.get("export", False))
     go = ttk.Button(bottom, text="Make my patterns", style="Big.Accent.TButton")
     go.pack(side="right")
@@ -1249,6 +1292,109 @@ def gui():
     ttk.Checkbutton(r2b, text="Uneven (one-way)", variable=uneven).pack(side="left", padx=(S(10), 0))
     lab(r2b, "(2in, or 2in x 3in for a plaid; blank = plain fabric: the layout matches them at the "
         "side seams and armholes)", 10, colour=C["sub"]).pack(side="left", padx=(S(8), 0))
+    # fabric that shrinks, and saved fabrics (IMPROVEMENTS.md 26)
+    r2c = tk.Frame(copt, bg=C["card"])
+    r2c.pack(fill="x", pady=S(4))
+    lab(r2c, "Shrinkage (%)", 12, "bold").pack(side="left", padx=(0, S(6)))
+    ttk.Entry(r2c, textvariable=shrink, width=8, font=F(12)).pack(side="left")
+
+    def square_test():
+        """Wash a square of the fabric: its size before and after -> the shrinkage."""
+        dw = tk.Toplevel(root)
+        dw.title("Shrinkage test square")
+        dw.configure(bg=C["bg"])
+        dw.transient(root)
+        lab(dw, "Cut a square of the fabric, wash and dry it as you will the garment, and measure it "
+                "again. Sizes in mm.", 11, wraplength=S(420), justify="left").pack(anchor="w", padx=S(16),
+                                                                                   pady=(S(14), S(8)))
+        vals = {}
+        for key_, text_, default_ in (("before", "Before washing (each way)", "250"),
+                                      ("along", "After: along the selvage", ""),
+                                      ("across", "After: across", "")):
+            fr_ = tk.Frame(dw, bg=C["bg"])
+            fr_.pack(fill="x", padx=S(16), pady=S(2))
+            lab(fr_, text_, 11).pack(side="left")
+            vals[key_] = tk.StringVar(value=default_)
+            ttk.Entry(fr_, textvariable=vals[key_], width=8, font=F(11), justify="right").pack(side="right")
+
+        def ok():
+            import wardrobe
+            try:
+                b_ = float(vals["before"].get().replace(",", "."))
+                a_ = float(vals["along"].get().replace(",", "."))
+                c_ = float(vals["across"].get().replace(",", ".")) if vals["across"].get().strip() else None
+                pa, pc = wardrobe.shrink_from_square(b_, a_, c_)
+                wardrobe.parse_shrink("%gx%g" % (pa, pc))
+            except ValueError as ex:
+                messagebox.showerror(APP_NAME, "Those numbers do not make a shrinkage: %s" % ex, parent=dw)
+                return
+            shrink.set(("%gx%g" % (pa, pc)) if pc else ("%g" % pa if pa else ""))
+            dw.destroy()
+        br_ = tk.Frame(dw, bg=C["bg"])
+        br_.pack(fill="x", padx=S(16), pady=S(12))
+        ttk.Button(br_, text="Use it", style="Accent.TButton", command=ok).pack(side="right")
+        ttk.Button(br_, text="Cancel", command=dw.destroy).pack(side="right", padx=S(8))
+        dw.vals, dw.ok = vals, ok
+        return dw
+    ttk.Button(r2c, text="Test square...", command=square_test).pack(side="left", padx=(S(8), 0))
+    lab(r2c, "(4, or 4x1 along x across; blank = washed before cutting, which is best: the pieces are cut "
+        "this much larger)", 10, colour=C["sub"]).pack(side="left", padx=(S(8), 0))
+    r2d = tk.Frame(copt, bg=C["card"])
+    r2d.pack(fill="x", pady=S(4))
+    lab(r2d, "Saved fabric", 12, "bold").pack(side="left", padx=(0, S(6)))
+    NONE_FAB = "(type it in)"
+    fab_box = ttk.Combobox(r2d, values=[NONE_FAB] + fabric_names(settings), state="readonly", width=22, font=F(12))
+    fab_box.set(settings.get("fabric") if settings.get("fabric") in fabric_names(settings) else NONE_FAB)
+    fab_box.pack(side="left")
+
+    def fabric_fields():
+        return dict(width=width.get().strip(), nap=nap.get(), repeat=repeat.get().strip(),
+                    uneven=uneven.get(), shrink=shrink.get().strip())
+
+    def pick_fabric(name=None):
+        """A saved fabric fills the fabric fields."""
+        name = name or fab_box.get()
+        f_ = fabric_get(settings, name)
+        settings["fabric"] = name if f_ else None
+        save_settings(settings)
+        if not f_:
+            return
+        fab_box.set(name)
+        width.set(f_["width"])
+        nap.set(bool(f_["nap"]))
+        repeat.set(f_["repeat"])
+        uneven.set(bool(f_["uneven"]))
+        shrink.set(f_["shrink"])
+
+    def save_fabric_as(name=None):
+        name = name or simpledialog.askstring(APP_NAME, "A name for this fabric (its width, nap, stripes and "
+                                                        "shrinkage are kept):", parent=root)
+        if not name:
+            return
+        try:
+            fabric_save(settings, name, fabric_fields())
+        except ValueError as ex:
+            messagebox.showerror(APP_NAME, str(ex))
+            return
+        settings["fabric"] = name.strip()
+        save_settings(settings)
+        fab_box.configure(values=[NONE_FAB] + fabric_names(settings))
+        fab_box.set(name.strip())
+
+    def delete_fabric():
+        name = fab_box.get()
+        if fabric_get(settings, name) is None:
+            return
+        fabric_delete(settings, name)
+        settings["fabric"] = None
+        save_settings(settings)
+        fab_box.configure(values=[NONE_FAB] + fabric_names(settings))
+        fab_box.set(NONE_FAB)
+    fab_box.bind("<<ComboboxSelected>>", lambda e: pick_fabric())
+    ttk.Button(r2d, text="Save as...", command=save_fabric_as).pack(side="left", padx=(S(8), 0))
+    ttk.Button(r2d, text="Delete", command=delete_fabric).pack(side="left", padx=(S(6), 0))
+    lab(r2d, "(a fabric's width, nap, stripes and shrinkage under a name)", 10,
+        colour=C["sub"]).pack(side="left", padx=(S(8), 0))
     lab(r2, "(45in, 150cm, blank = as drafted)", 11, colour=C["sub"]).pack(side="left", padx=S(6))
     ttk.Checkbutton(r2, text="Napped / one-way fabric", variable=nap).pack(side="left", padx=(S(14), 0))
     r3 = tk.Frame(copt, bg=C["card"])
@@ -1472,12 +1618,13 @@ def gui():
             if width_s:
                 wardrobe.parse_width(width_s)
             wardrobe.parse_repeat(repeat.get())
+            wardrobe.parse_shrink(shrink.get())
         except ValueError as ex:
             messagebox.showerror(APP_NAME, str(ex))
             return None
         return dict(paper=paper.get(), trim=trim.get(), margin=margin_mm, blanks=blanks.get(),
                     cols=cols_n, width=width_s, nap=nap.get(), export=export_vec.get(),
-                    repeat=repeat.get().strip(), uneven=uneven.get())
+                    repeat=repeat.get().strip(), uneven=uneven.get(), shrink=shrink.get().strip())
 
     def open_preview():
         if busy["on"]:
@@ -1569,8 +1716,8 @@ def gui():
         a_btn.configure(command=apply_finished)
 
         def job():
-            res["rows"] = preview_data(keys, person_path(who), nap=opts["nap"],
-                                       width=opts["width"], repeat=opts["repeat"], uneven=opts["uneven"])
+            res["rows"] = preview_data(keys, person_path(who), nap=opts["nap"], width=opts["width"],
+                                       repeat=opts["repeat"], uneven=opts["uneven"], shrink=opts["shrink"])
             return True
 
         def done(ok):
@@ -1643,7 +1790,7 @@ def gui():
         settings.update(person=who, garments=keys, paper=paper_kind, trim=trim_flag,
                         margin=margin.get(), blanks=opts["blanks"], cols=cols.get(),
                         width=opts["width"], nap=opts["nap"], export=opts["export"],
-                        repeat=opts["repeat"], uneven=opts["uneven"])
+                        repeat=opts["repeat"], uneven=opts["uneven"], shrink=opts["shrink"])
         save_settings(settings)
         for w_ in results.winfo_children():
             w_.destroy()
@@ -1661,17 +1808,17 @@ def gui():
                     return False
                 q.put(("progress", (i - 1, total, "Building " + GLABEL[k])))
                 if not build_pieces([k], who, nap=opts["nap"], width=opts["width"], repeat=opts["repeat"],
-                                    uneven=opts["uneven"]):
+                                    uneven=opts["uneven"], shrink=opts["shrink"]):
                     return False
                 if cancel_ev.is_set():
                     return False
                 rc = paper_mod.main(paper_argv([k], person_path(who), person_out, paper_kind,
                                                trim=trim_flag, margin=opts["margin"],
-                                               blanks=opts["blanks"], cols=opts["cols"]))
+                                               blanks=opts["blanks"], cols=opts["cols"], shrink=opts["shrink"]))
                 if rc:
                     return False
                 if opts["export"]:
-                    rc = export_mod.main(export_argv([k], person_path(who), person_out))
+                    rc = export_mod.main(export_argv([k], person_path(who), person_out, shrink=opts["shrink"]))
                     if rc:
                         return False
                 q.put(("progress", (i, total, "Built " + GLABEL[k])))
@@ -2425,7 +2572,7 @@ def gui():
 
         def items():
             if not os.path.isdir(pieces) or not os.listdir(pieces):
-                if not build_pieces([key], who):
+                if not build_pieces([key], who, shrink=shrink.get().strip()):
                     return []
             import keystone
             return keystone.live_items([pieces])
@@ -2451,6 +2598,8 @@ def gui():
         import wardrobe
         raw, m = wardrobe.load_measurements(person_path(who))
         G = wardrobe.build_garment(key, raw, m, name=who)
+        if wardrobe.parse_shrink(opts.get("shrink")):
+            wardrobe.add_shrinkage(G, *wardrobe.parse_shrink(opts["shrink"]))
         width_mm = wardrobe.parse_width(opts["width"]) if opts["width"] else None
         lays = wardrobe.garment_layouts(G, nap=opts["nap"], width=width_mm,
                                         stripes=wardrobe.parse_repeat(opts["repeat"]), uneven=opts["uneven"])
@@ -2731,6 +2880,28 @@ def gui():
                          len(cw_.winfo_children()) >= 3))
             cw_.destroy()
             dw.destroy()
+            # shrinkage and saved fabrics on the Make page (IMPROVEMENTS.md 26)
+            sq_ = square_test()
+            sq_.vals["along"].set("240")
+            sq_.vals["across"].set("247.5")
+            sq_.ok()
+            got_sq = shrink.get()
+            width.set("60in")
+            nap.set(True)
+            save_fabric_as("Test denim")
+            width.set("")
+            nap.set(False)
+            shrink.set("")
+            pick_fabric("Test denim")
+            res_.append(("Make page: a washed test square gives the shrinkage (%s); a fabric saved under a name "
+                         "fills the fabric fields again (%s, nap %s, shrinkage %s)" % (got_sq, width.get(), nap.get(),
+                                                                                       shrink.get()),
+                         got_sq == "4x1" and width.get() == "60in" and nap.get() and shrink.get() == "4x1"
+                         and "Test denim" in fab_box.cget("values") and option_values()["shrink"] == "4x1"))
+            delete_fabric()
+            width.set("")
+            nap.set(False)
+            shrink.set("")
             # the projector page (IMPROVEMENTS.md 13): calibrate on a mat, then the live view
             import keystone as ks_
             aim.set("mat")

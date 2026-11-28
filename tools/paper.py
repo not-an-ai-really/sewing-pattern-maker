@@ -617,6 +617,8 @@ def write_manifest(G, pdf, rep):
             "steps": len(G.steps),
             "pieces": {pc.name: {"id": pc.id, "fingerprint": pc.fingerprint(), "pages": pages.get(pc.id, [])}
                        for pc in G.pieces}}
+    if G.notes.get("shrink"):                  # printed larger for shrinkage: the design window compares alike
+        data["shrink"] = list(G.notes["shrink"])
     _write_json(manifest_path(pdf), data)
     return data
 
@@ -975,10 +977,16 @@ def main(argv=None):
     ap.add_argument("--printed", action="store_true",
                     help="you printed the PDFs as they are now: later builds make a changed-pieces "
                          "PDF against them (the first build counts as printed)")
+    ap.add_argument("--shrink", help="main fabric not washed before cutting: %% along the grain, or along x "
+                                     "across ('4' or '4x1'); the pieces are printed that much larger")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
     if args.selftest:
         return selftest()
+    try:
+        shrink = W.parse_shrink(args.shrink)
+    except ValueError as ex:
+        raise SystemExit(str(ex))
     raw, m = W.load_measurements(args.measurements)
     import fit
     names = args.only or list(BUILDERS)
@@ -996,6 +1004,8 @@ def main(argv=None):
     name = args.name or fit.person_name(raw, args.measurements)
     for gname in names:
         G = W.build_garment(gname, raw, m, args.fit, name)
+        if shrink:
+            W.add_shrinkage(G, *shrink)
         out = os.path.join(args.out, *G.folder.split("/"), "print", "%s_%s%s.pdf" % (
             G.key, args.paper, ("_" + "_".join(args.pieces)) if args.pieces else ""))
         if args.paper in ROLLS:

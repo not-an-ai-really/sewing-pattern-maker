@@ -136,8 +136,8 @@ def main():
     check("start page falls back to measurements",
           app.pick_start({"page": "gone"}, None, "9", valid) == "measure")
 
-    check("the exe can run every command-line tool",
-          set(app.TOOL_MODULES) == {"wardrobe", "paper", "keystone", "export", "compare"},
+    check("the exe can run every command-line tool (pdfpattern: its selftest checks the PDF libraries are in it)",
+          set(app.TOOL_MODULES) == {"wardrobe", "paper", "keystone", "export", "compare", "pdfpattern"},
           str(app.TOOL_MODULES))
 
     # guard the measurements (IMPROVEMENTS.md, 11)
@@ -367,6 +367,63 @@ def main():
           W.paperless_text(d_).endswith("; curve 1-2 every 50 mm: 10")
           and abs(top_mid(W.parse_paperless(W.paperless_text(d_))) - 0.0) < 0.6
           and abs(top_mid(W.parse_paperless(W.paperless_text(d2_))) - 20.0) < 0.6, W.paperless_text(d_))
+    # fabric that shrinks, and saved fabrics (IMPROVEMENTS.md, 26)
+    bad_p = []
+    for txt_, want in (("4", (4.0, 0.0)), ("4%", (4.0, 0.0)), ("4x1", (4.0, 1.0)), ("4 x 1", (4.0, 1.0)),
+                       ("4%/1%", (4.0, 1.0)), ("", None), ("0", None), ("2,5", (2.5, 0.0))):
+        if W.parse_shrink(txt_) != want:
+            bad_p.append(txt_)
+    for txt_ in ("20", "abc", "4x1x2", "-3"):
+        try:
+            W.parse_shrink(txt_)
+            bad_p.append(txt_)
+        except ValueError:
+            pass
+    check("shrinkage reads '4', '4x1', '4%%/1%%', '2,5' and refuses 20%%, words and negatives; a 250 mm square "
+          "washed to 240 x 247.5 shrank %s" % (W.shrink_from_square(250, 240, 247.5),),
+          not bad_p and W.shrink_from_square(250, 240, 247.5) == (4.0, 1.0), str(bad_p))
+    G0s, G1s = W.build_garment("shirt", raw, m), W.build_garment("shirt", raw, m)
+    done_s = W.add_shrinkage(G1s, 4.0, 0.0)
+    worst_a, worst_c, kept = 0.0, 0.0, True
+    for p0, p1 in zip(G0s.pieces, G1s.pieces):
+        if p1 not in done_s:
+            kept &= np.allclose(np.array(p0.seam), np.array(p1.seam))
+            continue
+        d_ = np.array(p1.grain[1]) - np.array(p1.grain[0]) if p1.grain else np.array([0.0, 1.0])
+        u_ = d_ / np.hypot(*d_)
+        n_ = np.array([-u_[1], u_[0]])
+        s0_, s1_ = np.array(p0.seam), np.array(p1.seam)
+        worst_a = max(worst_a, abs(np.ptp(s1_ @ u_) / np.ptp(s0_ @ u_) - 1 / 0.96))
+        worst_c = max(worst_c, abs(np.ptp(s1_ @ n_) / np.ptp(s0_ @ n_) - 1.0))
+    by0, by1 = {p.name: p for p in G0s.pieces}, {p.name: p for p in G1s.pieces}
+    side_ok = abs(by1["FRONT"].edge_len("side") - by1["BACK"].edge_len("side")) <= \
+        abs(by0["FRONT"].edge_len("side") - by0["BACK"].edge_len("side")) + 0.5
+    y0_ = W.garment_layouts(G0s)[0]["total"]
+    y1_ = W.garment_layouts(G1s)[0]["total"]
+    check("4%% shrinkage along the grain: the shirt's %d main-fabric pieces are cut 4.17%% longer along their own "
+          "grain (off by %.5f) and no wider (%.5f); the interfacing-only piece is untouched; front and back side "
+          "seams still match; the main fabric goes from %.0f to %.0f mm" % (len(done_s), worst_a, worst_c, y0_, y1_),
+          len(done_s) >= 8 and worst_a < 1e-6 and worst_c < 1e-6 and kept and side_ok and y1_ > y0_
+          and any("Shrinkage" in t for t in G1s.prep) and G1s.notes.get("shrink") == [4.0, 0.0])
+    argv_ = app.wardrobe_argv(["shirt"], "p.json", "out", shrink="4x1")
+    check("the app passes the shrinkage to the pieces, the print and the export (--shrink 4x1), and nothing "
+          "when blank", argv_[-2:] == ["--shrink", "4x1"] and "--shrink" in app.paper_argv(["shirt"], "p", "o", "letter",
+                                                                                          shrink="4")
+          and "--shrink" in app.export_argv(["shirt"], "p", "o", shrink="4")
+          and "--shrink" not in app.wardrobe_argv(["shirt"], "p", "o", shrink=" "), str(argv_))
+    st_ = {}
+    app.fabric_save(st_, " Denim ", dict(width="60in", nap=False, repeat="", uneven=False, shrink="4x1"))
+    app.fabric_save(st_, "Linen", dict(width="150cm", nap=True, repeat="", uneven=False, shrink="3"))
+    got_ = app.fabric_get(st_, "Denim")
+    app.fabric_delete(st_, "Linen")
+    try:
+        app.fabric_save(st_, "  ", {})
+        named = False
+    except ValueError:
+        named = True
+    check("saved fabrics: kept under a name with every fabric field, listed, deleted, a fabric needs a name (%s)"
+          % got_, got_ == dict(width="60in", nap=False, repeat="", uneven=False, shrink="4x1")
+          and app.fabric_names(st_) == ["Denim"] and named)
     # app polish (IMPROVEMENTS.md, 22)
     reads = [round(app.parse_length(t, "in"), 1) for t in ("18 1/8", "18-1/8", '18 1/8"', "18⅛", "18.125")]
     check("'18 1/8' (and 18-1/8, the 1/8 character, 18.125) reads as 460.4 mm; 42 in shows as 42, 460.4 mm as 18 1/8, "

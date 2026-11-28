@@ -239,7 +239,12 @@ class Model:
         base = self.printed(self.key, self.design_cfg()) if self.printed else None
         if base:
             old = base.get("pieces") or {}
-            self.changed = [pc.name for pc in self.G.pieces
+            cut = self.G
+            if base.get("shrink"):             # printed larger for a fabric that shrinks: compare alike
+                import copy
+                cut = copy.deepcopy(self.G)
+                W.add_shrinkage(cut, *base["shrink"])
+            self.changed = [pc.name for pc in cut.pieces
                             if (old.get(pc.name) or {}).get("fingerprint") != pc.fingerprint()]
         for label, a, b, tol in self.G.checks:
             if not ((a >= b) if tol is None else abs(a - b) <= tol):
@@ -1519,6 +1524,17 @@ def selftest():
     check(same and M.changed == ["FRONT"],
           "a print of the standard vest: nothing changed at first; the chest pocket switched off "
           "marks only the front (%s)" % M.changed)
+    # a print made larger for a fabric that shrinks (IMPROVEMENTS.md, 26): the design window works
+    # at the drafted size and still finds nothing changed
+    import wardrobe as W_s
+    Gs = copy.deepcopy(G0)
+    W_s.add_shrinkage(Gs, 4.0, 1.0)
+    base_s = {"shrink": [4.0, 1.0], "pieces": {pc.name: {"fingerprint": pc.fingerprint()} for pc in Gs.pieces}}
+    Ms = Model(copy.deepcopy(raw), m, "vest", printed=lambda key, cfg: base_s if key == "vest" else None)
+    big = Ms.piece("FRONT").seam
+    check(Ms.changed == [] and abs(np.ptp(np.array(big)[:, 1]) - np.ptp(np.array(G0.pieces[1].seam)[:, 1])) < 0.01,
+          "a print 4%% larger for shrinkage: the design window shows the drafted size and nothing changed (%s)"
+          % Ms.changed)
 
     # a finished measurement typed in the designer (IMPROVEMENTS.md, 16), on top of an unsaved
     # outline edit: the vest's front side seam pulled out 15 mm

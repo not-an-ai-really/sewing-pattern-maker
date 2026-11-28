@@ -8,7 +8,7 @@ rebuild, and every piece, layout, booklet, PDF and projector frame follows.
 
 ## For friends: the app (no Python needed)
 
-`build_exe.bat` makes **`dist\SewingPatternMaker.exe`**, one 47 MB file. Send that file (email,
+`build_exe.bat` makes **`dist\SewingPatternMaker.exe`**, one 56 MB file. Send that file (email,
 USB stick, Google Drive). They double-click it; Windows may say "Windows protected your PC"
 because the exe isn't code-signed: **More info → Run anyway** (once). The first start
 takes ~10 s while it unpacks. The window has a sidebar (Measurements, Fit and corrections,
@@ -273,6 +273,18 @@ through it, and the shopping list says how much more fabric that takes. **Knits:
 T-shirt has a *Knit stretch* option (how far 100 mm stretches; 35% by default, at least 20%):
 the neckband is drafted for it, and page 1 of the PDF has a true-size stretch gauge.
 
+**Fabric that shrinks.** Best: wash the fabric before cutting. When you can't (or won't),
+`--shrink 4` (4% along the grain) or `--shrink 4x1` (and 1% across) on `wardrobe.py`, `paper.py`
+and `export.py` (the app's *Shrinkage (%)* field) cuts every main-fabric piece that much larger
+along its own grain arrow and across it, so the garment comes out at its drafted size after its
+first wash; the yardage, the PDF, the projector and the export follow, and the booklet says to
+ease an edge running along the grain onto one running across it (a waistband, a cuff) until that
+wash. *Test square...* works it out: cut a square (250 mm), wash and dry it, measure it again
+along and across. The design window keeps working at the drafted size, and still knows which
+pieces changed since a print made larger. **Saved fabrics:** the Make page keeps a fabric's
+width, nap, stripes and shrinkage under a name (*Saved fabric*, *Save as...*), in the app's
+settings: the fabric shelf belongs to whoever sews on this computer, not to one body.
+
 The app's **Make patterns** page exposes the same choices: paper, trim, printer margin,
 blank pages, pages across, main fabric width, nap and optional SVG/DXF export. **Preview
 fit + fabric** lists the finished measurements and the yardage before anything is written.
@@ -418,6 +430,11 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-28** — fabric that shrinks, and saved fabrics (item 26): `--shrink 4x1` (the app's
+  *Shrinkage (%)* field, with a washed test square to work it out) cuts the main-fabric pieces
+  larger along and across their grain; saved fabrics on the Make page. The .exe also runs
+  `--tool pdfpattern --selftest`, which checks the PDF libraries made it into the build.
 
 - **2026-11-28** — PDF patterns on the projector (item 25): **Show a PDF pattern...** on the
   Projector page and `keystone.py live pattern.pdf --layer ... --pages ...` show a bought
