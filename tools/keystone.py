@@ -148,6 +148,17 @@ def signed_area(pts):
     return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(np.roll(x, -1), y))
 
 
+def floor_frame(quad):
+    """The quad in the frame everything here works in: y pointing away from you, so the
+    corners 1-2-3-4 (top left, top right, bottom right, bottom left, as you stand) run
+    clockwise. Corners measured with y toward you (from the far left corner down the floor,
+    or a mat's grid read from its top left) describe the same floor in a mirrored frame:
+    they are turned into this one, or the picture would come out mirror-imaged on the
+    fabric (words reading backwards, a single-layer piece cut the wrong way round)."""
+    q = np.asarray(quad, float)
+    return q * [1.0, -1.0] if signed_area(q) > 0 else q
+
+
 def display_corners(w, h):
     """Numbered display corners in 1,2,3,4 order (TL TR BR BL), px."""
     return [[0.0, 0.0], [w - 1, 0.0], [w - 1, h - 1], [0.0, h - 1]]
@@ -492,8 +503,8 @@ def mat_quad(pts_px, mat_mm, w, h):
     coordinates; returns the fabric quad (mm) of the display's four corners, what --corners
     gives, so everything downstream (gauge, tile) works the same."""
     Wm, Hm = mat_mm
-    H, _ = solve_homography(np.asarray(pts_px, float), np.array([[0, 0], [Wm, 0], [Wm, Hm], [0, Hm]], float))
-    return np.asarray(apply_homography(H, np.array(display_corners(w, h), float)), float)
+    H, _ = solve_homography(np.asarray(pts_px, float), np.array([[0, Hm], [Wm, Hm], [Wm, 0], [0, 0]], float))
+    return floor_frame(apply_homography(H, np.array(display_corners(w, h), float)))
 
 
 def write_calib(path, quad, w, h, how):
@@ -512,7 +523,7 @@ def read_calib(path, w=None, h=None):
     ok, msg = quads_well_ordered(q, "calibration file")
     if not ok:
         raise SystemExit(msg)
-    return q
+    return floor_frame(q)                # files from before the frame was fixed: mirrored in y
 
 
 def _fabric_quad(args):
@@ -536,7 +547,7 @@ def _fabric_quad(args):
     ok, msg = quads_well_ordered(corners, "measured fabric")
     if not ok:
         raise SystemExit(msg)
-    return corners
+    return floor_frame(corners)
 
 
 # ----------------------------------------------------------------------------
@@ -1723,8 +1734,11 @@ def cmd_selftest(args):
     Hinv = np.linalg.inv(Ht)
     a0, b0, mw, mh = 140.0, 95.0, 24 * MM_PER_INCH, 18 * MM_PER_INCH                       # where the mat lies
     nudged = apply_homography(Hinv, np.array([[a0, b0], [a0 + mw, b0], [a0 + mw, b0 + mh], [a0, b0 + mh]]))
-    got = mat_quad(nudged, parse_mat("24x18in"), Wd, Hd) + [a0, b0]
-    mat_err = float(np.abs(got - truth).max())
+    # the mat's grid is read from its top left (y toward you); the quad comes back in the
+    # floor frame (y away), its origin the mat rectangle's bottom left corner
+    got = mat_quad(nudged, parse_mat("24x18in"), Wd, Hd)
+    mat_err = float(np.abs(got - np.c_[truth[:, 0] - a0, (b0 + mh) - truth[:, 1]]).max())
+    got = got + [a0, b0]
     tmpd = tempfile.mkdtemp()
     cf = os.path.join(tmpd, "calib.json")
     write_calib(cf, got - [a0, b0], Wd, Hd, "mat 24x18in")
@@ -1738,6 +1752,16 @@ def cmd_selftest(args):
         mat_err < 0.5
     checks["the calibration file reads back through --calib, and refuses another display size"] = \
         bool(np.allclose(via, got - [a0, b0], atol=0.01) and wrong_size)
+    # corners measured with y toward you (corner 1 at 0,0: the app's own example) are the
+    # same floor as with y away: the picture must not come out mirror-imaged
+    same_way = True
+    for spec in ("0,0 1200,0 1200,675 0,675", "0,675 1200,675 1200,0 0,0"):
+        q_ = _fabric_quad(types.SimpleNamespace(calib=None, span=None, corners=spec, sides=None, w=Wd, h=Hd))
+        H_, _ = solve_homography(np.array(display_corners(Wd, Hd), float), q_)
+        tl, bl = apply_homography(H_, [[0, 0], [0, Hd]])
+        same_way &= bool(signed_area(q_) < 0 and tl[1] > bl[1])      # the display's top lands farther away
+    checks["--corners measured with y toward you or away project the same way round as --span (no mirror "
+           "image)"] = same_way
     # the viewer recolours a classic frame for the room light (no window needed for this)
     fr_ = np.zeros((120, 160, 3), np.uint8)
     fr_[20:100, 30:130] = 255
