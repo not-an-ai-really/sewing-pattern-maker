@@ -50,6 +50,16 @@ Usage:
       List displays (projector resolution over HDMI), or show frames full-screen on the
       projector exactly as rendered: Right/Space next, Left back, Esc quit.
 
+  python keystone.py live (--span .. | --calib ..) --w 1920 --h 1080 [--monitor N] pieces/
+      The pieces live: each warped through the calibration as it is shown (nothing to
+      rebuild after recalibrating). Space = next part of a big piece (then the next
+      piece), arrows move the pattern 50 mm on the floor (Shift 10), R turns it, M mirrors
+      it (the other piece of a pair from one layer), C puts it back, +/- line weight.
+
+  python keystone.py matcal 1920 1080 --mat 24x18in [--out calib.json]
+      Calibrate on a cutting mat: lay the projected grid on the mat's printed lines
+      (Tab picks a corner, arrows move it); --calib calib.json then replaces --span.
+
   python keystone.py verify (--corners "..." | --sides "...") --w 1920 --h 1080 \
                             [--out verify.png]
       Full-frame scale-test sheet (200x200 mm square w/ 20 mm grid + D100 mm
@@ -509,6 +519,8 @@ def mat_quad(pts_px, mat_mm, w, h):
 
 def write_calib(path, quad, w, h, how):
     import json
+    if os.path.dirname(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump({"w": int(w), "h": int(h), "quad": np.asarray(quad, float).round(3).tolist(), "how": how}, f, indent=1)
 
@@ -1077,31 +1089,423 @@ def list_monitors():
     return [(0, 0, w, h, True)]
 
 
+# ----------------------------------------------------------------------------
+# live view: pieces kept at their own mm scale and warped through the calibration as they
+# are shown, so recalibrating never rebuilds anything, and the pattern can be moved,
+# turned and mirrored on the floor (IMPROVEMENTS.md 13.3, 13.4)
+# ----------------------------------------------------------------------------
+
+LIVE_OVERLAP = 40.0      # mm shared by neighbouring stops of a big piece or of the layout
+LIVE_STEP = 50.0         # mm an arrow key moves the pattern on the floor (Shift: 10 mm)
+LIVE_GRID = 150.0        # mm between the registration crosses that move with the pattern
+
+
+def _thicken(frame, ppm, weight):
+    """Classic frames (white pieces, dark marks): the marks inside the pieces drawn `weight`
+    steps thicker (about 0.6 mm a step); the pieces' cut edge stays where it is."""
+    if weight <= 0:
+        return frame
+    v = Image.fromarray((np.asarray(frame, np.float32).mean(axis=2) > 128).astype(np.uint8) * 255)
+    k = max(3, int(round(3 * ppm)) | 1)
+    piece = np.asarray(v.filter(ImageFilter.MaxFilter(k)).filter(ImageFilter.MinFilter(k))) > 0
+    kb = max(3, int(round(2.5 * ppm * weight)) | 1)
+    inner = np.asarray(Image.fromarray(piece.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(kb))) > 0
+    kw = 2 * weight + 1
+    thick = np.asarray(Image.fromarray(np.asarray(frame)).filter(ImageFilter.MinFilter(kw)))
+    out = np.array(frame)
+    out[inner] = thick[inner]
+    return out
+
+
+def layout_item(L, ppm=2.0, label=None):
+    """A cutting layout (wardrobe.layout_fabric) as an item for LiveModel: the folded
+    fabric (fold along the bottom, selvages along the top) with every piece's cut line
+    in place, white pieces on black like the piece pictures, at ppm px per mm."""
+    width, length = L["width"] / 2, L["total"]
+    pad = 20.0
+    W_, H_ = int(math.ceil((length + 2 * pad) * ppm)), int(math.ceil((width + 2 * pad) * ppm))
+    img = Image.new("RGB", (W_, H_), (0, 0, 0))
+    d = ImageDraw.Draw(img)
+    P_ = lambda x, y: ((x + pad) * ppm, (width - y + pad) * ppm)      # fold at the bottom
+    d.rectangle([P_(0, width), P_(length, 0)], outline=(150, 150, 150), width=max(1, int(ppm)))
+    d.line([P_(0, 0), P_(length, 0)], fill=(255, 255, 0), width=max(2, int(2 * ppm)))
+    fnt = _font(int(14 * ppm))
+    for pc, how, poly in L["placed"]:
+        pts = [P_(x, y) for x, y in np.asarray(poly, float)]
+        single = how in ("single", "bias")
+        d.polygon(pts, fill=(255, 255, 255), outline=(0, 0, 0))
+        c = np.mean(np.asarray(pts), axis=0)
+        _draw_text(d, tuple(c), pc.id + (" (1 layer)" if single else ""), fnt, (0, 0, 0), anchor="mm")
+    small = _font(int(10 * ppm))
+    _draw_text(d, P_(length / 2, 6), "FOLD", small, (255, 255, 0), anchor="mb")
+    _draw_text(d, P_(length / 2, width - 4), "SELVAGES", small, (150, 150, 150), anchor="mt")
+    return (np.asarray(img), 1.0 / ppm, (0, 0, W_, H_),
+            label or "Cutting layout: %s, %.0f mm long" % (L.get("desc") or L.get("fabric", ""), length))
+
+
+class LiveModel:
+    """What the live viewer shows, without a window (tested headless).
+
+    items: [(RGB array, mm per px, content box (c0, r0, c1, r1), label)] as load_pattern
+    gives, one per piece (or the cutting layout, layout_item). quad: where the display's
+    four corners land on the fabric (mm, y up), from any calibration. An item is turned
+    (turn: a quarter turn counter-clockwise) and mirrored (flip) about its centre; `at` is
+    the point of the turned item (mm from its centre, y up) in the middle of the light.
+    An item bigger than the light is shown in stops, like tiles, overlapping by
+    LIVE_OVERLAP, row by row from the top left; between stops the fabric slides the way
+    the pattern moved, and the last stop's edge is drawn. The arrows move the pattern on
+    the floor by LIVE_STEP (the fabric moves with it); crosses every LIVE_GRID mm move with
+    the pattern, so chalked ones can be found again."""
+
+    def __init__(self, items, quad, w, h, margin=15.0, rulers=True):
+        if not items:
+            raise ValueError("nothing to show")
+        self.items = list(items)
+        self.w, self.h = int(w), int(h)
+        self.quad = floor_frame(quad)
+        self.H, info = solve_homography(display_corners(w, h), self.quad)
+        self.residual = info["max_residual_mm"]
+        self.full = fit_rect(self.quad, margin)
+        b = RULER_BAND if rulers else 0.0
+        self.rulers = rulers
+        self.rect = (self.full[0] + b, self.full[1] + b, self.full[2], self.full[3])
+        self.X, self.Y = (v.astype(np.float32) for v in surface_map(self.H, self.w, self.h))
+        self.ppm = _px_per_mm(self.H, self.w, self.h)
+        self.weight = 0
+        self.i, self.rot, self.mirror = 0, 0, False
+        self._reset(0)
+
+    # ---- where things are
+    def light(self):
+        """(width, height) mm of the light the pattern is shown in."""
+        return self.rect[2] - self.rect[0], self.rect[3] - self.rect[1]
+
+    def centre(self):
+        r = self.rect
+        return np.array([(r[0] + r[2]) / 2, (r[1] + r[3]) / 2])
+
+    def size(self):
+        """(width, height) mm of the current item as turned."""
+        _, mpp, (c0, r0, c1, r1), _ = self.items[self.i]
+        cw, ch = (c1 - c0) * mpp, (r1 - r0) * mpp
+        return (ch, cw) if self.rot % 2 else (cw, ch)
+
+    def _stops(self):
+        W_, H_ = self.size()
+        uw, uh = self.light()
+        nx, sx, _ = _tile_axis(W_, uw, LIVE_OVERLAP)
+        ny, sy, _ = _tile_axis(H_, uh, LIVE_OVERLAP)
+        return [np.array([0.0 if nx == 1 else -W_ / 2 + uw / 2 + i * sx,
+                          0.0 if ny == 1 else H_ / 2 - uh / 2 - j * sy])
+                for j in range(ny) for i in range(nx)]
+
+    def _reset(self, k):
+        self.stops = self._stops()
+        self.k = k % len(self.stops)
+        self.at = self.stops[self.k].copy()
+        self.prev = None
+
+    def item_to_fabric(self, p):
+        """A point of the item as drawn (mm from its centre, y up) -> where it is on the fabric."""
+        x, y = float(p[0]), float(p[1])
+        if self.mirror:
+            x = -x
+        for _ in range(self.rot % 4):
+            x, y = -y, x
+        return self.centre() + np.array([x, y]) - self.at
+
+    def to_item(self, X, Y):
+        """Fabric mm (arrays) -> the item's own pixel (col, row)."""
+        c = self.centre()
+        qx, qy = X - c[0] + self.at[0], Y - c[1] + self.at[1]
+        for _ in range(self.rot % 4):
+            qx, qy = qy, -qx
+        if self.mirror:
+            qx = -qx
+        _, mpp, (c0, r0, c1, r1), _ = self.items[self.i]
+        cw, ch = (c1 - c0) * mpp, (r1 - r0) * mpp
+        return c0 + (qx + cw / 2) / mpp, r0 + (ch / 2 - qy) / mpp
+
+    def view_rect(self, at=None):
+        """The part of the turned item in the light (x0, y0, x1, y1 mm, item coordinates)."""
+        at = self.at if at is None else at
+        uw, uh = self.light()
+        return at[0] - uw / 2, at[1] - uh / 2, at[0] + uw / 2, at[1] + uh / 2
+
+    # ---- moving
+    def go(self, step):
+        """Next (+1) or previous (-1) stop; past the last stop of an item, the next item.
+        Returns how far the fabric slides (mm, x right, y away), None for a new item."""
+        k = self.k + step
+        if 0 <= k < len(self.stops):
+            before = self.at.copy()
+            self.k = k
+            self.at = self.stops[k].copy()
+            self.prev = before
+            return before - self.at
+        self.i = (self.i + (1 if step > 0 else -1)) % len(self.items)
+        self.rot, self.mirror = 0, False
+        self._reset(0 if step > 0 else -1)
+        return None
+
+    def first(self):
+        self.i, self.rot, self.mirror = 0, 0, False
+        self._reset(0)
+
+    def pan(self, dx, dy):
+        """Move the pattern dx, dy mm on the floor (x right, y away)."""
+        if self.prev is None:
+            self.prev = self.at.copy()
+        self.at = self.at - np.array([dx, dy], float)
+
+    def turn(self):
+        self.rot = (self.rot + 1) % 4
+        self._reset(0)
+
+    def flip(self):
+        self.mirror = not self.mirror
+        self._reset(self.k)
+
+    def recentre(self):
+        self.at = self.stops[self.k].copy()
+        self.prev = None
+
+    def heavier(self, d):
+        self.weight = int(min(3, max(0, self.weight + d)))
+
+    def moved(self):
+        """How far the pattern was moved by hand from its stop (mm on the floor)."""
+        return self.stops[self.k] - self.at
+
+    # ---- the picture
+    def render(self):
+        """The display frame (RGB array h x w), classic style: the item, the crosses that move
+        with it and the last stop's edge (when it has more than one stop or was moved), the
+        caption and the inch rulers."""
+        arr, mpp, (c0, r0, c1, r1), label = self.items[self.i]
+        x0, y0, x1, y1 = self.rect
+        frame = np.zeros((self.h, self.w, 3), np.uint8)
+        for a in range(0, self.h, 256):               # in bands, and only where the item is
+            X, Y = self.X[a:a + 256], self.Y[a:a + 256]
+            col, row = self.to_item(X, Y)
+            m = ((X >= x0) & (X < x1) & (Y >= y0) & (Y < y1) &
+                 (col >= c0) & (col < c1 - 1) & (row >= r0) & (row < r1 - 1))
+            if not m.any():
+                continue
+            cc, rr = col[m], row[m]
+            i0, j0 = np.floor(cc).astype(np.int32), np.floor(rr).astype(np.int32)
+            fx, fy = (cc - i0)[:, None], (rr - j0)[:, None]
+            v = (arr[j0, i0] * ((1 - fx) * (1 - fy)) + arr[j0, i0 + 1] * (fx * (1 - fy)) +
+                 arr[j0 + 1, i0] * ((1 - fx) * fy) + arr[j0 + 1, i0 + 1] * (fx * fy))
+            frame[a:a + 256][m] = np.clip(v + 0.5, 0, 255).astype(np.uint8)
+        frame = _thicken(frame, self.ppm, self.weight)
+        Hi = np.linalg.inv(self.H)
+        D = lambda p: tuple(apply_homography(Hi, [p])[0])
+        m = Image.new("L", (self.w, self.h), 0)
+        d = ImageDraw.Draw(m)
+        lw = max(2, int(round(LINE_MM * self.ppm)))
+        moved = np.hypot(*self.moved()) > 0.5
+        if len(self.stops) > 1 or moved:
+            vx0, vy0, vx1, vy1 = self.view_rect()
+            gx = np.arange(math.floor(vx0 / LIVE_GRID), math.ceil(vx1 / LIVE_GRID) + 1) * LIVE_GRID
+            gy = np.arange(math.floor(vy0 / LIVE_GRID), math.ceil(vy1 / LIVE_GRID) + 1) * LIVE_GRID
+            c = self.centre()
+            for qx in gx:
+                for qy in gy:
+                    f = c + np.array([qx, qy]) - self.at
+                    if x0 + 12 < f[0] < x1 - 12 and y0 + 12 < f[1] < y1 - 12:
+                        for a_, b_ in (((-8, 0), (8, 0)), ((0, -8), (0, 8))):
+                            d.line([D(f + a_), D(f + b_)], fill=255, width=lw)
+            if self.prev is not None:
+                # the last stop's (or the unmoved view's) edge where it still shows
+                p0x, p0y, p1x, p1y = (np.array(self.view_rect(self.prev)) +
+                                      np.tile(c - self.at, 2))
+                ix0, iy0, ix1, iy1 = max(p0x, x0), max(p0y, y0), min(p1x, x1), min(p1y, y1)
+                if ix0 < ix1 and iy0 < iy1:
+                    for e, on in (((ix0, iy0), (ix0, iy1)), p0x > x0 + 1), (((ix1, iy0), (ix1, iy1)), p1x < x1 - 1), \
+                                 (((ix0, iy0), (ix1, iy0)), p0y > y0 + 1), (((ix0, iy1), (ix1, iy1)), p1y < y1 - 1):
+                        if on:
+                            a_, b_ = np.array(e[0], float), np.array(e[1], float)
+                            n_ = max(2, int(np.hypot(*(b_ - a_)) // 12))
+                            for t in range(0, n_, 2):        # dashed: 12 mm on, 12 off
+                                d.line([D(a_ + (b_ - a_) * t / n_), D(a_ + (b_ - a_) * min(1, (t + 1) / n_))],
+                                       fill=255, width=lw)
+        _invert(frame, np.asarray(m) > 0)
+        _frame_caption(frame, self.H, self.rect, self.caption())
+        if self.rulers:
+            img = Image.fromarray(frame)
+            draw_inch_rulers(img, self.H, self.full, edges=("bottom", "left"))
+            frame = np.asarray(img)
+        return frame
+
+    def caption(self):
+        _, _, _, label = self.items[self.i]
+        lines = ["%s%s" % (label, ("  (%d of %d)" % (self.i + 1, len(self.items))) if len(self.items) > 1 else "")]
+        n = len(self.stops)
+        lines.append(("part %d of %d - trace, then Space for the next" % (self.k + 1, n)) if n > 1
+                     else "1:1 - check the rulers or the 100 mm bar")
+        if self.rot or self.mirror:
+            lines.append(" ".join(t for t in ("TURNED %d deg: follow the grain arrow" % (90 * self.rot) if self.rot else "",
+                                              "MIRRORED: the other piece of the pair" if self.mirror else "") if t))
+        mv = self.moved()
+        if np.hypot(*mv) > 0.5:
+            lines.append("pattern moved %s - move the fabric the same" % _say_move(mv))
+        return lines
+
+    def slide_text(self, slide):
+        return "slide the fabric %s, until your chalk sits on the dashed line" % _say_move(slide)
+
+
+def _say_move(v):
+    """(x, y) mm on the floor -> '300 mm left, 40 mm toward you' (y up = away from you)."""
+    parts = []
+    if abs(v[0]) > 0.5:
+        parts.append("%.0f mm %s" % (abs(v[0]), "right" if v[0] > 0 else "left"))
+    if abs(v[1]) > 0.5:
+        parts.append("%.0f mm %s" % (abs(v[1]), "away from you" if v[1] > 0 else "toward you"))
+    return ", ".join(parts) or "not at all"
+
+
+def live_items(paths):
+    """Piece pictures (paths, folders, wildcards) -> items for LiveModel."""
+    return [load_pattern(p) for p in _expand_patterns(paths)]
+
+
+class MatCal:
+    """Calibrate on a cutting mat (IMPROVEMENTS.md 13.2): a grid the size of a rectangle of
+    the mat is projected through four movable corners. Tab picks a corner, the arrow keys
+    move it 1 px (Shift: 10), until every projected line lies on the mat's printed line;
+    Enter saves (on_done(quad)), Esc leaves (on_done(None)). With a parent (the app) it is a
+    window of the app's; without, a root of its own."""
+
+    def __init__(self, rect, size, mat, out, parent=None, on_done=None, metric=None, status=None):
+        import tkinter as tk
+        x, y, w, h = rect
+        self.W, self.H_ = size
+        self.mat, self.out, self.on_done = mat, out, on_done
+        self.status = status or (lambda t: None)
+        self.metric = metric
+        self.step = 10.0 if metric else MM_PER_INCH
+        a = mat[0] / mat[1]
+        bw = min(0.6 * self.W, 0.6 * self.H_ * a)
+        bh = bw / a
+        W_, H_ = self.W, self.H_
+        self.pts = [[(W_ - bw) / 2, (H_ - bh) / 2], [(W_ + bw) / 2, (H_ - bh) / 2],
+                    [(W_ + bw) / 2, (H_ + bh) / 2], [(W_ - bw) / 2, (H_ + bh) / 2]]
+        self.k, self.saved = 0, None
+        self.own_root = parent is None
+        self.win = tk.Tk() if parent is None else tk.Toplevel(parent)
+        if parent is not None:
+            self.win.overrideredirect(True)
+            self.win.attributes("-topmost", True)
+        self.win.configure(bg="black", cursor="none")
+        self.win.geometry("%dx%d+%d+%d" % (w, h, x, y))
+        if parent is None:
+            self.win.update_idletasks()
+            self.win.attributes("-fullscreen", True)
+        self.cv = tk.Canvas(self.win, bg="black", highlightthickness=0)
+        self.cv.pack(fill="both", expand=True)
+        for key, (dx, dy) in (("Left", (-1, 0)), ("Right", (1, 0)), ("Up", (0, -1)), ("Down", (0, 1))):
+            self.win.bind("<%s>" % key, lambda e, dx=dx, dy=dy: self.move(dx, dy, bool(e.state & 0x1)))
+        self.win.bind("<Tab>", self.next_corner)
+        self.win.bind("<Return>", lambda e: self.save())
+        self.win.bind("<Escape>", lambda e: self.close())
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        self.draw()
+        self.status("Mat calibration on the projector: Tab picks a corner, the arrows move it (Shift: 10 px), "
+                    "Enter saves, Esc cancels.")
+        self.win.focus_force()
+        if parent is not None:
+            try:
+                self.win.grab_set()
+            except Exception:
+                pass
+
+    def size_text(self, v):
+        return ("%.0f cm" % (v / 10)) if self.metric else ("%.0f in" % (v / MM_PER_INCH))
+
+    def draw(self):
+        cv, mat = self.cv, self.mat
+        cv.delete("all")
+        Hf, _ = solve_homography(np.array([[0, 0], [mat[0], 0], [mat[0], mat[1]], [0, mat[1]]], float),
+                                 np.array(self.pts, float))
+        for t in np.arange(0, mat[0] + 0.01, self.step):
+            q = apply_homography(Hf, np.array([[t, 0], [t, mat[1]]], float))
+            cv.create_line(q[0][0], q[0][1], q[1][0], q[1][1], fill="#ffeb00", width=1)
+        for t in np.arange(0, mat[1] + 0.01, self.step):
+            q = apply_homography(Hf, np.array([[0, t], [mat[0], t]], float))
+            cv.create_line(q[0][0], q[0][1], q[1][0], q[1][1], fill="#ffeb00", width=1)
+        for i, (px, py) in enumerate(self.pts):
+            r = 12 if i == self.k else 7
+            cv.create_oval(px - r, py - r, px + r, py + r, outline="#ffeb00" if i == self.k else "#888888", width=3)
+            cv.create_text(px + 16, py + 16, text=str(i + 1), fill="#ffeb00", font=("Segoe UI", 16, "bold"))
+        cv.create_text(self.W / 2, 30, fill="#ffffff", font=("Segoe UI", 14),
+                       text="Lay the projected grid on the mat's lines: Tab = next corner, arrows = move 1 px "
+                            "(Shift: 10), Enter = save, Esc = cancel. Corner 1 = top left of the %s x %s rectangle."
+                            % (self.size_text(mat[0]), self.size_text(mat[1])))
+
+    def move(self, dx, dy, big):
+        f = 10 if big else 1
+        self.pts[self.k][0] += dx * f
+        self.pts[self.k][1] += dy * f
+        self.draw()
+
+    def next_corner(self, e=None):
+        self.k = (self.k + 1) % 4
+        self.draw()
+        return "break"
+
+    def save(self):
+        q = mat_quad(self.pts, self.mat, self.W, self.H_)
+        ok, msg = quads_well_ordered(q, "mat calibration")
+        if not ok:
+            self.status(msg)
+            return
+        write_calib(self.out, q, self.W, self.H_, "mat %.0fx%.0f mm" % self.mat)
+        self.saved = q
+        self.close()
+
+    def close(self):
+        try:
+            self.win.grab_release()
+        except Exception:
+            pass
+        self.win.destroy()
+        if self.on_done:
+            self.on_done(self.saved)
+
+
 STYLE_ORDER = ("classic", "bright", "worklight")
 
 
 class Viewer:
-    """The full-screen projector viewer, for keystone show and the app. Each frame fills the
-    monitor exactly (no zoom, crop or transition). Keys: Right / Space / Down / PgDn next,
-    Left / Backspace / Up / PgUp back, Home / End, B blank the light, L room light (classic
-    -> bright -> worklight: frames made in the classic style are recoloured on the spot,
-    frames.json beside them gives their scale), Esc / Q close.
+    """The full-screen projector viewer, for keystone show / live and the app. Each frame
+    fills the monitor exactly (no zoom, crop or transition). Keys: Right / Space / Down /
+    PgDn next, Left / Backspace / Up / PgUp back, Home / End, B blank the light, L room light
+    (classic -> bright -> worklight: frames made in the classic style are recoloured on the
+    spot, frames.json beside them gives their scale), Esc / Q close.
+    live (a LiveModel) instead of files: the pieces are warped as they are shown. Space /
+    PgDn / Enter next part, Backspace / PgUp back, Home the first piece, arrows move the
+    pattern LIVE_STEP mm on the floor (Shift: 10 mm), R turn, M mirror, C back to its place,
+    + / - line weight, B, L and Esc as above.
     rect: (x, y, w, h) of the monitor. parent: a Tk window (the app) or None (a root of its
     own). status(text): where to say what is shown."""
 
-    def __init__(self, files, rect, parent=None, style=None, status=None, on_close=None, grab=False):
+    def __init__(self, files, rect, parent=None, style=None, status=None, on_close=None, grab=False, live=None):
         import json
         import tkinter as tk
-        self.files, self.status, self.on_close = list(files), status or (lambda t: None), on_close
+        self.files, self.status, self.on_close = list(files or []), status or (lambda t: None), on_close
+        self.live = live
         self.x, self.y, self.w, self.h = rect
         meta = {}
-        try:
-            with open(os.path.join(os.path.dirname(self.files[0]), "frames.json"), encoding="utf-8") as f:
-                meta = json.load(f)
-        except (OSError, ValueError, IndexError):
-            pass
+        if live is None:
+            try:
+                with open(os.path.join(os.path.dirname(self.files[0]), "frames.json"), encoding="utf-8") as f:
+                    meta = json.load(f)
+            except (OSError, ValueError, IndexError):
+                pass
         self.base = meta.get("style", "classic")
-        self.ppm = meta.get("px_per_mm")
+        self.ppm = live.ppm if live is not None else meta.get("px_per_mm")
         self.style = style if (style in STYLES and self.base == "classic" and self.ppm) else self.base
         self.i, self.blank = 0, False
         self.own_root = parent is None
@@ -1116,12 +1520,28 @@ class Viewer:
             self.win.attributes("-fullscreen", True)
         self.label = tk.Label(self.win, bg="black", bd=0, highlightthickness=0)
         self.label.pack(fill="both", expand=True)
-        for k in ("<Right>", "<space>", "<Next>", "<Down>"):
-            self.win.bind(k, lambda e: self.load(self.i + 1))
-        for k in ("<Left>", "<BackSpace>", "<Prior>", "<Up>"):
-            self.win.bind(k, lambda e: self.load(self.i - 1))
-        self.win.bind("<Home>", lambda e: self.load(0))
-        self.win.bind("<End>", lambda e: self.load(len(self.files) - 1))
+        if live is not None:
+            L = live
+            for k in ("<space>", "<Next>", "<Return>"):
+                self.win.bind(k, lambda e: self.act(L.go, 1))
+            for k in ("<BackSpace>", "<Prior>"):
+                self.win.bind(k, lambda e: self.act(L.go, -1))
+            self.win.bind("<Home>", lambda e: self.act(L.first))
+            for key, (dx, dy) in (("Left", (-1, 0)), ("Right", (1, 0)), ("Up", (0, 1)), ("Down", (0, -1))):
+                self.win.bind("<%s>" % key, lambda e, dx=dx, dy=dy: self.act(
+                    L.pan, *(v * (10.0 if e.state & 0x1 else LIVE_STEP) for v in (dx, dy))))
+            for k, fn in (("r", L.turn), ("m", L.flip), ("c", L.recentre)):
+                self.win.bind(k, lambda e, fn=fn: self.act(fn))
+                self.win.bind(k.upper(), lambda e, fn=fn: self.act(fn))
+            for k, d_ in (("plus", 1), ("equal", 1), ("KP_Add", 1), ("minus", -1), ("KP_Subtract", -1)):
+                self.win.bind("<%s>" % k, lambda e, d_=d_: self.act(L.heavier, d_))
+        else:
+            for k in ("<Right>", "<space>", "<Next>", "<Down>"):
+                self.win.bind(k, lambda e: self.load(self.i + 1))
+            for k in ("<Left>", "<BackSpace>", "<Prior>", "<Up>"):
+                self.win.bind(k, lambda e: self.load(self.i - 1))
+            self.win.bind("<Home>", lambda e: self.load(0))
+            self.win.bind("<End>", lambda e: self.load(len(self.files) - 1))
         for k in ("b", "B"):
             self.win.bind(k, lambda e: self.toggle_blank())
         for k in ("l", "L"):
@@ -1139,8 +1559,11 @@ class Viewer:
                 pass
 
     def frame(self, n):
-        """The picture for frame n as shown (PIL RGB, the monitor's size)."""
-        im = Image.open(self.files[n % len(self.files)]).convert("RGB")
+        """The picture for frame n as shown (PIL RGB, the monitor's size); live: the current one."""
+        if self.live is not None:
+            im = Image.fromarray(self.live.render())
+        else:
+            im = Image.open(self.files[n % len(self.files)]).convert("RGB")
         if self.style != self.base and self.ppm:
             im = Image.fromarray(restyle(np.asarray(im), self.style, self.ppm))
         if im.size != (self.w, self.h):
@@ -1150,8 +1573,24 @@ class Viewer:
             im.paste(r, ((self.w - r.width) // 2, (self.h - r.height) // 2))
         return im
 
-    def load(self, n):
+    def act(self, fn, *a):
+        """A live key: change the model, show the result and say what to do."""
+        res = fn(*a)
+        self.load(0, self.live.slide_text(res) if fn == self.live.go and res is not None else "")
+
+    def load(self, n, note=""):
         from PIL import ImageTk
+        if self.live is not None:
+            self.blank = False
+            photo = ImageTk.PhotoImage(self.frame(0))
+            self.label.configure(image=photo)
+            self.label.image = photo
+            L = self.live
+            self.status("%s: part %d of %d (%s light)%s. Space = next part, arrows move it %.0f mm (Shift: 10), "
+                        "R turn, M mirror, C put back, +/- lines, L room light, B blank, Esc close."
+                        % (L.caption()[0], L.k + 1, len(L.stops), self.style, (" - " + note) if note else "",
+                           LIVE_STEP))
+            return
         self.i, self.blank = n % len(self.files), False
         photo = ImageTk.PhotoImage(self.frame(self.i))
         self.label.configure(image=photo)
@@ -1225,89 +1664,41 @@ def cmd_show(args):
 
 
 def cmd_matcal(args):
-    """Calibrate on a cutting mat: a grid the size of a rectangle of the mat (--mat) is
-    projected through four movable corners. Tab picks a corner, the arrow keys move it 1 px
-    (Shift: 10), until every projected line lies on the mat's printed line; Enter saves the
-    calibration (--out, for gauge / tile --calib), Esc leaves without saving."""
-    import tkinter as tk
+    """Calibrate on a cutting mat (MatCal): a grid the size of a rectangle of the mat (--mat)
+    is projected through four movable corners; Enter saves the calibration (--out, for
+    gauge / tile / live --calib), Esc leaves without saving."""
     mons = list_monitors()
     idx = args.monitor if args.monitor is not None else next((i for i, m in enumerate(mons) if not m[4]), 0)
     x, y, w, h, _ = mons[idx]
     if (args.w, args.h) != (w, h):
         print("NOTE: monitor %d is %d x %d; calibrating for %d x %d as asked." % (idx, w, h, args.w, args.h))
-    W_, H_ = args.w, args.h
-    mat = parse_mat(args.mat)
-    metric = args.mat.strip().lower().endswith(("cm", "mm"))
-    step = 10.0 if metric else MM_PER_INCH
-    a = mat[0] / mat[1]
-    bw = min(0.6 * W_, 0.6 * H_ * a)
-    bh = bw / a
-    pts = [[(W_ - bw) / 2, (H_ - bh) / 2], [(W_ + bw) / 2, (H_ - bh) / 2],
-           [(W_ + bw) / 2, (H_ + bh) / 2], [(W_ - bw) / 2, (H_ + bh) / 2]]
-    root = tk.Tk()
-    root.configure(bg="black", cursor="none")
-    root.geometry("%dx%d+%d+%d" % (w, h, x, y))
-    root.update_idletasks()
-    root.attributes("-fullscreen", True)
-    cv = tk.Canvas(root, bg="black", highlightthickness=0)
-    cv.pack(fill="both", expand=True)
-    st = {"k": 0, "saved": False}
-
-    def draw():
-        cv.delete("all")
-        Hf, _ = solve_homography(np.array([[0, 0], [mat[0], 0], [mat[0], mat[1]], [0, mat[1]]], float),
-                                 np.array(pts, float))
-        lines = []
-        for t in np.arange(0, mat[0] + 0.01, step):
-            lines.append(([t, 0], [t, mat[1]]))
-        for t in np.arange(0, mat[1] + 0.01, step):
-            lines.append(([0, t], [mat[0], t]))
-        for a_, b_ in lines:
-            q = apply_homography(Hf, np.array([a_, b_], float))
-            cv.create_line(q[0][0], q[0][1], q[1][0], q[1][1], fill="#ffeb00", width=1)
-        for i, (px, py) in enumerate(pts):
-            r = 12 if i == st["k"] else 7
-            cv.create_oval(px - r, py - r, px + r, py + r, outline="#ffeb00" if i == st["k"] else "#888888", width=3)
-            cv.create_text(px + 16, py + 16, text=str(i + 1), fill="#ffeb00", font=("Segoe UI", 16, "bold"))
-        cv.create_text(W_ / 2, 30, fill="#ffffff", font=("Segoe UI", 14),
-                       text="Lay the projected grid on the mat's lines: Tab = next corner, arrows = move 1 px "
-                            "(Shift: 10), Enter = save, Esc = cancel. Corner 1 = top left of the %s x %s rectangle."
-                            % (("%.0f cm" % (mat[0] / 10)) if metric else ("%.0f in" % (mat[0] / MM_PER_INCH)),
-                               ("%.0f cm" % (mat[1] / 10)) if metric else ("%.0f in" % (mat[1] / MM_PER_INCH))))
-
-    def move(dx, dy, big):
-        f = 10 if big else 1
-        pts[st["k"]][0] += dx * f
-        pts[st["k"]][1] += dy * f
-        draw()
-
-    def nxt(e=None):
-        st["k"] = (st["k"] + 1) % 4
-        draw()
-        return "break"
-
-    def save(e=None):
-        q = mat_quad(pts, mat, W_, H_)
-        ok, msg = quads_well_ordered(q, "mat calibration")
-        if not ok:
-            print(msg)
-            return
-        write_calib(args.out, q, W_, H_, "mat %s" % args.mat)
-        st["saved"] = True
-        root.destroy()
-
-    for key, (dx, dy) in (("Left", (-1, 0)), ("Right", (1, 0)), ("Up", (0, -1)), ("Down", (0, 1))):
-        root.bind("<%s>" % key, lambda e, dx=dx, dy=dy: move(dx, dy, bool(e.state & 0x1)))
-    root.bind("<Tab>", nxt)
-    root.bind("<Return>", save)
-    root.bind("<Escape>", lambda e: root.destroy())
+    m = MatCal((x, y, w, h), (args.w, args.h), parse_mat(args.mat), args.out,
+               metric=args.mat.strip().lower().endswith(("cm", "mm")), status=print)
     if args.auto_close:
-        root.after(int(args.auto_close * 1000), save)
-    draw()
-    root.focus_force()
-    root.mainloop()
-    print("calibration saved: %s (use --calib %s with gauge and tile)" % (args.out, args.out)
-          if st["saved"] else "not saved")
+        m.win.after(int(args.auto_close * 1000), m.save)
+    m.win.mainloop()
+    print("calibration saved: %s (use --calib %s with gauge, tile and live)" % (args.out, args.out)
+          if m.saved is not None else "not saved")
+
+
+def cmd_live(args):
+    """Show pieces (or a cutting layout picture) live: warped as they are shown, moved,
+    turned and mirrored on the floor with the keys (Viewer, LiveModel)."""
+    quad = _fabric_quad(args)
+    mons = list_monitors()
+    idx = args.monitor if args.monitor is not None else next((i for i, m in enumerate(mons) if not m[4]), 0)
+    if not 0 <= idx < len(mons):
+        raise SystemExit("no monitor %d (have %d) - run show --list" % (idx, len(mons)))
+    x, y, w, h, _ = mons[idx]
+    if (args.w, args.h) != (w, h):
+        print("NOTE: monitor %d is %d x %d but the calibration is for %d x %d: the picture is scaled to "
+              "fit (calibrate at %d x %d for the sharpest lines)." % (idx, w, h, args.w, args.h, w, h))
+    model = LiveModel(live_items(args.patterns), quad, args.w, args.h, margin=args.margin,
+                      rulers=not args.no_rulers)
+    v = Viewer(None, (x, y, w, h), style=args.style, status=print, live=model)
+    if args.auto_close:
+        v.win.after(int(args.auto_close * 1000), v.win.destroy)
+    v.win.mainloop()
 
 
 def _mirrored(path, tmpdir):
@@ -1771,7 +2162,7 @@ def cmd_selftest(args):
     with open(os.path.join(tmpd, "frames.json"), "w") as f:
         json.dump({"style": "classic", "px_per_mm": 1.0}, f)
     v = Viewer.__new__(Viewer)
-    v.files, v.w, v.h, v.base, v.ppm, v.style = [fpath], 160, 120, "classic", 1.0, "bright"
+    v.files, v.w, v.h, v.base, v.ppm, v.style, v.live = [fpath], 160, 120, "classic", 1.0, "bright", None
     bright = np.asarray(v.frame(0))
     v.style = "classic"
     plain = np.asarray(v.frame(0))
@@ -1792,6 +2183,97 @@ def cmd_selftest(args):
     made = sorted(os.listdir(outd))
     checks["tile --mirror: each piece and its mirror image, plus frames.json for the viewer (%s)" % ", ".join(made)] = \
         "piece_frame.png" in made and "piece_MIRRORED_frame.png" in made and "frames.json" in made
+
+    # IMPROVEMENTS.md 13.3: the live view. A 100 mm square (5 px/mm) with a hole near one
+    # corner, through the tilted projector, turned and mirrored every way.
+    sq = os.path.join(tmpd, "square.png")
+    sim = Image.new("RGB", (700, 700), "black")
+    sd_ = ImageDraw.Draw(sim)
+    sd_.rectangle([100, 100, 599, 599], fill="white")
+    sd_.ellipse([350 - 175 - 25, 350 - 175 - 25, 350 - 175 + 25, 350 - 175 + 25], fill="black")  # at (-35, +35) mm
+    sim.save(sq, dpi=(127, 127))
+    lm = LiveModel(live_items([sq]), truth, Wd, Hd)
+    Hl = np.linalg.inv(lm.H)
+
+    def px(fr, p):
+        c, r = apply_homography(Hl, [p])[0]
+        return float(fr[int(round(r)), int(round(c))].mean())
+
+    def across(fr, centre, d):
+        """mm of white along direction d through centre (the square's width that way)."""
+        ext = []
+        for sgn in (1, -1):
+            t = 0.0
+            while t < 90 and px(fr, centre + sgn * t * np.asarray(d)) > 128:
+                t += 0.25
+            ext.append(t)
+        return sum(ext)
+    live_bad = []
+    for rot in range(4):
+        for mir in (False, True):
+            lm.rot, lm.mirror = rot, mir
+            lm._reset(0)
+            fr = lm.render()
+            ctr = lm.item_to_fabric((0, 0))
+            wx, wy = across(fr, ctr, (1, 0)), across(fr, ctr, (0, 1))
+            hole, twin = px(fr, lm.item_to_fabric((-35, 35))), px(fr, lm.item_to_fabric((35, 35)))
+            if abs(wx - 100) > 1.0 or abs(wy - 100) > 1.0 or hole > 60 or twin < 200:
+                live_bad.append("turn %d mirror %s: %.2f x %.2f mm, hole %.0f, its mirror place %.0f" % (
+                    rot * 90, mir, wx, wy, hole, twin))
+    checks["live view: a 100 mm square stays 100 mm (within 1) through the tilted projector, turned 0/90/180/270 "
+           "and mirrored, its corner mark where the model puts it%s" % ("" if not live_bad else ": " + "; ".join(live_bad))] = \
+        not live_bad
+    lm.rot, lm.mirror = 0, False
+    lm._reset(0)
+    lm.pan(LIVE_STEP, 0)
+    moved = lm.item_to_fabric((0, 0)) - (lm.centre() - lm.stops[0])
+    checks["live view: an arrow moves the pattern %.0f mm on the floor (got %.2f, %.2f)" % (LIVE_STEP, *moved)] = \
+        bool(np.allclose(moved, [LIVE_STEP, 0], atol=1e-9))
+    thin = np.zeros((60, 80, 3), np.uint8)
+    thin[10:50, 10:70] = 255
+    thin[29:31, 20:60] = 0
+    thick = _thicken(thin, 1.0, 2)
+    wb, wa = np.argwhere(thin.mean(axis=2) > 128), np.argwhere(thick.mean(axis=2) > 128)
+    checks["+/- line weight: the marks on a piece get thicker, its cut edge stays put"] = bool(
+        (thick[25:35, 40].mean(axis=1) < 128).sum() > 2 and (wb.min(0) == wa.min(0)).all() and (wb.max(0) == wa.max(0)).all())
+    # 13.4: the cutting layout, stepped along with overlap
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import wardrobe as W
+    with contextlib.redirect_stdout(io.StringIO()):
+        raw_, m_ = W.load_measurements(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models",
+                                                    "measurements.json"))
+        Gs = W.build_garment("shirt", raw_, m_)
+    lay = LiveModel([layout_item(W.layout_fabric(Gs, "self"))], truth, Wd, Hd)
+    cover_bad, n_stops = [], []
+    lay_mm = lay.size()
+    for rot in (0, 1):
+        lay.rot = rot
+        lay._reset(0)
+        n_stops.append(len(lay.stops))
+        W_, H_ = lay.size()
+        rects = [lay.view_rect(a_) for a_ in lay.stops]
+        for gx in np.linspace(-W_ / 2, W_ / 2, 60):
+            for gy in np.linspace(-H_ / 2, H_ / 2, 30):
+                if not any(r[0] - 1e-6 <= gx <= r[2] + 1e-6 and r[1] - 1e-6 <= gy <= r[3] + 1e-6 for r in rects):
+                    cover_bad.append("turn %d: (%.0f, %.0f) not shown" % (rot * 90, gx, gy))
+        for a_, b_ in zip(rects, rects[1:]):
+            same_row = abs(a_[1] - b_[1]) < 1e-6
+            ov = (a_[2] - b_[0]) if same_row else None
+            if same_row and ov < LIVE_OVERLAP - 0.5:
+                cover_bad.append("turn %d: neighbours overlap %.0f mm" % (rot * 90, ov))
+        slide = lay.go(1) if len(lay.stops) > 1 else None
+        if len(lay.stops) > 1:
+            with_edge = lay.render()
+            keep = lay.prev
+            lay.prev = None
+            without = lay.render()
+            lay.prev = keep
+            if slide is None or (with_edge != without).sum() < 100:
+                cover_bad.append("turn %d: the last stop's edge is not drawn" % (rot * 90))
+    checks["the shirt's cutting layout (%.0f x %.0f mm) is shown in %d overlapping stops (%d turned) that cover all "
+           "of it, each showing the last one's edge%s" % (lay_mm[0], lay_mm[1], n_stops[0], n_stops[1],
+                                                          "" if not cover_bad else ": " + "; ".join(cover_bad[:4]))] = \
+        not cover_bad
     for name, okk in checks.items():
         print("  [%s] %s" % ("PASS" if okk else "FAIL", name))
     ok_all = all(checks.values())
@@ -1886,6 +2368,17 @@ def main(argv=None):
     pm.add_argument("--out", default="calib.json")
     pm.add_argument("--auto_close", type=float, default=0.0, help=argparse.SUPPRESS)
     pm.set_defaults(fn=cmd_matcal)
+
+    plv = sub.add_parser("live", help="show pieces live on the projector: warped as shown, moved, "
+                                      "turned and mirrored with the keys (no frames to make)")
+    plv.add_argument("patterns", nargs="+", help="pattern PNGs, wildcards or folders")
+    calib_args(plv)
+    plv.add_argument("--monitor", type=int, default=None)
+    plv.add_argument("--margin", type=float, default=15.0)
+    plv.add_argument("--no-rulers", action="store_true", help="no inch rulers")
+    plv.add_argument("--style", choices=list(STYLES), help="room light to start with (L switches it)")
+    plv.add_argument("--auto_close", type=float, default=0.0, help=argparse.SUPPRESS)
+    plv.set_defaults(fn=cmd_live)
 
     pv = sub.add_parser("verify", help="200 mm square + D100 circle scale-test sheet")
     calib_args(pv)

@@ -15,6 +15,7 @@ Everything the app makes goes to  Documents\\Sewing Patterns\\ :
 """
 import contextlib
 import glob
+import io
 import json
 import os
 import queue
@@ -2085,9 +2086,9 @@ def gui():
     arow.pack(fill="x", pady=S(6))
     lab(arow, "Aiming", 12, "bold", width=18, anchor="w").pack(side="left")
     aim = tk.StringVar(value=settings.get("aim") if settings.get("aim") in
-                       ("straight", "sides", "corners") else "straight")
-    segmented(arow, aim, (("straight", "Straight down"), ("sides", "Tilted: 5 sides"),
-                          ("corners", "Tilted: 4 corners"))).pack(side="left")
+                       ("straight", "mat", "sides", "corners") else "straight")
+    segmented(arow, aim, (("straight", "Straight down"), ("mat", "On a cutting mat"),
+                          ("sides", "Tilted: 5 sides"), ("corners", "Tilted: 4 corners"))).pack(side="left")
     geo = tk.Frame(g1, bg=C["card"])
     geo.pack(fill="x", pady=(S(6), 0))
     straight_f = tk.Frame(geo, bg=C["card"])
@@ -2134,11 +2135,43 @@ def gui():
         lab(crow, "in", 10, colour=C["sub"]).pack(side="left", padx=(0, S(12)))
         corner_vars.append((xv, yv))
 
+    # on a cutting mat (IMPROVEMENTS.md 13.2): a grid projected through four corners that
+    # are nudged until it lies on the mat's printed lines; no tape, no typing
+    mat_f = tk.Frame(geo, bg=C["card"])
+    mrow = tk.Frame(mat_f, bg=C["card"])
+    mrow.pack(fill="x", pady=S(3))
+    lab(mrow, "Mat rectangle", 12, "bold", width=18, anchor="w").pack(side="left")
+    mat_size = tk.StringVar(value=str(settings.get("mat", "24x18in")))
+    ttk.Entry(mrow, textvariable=mat_size, width=10, font=F(13)).pack(side="left")
+    lab(mrow, "a rectangle of the mat's printed grid: 24x18in, 60x45cm", 11,
+        colour=C["sub"]).pack(side="left", padx=S(10))
+    mrow2 = tk.Frame(mat_f, bg=C["card"])
+    mrow2.pack(fill="x", pady=(S(4), 0))
+    ttk.Button(mrow2, text="Calibrate on the mat", command=lambda: do_matcal()).pack(side="left")
+    mat_note = lab(mrow2, "", 11, colour=C["sub"], wraplength=S(560), justify="left")
+    mat_note.pack(side="left", padx=S(12))
+
+    def mat_calib_path(w, h):
+        return os.path.join(data_dir(), "projector", "mat_%dx%d.json" % (w, h))
+
+    def paint_mat_note(*_):
+        try:
+            _, w, h = screen_params()
+        except Exception:
+            return
+        have = os.path.exists(mat_calib_path(w, h))
+        mat_note.configure(text=("Calibrated for this screen (%d x %d). Calibrate again whenever the projector "
+                                 "or the mat has moved." % (w, h)) if have else
+                           "Lay the mat under the light, press the button, and lay the projected grid on the mat's "
+                           "lines: Tab picks a corner, the arrow keys move it (Shift: 10x), Enter saves.")
+
     def paint_aim(*_):
-        for f_ in (straight_f, sides_f, corners_f):
+        for f_ in (straight_f, mat_f, sides_f, corners_f):
             f_.pack_forget()
-        {"straight": straight_f, "sides": sides_f, "corners": corners_f}[aim.get()].pack(
+        {"straight": straight_f, "mat": mat_f, "sides": sides_f, "corners": corners_f}[aim.get()].pack(
             fill="x", pady=(S(2), 0))
+        if aim.get() == "mat":
+            paint_mat_note()
 
     aim.trace_add("write", paint_aim)
     paint_aim()
@@ -2208,7 +2241,16 @@ def gui():
         x, y, w, h, _ = mons[i]
         return i, w, h
 
-    def geom_args():
+    paint_mat_note()
+    mon.trace_add("write", paint_mat_note)
+
+    def geom_args(w=None, h=None):
+        if aim.get() == "mat":
+            p_ = mat_calib_path(w, h)
+            if not os.path.exists(p_):
+                raise ValueError("Calibrate on the mat first ('Calibrate on the mat' under Aiming), for this "
+                                 "screen (%d x %d)." % (w, h))
+            return ["--calib", p_]
         if aim.get() == "straight":
             try:
                 sp = float(span.get().replace(",", "."))
@@ -2225,14 +2267,74 @@ def gui():
 
     def proj_params():
         i, w, h = screen_params()
-        geom = geom_args()
+        geom = geom_args(w, h)
         settings.update(span_in=span.get(), pstyle=pstyle.get(),
                         pgarment=next(k for k, t, _, _ in ALL_GARMENTS if t == pg.get()),
                         aim=aim.get(), sides=" ".join(v.get() for v in side_vars),
                         corners=" ".join("%s,%s" % (x.get().strip(), y.get().strip())
-                                         for x, y in corner_vars))
+                                         for x, y in corner_vars), mat=mat_size.get().strip())
         save_settings(settings)
         return i, geom, w, h
+
+    def quad_of(geom, w, h):
+        """The light on the floor (keystone's quad) from the aiming arguments."""
+        import types
+        import keystone
+        ns = types.SimpleNamespace(span=None, corners=None, sides=None, calib=None, w=w, h=h)
+        setattr(ns, geom[0][2:], geom[1])
+        with contextlib.redirect_stdout(io.StringIO()):
+            return keystone._fabric_quad(ns)
+
+    def do_matcal():
+        import keystone
+        try:
+            i, w, h = screen_params()
+            mat = keystone.parse_mat(mat_size.get())
+        except (ValueError, SystemExit) as ex:
+            messagebox.showerror(APP_NAME, str(ex))
+            return
+        p_ = mat_calib_path(w, h)
+        os.makedirs(os.path.dirname(p_), exist_ok=True)
+        settings["mat"] = mat_size.get().strip()
+        save_settings(settings)
+
+        def done(q):
+            paint_mat_note()
+            plog.configure(text="Mat calibration saved: the gauge and the pieces now use it." if q is not None
+                           else "Mat calibration left without saving.")
+        keystone.MatCal(mons[i][:4], (w, h), mat, p_, parent=root, on_done=done,
+                        metric=mat_size.get().strip().lower().endswith(("cm", "mm")),
+                        status=lambda t: plog.configure(text=t))
+
+    def show_live(make_items, what):
+        """The live projector view (keystone.LiveModel): the pieces warped as they are shown,
+        moved, turned and mirrored with the keys; nothing to rebuild after recalibrating."""
+        try:
+            i, geom, w, h = proj_params()
+            quad = quad_of(geom, w, h)
+        except (ValueError, SystemExit) as ex:
+            messagebox.showerror(APP_NAME, str(ex))
+            return
+        res = {}
+
+        def job():
+            res["items"] = make_items()
+            return bool(res["items"])
+
+        def done(ok):
+            import keystone
+            if not ok:
+                plog.configure(text="Nothing to show for %s." % what)
+                return
+            try:
+                model = keystone.LiveModel(res["items"], quad, w, h)
+            except (ValueError, SystemExit) as ex:
+                messagebox.showerror(APP_NAME, str(ex))
+                return
+            keystone.Viewer(None, mons[i][:4], parent=root, style=pstyle.get(), grab=True, live=model,
+                            status=lambda t: plog.configure(text=t + "  (screen %d)" % (i + 1)))
+        plog.configure(text="Preparing %s..." % what)
+        work(job, done)
 
     def showp(path, i):
         """The shared projector viewer (keystone.Viewer): B blanks, L switches the room light."""
@@ -2277,42 +2379,59 @@ def gui():
         work(job, lambda ok: ok and showp(p, i))
 
     def do_frames():
-        try:
-            i, geom, w, h = proj_params()
-        except ValueError as ex:
-            messagebox.showerror(APP_NAME, str(ex))
-            return
+        """The pattern pieces, live (pieces/*.png, made first if missing)."""
         who = person.get()
-        key = settings["pgarment"]
+        try:
+            key = next(k for k, t, _, _ in ALL_GARMENTS if t == pg.get())
+        except StopIteration:
+            return
         import design
         kdir = os.path.join(out_dir(who), *design.folder(load_person(who), key).split("/"))
         pieces = os.path.join(kdir, "pieces")
-        frames = os.path.join(kdir, "frames_%dx%d_%s" % (w, h, geom_tag(geom)))
-        staging = frames + ".building"
-        plog.configure(text="Preparing the pictures for %s..." % GLABEL[key])
 
-        def job():
+        def items():
             if not os.path.isdir(pieces) or not os.listdir(pieces):
                 if not build_pieces([key], who):
-                    return False
-            import keystone as ks
-            if os.path.isdir(staging):
-                shutil.rmtree(staging)
-            try:
-                ks.main(["tile"] + geom + ["--w", str(w), "--h", str(h), "--style", "classic",
-                         "--out", staging, pieces])
-            except (Exception, SystemExit):
-                shutil.rmtree(staging, ignore_errors=True)
-                raise
-            _replace_dir(staging, frames)
-            return True
-        work(job, lambda ok: ok and showp(frames, i))
+                    return []
+            import keystone
+            return keystone.live_items([pieces])
+        show_live(items, "the pieces of the %s" % GLABEL[key])
+
+    def do_layout():
+        """The cutting layout of every fabric, live: stepped along the fabric with overlap,
+        each step showing where the last one ended (IMPROVEMENTS.md 13.4)."""
+        who = person.get()
+        try:
+            key = next(k for k, t, _, _ in ALL_GARMENTS if t == pg.get())
+        except StopIteration:
+            return
+        opts = option_values()
+        if opts is None:
+            return
+        show_live(lambda: layout_items(key, who, opts), "the cutting layout of the %s" % GLABEL[key])
+
+    def layout_items(key, who, opts):
+        """LiveModel items: the cutting layout of each fabric of the garment, with the
+        fabric options of the Make page (width, nap, stripes)."""
+        import keystone
+        import wardrobe
+        raw, m = wardrobe.load_measurements(person_path(who))
+        G = wardrobe.build_garment(key, raw, m, name=who)
+        width_mm = wardrobe.parse_width(opts["width"]) if opts["width"] else None
+        lays = wardrobe.garment_layouts(G, nap=opts["nap"], width=width_mm,
+                                        stripes=wardrobe.parse_repeat(opts["repeat"]), uneven=opts["uneven"])
+        return [keystone.layout_item(L, label="%s: cutting layout, %s, %.0f mm long" % (
+            GLABEL[key], L["desc"], L["total"])) for L in lays]
 
     for txt, how, cmd in (
             ("Show the yardstick gauge", "Lay a yardstick on the projected bottom ruler and raise or lower the "
              "projector until 36 inches matches. Check the side ruler too.", do_gauge),
-            ("Show the pattern pieces", "Trace each piece with chalk. Big pieces come in parts: chalk the "
-             "lettered + marks, slide the fabric so the next part's marks sit on the chalk, trace on.", do_frames)):
+            ("Show the pattern pieces", "Trace each piece with chalk. A big piece comes in parts: Space shows "
+             "the next part; slide the fabric as the light says, until your chalk sits on the dashed line. "
+             "Arrows move the pattern, R turns it, M mirrors it (the other piece of a pair cut from one "
+             "layer), C puts it back, +/- line weight.", do_frames),
+            ("Show the cutting layout", "Every piece where it goes on the folded fabric, step by step along "
+             "it (Space), so you can chalk the whole layout and cut.", do_layout)):
         r = tk.Frame(steps, bg=C["card"])
         r.pack(fill="x", pady=S(6))
         ttk.Button(r, text=txt, style="Accent.TButton", command=cmd, width=24).pack(side="left", anchor="n")
@@ -2357,12 +2476,17 @@ def gui():
          "bottom, B2 over both. The small grey X marks across each join must run straight. Tape, then cut "
          "out the pieces on the heavy solid line. No label is printed across a join: every word is "
          "whole on one page."),
-        ("Projector (optional)", "Choose the projector screen. Say whether it points straight down, or is "
-         "tilted and measured with 5 tape lengths or 4 corners. The wizard shows the calibration sheet, "
-         "then the yardstick gauge, then the pieces. The viewer fills the chosen screen, takes the keyboard, "
-         "and uses Right/Space for next, Left for back and B to blank the light. With the room lights on, "
-         "choose 'Lights on': thick yellow lines on black stay visible where a white picture washes out. "
-         "In a dim room choose 'Dim room' so you can still see the fabric and your hands."),
+        ("Projector (optional)", "Choose the projector screen. Say whether it points straight down, lights "
+         "a cutting mat (then press 'Calibrate on the mat' and lay the projected grid on the mat's lines: "
+         "Tab picks a corner, the arrow keys move it, Enter saves; no tape measure), or is tilted and "
+         "measured with 5 tape lengths or 4 corners. Check the scale with the yardstick gauge, then show "
+         "the pieces or the cutting layout. The viewer fills the chosen screen and takes the keyboard: "
+         "Space shows the next part of a big piece (slide the fabric as it says, until your chalk sits on "
+         "the dashed line), Backspace goes back, the arrows move the pattern 50 mm on the floor (Shift: "
+         "10 mm), R turns it, M mirrors it for the second piece of a pair cut from one layer, C puts it "
+         "back, +/- changes the line weight, L the room light, B blanks the light, Esc closes. With the "
+         "room lights on, choose 'Lights on': thick yellow lines on black stay visible where a white "
+         "picture washes out. In a dim room choose 'Dim room' so you can still see the fabric and your hands."),
         ("Where are my files?", "Everything is in  %s.  The 'Open my files' button opens it. The app "
          "remembers the last page, units and paper size." % data_dir()),
     ]
@@ -2462,6 +2586,46 @@ def gui():
             adv.set(False)
             paint_adv()
             res_.append(("the advanced switch shows the expert options", shown_adv and radv.winfo_manager() != "pack"))
+            # the projector page (IMPROVEMENTS.md 13): calibrate on a mat, then the live view
+            import keystone as ks_
+            aim.set("mat")
+            root.update_idletasks()
+            res_.append(("the cutting-mat aiming shows its panel", mat_f.winfo_manager() == "pack"))
+            i_, w_, h_ = screen_params()
+            p_ = mat_calib_path(w_, h_)
+            if os.path.exists(p_):
+                os.remove(p_)
+            try:
+                geom_args(w_, h_)
+                refused = False
+            except ValueError:
+                refused = True
+            got_q = {}
+            mc = ks_.MatCal(mons[i_][:4], (w_, h_), ks_.parse_mat("24x18in"), p_, parent=root,
+                            on_done=lambda q: got_q.update(q=q))
+            mc.move(1, 0, True)
+            mc.next_corner()
+            mc.move(0, 1, False)
+            mc.save()
+            g_ = geom_args(w_, h_)
+            q_ = quad_of(g_, w_, h_)
+            res_.append(("mat calibration in the app: refused before it is done, then saved and used (%s)"
+                         % os.path.basename(p_), refused and got_q.get("q") is not None and g_[0] == "--calib"
+                         and ks_.signed_area(q_) < 0))
+            items_ = layout_items("vest", person.get(), dict(width="", nap=False, repeat="", uneven=False))
+            model = ks_.LiveModel(items_, q_, w_, h_)
+            said = []
+            v_ = ks_.Viewer(None, mons[i_][:4], parent=root, live=model, status=said.append)
+            for fn_, a_ in ((model.go, (1,)), (model.turn, ()), (model.flip, ()), (model.pan, (50, 0)),
+                            (model.heavier, (1,))):
+                v_.act(fn_, *a_)
+            v_.next_style()
+            ok_live = (v_.label.image is not None and model.rot == 1 and model.mirror and len(said) >= 6
+                       and "cutting layout" in said[-1])
+            v_.close()
+            aim.set("straight")
+            res_.append(("the live viewer shows the vest's cutting layout in the app: next part, turn, mirror, "
+                         "move, line weight, room light (%d layouts)" % len(items_), ok_live))
         except Exception as ex:
             res_.append(("no error: %r" % ex, False))
         for name_, ok_ in res_:

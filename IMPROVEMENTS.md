@@ -290,10 +290,17 @@ app), 2 (calibrate on the mat: `keystone.py matcal`, a `--calib` file for gauge 
 selftest recovers a tilted projector's quad exactly from the four nudged corners), 5 (switch
 the room light live: L; frames are made in the classic style, `frames.json` beside them
 gives their scale), and a mirror image of every piece (`tile --mirror`, made before the warp
-so it is true on the fabric). Still to do: the mat calibration in the app (a fourth "aiming"
-choice; `matcal` opens a Tk root of its own, so it needs a Toplevel version), 3 (warp at
-show time, so the pattern can be panned and turned live), 4 (project the cutting layout),
-6 (calibrate from a photo).
+so it is true on the fabric). 2026-11-28: the mat calibration is in the app (aiming "On a
+cutting mat", `keystone.MatCal` as a window of the app's); 3 (`keystone.LiveModel`: pieces
+kept at their own scale and warped as shown, in stops with overlap like tiles; arrows move
+the pattern 50 mm on the floor, R turns, M mirrors, C puts back, +/- line weight; the app
+shows pieces this way, `keystone.py live` too); 4 (`layout_item`: the cutting layout of
+every fabric, "Show the cutting layout" in the app, stepped along the fabric, each step
+drawing the last one's edge). Found on the way and fixed: corners measured with y toward
+you (the app's own example) and every mat calibration projected a mirror image
+(`floor_frame`). Still to do: 6 (calibrate from a photo); it wants real phone photos of a
+projected sheet on a mat to tune the bracket and grid detection against, and the mat
+calibration already removes the tape.
 
 **Missing.** The viewer goes next / back / first / last / blank and nothing else. A tilted
 projector is calibrated by tape-measuring five lengths and typing them in. Frames are made
