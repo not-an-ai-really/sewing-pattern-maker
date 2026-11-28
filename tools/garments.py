@@ -1367,12 +1367,27 @@ def make_sport_coat(m):
     if dart_w >= 3:
         fr.texts.append((d_top + P(-12, -10), "DART", 11, 0))
     pk_x0, pk_len = 75.0, 170.0
-    for a, c in hline_inside(fr.seam, yp, pk_x0, pk_x0 + pk_len):
+    spoly = [q - P(sp_.combined_dx, 0) for q in sp_.seam]
+    # the mouth is pk_len long as sewn (the flap, jetting and bag): from pk_x0 on the front
+    # to the panel seam, the rest on across the side panel from its seam. (Laid flat the two
+    # differ from the block there: the waist shaping takes cloth out between them, or on a
+    # straight coat adds it.) The panel's front seam is its edge toward Wt - x.
+    # A small coat's side panel is too narrow there for the full length: the pocket gets
+    # shorter (flap, jetting and bag with it), its end 20 mm clear of the back panel seam.
+    pan = hline_inside(spoly, yp, -1e5, 1e5)
+    f_len = sum(c - a for a, c in hline_inside(fr.seam, yp, pk_x0, pk_x0 + pk_len))
+    if pan and f_len < pk_len:
+        pk_len = min(pk_len, f_len + (pan[-1][1] - pan[-1][0]) - 20.0)
+    G.check_min("sport coat pocket mouth (mm, 170 where it fits)", pk_len, 130.0)
+    on_front = hline_inside(fr.seam, yp, pk_x0, pk_x0 + pk_len)
+    rest = pk_len - sum(c - a for a, c in on_front)
+    on_panel = [(max(pan[-1][0], pan[-1][1] - rest), pan[-1][1])] if rest > 0.5 and pan else []
+    G.check("sport coat pocket mouth sewn (front + side panel) vs flap",
+            sum(c - a for a, c in on_front + on_panel), pk_len, 1)
+    for a, c in on_front:
         fr.lines.append(([P(a, yp), P(c, yp)], "pocket"))
     fr.texts.append((P(pk_x0, yp + 18), "FLAP POCKET MOUTH" if has_flaps else "JETTED POCKET MOUTH", 11, 0))
-    spoly = [q - P(sp_.combined_dx, 0) for q in sp_.seam]
-    X0, X1 = Wt - (pk_x0 + pk_len), Wt - pk_x0
-    for a, c in hline_inside(spoly, yp, X0, X1):
+    for a, c in on_panel:
         sp_.lines.append(([P(a + sp_.combined_dx, yp), P(c + sp_.combined_dx, yp)], "pocket"))
     wy0 = sd - 20
     cwl = 105.0                                   # chest welt length (the CHEST WELT piece)
@@ -1567,7 +1582,7 @@ def make_sport_coat(m):
             "and bottom at 10 mm, trim, turn, press." % flap.ref,
             "Fold each %s lengthwise wrong sides together and press. Lay two on the coat right "
             "side, folds meeting on the pocket mouth line, raw edges outward. Stitch each 5 mm "
-            "from its fold for exactly the mouth length (170 mm)." % jet.ref,
+            "from its fold for exactly the mouth length (%.0f mm)." % (jet.ref, pk_len),
             "From the wrong side, cut along the mouth line between the stitch lines, stopping "
             "10 mm from each end, then snip diagonally into the four corners right up to (not "
             "through) the stitches. Push the jettings through, press the 5 mm jets so they meet, "
