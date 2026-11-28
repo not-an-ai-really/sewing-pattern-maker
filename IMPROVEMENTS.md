@@ -407,8 +407,9 @@ choice at its extreme.
 ## 16. Change a finished measurement directly
 
 **Done 2026-11-27** in the app's Preview window (`wardrobe.set_finished`, per-garment
-corrections in `"adjust_garment"`, the chest ease shown). Not yet in the design window's
-side panel.
+corrections in `"adjust_garment"`, the chest ease shown); 2026-11-28 also in the design
+window: a "Finished" list under the sketch (`designer.Model.set_finished`, on the design as
+shown even before it is saved, undoable, saved with the design).
 
 **Missing.** To make a shirt 2 in looser you translate that into "room at chest" or a fit
 style. The preview already lists the finished measurements. Seamly2D and Valentina drive a
@@ -499,8 +500,10 @@ drafted outline within 1 mm (a selftest parses the numbers back).
 
 ## 20. See sizes and options side by side
 
-**Done 2026-11-27** for sizes and heights (`sweep.py --sample`, `nest_problems`); one option
-across its values in the designer is not done.
+**Done 2026-11-27** for sizes and heights (`sweep.py --sample`, `nest_problems`); 2026-11-28
+one option across its values in the designer too ("Compare...": `designer.Model.compare`,
+each value built with the rest of the design as shown, the pieces whose outline changes
+overlaid at their top point, one colour each).
 
 **Missing.** `sweep.py` drafts about 50 bodies but only checks that nothing breaks; nobody
 looks at them. FreeSewing's lab can draw one pattern for a range of sizes, or for the

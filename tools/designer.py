@@ -25,6 +25,11 @@ is selected.
     Delete                        remove the selected point
     mouse wheel / right-drag      zoom / pan            F  fit everything in the window
     Ctrl+Z / Ctrl+Y               undo / redo
+    Finished (under the sketch)   type the finished chest, length, sleeve ... you want and press
+                                  Enter: the correction that gives it is kept for this garment only
+                                  ("adjust_garment"), on top of the design as it is now
+    Compare...                    one detail across its values (each collar, each sleeve length,
+                                  with and without a pocket ...): the pieces it changes, overlaid
 
 Everything is redrafted as you go: seam allowances, notches, the cutting layout, the
 notions list and the sewing steps all follow, and so does the flat sketch of the finished
@@ -46,7 +51,9 @@ sys.path.insert(0, HERE)
 import numpy as np
 
 import design
+import fit
 import preview
+from drafting import plen
 
 GAP = 45.0            # mm between pieces on the drawing board
 PICK_PX = 9           # px: how close a click must be to a point or to the stitching line
@@ -62,6 +69,7 @@ class Model:
         self.printed = printed          # (garment, person data) -> manifest of the print, or None
         self.pos = {}
         self.load(key)
+        self.saved_own = self.state()[3]      # set_finished's corrections as in the file
 
     # ---- state
     def load(self, key, version=design.CURRENT):
@@ -117,7 +125,19 @@ class Model:
             self._renamed = True
 
     def state(self):
-        return copy.deepcopy((self.options, self.edits, self.link))
+        """What undo and Save compare: the design, and this garment's own corrections from a
+        changed finished measurement (set_finished)."""
+        return copy.deepcopy((self.options, self.edits, self.link,
+                              ((self.raw.get("adjust_garment") or {}).get(self.key) or {})))
+
+    def _set_own(self, own):
+        allg = self.raw.setdefault("adjust_garment", {})
+        if own:
+            allg[self.key] = copy.deepcopy(own)
+        else:
+            allg.pop(self.key, None)
+        if not allg:
+            self.raw.pop("adjust_garment", None)
 
     def push(self):
         self.undo.append(self.state())
@@ -129,7 +149,8 @@ class Model:
         if not src:
             return False
         dst.append(self.state())
-        self.options, self.edits, self.link = src.pop()
+        self.options, self.edits, self.link, own = src.pop()
+        self._set_own(own)
         self.sel = None
         self.build()
         return True
@@ -139,15 +160,76 @@ class Model:
         live = [e for e in self.edits if math.hypot(*e["d"]) >= 0.05]
         return ((self.options, live, self.link or not live) != (
             self.saved[0], self.saved[1], self.saved[2] or not self.saved[1])
+            or self.state()[3] != getattr(self, "saved_own", self.state()[3])
             or self.version != self.saved_version or getattr(self, "_renamed", False))
 
-    def build(self, relayout=False):
-        import wardrobe as W
+    def live_cfg(self):
+        """The person's data with the design as shown now (saved or not)."""
         cfg = {k: v for k, v in self.raw.items() if k != "design"}
         v = self.version or design.OLD_NAME
         cfg["design"] = {self.key: {"current": v, "versions": {
             v: {"options": self.options, "edits": self.edits, "link": self.link}}}}
-        self.G = W.build_garment(self.key, cfg, self.m, name=self.name)
+        return cfg
+
+    def finished(self):
+        """[(label, mm, can be typed)] the garment's finished measurements as drafted now."""
+        return [(l_, v, l_ in fit.FINISHED_EDIT) for l_, v in self.G.finished]
+
+    def set_finished(self, label, target):
+        """Change a finished measurement (chest, length, sleeve ...) to `target` mm for this
+        garment only (wardrobe.set_finished, on the design as shown): the correction that moves
+        it goes into the person's "adjust_garment". Undoable. Returns (mm now, note)."""
+        import wardrobe as W
+        self.push()
+        cfg = copy.deepcopy(self.live_cfg())
+        now, _key, _val, note = W.set_finished(cfg, self.m, self.key, label, float(target))
+        self._set_own(((cfg.get("adjust_garment") or {}).get(self.key)) or {})
+        self.build()
+        return now, note
+
+    def option_values(self, key):
+        """[(value, label)] to compare for one option: off / on, every choice, or the lowest,
+        middle and highest number."""
+        _, _, kind, _, extra = next(o for o in design.OPTIONS.get(self.key, []) if o[0] == key)
+        if kind == "bool":
+            return [(False, "without"), (True, "with")]
+        if kind == "int":
+            lo, hi = extra
+            return [(v, str(v)) for v in sorted({lo, (lo + hi) // 2, hi})]
+        return list(extra)
+
+    def compare(self, key):
+        """One option across its values, the rest of the design as shown (IMPROVEMENTS.md, 20).
+        Returns (labels, rows): rows = [(piece name, [stitching line relative to its top
+        point, or None where that value has no such piece])] for every piece whose outline
+        changes with the option or that only some values have."""
+        import wardrobe as W
+        vals = self.option_values(key)
+        builds = []
+        for v, _lab in vals:
+            cfg = self.live_cfg()
+            ver = next(iter(cfg["design"][self.key]["versions"].values()))
+            ver["options"] = design.clean_options(self.key, dict(self.options, **{key: v}))
+            builds.append({pc.name: pc for pc in W.build_garment(self.key, cfg, self.m).pieces})
+        names = list(dict.fromkeys(n for b_ in builds for n in b_))
+
+        def rel(pc):
+            S_ = np.asarray(pc.seam, float)
+            top = S_[S_[:, 1] <= S_[:, 1].min() + 0.5]
+            return S_ - top[np.argmin(top[:, 0])]
+
+        def sig(q):
+            return None if q is None else (round(plen(list(q) + [q[0]]), 1), tuple(np.round(np.ptp(q, axis=0), 1)))
+        rows = []
+        for n in names:
+            series = [rel(b_[n]) if n in b_ else None for b_ in builds]
+            if len({sig(q) for q in series}) > 1:
+                rows.append((n, series))
+        return [lab for _, lab in vals], rows
+
+    def build(self, relayout=False):
+        import wardrobe as W
+        self.G = W.build_garment(self.key, self.live_cfg(), self.m, name=self.name)
         for pc in self.G.pieces:
             if not hasattr(pc, "seam0"):
                 pc.seam0 = pc.seam
@@ -440,6 +522,7 @@ class Model:
         self.version = self.saved_version = D["version"]
         self._renamed = False
         self.saved = self.state()
+        self.saved_own = self.saved[3]
         self.sel = None
         self.build()
 
@@ -511,8 +594,60 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
              font=("Segoe UI", 11, "bold")).pack(fill="x", padx=S(12), pady=(S(12), 0))
     tk.Label(pvf, text="a flat sketch built from the pieces as they are now", bg=C["card"], fg=C["sub"],
              anchor="w", justify="left", wraplength=S(225), font=("Segoe UI", 9)).pack(fill="x", padx=S(12))
+    # finished measurements: type the one you want (IMPROVEMENTS.md, 16)
+    finf = tk.Frame(pvf, bg=C["card"])
+    finf.pack(side="bottom", fill="x", padx=S(12), pady=(0, S(10)))
     pv = tk.Canvas(pvf, bg=C["card"], highlightthickness=0)
     pv.pack(fill="both", expand=True, padx=S(6), pady=S(6))
+    fin_entries = {}
+    win.fin_entries = fin_entries                    # (the app's window test types into these)
+
+    def paint_finished():
+        for ch in finf.winfo_children():
+            ch.destroy()
+        fin_entries.clear()
+        tk.Label(finf, text="Finished", bg=C["card"], fg=C["text"], anchor="w",
+                 font=("Segoe UI", 11, "bold")).pack(fill="x")
+        tk.Label(finf, text="mm; type a number and press Enter to change it for this garment only",
+                 bg=C["card"], fg=C["sub"], anchor="w", justify="left", wraplength=S(225),
+                 font=("Segoe UI", 9)).pack(fill="x", pady=(0, S(4)))
+        body = getattr(M.G, "body", None) or {}
+        for label, mm, can in M.finished():
+            row = tk.Frame(finf, bg=C["card"])
+            row.pack(fill="x", pady=S(1))
+            if can:
+                e = ttk.Entry(row, width=6, justify="right", font=FS)
+                e.insert(0, "%.0f" % mm)
+                e.pack(side="right")
+                e.bind("<Return>", lambda ev, l_=label, e=e: set_finished(l_, e))
+                fin_entries[label] = e
+            else:
+                tk.Label(row, text="%.0f" % mm, bg=C["card"], fg=C["sub"], font=FS).pack(side="right")
+            ref = body.get("bust", body.get("chest")) if label in ("chest", "top chest", "bust") else None
+            tk.Label(row, text=label + (" (ease %+.0f)" % (mm - ref) if ref else ""), bg=C["card"],
+                     fg=C["text"] if can else C["sub"], anchor="w", justify="left", wraplength=S(160),
+                     font=("Segoe UI", 9)).pack(side="left", fill="x", expand=True)
+
+    def set_finished(label, e):
+        try:
+            v = float(e.get().replace(",", "."))
+        except ValueError:
+            statusbar.configure(text="'%s' is not a number of mm." % e.get(), fg=C["warn"])
+            return "break"
+        win.configure(cursor="watch")
+        win.update_idletasks()
+        try:
+            now, note = M.set_finished(label, v)
+        except Exception as ex:
+            statusbar.configure(text=str(ex), fg=C["warn"])
+            return "break"
+        finally:
+            win.configure(cursor="")
+        statusbar.configure(text="%s is now %.0f mm (for this garment only)%s. Save to keep it." % (
+            label, now, ("; " + note) if note else ""), fg=C["sub"])
+        update()
+        return "break"
+    win.set_finished = set_finished                  # (the Enter key's handler, for the window test)
     cv = tk.Canvas(win, bg=C["board"], highlightthickness=0, cursor="crosshair")
     cv.pack(side="left", fill="both", expand=True)
 
@@ -597,7 +732,11 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
             M.delete_version()
             after_version()
     vbox.bind("<<ComboboxSelected>>", on_version)
-    L(side, "Details", True).pack(fill="x", pady=(S(10), S(2)), **pad)
+    drow = tk.Frame(side, bg=C["card"])
+    drow.pack(fill="x", pady=(S(10), S(2)), **pad)
+    b_compare = ttk.Button(drow, text="Compare…", style="Design.TButton", command=lambda: open_compare())
+    b_compare.pack(side="right")
+    L(drow, "Details", True).pack(side="left")
     optf = tk.Frame(side, bg=C["card"])
     optf.pack(fill="x", **pad)
     L(side, "Selected point", True).pack(fill="x", pady=(S(10), S(2)), **pad)
@@ -867,6 +1006,83 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
         redraw()
         draw_preview()
         refresh_side()
+        paint_finished()
+
+    # one option across its values, the pieces it changes overlaid (IMPROVEMENTS.md, 20)
+    CMP_COLOURS = ["#0067c0", "#d93025", "#1e8e3e", "#e37400"]
+
+    def open_compare():
+        spec = design.OPTIONS.get(M.key, [])
+        if not spec:
+            return None
+        labels = [o[1] for o in spec]
+        cw = tk.Toplevel(win)
+        cw.title("Compare — %s" % titles[M.key])
+        cw.configure(bg=C["bg"])
+        cw.geometry("%dx%d" % (min(S(1000), win.winfo_screenwidth() - 80), min(S(640), win.winfo_screenheight() - 120)))
+        top = tk.Frame(cw, bg=C["bg"])
+        top.pack(fill="x", padx=S(12), pady=S(8))
+        tk.Label(top, text="Option", bg=C["bg"], fg=C["text"], font=("Segoe UI", 10, "bold")).pack(side="left")
+        box = ttk.Combobox(top, values=labels, state="readonly", font=FS, width=32)
+        box.set(labels[0])
+        box.pack(side="left", padx=S(8))
+        legend = tk.Frame(top, bg=C["bg"])
+        legend.pack(side="left", padx=S(12))
+        tk.Label(cw, text="Each value of the option, everything else as designed now; only the pieces it changes "
+                          "are drawn, each at its top point.", bg=C["bg"], fg=C["sub"], anchor="w",
+                 font=("Segoe UI", 9)).pack(fill="x", padx=S(12))
+        cc = tk.Canvas(cw, bg=C["board"], highlightthickness=0)
+        cc.pack(fill="both", expand=True, padx=S(12), pady=(S(4), S(12)))
+        data = {}
+
+        def recompute(*_):
+            key_ = spec[labels.index(box.get())][0]
+            cw.configure(cursor="watch")
+            cw.update_idletasks()
+            try:
+                data["labs"], data["rows"] = M.compare(key_)
+            finally:
+                cw.configure(cursor="")
+            paint()
+
+        def paint(*_):
+            cc.delete("all")
+            for ch in legend.winfo_children():
+                ch.destroy()
+            labs, rows = data.get("labs", []), data.get("rows", [])
+            for i, lab in enumerate(labs):
+                tk.Label(legend, text="■ " + lab, fg=CMP_COLOURS[i % 4], bg=C["bg"], font=FS).pack(
+                    side="left", padx=(0, S(10)))
+            w, h = max(cc.winfo_width(), 200), max(cc.winfo_height(), 150)
+            if not rows:
+                cc.create_text(w / 2, h / 2, fill=C["sub"], width=w - 40, font=FS,
+                               text="No piece changes its outline with this option: it changes marks, buttons "
+                                    "or the sewing steps only.")
+                return
+            exts = []
+            for n, ser in rows:
+                pts = np.vstack([q for q in ser if q is not None])
+                exts.append((pts.min(axis=0), pts.max(axis=0)))
+            gap = 60.0
+            tw = sum(hi[0] - lo[0] for lo, hi in exts) + gap * (len(exts) - 1)
+            th = max(hi[1] - lo[1] for lo, hi in exts)
+            z = min((w - 40) / max(tw, 1.0), (h - 70) / max(th, 1.0))
+            x = 20.0
+            for (n, ser), (lo, hi) in zip(rows, exts):
+                ox, oy = x - lo[0] * z, 45 - lo[1] * z
+                cc.create_text(x, 22, text=n.title(), anchor="w", fill=C["text"], font=("Segoe UI", 9, "bold"))
+                for i, q in enumerate(ser):
+                    if q is None:
+                        continue
+                    xy = [c for p in list(q) + [q[0]] for c in (p[0] * z + ox, p[1] * z + oy)]
+                    cc.create_line(xy, fill=CMP_COLOURS[i % 4], width=2)
+                x += (hi[0] - lo[0] + gap) * z
+        box.bind("<<ComboboxSelected>>", recompute)
+        cc.bind("<Configure>", paint)
+        cw.compare_box, cw.compare_data, cw.compare_now = box, data, recompute
+        cw.after_idle(recompute)
+        return cw
+    win.open_compare = open_compare
 
     opt_vars = {}
 
@@ -1110,6 +1326,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
 
     build_options()
     refresh_side()
+    paint_finished()
     win.after(60, fit)
     cv.focus_set()
     return win
@@ -1296,6 +1513,49 @@ def selftest():
     check(same and M.changed == ["FRONT"],
           "a print of the standard vest: nothing changed at first; the chest pocket switched off "
           "marks only the front (%s)" % M.changed)
+
+    # a finished measurement typed in the designer (IMPROVEMENTS.md, 16), on top of an unsaved
+    # outline edit: the vest's front side seam pulled out 15 mm
+    import wardrobe as W_
+    r16 = copy.deepcopy(raw)
+    M = Model(r16, m, "vest")
+    fr = M.piece("FRONT")
+    run = fr.edge_runs("side")[0]
+    t = (run[0] + run[-1]) / 2 + M.pos["FRONT"]
+    k = M.add_point(*M.nearest(t[0], t[1])[1:4])
+    M.set_d(k, 15, 0)
+    fin = lambda: dict(M.G.finished)["chest"]
+    c0 = fin()
+    tee0 = dict(W_.build_garment("tee", r16, m).finished)["chest"]
+    now, _note = M.set_finished("chest", c0 + 40)
+    own = (r16.get("adjust_garment") or {}).get("vest") or {}
+    check(abs(fin() - (c0 + 40)) <= 2 and abs(now - fin()) < 0.01 and own.get("chest_ease") and M.dirty and
+          dict(W_.build_garment("tee", r16, m).finished)["chest"] == tee0,
+          "the vest's finished chest typed 40 mm larger with its outline edit still unsaved: %.0f -> %.0f mm, as "
+          "the vest's own correction (%+.0f), the tee unchanged" % (c0, fin(), own.get("chest_ease", 0)))
+    M.step(back=True)
+    undone = abs(fin() - c0) < 0.5 and not (r16.get("adjust_garment") or {}).get("vest")
+    M.step(back=False)
+    check(undone and abs(fin() - (c0 + 40)) <= 2, "undo takes the finished chest back, redo brings it again")
+    M.commit()
+    check(not M.dirty and (r16.get("adjust_garment") or {}).get("vest", {}).get("chest_ease"),
+          "Save keeps it in the person's data")
+
+    # one option across its values (IMPROVEMENTS.md, 20)
+    M = Model(copy.deepcopy(raw), m, "tee")
+    labs, rows = M.compare("sleeves")
+    sl = dict(rows).get("SLEEVE")
+    lens = [float(np.ptp(q[:, 1])) for q in sl] if sl and all(q is not None for q in sl) else []
+    check([n for n, _ in rows] == ["SLEEVE"] and len(lens) == 3 and lens[0] < lens[1] < lens[2] and
+          M.options["sleeves"] == "short",
+          "compare the tee's sleeves: only the sleeve changes, short < three-quarter < long (%s mm), and the "
+          "design shown is left as it was" % ", ".join("%.0f" % v for v in lens))
+    labs, rows = Model(copy.deepcopy(raw), m, "vest").compare("collar")
+    check(labs[0].startswith("Stand") and {n: [q is not None for q in ser] for n, ser in rows} ==
+          {"STAND COLLAR": [True, False, False], "COLLAR": [False, True, False]},
+          "compare the vest's collars: each collar piece only where it belongs, nothing else changes")
+    check(Model(copy.deepcopy(raw), m, "vest").compare("buttons")[1] == [],
+          "compare the vest's button count: no outline changes (only marks)")
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

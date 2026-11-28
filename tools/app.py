@@ -2500,7 +2500,10 @@ def gui():
          "sewn to a changed edge is re-drafted to fit. Keep several versions of a design (New, Rename, "
          "Delete beside the garment); the one shown when you save is the one that is made, in its own "
          "folder. Drag a pocket to move it, or the top or bottom "
-         "button to respace the buttons; pockets you have not moved follow a reshaped outline. A red "
+         "button to respace the buttons; pockets you have not moved follow a reshaped outline. Under the "
+         "sketch, type the finished chest, length or sleeve length you want and press Enter: it is kept "
+         "for that garment only. 'Compare...' shows one detail across its choices (each collar, each "
+         "sleeve length), the pieces it changes drawn on top of each other. A red "
          "note tells you when something still does not match. Save, then "
          "make the patterns as usual: pieces, notions and sewing steps all follow the design."),
         ("4   Print", "Print page 1 first at 100% or 'Actual size' (never 'Fit'). A bank card must fit the "
@@ -2631,6 +2634,32 @@ def gui():
             figure_vars["back"].set(was_back)
             res_.append(("your shape: every choice is a picture tile (%d rows), a click on one chooses it"
                          % len(figure_tiles), pics and clicked))
+            # a finished measurement typed in the design window (IMPROVEMENTS.md 16)
+            import designer as dz_
+            dw = dz_.open_designer(root, person_path(person.get()), key="shirt", save=lambda p_, d_: None)
+            dw.update_idletasks()
+            e_ = dw.fin_entries.get("chest")
+            c_ = dict(dw.model.G.finished)["chest"]
+            if e_ is not None:
+                e_.delete(0, "end")
+                e_.insert(0, "%.0f" % (c_ + 30))
+                dw.set_finished("chest", e_)          # what Enter in that box does
+                dw.update_idletasks()
+            c2_ = dict(dw.model.G.finished)["chest"]
+            res_.append(("the design window: the shirt's finished chest typed 30 mm larger (%.0f -> %.0f mm)"
+                         % (c_, c2_), e_ is not None and abs(c2_ - (c_ + 30)) <= 2 and dw.model.dirty))
+            dw.destroy()
+            # one option across its values in the design window (IMPROVEMENTS.md 20)
+            dw = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda p_, d_: None)
+            cw_ = dw.open_compare()
+            cw_.compare_box.set("Sleeves")
+            cw_.compare_now()
+            rows_ = cw_.compare_data.get("rows") or []
+            res_.append(("the design window compares the tee's three sleeve lengths (%s)" % ", ".join(n for n, _ in rows_),
+                         [n for n, _ in rows_] == ["SLEEVE"] and len(rows_[0][1]) == 3 and
+                         len(cw_.winfo_children()) >= 3))
+            cw_.destroy()
+            dw.destroy()
             # the projector page (IMPROVEMENTS.md 13): calibrate on a mat, then the live view
             import keystone as ks_
             aim.set("mat")
