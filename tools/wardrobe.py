@@ -596,11 +596,24 @@ def _simplify(poly, tol=0.4):
     return pts
 
 
-def paperless(pc, max_corners=8):
-    """How to draw a piece's CUT line straight onto fabric with a ruler, or None when it has
-    curves (trace it). ("rectangle", W, H) for a rectangle; ("corners", [(x, y), ...]) for
-    another straight-edged piece: its corners in order, mm from the top-left of its box."""
+PAPERLESS_TOL = 1.5        # mm: a curved piece drawn from its printed numbers is this close to its cut line
+PAPERLESS_MAX = (12, 40)   # at most this many points and curve offsets, or the piece is traced instead
+
+
+def paperless(pc, max_corners=8, curves=True):
+    """How to draw a piece's CUT line straight onto fabric with a ruler. ("rectangle", W, H)
+    for a rectangle; ("corners", [(x, y), ...]) for another straight-edged piece: its corners
+    in order, mm from the top-left of its box. With curves: ("outline", points, curves) for a
+    piece with shallow curves (each curve as offsets from the line between two points, see
+    _chord_curve), or None when it would take too many numbers (trace it)."""
     cut = np.array(pc.cutline, float)
+    d = _straight_outline(cut, max_corners)
+    if d or not curves:
+        return d
+    return _curved_outline(cut)
+
+
+def _straight_outline(cut, max_corners):
     pts = _simplify(cut)
     if len(pts) > max_corners:
         return None
@@ -621,11 +634,177 @@ def paperless(pc, max_corners=8):
     return ("corners", rel)
 
 
+def _dense(P, step=1.0):
+    """A polyline resampled every step mm along its length."""
+    P = np.asarray(P, float)
+    d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
+    t = np.linspace(0.0, d[-1], max(2, int(d[-1] / step) + 1))
+    return np.c_[np.interp(t, d, P[:, 0]), np.interp(t, d, P[:, 1])]
+
+
+def _nearest(A, B):
+    """For each point of A, the distance to the nearest point of B."""
+    A, B = np.asarray(A, float), np.asarray(B, float)
+    out = np.empty(len(A))
+    for i in range(0, len(A), 512):
+        a = A[i:i + 512]
+        out[i:i + 512] = np.sqrt(((a[:, None, :] - B[None, :, :]) ** 2).sum(axis=2)).min(axis=1)
+    return out
+
+
+def _gap(P, Q, closed=True):
+    """The largest distance between two outlines, measured both ways (mm)."""
+    if closed:
+        P, Q = np.vstack([P, P[:1]]), np.vstack([Q, Q[:1]])
+    P, Q = _dense(P, 1.0), _dense(Q, 0.5)
+    return float(max(_nearest(P, Q).max(), _nearest(Q[::2], P).max()))
+
+
+def _turn(a, b, c):
+    """How far the outline turns at b (degrees)."""
+    u, v = b - a, c - b
+    nu, nv = math.hypot(*u), math.hypot(*v)
+    if nu < 1e-9 or nv < 1e-9:
+        return 0.0
+    return math.degrees(math.acos(max(-1.0, min(1.0, float(u @ v) / (nu * nv)))))
+
+
+def _area(P):
+    x, y = np.asarray(P, float).T
+    return 0.5 * float((x * np.roll(y, -1) - np.roll(x, -1) * y).sum())
+
+
+def _spline(xs, ys, xq):
+    """The natural cubic spline through (xs, ys) at xq: the curve a flexible ruler takes
+    through the marks."""
+    xs, ys = np.asarray(xs, float), np.asarray(ys, float)
+    n = len(xs)
+    if n < 3:
+        return np.interp(xq, xs, ys)
+    h = np.diff(xs)
+    A, r = np.zeros((n, n)), np.zeros(n)
+    A[0, 0] = A[-1, -1] = 1.0
+    for i in range(1, n - 1):
+        A[i, i - 1], A[i, i], A[i, i + 1] = h[i - 1], 2 * (h[i - 1] + h[i]), h[i]
+        r[i] = 6 * ((ys[i + 1] - ys[i]) / h[i] - (ys[i] - ys[i - 1]) / h[i - 1])
+    M = np.linalg.solve(A, r)
+    xq = np.asarray(xq, float)
+    k = np.clip(np.searchsorted(xs, xq) - 1, 0, n - 2)
+    t0, t1, hk = xq - xs[k], xs[k + 1] - xq, h[k]
+    return ((M[k] * t1 ** 3 + M[k + 1] * t0 ** 3) / (6 * hk) + (ys[k] / hk - M[k] * hk / 6) * t1
+            + (ys[k + 1] / hk - M[k + 1] * hk / 6) * t0)
+
+
+def _curve_through(a, b, out, step, offs):
+    """The points of a curve drawn from a to b through marks `offs` mm square to the line a-b
+    (+ away from the piece; out says which side that is), every `step` mm from a."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    L = math.hypot(*(b - a))
+    u = (b - a) / L
+    nrm = np.array([u[1], -u[0]]) * out
+    st = step * np.arange(1, len(offs) + 1)
+    s = np.linspace(0.0, L, max(3, int(L) + 1))[1:-1]
+    o = _spline(np.r_[0.0, st, L], np.r_[0.0, np.asarray(offs, float), 0.0], s)
+    return a + u * s[:, None] + nrm * o[:, None]
+
+
+def _chord_curve(seg, out, tol):
+    """One edge of an outline, from its first point to its last: ("straight",) when it is
+    within 1 mm of the line between them; ("curve", step, offsets) when it is a shallow curve
+    over that line (never steeper than 55 degrees to it), drawn within tol mm by a smooth
+    curve through whole-mm offsets square to the line every step mm (50, else 25; 25 or 10 on
+    a line shorter than 60 mm); None otherwise."""
+    a, b = seg[0], seg[-1]
+    L = math.hypot(*(b - a))
+    if L < 1e-6:
+        return None
+    u = (b - a) / L
+    s = (seg - a) @ u
+    o = (seg - a) @ (np.array([u[1], -u[0]]) * out)
+    if not (np.diff(s) > -0.3).all():
+        return None                          # it turns back over its own line
+    if np.abs(o).max() <= 1.0:
+        return ("straight",)
+    so = _dense(np.c_[np.maximum.accumulate(s), o], 2.0)
+    if (np.abs(np.diff(so[:, 1])) > 1.4 * np.maximum(np.diff(so[:, 0]), 1e-9)).any():
+        return None
+    for step in ((50.0, 25.0) if L >= 60 else (25.0, 10.0)):
+        st = np.arange(step, L - 0.3 * step + 1e-9, step)
+        if not len(st):
+            continue
+        offs = [int(v) for v in np.round(np.interp(st, so[:, 0], so[:, 1]))]
+        drawn = np.vstack([a, _curve_through(a, b, out, step, offs), b])
+        if _gap(drawn, seg, closed=False) <= tol:
+            return ("curve", step, offs)
+    return None
+
+
+def _curved_outline(cut):
+    """paperless() for a piece with curves: its sharp corners, and more points where a curve
+    has to be split, each edge straight or a curve as offsets (_chord_curve)."""
+    # the whole cut line (dropping points one by one, as _simplify does, lets a curve drift)
+    keep = np.hypot(*(cut - np.roll(cut, 1, axis=0)).T) > 0.05
+    pts = cut[keep] if keep.sum() >= 3 else cut
+    n = len(pts)
+    out = 1.0 if _area(pts) > 0 else -1.0
+    turns = [_turn(pts[i - 1], pts[i], pts[(i + 1) % n]) for i in range(n)]
+    corners = [i for i in range(n) if turns[i] > 35.0] or [0]
+    lo = cut.min(axis=0)
+    edges = []
+
+    def edge(i0, i1, depth):
+        idx = [(i0 + j) % n for j in range(((i1 - i0) % n or n) + 1)]
+        seg = pts[idx].copy()
+        seg[[0, -1]] = np.round(seg[[0, -1]] - lo) + lo     # measured from the points as printed (whole mm)
+        f = _chord_curve(seg, out, PAPERLESS_TOL)
+        if f:
+            edges.append((i0, f))
+            return True
+        if depth <= 0 or len(idx) < 3:
+            return False
+        inner = idx[1:-1]
+        j = max(inner, key=lambda q: turns[q])     # split where it turns most, else halfway
+        if turns[j] <= 12.0:
+            j = inner[len(inner) // 2]
+        return edge(i0, j, depth - 1) and edge(j, i1, depth - 1)
+
+    if not all([edge(c, corners[(k + 1) % len(corners)], 6) for k, c in enumerate(corners)]):
+        return None
+    edges.sort(key=lambda e: (e[0] - corners[0]) % n)
+    crv = [None if f[0] == "straight" else (int(f[1]), f[2]) for _, f in edges]
+    if len(edges) > PAPERLESS_MAX[0] or sum(len(c[1]) for c in crv if c) > PAPERLESS_MAX[1]:
+        return None
+    rel = [(float(round(pts[i][0] - lo[0])), float(round(pts[i][1] - lo[1]))) for i, _ in edges]
+    d = ("outline", rel, crv)
+    # what is drawn from the printed (whole mm) numbers must still be close to the cut line
+    if _gap(parse_paperless(paperless_text(d)), cut - lo) > PAPERLESS_TOL:
+        return None
+    return d
+
+
+def _outline_drawn(rel, crv):
+    """The closed outline a person draws from paperless() points and curves."""
+    P = np.array(rel, float)
+    n = len(P)
+    out = 1.0 if _area(P) > 0 else -1.0
+    res = []
+    for i in range(n):
+        res.append(P[i][None, :])
+        if crv[i]:
+            res.append(_curve_through(P[i], P[(i + 1) % n], out, crv[i][0], crv[i][1]))
+    return np.vstack(res)
+
+
 def paperless_text(d):
     """The words the booklet prints for paperless() (and that its selftest reads back)."""
     if d[0] == "rectangle":
         return "rectangle %.0f x %.0f mm" % (d[1], d[2])
-    return "corners (mm from the top left): " + " ".join("(%.0f, %.0f)" % xy for xy in d[1])
+    if d[0] == "corners":
+        return "corners (mm from the top left): " + " ".join("(%.0f, %.0f)" % xy for xy in d[1])
+    n = len(d[1])
+    return "points (mm from the top left): " + " ".join("(%.0f, %.0f)" % xy for xy in d[1]) + "".join(
+        "; curve %d-%d every %d mm: %s" % (i + 1, (i + 1) % n + 1, c[0], " ".join("%d" % v for v in c[1]))
+        for i, c in enumerate(d[2]) if c)
 
 
 def parse_paperless(text):
@@ -635,19 +814,34 @@ def parse_paperless(text):
     if mo:
         w, h = float(mo.group(1)), float(mo.group(2))
         return np.array([[0, 0], [w, 0], [w, h], [0, h]])
-    return np.array([[float(a), float(b)] for a, b in re.findall(r"\((-?\d+), (-?\d+)\)", text)])
+    rel = [(float(a), float(b)) for a, b in re.findall(r"\((-?\d+), (-?\d+)\)", text)]
+    if not text.startswith("points"):
+        return np.array(rel)
+    crv = [None] * len(rel)
+    for i, _, step, offs in re.findall(r"curve (\d+)-(\d+) every (\d+) mm: (-?\d+(?: -?\d+)*)", text):
+        crv[int(i) - 1] = (float(step), [float(v) for v in offs.split()])
+    return _outline_drawn(rel, crv)
 
 
 def draw_paperless(pc, d, path):
     """A small drawing (not to scale) of the piece's corners, numbered, with its sizes."""
     fig, ax = plt.subplots(figsize=(2.6, 2.0), dpi=80)
-    P_ = np.array([[0, 0], [d[1], 0], [d[1], d[2]], [0, d[2]]]) if d[0] == "rectangle" else np.array(d[1])
+    if d[0] == "rectangle":
+        P_ = np.array([[0, 0], [d[1], 0], [d[1], d[2]], [0, d[2]]])
+    elif d[0] == "corners":
+        P_ = np.array(d[1])
+    else:
+        P_ = _outline_drawn(d[1], d[2])
     ax.add_patch(plt.Polygon(P_, closed=True, facecolor="#f4f4f4", edgecolor="black", lw=1))
     if d[0] == "rectangle":
         ax.text(d[1] / 2, -0.06 * max(d[1], d[2]), "%.0f mm" % d[1], ha="center", va="bottom", fontsize=8)
         ax.text(-0.04 * max(d[1], d[2]), d[2] / 2, "%.0f mm" % d[2], ha="right", va="center", fontsize=8, rotation=90)
     else:
-        for i, (x, y) in enumerate(P_):
+        pts = np.array(d[1], float)
+        for i, (x, y) in enumerate(pts):
+            if d[0] == "outline" and d[2][i]:       # the line each curve is measured from
+                q = pts[(i + 1) % len(pts)]
+                ax.plot([x, q[0]], [y, q[1]], ls=(0, (3, 2)), lw=0.7, color="#7a7a7a")
             ax.text(x, y, str(i + 1), fontsize=8, fontweight="bold", color="#b3261e", ha="center", va="center")
     ax.set_aspect("equal")
     ax.invert_yaxis()
@@ -1005,14 +1199,30 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
                     rel(piece_files[pc.id])))
     h.append("</table>")
 
-    simple = [(pc, paperless(pc)) for pc in G.pieces]
-    simple = [(pc, d) for pc, d in simple if d]
-    if simple:
-        h.append("<h3>Draw these with a ruler</h3><p class='small'>No printer or projector needed for these: "
-                 "draw the CUT line straight onto the fabric (seam allowance included), on the grain as the "
-                 "piece shows it, and copy the notches from the piece's picture. Drawings not to scale.</p>"
-                 "<table><tr><th>ID</th><th>Piece</th><th>Draw</th><th></th></tr>")
-        for pc, d in simple:
+    ruler = [(pc, paperless(pc)) for pc in G.pieces]
+    simple = [(pc, d) for pc, d in ruler if d and d[0] != "outline"]
+    curved = [(pc, d) for pc, d in ruler if d and d[0] == "outline"]
+    traced = [pc.id for pc, d in ruler if not d]
+    for rows, head, words in (
+            (simple, "Draw these with a ruler",
+             "No printer or projector needed for these: draw the CUT line straight onto the fabric (seam "
+             "allowance included), on the grain as the piece shows it, and copy the notches from the piece's "
+             "picture. Drawings not to scale."),
+            (curved, "Draw these with a ruler and a curve",
+             "These have curves. Mark the points (mm from the top left of the piece's box, on the grain as the "
+             "picture shows it) and join them with straight lines, except where a curve is given. For a curve "
+             "from point 2 to point 3, draw a light line from 2 to 3 and mark it every 50 mm (or 25 or 10, as "
+             "given), starting at 2; at each mark measure the number square to the line, away from the piece (a "
+             "minus number: into the piece); then draw a smooth curve through 2, the marks and 3 (a flexible "
+             "curve or a long ruler bent through them). The drawn line is within %.1f mm of the pattern. Copy "
+             "the notches from the piece's picture. Drawings not to scale." % PAPERLESS_TOL
+             + (" Trace the others (%s) from the projector, the print or the 1:1 pictures."
+                % ", ".join(traced) if traced else ""))):
+        if not rows:
+            continue
+        h.append("<h3>%s</h3><p class='small'>%s</p>"
+                 "<table><tr><th>ID</th><th>Piece</th><th>Draw</th><th></th></tr>" % (head, words))
+        for pc, d in rows:
             png = os.path.join(gdir, "pieces", "ruler_%s.png" % pc.slug)
             try:
                 draw_paperless(pc, d, png)

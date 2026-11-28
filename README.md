@@ -214,6 +214,14 @@ printer or projector: the booklet's **Draw these with a ruler** table gives each
 size, or its corners in mm from the top left, with a small drawing. Draw the cut line straight
 onto the fabric (allowance included) and copy the notches from the piece's picture.
 
+Most curved pieces too (collars, facings, pockets, sleeves, most bodies: 98 of the reference
+wardrobe's 145 pieces, plus the 32 straight ones): **Draw these with a ruler and a curve** gives
+their points, and each curve as offsets from the line between two points (`curve 2-3 every 50
+mm: 4 9 11 8 3`: mark the line from 2 to 3 every 50 mm, measure each number square to it away
+from the piece, a minus number into it, and draw a smooth curve through the marks). Drawn that
+way a piece is within 1.5 mm of the pattern. A piece that would need more than 12 points or 40
+offsets (the trouser fronts and backs, the sport coat front) is listed to trace instead.
+
 ## Printing on paper
 
 **Default: no cutting the pages.** Each page has a shaded 15 mm overlap strip along its right
@@ -396,6 +404,10 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-28** — curves on paper (item 19): the booklet's "Draw these with a ruler and a curve"
+  gives curved pieces as points and offsets from the line between them, every 50 mm (25 or 10
+  where the curve needs it), checked to draw within 1.5 mm of the cut line.
 
 - **2026-11-28** — shared sleeve ends (item 24, part): the shirt's buttoned cuff and a sleeve
   band are drafted once (`garments.sleeve_with_end`); `design.TAKES` says which sleeves each

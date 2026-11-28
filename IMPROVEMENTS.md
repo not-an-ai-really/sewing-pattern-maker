@@ -11,6 +11,8 @@ FreeSewing (made-to-measure in the browser), Pattern Projector (projecting PDFs)
 Fashion / Lekala (custom-fit patterns to order), Seamly2D / Valentina (parametric pattern
 CAD), CLO3D (3D fit) and Tailornova (designs from a library of parts). The same review
 found that garment lengths did not follow height; that is fixed (commit 753fc93).
+Items 25-28 were added 2026-11-28 (PDF patterns on the projector, shrinkage and saved
+fabrics, four more garments, steps for the machine you have).
 
 A note that applies to all of them: **nothing drafted here has been sewn yet.** Whatever
 the first vest teaches (ease, step order, notch positions) outranks this list. Fixes to
@@ -480,7 +482,14 @@ hem (selftest), and none crosses a placement mark.
 
 **Done 2026-11-27**, in the booklet (`wardrobe.paperless`): rectangles as W x H, other
 straight-edged pieces (up to 8 corners, gentle curves as short straight runs within 1 mm) as
-corner coordinates, the rest "trace it". Curves as offsets from a chord are not done.
+corner coordinates, the rest "trace it". **Curves done 2026-11-28:** "Draw these with a ruler
+and a curve" (`wardrobe._curved_outline`): the sharp corners, and more points where a curve has
+to be split, each edge straight or a shallow curve (never steeper than 55 degrees to its line)
+given as whole-mm offsets square to the line between its points, every 50 mm, else 25 (25 or
+10 on a line under 60 mm). What a person draws from the printed words (a natural spline through
+the marks: a flexible curve) must be within 1.5 mm of the cut line both ways, and a piece takes
+at most 12 points and 40 offsets. 98 curved pieces of the reference wardrobe's 145 qualify; the
+trouser fronts and backs, the sport coat front and a few busy bodices are traced.
 
 **Missing.** There are three ways onto fabric: projector, printed pages, 1:1 PNGs.
 FreeSewing's "paperless" option prints the dimensions on each piece so it can be drawn
@@ -620,3 +629,89 @@ which parts it accepts. Start with sleeves on the tee, blouse, dress and pajamas
 
 **Done when.** Every option combination in `design.py`'s selftest drafts, including the
 new sleeves on those four garments.
+
+## 25. Project any PDF pattern
+
+**Missing.** The projector shows only the pieces this app drafts. Most patterns people buy
+come as PDFs, many with a projector or A0 file, and Pattern Projector's main job is showing
+such a file at true size with its size layers switched on and off. A friend with a bought
+pattern cannot use the projector half of the app for it.
+
+**Where.** `keystone.LiveModel` (pieces kept at their own scale, warped through the
+calibration as they are shown, in stops with overlap; move, turn, mirror); the app's
+Projector page; `keystone.py live`.
+
+**Direction.** A PDF page has its size in points (1/72 in), so it can be drawn at a known
+px/mm and handed to LiveModel as one big piece; a page range of a tiled (Letter / A4) file
+is joined edge to edge by page size. Its layers (optional content) are listed with
+checkboxes, so one size can be shown alone. Black lines on white are inverted to the
+projector's white on black, and the room-light styles apply. pypdfium2 (Apache / BSD)
+renders; layers are switched by rewriting the file's default layer configuration before
+rendering. PyMuPDF does both, but it is AGPL, which matters for an exe sent to friends.
+
+**Done when.** A selftest writes a PDF with a 100 mm square on each of two layers, opens it,
+and finds the square 100 mm on the floor through a tilted calibration with each layer shown
+alone; the app's Projector page opens a PDF.
+
+## 26. Fabric shrinkage and saved fabrics
+
+**Missing.** Shrinkage is only in the shopping list's extra 10% (`wardrobe.py` yardage); the
+pieces are cut at their drafted size. Unwashed denim, linen or wool that shrinks 3-5% after
+cutting makes the garment that much smaller. And each fabric's properties (width, nap,
+stripe repeat, knit stretch) are typed again for every build, and only for the main fabric.
+
+**Where.** `wardrobe.py` `--width`, `--nap`, `--repeat`, `--uneven`; the T-shirt's knit
+stretch option; the fabric fields on the app's Make page; the cutting layouts.
+
+**Direction.** Shrinkage in % along and across the grain, from a test square (wash a 250 mm
+square, measure it again; the app works out the %). Every piece of that fabric is scaled by
+1 / (1 - s) along its grain arrow and across it before layout, so the garment comes out at
+its drafted size after washing, and the yardage follows. A fabric record in the person's
+file (`"fabrics"`: name, width, nap, repeat, stretch, shrinkage), picked per garment on the
+Make page instead of typed each time.
+
+**Done when.** 4% lengthwise shrinkage makes every main-fabric piece 4.17% longer along its
+grain and no wider, the seam checks still pass, the yardage grows, and a saved fabric fills
+the Make page's fields.
+
+## 27. More garments from the shared parts
+
+**Missing.** Garments people ask for that are mostly parts already drafted here: a
+sweatshirt and a hoodie (the T-shirt body, a hood, knit bands), a women's button-up shirt
+(the bust-darted block with the shirt's collar, front band and cuffs) and jeans (the trouser
+draft with a back yoke, patch back pockets, scooped front pockets and a coin pocket).
+
+**Where.** `garments.make_tee`; the knit band in `garments.sleeve_with_end`;
+`coats.hood_piece`; `womens.make_blouse` and the bust-darted block; `garments.make_shirt`,
+`stand_collar`; `garments.make_pants`; `design.PARTS` / `TAKES` (item 24).
+
+**Direction.** Each a builder in `BUILDERS`, made from the shared parts rather than copied.
+Sweatshirt: the tee body with more ease, a ribbed hem band and cuffs. Hoodie: the same with a
+lined hood and a kangaroo pocket. Women's shirt: the blouse body with a button band, a collar
+on a stand and the shirt's cuffs. Jeans: the trouser draft with less ease, a yoke cut from
+the back, front scoop pockets with facings and bags, flat-felled seams in the steps. Each
+with a card picture, a sketch, steps and seam checks like the rest.
+
+**Done when.** The four build for every body in the sweep and pass their seam checks, and
+their shared parts (hood, collar, cuffs, bands) are drafted by the same code as in the
+garments they come from.
+
+## 28. Steps for the machine you have
+
+**Missing.** The sewing steps say "zigzag or a serger", "a stretch stitch or a serger": they
+are written for every machine at once. Without a serger, a seam that shows inside an
+unlined jacket is better French-seamed or flat-felled; a knit hem without a coverstitch
+machine wants a twin needle; a buttonhole without a one-step foot needs its own words.
+
+**Where.** The step text in `garments.py`, `coats.py`, `womens.py` and `muslin.py`; the
+booklet in `wardrobe.py`; the person's file and the app's Make page.
+
+**Direction.** A "your machine" choice saved with the person: serger yes / no, coverstitch
+yes / no, buttonholes one-step / four-step. The seam-finish words come from one helper
+instead of being typed in each builder, so a step names one method. Without a serger, the
+exposed seams of unlined garments are French-seamed (straight seams) or flat-felled (shirt
+and jeans side seams), and the allowance they need is checked (a French seam wants 10 mm).
+
+**Done when.** No step says "or a serger" once the person has said what they have; the
+unlined chore jacket with no serger French-seams its side seams; a French seam on less than
+10 mm of allowance is flagged.

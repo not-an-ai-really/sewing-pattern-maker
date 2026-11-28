@@ -328,11 +328,21 @@ def main():
     check("lengthen / shorten lines: on %d groups of pieces sewn together they are the same distance above "
           "the hem, and none crosses a pocket or a dart" % n18, n18 > 10 and not bad18, "; ".join(bad18[:4]))
     # paperless: draw simple pieces with a ruler (IMPROVEMENTS.md, 19)
-    worst, n19 = 0.0, 0
+    worst, n19, worst_c, n19c, n19all, curve_words = 0.0, 0, 0.0, 0, 0, 0
     for g in BUILDERS:
         for pc in W.build_garment(g, raw, m).pieces:
+            n19all += 1
             d = W.paperless(pc)
             if not d:
+                continue
+            if d[0] == "outline":
+                # curves as offsets from the line between two points: what a person draws from the
+                # printed words (a smooth curve through the marks) is close to the cut line
+                n19c += 1
+                txt = W.paperless_text(d)
+                curve_words += txt.count("curve ")
+                Q = W.parse_paperless(txt) + np.array(pc.cutline, float).min(axis=0)
+                worst_c = max(worst_c, W._gap(Q, np.array(pc.cutline, float)))
                 continue
             n19 += 1
             Q = W.parse_paperless(W.paperless_text(d)) + np.array(pc.cutline).min(axis=0)
@@ -344,6 +354,19 @@ def main():
                 worst = max(worst, float(np.hypot(*(A + AB * t[:, None] - q).T).min()))
     check("%d pieces can be drawn with a ruler: rebuilt from the printed numbers, each is within 1 mm of "
           "its cut line (worst %.2f mm)" % (n19, worst), n19 > 20 and worst <= 1.0)
+    check("%d curved pieces of %d can be drawn with a ruler and a curve (%d curves given as offsets): rebuilt "
+          "from the printed words, each is within %.1f mm of its cut line both ways (worst %.2f mm)"
+          % (n19c, n19all, curve_words, W.PAPERLESS_TOL, worst_c),
+          n19c > 60 and curve_words > 100 and worst_c <= W.PAPERLESS_TOL)
+    # and the words for a curve read back: a 100 x 60 mm piece with a 10 mm bulge on its top edge
+    top_mid = lambda Q: Q[np.argmin(np.abs(Q[:, 0] - 50) + 1000 * (Q[:, 1] > 40)), 1]
+    d_ = ("outline", [(0.0, 10.0), (100.0, 10.0), (100.0, 70.0), (0.0, 70.0)], [(50, [10]), None, None, None])
+    d2_ = ("outline", d_[1], [(50, [-10]), None, None, None])
+    check("a curve's words read back: 'curve 1-2 every 50 mm: 10' bulges the top edge 10 mm away from the piece "
+          "at its middle, '-10' 10 mm into it",
+          W.paperless_text(d_).endswith("; curve 1-2 every 50 mm: 10")
+          and abs(top_mid(W.parse_paperless(W.paperless_text(d_))) - 0.0) < 0.6
+          and abs(top_mid(W.parse_paperless(W.paperless_text(d2_))) - 20.0) < 0.6, W.paperless_text(d_))
     # app polish (IMPROVEMENTS.md, 22)
     reads = [round(app.parse_length(t, "in"), 1) for t in ("18 1/8", "18-1/8", '18 1/8"', "18⅛", "18.125")]
     check("'18 1/8' (and 18-1/8, the 1/8 character, 18.125) reads as 460.4 mm; 42 in shows as 42, 460.4 mm as 18 1/8, "
