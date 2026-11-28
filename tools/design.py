@@ -73,11 +73,40 @@ import numpy as np
 # (key, label, kind, default, extra)   kind: choice -> extra = [(value, label)],
 #                                            int -> extra = (lo, hi), bool -> extra = None
 # a 5th item of extra "when" dicts is kept simple: WHEN[garment][key] = (other key, value)
+
+# Shared parts (IMPROVEMENTS.md, 24): each kind is drafted once and a garment says which kinds
+# it takes; its option lists exactly those, first the one it is drafted with by default.
+#   sleeve  garments.sleeve_with_end (the cuff and the band too)
+#   collar  stand: garments.stand_collar; point: garments.point_collar (vest, jacket) and
+#           coats.point_collar (coats, pajamas; within 0.5 mm of the first, kept apart so
+#           printed patterns stay as they are); classic / band: the shirt's collar on a stand
+SLEEVE_KINDS = [("short", "Short sleeves"), ("three_quarter", "Three-quarter sleeves"), ("long", "Long sleeves")]
+PARTS = {"sleeve": dict(SLEEVE_KINDS + [("long_cuff", "Long sleeves with buttoned cuffs"),
+                                        ("long_band", "Long sleeves with a band")]),
+         "collar": {"stand": "Stand-up collar", "point": "Point collar (folds over)",
+                    "none": "No collar (faced neckline)", "classic": "Collar on a stand",
+                    "band": "Band collar (stand only)"}}
+_WOVEN_SLEEVES = ["short", "three_quarter", "long", "long_cuff", "long_band"]
+TAKES = {
+    "tee": {"sleeve": ["short", "three_quarter", "long", "long_band"]},     # a knit band, stretched on
+    "blouse": {"sleeve": _WOVEN_SLEEVES},
+    "dress": {"sleeve": _WOVEN_SLEEVES},
+    "pajamas": {"sleeve": _WOVEN_SLEEVES},
+    "vest": {"collar": ["stand", "point", "none"]},
+    "jacket": {"collar": ["point", "stand", "none"]},
+    "summer_jacket": {"collar": ["point", "stand", "none"]},
+    "shirt": {"collar": ["classic", "band"]},
+}
+
+
+def takes(garment, part):
+    """[(kind, label)] of a shared part that a garment takes (TAKES)."""
+    return [(k, PARTS[part][k]) for k in TAKES.get(garment, {}).get(part, [])]
+
+
 OPTIONS = {
     "vest": [
-        ("collar", "Collar", "choice", "stand",
-         [("stand", "Stand-up collar"), ("point", "Point collar (folds over)"),
-          ("none", "No collar (faced neckline)")]),
+        ("collar", "Collar", "choice", "stand", takes("vest", "collar")),
         ("closure", "Front closure", "choice", "zip",
          [("zip", "Separating zip"), ("buttons", "Buttons")]),
         ("buttons", "Buttons", "int", 5, (3, 9)),
@@ -86,31 +115,13 @@ OPTIONS = {
         ("chest_pocket", "Chest pocket", "bool", True, None),
     ],
     "jacket": [
-        ("collar", "Collar", "choice", "point",
-         [("point", "Point collar (folds over)"), ("stand", "Stand-up collar"),
-          ("none", "No collar (faced neckline)")]),
+        ("collar", "Collar", "choice", "point", takes("jacket", "collar")),
         ("buttons", "Buttons", "int", 6, (4, 9)),
         ("lower_pockets", "Lower patch pockets", "bool", True, None),
+        ("flaps", "Flaps on the lower pockets", "bool", False, None),
         ("chest_pocket", "Chest pocket", "bool", True, None),
     ],
 }
-# Shared parts (IMPROVEMENTS.md, 24): each kind is drafted once (garments.sleeve_with_end) and
-# a garment says which kinds it takes; its "sleeves" option lists exactly those.
-SLEEVE_KINDS = [("short", "Short sleeves"), ("three_quarter", "Three-quarter sleeves"), ("long", "Long sleeves")]
-PARTS = {"sleeve": dict(SLEEVE_KINDS + [("long_cuff", "Long sleeves with buttoned cuffs"),
-                                        ("long_band", "Long sleeves with a band")])}
-_WOVEN_SLEEVES = ["short", "three_quarter", "long", "long_cuff", "long_band"]
-TAKES = {
-    "tee": {"sleeve": ["short", "three_quarter", "long", "long_band"]},     # a knit band, stretched on
-    "blouse": {"sleeve": _WOVEN_SLEEVES},
-    "dress": {"sleeve": _WOVEN_SLEEVES},
-    "pajamas": {"sleeve": _WOVEN_SLEEVES},
-}
-
-
-def takes(garment, part):
-    """[(kind, label)] of a shared part that a garment takes (TAKES)."""
-    return [(k, PARTS[part][k]) for k in TAKES.get(garment, {}).get(part, [])]
 _TROUSERS = [
     ("back_pockets", "Back welt pockets", "bool", True, None),
     ("belt_loops", "Belt loops", "bool", True, None),
@@ -130,8 +141,7 @@ OPTIONS.update({
         ("stretch", "Knit stretch (%)", "int", 35, (20, 100)),
     ],
     "shirt": [
-        ("collar", "Collar", "choice", "classic",
-         [("classic", "Collar on a stand"), ("band", "Band collar (stand only)")]),
+        ("collar", "Collar", "choice", "classic", takes("shirt", "collar")),
         ("sleeves", "Sleeves", "choice", "long",
          [("long", "Long sleeves with cuffs"), ("short", "Short sleeves")]),
         ("chest_pocket", "Chest pocket", "bool", True, None),
@@ -148,8 +158,7 @@ OPTIONS.update({
         ("storm_flap", "Storm flap over the zip", "bool", True, None),
     ],
     "summer_jacket": [
-        ("collar", "Collar", "choice", "point",
-         [("point", "Point collar (folds over)"), ("none", "No collar (faced neckline)")]),
+        ("collar", "Collar", "choice", "point", takes("summer_jacket", "collar")),
         ("pockets", "Welt pockets", "bool", True, None),
     ],
     "work_coat": list(_WORK_COAT),
@@ -168,6 +177,7 @@ OPTIONS.update({
     "womens_pants": [("drawstring", "Drawstring (with the elastic)", "bool", True, None)],
 })
 WHEN = {"vest": {"buttons": ("closure", "buttons"), "flaps": ("lower_pockets", True)},
+        "jacket": {"flaps": ("lower_pockets", True)},
         "winter_coat": {"flaps": ("lower_pockets", True)},
         "work_coat": {"chest_flaps": ("chest_pockets", True)},
         "work_coat_hood": {"chest_flaps": ("chest_pockets", True)}}
@@ -1601,10 +1611,11 @@ def selftest():
     # shared parts (IMPROVEMENTS.md, 24): the tops take the sleeve kinds TAKES lists, each
     # drafted once (garments.sleeve_with_end): a cuffed blouse has the shirt's cuff, and the
     # finished sleeve is as long hemmed, cuffed or banded
-    offered = {g: [v for v, _ in dict((o[0], o[4]) for o in OPTIONS[g])["sleeves"]] for g in TAKES}
+    sleeved = [g for g in TAKES if "sleeve" in TAKES[g]]
+    offered = {g: [v for v, _ in dict((o[0], o[4]) for o in OPTIONS[g])["sleeves"]] for g in sleeved}
     shirt_cuff = next(pc for pc in W.build_garment("shirt", raw, m).pieces if pc.name == "CUFF")
     lens, same_cuff = {}, True
-    for g in TAKES:
+    for g in sleeved:
         for k in offered[g]:
             if not k.startswith("long"):
                 continue
@@ -1616,10 +1627,33 @@ def selftest():
             cuff = next((pc for pc in G.pieces if pc.name == "CUFF"), None)
             if k == "long_cuff":
                 same_cuff &= cuff is not None and abs(cuff.edge_len("sleeve edge") - shirt_cuff.edge_len("sleeve edge")) < 0.01
-    check(offered == {g: TAKES[g]["sleeve"] for g in TAKES} and same_cuff and
+    check(offered == {g: TAKES[g]["sleeve"] for g in sleeved} and same_cuff and
           all(len(v) == 1 for g, v in lens.items() if g != "pajamas"),
           "the tops offer the sleeves they take (%s); a cuffed sleeve has the shirt's cuff; long, cuffed and "
           "banded sleeves finish the same length" % ", ".join("%s %d" % (g, len(v)) for g, v in offered.items()))
+    # collars the same way (2026-11-28): each garment offers the collars it takes, drafted by the
+    # shared functions; the summer jacket's stand-up collar is the vest's, fitted to its neckline
+    col_off = {g: [v for v, _ in dict((o[0], o[4]) for o in OPTIONS[g])["collar"]] for g in TAKES
+               if "collar" in TAKES[g]}
+    r = copy.deepcopy(raw)
+    store(r, "summer_jacket", {"collar": "stand"}, [])
+    Gs = W.build_garment("summer_jacket", r, m)
+    sc = next((pc for pc in Gs.pieces if pc.name == "STAND COLLAR"), None)
+    neck = sum(pc.edge_len("neck") for pc in Gs.pieces if pc.name in ("FRONT", "BACK"))
+    zips = [n_ for n_ in Gs.notions if "zip" in n_]
+    r2 = copy.deepcopy(raw)
+    store(r2, "jacket", {"flaps": True}, [])
+    Gj = W.build_garment("jacket", r2, m)
+    fl = next((pc for pc in Gj.pieces if pc.name == "POCKET FLAP"), None)
+    lp_ = next((pc for pc in Gj.pieces if pc.name == "LOWER POCKET"), None)
+    check(col_off == {g: TAKES[g]["collar"] for g in col_off} and sc is not None
+          and abs(sc.edge_len("neck") - neck) < 2 and fl is not None and lp_ is not None
+          and any(st == "pocket" for _, st in next(pc for pc in Gj.pieces if pc.name == "FRONT").lines)
+          and any("Pocket flaps" in str(s) for s in Gj.steps),
+          "collars are offered as each garment takes them (%s); the summer jacket's stand-up collar fits its "
+          "neckline (%.1f / %.1f mm, %s); the chore jacket's flaps: a FLAP LINE, the shared flap and its step"
+          % (", ".join("%s %d" % (g, len(v)) for g, v in col_off.items()),
+             sc.edge_len("neck") if sc else 0, neck, zips[0] if zips else "no zip"))
     r = copy.deepcopy(raw)
     store(r, "vest", {"collar": "none", "lower_pockets": False, "chest_pocket": False}, [])
     G = W.build_garment("vest", r, m)

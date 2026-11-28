@@ -106,10 +106,10 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
   | Shirt | collar on a stand / band collar; long sleeves with cuffs / short; chest pocket |
   | Trousers, shorts | back welt pockets; belt loops |
   | Vest | stand-up / point / no collar; zip / buttons (3-9); lower pockets; flaps; chest pocket |
-  | Chore jacket | point / stand-up / no collar; buttons (4-9); lower pockets; chest pocket |
+  | Chore jacket | point / stand-up / no collar; buttons (4-9); lower pockets; flaps on them; chest pocket |
   | Sport coat | chest welt pocket; flaps on the hip pockets |
   | Winter coat | lower pockets; flaps; storm flap |
-  | Summer jacket | point collar / collarless; welt pockets |
+  | Summer jacket | point / stand-up collar / collarless; welt pockets |
   | Work coat (both) | chest pockets; chest flaps; lower pockets; storm flap |
   | Pajamas | short / three-quarter / long sleeves, long with buttoned cuffs or a band; buttons (4-7); chest pocket |
   | Skirt | in-seam pockets |
@@ -406,6 +406,11 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-28** — shared collars and pocket flaps (item 24): collars are a shared part like the
+  sleeves (`design.PARTS` / `TAKES`); the summer jacket takes the stand-up collar too, its zip
+  running up it. One pocket flap (`garments.pocket_flap`) for the vest, coats and the chore
+  jacket, which can now have flaps on its lower pockets. Default patterns are unchanged.
 
 - **2026-11-28** — ease on the sketch (item 21): an upper-arm band across each sleeve and a seat
   band on trousers, in the design window and on the booklet's sketch (numbers under it). Fixed:

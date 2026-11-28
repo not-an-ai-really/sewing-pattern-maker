@@ -59,6 +59,27 @@ def patch_pocket(T, name, w, h, r, top, cuts, info=()):
     return pc
 
 
+def pocket_flap(G, T, name, w, depth, r, grain, label_at, interfaced=True):
+    """A pocket flap, drafted once for every garment (IMPROVEMENTS.md, 24): w wide (the
+    pocket + 10 mm), depth deep, its bottom corners rounded r; 10 mm all round; cut 4 (2 per
+    flap), one of each pair interfaced. It is sewn on a FLAP LINE drawn on the front by the
+    garment, which says how (FLAP_HOW)."""
+    fl = rounded_rect_bottom(w, depth, r)
+    cuts = [("self", 4, "two")] + ([("interfacing", 2, "two")] if interfaced else [])
+    pc = G.add(Piece(T, name, fl, [10] * len(fl), cuts, edges=["top"] + ["edge"] * (len(fl) - 1),
+                     info=["2 per flap; one interfaced"] if interfaced else ["2 per flap"]))
+    pc.grain = grain
+    pc.label_at = label_at
+    return pc
+
+
+FLAP_HOW = ["Sew %s pieces in pairs, right sides together, round the sides and bottom at 10 mm; "
+            "leave the top open. Trim, notch the curves, turn, press, topstitch 6 mm.",
+            "Lay each flap upside down above its pocket (right side to the front, raw edge on "
+            "the FLAP LINE, flap pointing up), stitch at 10 mm, trim to 5 mm, fold the flap "
+            "down and topstitch 8 mm from the fold to enclose the raw edge."]
+
+
 def rect_piece(T, name, w, h, cuts, sa=10.0, info=None, fold_line=None, vertical=None,
                edges=("top", "end", "bottom", "end")):
     pc = Piece(T, name, rect(0, 0, w, h), [sa] * 4, cuts, edges=list(edges), info=info)
@@ -869,11 +890,8 @@ def make_vest(m):
     if lower:
         lp = G.add(patch_pocket(T, "LOWER POCKET", pw, ph, 30, 35, [("self", 2, "two")]))
     if flaps:
-        fl = rounded_rect_bottom(pw + 10, 75, 20)
-        fp = G.add(Piece(T, "POCKET FLAP", fl, [10] * len(fl), [("self", 4, "two")],
-                         edges=["top"] + ["edge"] * (len(fl) - 1), info=["2 per flap"]))
-        fp.grain = (P(30, 10), P(30, 65))
-        fp.label_at = P((pw + 10) / 2 + 20, 38)
+        fp = pocket_flap(G, T, "POCKET FLAP", pw + 10, 75, 20, (P(30, 10), P(30, 65)), P((pw + 10) / 2 + 20, 38),
+                         interfaced=False)
     if chest:
         cp = G.add(patch_pocket(T, "CHEST POCKET", cw, ch, 15, 30, [("self", 1, "single")],
                                 info=["left front only"]))
@@ -937,12 +955,7 @@ def make_vest(m):
                     "bottom; reinforce the top corners with small triangles."]
         G.step("Lower patch pockets", body, sew=[[(lp, "edge")]], show=[fr])
     if flaps:
-        G.step("Pocket flaps",
-               ["Sew %s pieces in pairs, right sides together, round the sides and bottom at 10 mm; "
-                "leave the top open. Trim, notch the curves, turn, press, topstitch 6 mm." % fp.ref,
-                "Lay each flap upside down above its pocket (right side to the front, raw edge on "
-                "the FLAP LINE, flap pointing up), stitch at 10 mm, trim to 5 mm, fold the flap "
-                "down and topstitch 8 mm from the fold to enclose the raw edge."],
+        G.step("Pocket flaps", [FLAP_HOW[0] % fp.ref, FLAP_HOW[1]],
                sew=[[(fp, "edge")], [(fp, "top")]], show=[fr])
     G.step("Shoulders",
            ["Sew %s to %s at the shoulders, right sides together, 15 mm; press open." % (fr.ref, bk.ref),
@@ -1032,12 +1045,14 @@ def make_jacket(m):
     b = body_block(m, g)
     opt = design.opts(m, "jacket")
     collar, nbut, lower, chest = opt["collar"], opt["buttons"], opt["lower_pockets"], opt["chest_pocket"]
+    flaps = lower and opt["flaps"]
     words = {4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
     def blurb():
+        lp_ = "two flapped lower patch pockets" if flaps else "two lower patch pockets"
         return "Unlined button-front work jacket: %s, %s buttons, %sone-piece set-in sleeves." % (
             {"point": "point collar", "stand": "stand-up collar", "none": "no collar"}[collar], words[nbut],
-            {(True, True): "two lower patch pockets and a chest pocket, ",
-             (True, False): "two lower patch pockets, ", (False, True): "a chest pocket, ",
+            {(True, True): lp_ + " and a chest pocket, ",
+             (True, False): lp_ + ", ", (False, True): "a chest pocket, ",
              (False, False): ""}[(lower, chest)])
     G = Garment("jacket", "Chore jacket", "J",
                 {"self": ("cotton canvas, duck, denim or heavy twill", 1450),
@@ -1097,12 +1112,13 @@ def make_jacket(m):
         G.check_min("jacket chest pocket inside the front (mm)", c, PLACE_MIN)
     pw, ph, px, py = 210.0, 230.0, 45.0, wy + 25
     if lower:
-        top = max(wy - 60, (cy + ch + 25) if chest else 0)
-        q, c = fit_inside(fr.seam, lambda q: [x + P(q["px"], q["py"]) for x in rounded_rect_bottom(q["pw"], q["ph"], 25)],
+        top = max(wy - 60, (cy + ch + 25 + (18 if flaps else 0)) if chest else 0)
+        q, c = fit_inside(fr.seam, lambda q: [x + P(q["px"], q["py"]) for x in rounded_rect_bottom(q["pw"], q["ph"], 25)]
+                          + ([P(q["px"] - 5, q["py"] - 18), P(q["px"] + q["pw"] + 5, q["py"] - 18)] if flaps else []),
                           dict(px=px, py=py, pw=pw, ph=ph), [("py", min(py, top)), ("ph", 140.0), ("pw", 170.0)])
         pw, ph, px, py = q["pw"], q["ph"], q["px"], q["py"]
         if c < PLACE_MIN:
-            lower = False
+            lower = flaps = False
             G.blurb = blurb()
             G.prep.append("No lower pockets: this jacket ends %.0f mm below the waist, too short for "
                           "them (they would reach the hem)." % (hy - wy))
@@ -1110,6 +1126,9 @@ def make_jacket(m):
         fin = [q + P(px, py) for q in rounded_rect_bottom(pw, ph, 25)]
         fr.lines.append((fin + [fin[0]], "place"))
         fr.texts.append((P(px + 12, py + 30), "PATCH POCKET", 13, 0))
+    if flaps:
+        fr.lines.append(([P(px - 5, py - 18), P(px + pw + 5, py - 18)], "pocket"))
+        fr.texts.append((P(px + 12, py - 26), "FLAP LINE", 11, 0))
     if chest:
         cfin = [q + P(cx, cy) for q in rounded_rect_bottom(cw, ch, 15)]
         fr.lines.append((cfin + [cfin[0]], "place"))
@@ -1160,9 +1179,12 @@ def make_jacket(m):
     s = sleeve_base(b, B, 310.0, m["sleeve"] + 15 - g["sh_ext"], 15.0)
     sl = G.add(one_piece_sleeve(T, s, SA, SA, 40.0, [("self", 2, "pair")]))
 
-    lp = cp = None
+    lp = cp = fp = None
     if lower:
         lp = G.add(patch_pocket(T, "LOWER POCKET", pw, ph, 25, 40, [("self", 2, "two")]))
+    if flaps:
+        fp = pocket_flap(G, T, "POCKET FLAP", pw + 10, 75, 20, (P(30, 10), P(30, 65)), P((pw + 10) / 2 + 20, 38))
+        G.check("jacket pocket flap vs pocket width + 10", fp.edge_len("top"), pw + 10, 1)
     if chest:
         cp = G.add(patch_pocket(T, "CHEST POCKET", cw, ch, 15, 35, [("self", 1, "single")],
                                 info=["left front only"]))
@@ -1181,6 +1203,8 @@ def make_jacket(m):
         G.finished.append(("collar height", stand))
     G.notions = ["%d buttons 22 mm (7/8 in)" % nbut, "0.7 m fusible interfacing",
                  "polyester thread + topstitching thread"]
+    if flaps:
+        G.notions.insert(1, "2 buttons 15 mm (5/8 in) for the pocket flaps (optional)")
     G.prep = ["Seam allowances: 15 mm seams, 10 mm neck%s, 35 mm body hem, 40 mm "
               "sleeve hems." % (" and collar" if col is not None else "")]
 
@@ -1188,6 +1212,8 @@ def make_jacket(m):
     if col is not None:
         fuse = "both %s, %s and ONE %s (the %s collar)" % (
             ff.ref, nf.ref, col.ref, "upper" if collar == "point" else "outer")
+    if flaps:
+        fuse += ", and one of each %s pair" % fp.ref
     G.step("Interface and mark",
            ["Fuse interfacing to %s." % fuse,
             "Staystitch the necklines at 8 mm. Overlock the facings' inner edges.",
@@ -1203,6 +1229,11 @@ def make_jacket(m):
                 "Edgestitch %s on the placement%s; bar-tack the top corners." % (
                     where, "s" if (lower and chest) else "")],
                sew=[[(p_, "edge")] for p_ in (lp, cp) if p_ is not None], show=[fr])
+    if flaps:
+        G.step("Pocket flaps", [FLAP_HOW[0] % fp.ref, FLAP_HOW[1],
+                                "Sew a button on each pocket under its flap and a buttonhole in the flap, "
+                                "if you want them closed."],
+               sew=[[(fp, "edge")], [(fp, "top")]], show=[fr])
     G.step("Shoulders",
            ["Sew %s to %s at the shoulders, 15 mm; press open and overlock (or flat-fell)." % (fr.ref, bk.ref),
             "Sew %s to %s at the shoulders the same way." % (ff.ref, nf.ref)],

@@ -27,7 +27,7 @@ from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rou
 from fit import scaled_ease, extra
 import design
 import garments
-from garments import patch_pocket, rect_piece, stock_zip, inch, sleeve_with_end, sleeve_end_steps
+from garments import patch_pocket, pocket_flap, rect_piece, stock_zip, inch, sleeve_with_end, sleeve_end_steps
 
 GARMENT_BLOCK.update({
     # ease = finished chest - body chest; coats go over a sweater
@@ -324,12 +324,8 @@ def make_winter_coat(m):
         G.check("coat storm flap vs CF (ends 35 above the hem line)", sf.edge_len("zip edge"), fr.edge_len("cf") - 35, 1)
     with G.feature(has_lp):
         lp = G.add(patch_pocket(T, "LOWER POCKET", pw, ph, 30, 40, [("self", 2, "two")]))
-    flp = rounded_rect_bottom(pw + 10, 80, 22)
     with G.feature(has_fl):
-        fp = G.add(Piece(T, "POCKET FLAP", flp, [10] * len(flp), [("self", 4, "two"), ("interfacing", 2, "two")],
-                         edges=["top"] + ["edge"] * (len(flp) - 1), info=["2 per flap; one interfaced"]))
-        fp.grain = (P(30, 10), P(30, 70))
-        fp.label_at = P((pw + 10) / 2 + 20, 40)
+        fp = pocket_flap(G, T, "POCKET FLAP", pw + 10, 80, 22, (P(30, 10), P(30, 70)), P((pw + 10) / 2 + 20, 40))
         G.check("coat pocket flap vs pocket width + 10", fp.edge_len("top"), pw + 10, 1)
     lbk, lfr, lsl = lining_set(G, T, b, sxb, sxf, hem_y, inner, s, SA, NSA, LHEM)
     hl = hood_piece(G, T, "HOOD LINING", Lb + Lf, Lb, [("lining", 2, "pair")], face_sa=10.0,
@@ -423,10 +419,12 @@ def make_summer_jacket(m):
                  "interfacing": ("light fusible interfacing", 1120)},
                 "")
     opt = design.opts(m, "summer_jacket")
-    has_col, has_wp = opt["collar"] == "point", opt["pockets"]
+    collar, has_wp = opt["collar"], opt["pockets"]
+    has_col, stand_up = collar != "none", collar == "stand"
     G.blurb = ("Light unlined coach-style jacket: %s, separating zip, %sone-piece sleeves, drawcord "
-               "hem. Front and back neck facings." % ("point collar" if has_col else "collarless",
-                                                      "two single-welt pockets, " if has_wp else ""))
+               "hem. Front and back neck facings." % (
+                   {"point": "point collar", "stand": "stand-up collar", "none": "collarless"}[collar],
+                   "two single-welt pockets, " if has_wp else ""))
     T = G.title.upper()
     SA, NSA, HEM, SHEM = 15.0, 10.0, 42.0, 30.0
     hy, wy, sd = b["hy"], b["wy"], b["sd"]
@@ -446,9 +444,14 @@ def make_summer_jacket(m):
     fr.info = ["hem: 42 mm = 10 turn + 32 casing for the drawcord"]
     ff, nf, inner = facings(G, T, b, hem_y, SA, NSA, HEM, fw=65.0)
     Lb, Lf = plen(b["back_neck"]), plen(b["front_neck"])
+    STAND = 60.0                                # stand-up collar height (the shared garments.stand_collar)
     with G.feature(has_col):
-        col = point_collar(G, T, Lb, Lb + Lf, height=80.0)
+        col = (garments.stand_collar(G, T, b, NSA, STAND) if stand_up
+               else point_collar(G, T, Lb, Lb + Lf, height=80.0))
         G.check("jacket collar neck vs neckline (CB to CF)", col.edge_len("neck"), bk.edge_len("neck") + fr.edge_len("neck"), 2)
+        if stand_up:
+            G.check("jacket inner collar vs facing neckline", col.edge_len("neck"),
+                    nf.edge_len("neck") + ff.edge_len("neck"), 2)
     B = m["bicep"] + 100
     s = sleeve_base(b, B, 300.0, m["sleeve"] + 10 - g["sh_ext"], 15.0)
     sl = G.add(one_piece_sleeve(T, s, SA, SA, SHEM, [("self", 2, "pair")]))
@@ -458,10 +461,12 @@ def make_summer_jacket(m):
 
     _common_checks(G, "jacket", bk, fr, ff, nf, s, b, m, g, 15.0)
 
-    zl = hem_y(0) - b["fnd"]
+    zl = hem_y(0) - b["fnd"] + ((STAND - 10) if stand_up else 0.0)      # a stand-up collar: the zip goes up it
     zin = stock_zip(zl, [20, 22, 24, 26, 28, 30])
     G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20),
                   ("sleeve length from shoulder", s["SL"]), ("hem (before the cord)", 2 * (sxb + sxf))]
+    if stand_up:
+        G.finished.append(("collar height", STAND))
     G.notions = ["1 separating zip, %d in, light (needs %s)" % (zin, inch(zl)),
                  "2 eyelets + 1.8 m drawcord + 2 cord locks for the hem", "0.5 m light fusible interfacing"]
     G.notions += ["0.4 m pocketing"] * has_wp + ["polyester thread"]
@@ -470,28 +475,47 @@ def make_summer_jacket(m):
     G.step("Interface, mark, welt pockets" if has_wp else "Interface and mark",
            ["Fuse interfacing to both %s%s %s%s%s." % (
                ff.ref, "," if (has_col or has_wp) else " and", nf.ref,
-               (", one %s (upper collar)" % col.ref) if has_col else "",
+               (", one %s (%s collar)" % (col.ref, "outer" if stand_up else "upper")) if has_col else "",
                (" and both %s" % wt.ref) if has_wp else ""),
             has_wp and "Welt pockets on the WELT POCKET lines of each %s: fold a %s lengthwise, stitch it below the "
             "line; edgestitch a %s to one end of a %s and stitch it above the line; cut between, turn "
             "through, press the welt up, close the bag." % (fr.ref, wt.ref, pf.ref, pb.ref)],
            sew=[[(wt, "top")], [(pf, "top")]], show=[fr, pb])
-    G.step("Shoulders and collar" if has_col else "Shoulders",
-           ["Sew %s to %s at the shoulders, 15 mm; press open. Sew %s to %s at the shoulders." % (
-               fr.ref, bk.ref, ff.ref, nf.ref),
-            has_col and "Sew the two %s pieces right sides together along the ends and outer edge, trim, turn, press, "
-            "topstitch. Baste the collar to the neckline, under collar down: CB to CB, E notches on the "
-            "shoulder seams, ends at the N notches." % col.ref],
-           sew=[[(fr, "shoulder"), (bk, "shoulder")], [(ff, "shoulder"), (nf, "shoulder")],
-                [(col, "end"), (col, "outer")], [(col, "neck"), (fr, "neck"), (bk, "neck")]])
-    G.step("Zip and facings",
-           ["Separate the zip; baste each half face down on a front's CF edge, bottom stop on the hem line, "
-            "10 mm with a zipper foot.",
-            "Lay the facing unit on the jacket right sides together (%szip sandwiched). Sew from " % (
-                "collar and " if has_col else "") +
-            "the hem line up the CF at 15 mm, round the neckline at 10 mm, and down the other CF. Trim, "
-            "clip, turn, press, topstitch 6 mm."],
-           sew=[[(fr, "cf"), (ff, "cf")], [(fr, "neck"), (ff, "neck"), (nf, "neck")]])
+    if stand_up:
+        # the stand-up collar: outer collar on the jacket, inner on the facings, then the facing
+        # unit goes on round the collar's top (as the vest's)
+        G.step("Shoulders and collar",
+               ["Sew %s to %s at the shoulders, 15 mm; press open. Sew %s to %s at the shoulders." % (
+                   fr.ref, bk.ref, ff.ref, nf.ref),
+                "Pin the INTERFACED %s to the jacket neckline right sides together: CB fold to CB, E notches on "
+                "the shoulder seams, collar ends at the CF edges. Sew at 10 mm, clip the neckline allowance, press "
+                "it toward the collar. Sew the second %s to the facings' neckline the same way." % (col.ref, col.ref)],
+               sew=[[(fr, "shoulder"), (bk, "shoulder")], [(ff, "shoulder"), (nf, "shoulder")],
+                    [(col, "neck"), (fr, "neck"), (bk, "neck")], [(col, "neck"), (ff, "neck"), (nf, "neck")]])
+        G.step("Zip and facings",
+               ["Separate the zip; baste each half face down on a front's CF edge, bottom stop on the hem line, "
+                "top stop 10 mm below the collar's top seam line, 10 mm with a zipper foot.",
+                "Lay the facing unit on the jacket right sides together (zip sandwiched). Sew from the hem line "
+                "up the CF at 15 mm, up the collar end, along the collar top at 10 mm to the CB, and on down the "
+                "other side. Trim, clip the corners, turn, press, topstitch 6 mm along the fronts and collar."],
+               sew=[[(fr, "cf"), (ff, "cf")], [(col, "end")], [(col, "top")]])
+    else:
+        G.step("Shoulders and collar" if has_col else "Shoulders",
+               ["Sew %s to %s at the shoulders, 15 mm; press open. Sew %s to %s at the shoulders." % (
+                   fr.ref, bk.ref, ff.ref, nf.ref),
+                has_col and "Sew the two %s pieces right sides together along the ends and outer edge, trim, turn, "
+                "press, topstitch. Baste the collar to the neckline, under collar down: CB to CB, E notches on the "
+                "shoulder seams, ends at the N notches." % col.ref],
+               sew=[[(fr, "shoulder"), (bk, "shoulder")], [(ff, "shoulder"), (nf, "shoulder")],
+                    [(col, "end"), (col, "outer")], [(col, "neck"), (fr, "neck"), (bk, "neck")]])
+        G.step("Zip and facings",
+               ["Separate the zip; baste each half face down on a front's CF edge, bottom stop on the hem line, "
+                "10 mm with a zipper foot.",
+                "Lay the facing unit on the jacket right sides together (%szip sandwiched). Sew from " % (
+                    "collar and " if has_col else "") +
+                "the hem line up the CF at 15 mm, round the neckline at 10 mm, and down the other CF. Trim, "
+                "clip, turn, press, topstitch 6 mm."],
+               sew=[[(fr, "cf"), (ff, "cf")], [(fr, "neck"), (ff, "neck"), (nf, "neck")]])
     G.step("Sleeves and sides",
            ["Set each %s flat: D to the shoulder seam, B front, C back, easing 15 mm; sew at 15 mm." % sl.ref,
             "Sew from the sleeve hem through the underarm to the body hem in one seam, A notches matching; "
@@ -576,12 +600,8 @@ def make_work_coat(m, hood=False):
         G.check("work coat storm flap vs CF (ends 35 above the hem line)", sf.edge_len("zip edge"), fr.edge_len("cf") - 35, 1)
     with G.feature(has_cp):
         cp = G.add(patch_pocket(T, "CHEST POCKET", cw, ch, 15, 35, [("self", 2, "two")]))
-    cfl = rounded_rect_bottom(cw + 10, 65, 15)
     with G.feature(has_cf):
-        cfp = G.add(Piece(T, "CHEST POCKET FLAP", cfl, [10] * len(cfl), [("self", 4, "two"), ("interfacing", 2, "two")],
-                          edges=["top"] + ["edge"] * (len(cfl) - 1), info=["2 per flap; one interfaced"]))
-        cfp.grain = (P(25, 8), P(25, 55))
-        cfp.label_at = P((cw + 10) / 2 + 15, 32)
+        cfp = pocket_flap(G, T, "CHEST POCKET FLAP", cw + 10, 65, 15, (P(25, 8), P(25, 55)), P((cw + 10) / 2 + 15, 32))
         G.check("work coat chest flap vs pocket width + 10", cfp.edge_len("top"), cw + 10, 1)
     with G.feature(has_lp):
         lp = G.add(patch_pocket(T, "LOWER POCKET", pw, ph, 25, 40, [("self", 2, "two")]))

@@ -609,7 +609,7 @@ output is tracked.
 
 ## 24. Mix and match details across garments
 
-**Partly done 2026-11-27:** the first part, sleeves. The T-shirt, blouse, dress and pajamas
+**Done 2026-11-28** (sleeves 2026-11-27, the rest below). The T-shirt, blouse, dress and pajamas
 all offer short / three-quarter / long (`design.SLEEVE_KINDS`), sized by one rule
 (`drafting.sleeve_size`: three-quarter = 72% of the arm) with each garment's own hem widths;
 the defaults draft exactly as before. 2026-11-28: the sleeve ends too: the shirt's buttoned
@@ -618,8 +618,16 @@ gathered into it; knit: 80% of the sleeve end, sized to the knit's stretch) are 
 with their steps (`garments.sleeve_with_end`, `sleeve_end_steps`); the shirt uses the shared
 cuff and is unchanged to the last step. The tops declare the sleeves they take
 (`design.PARTS`, `design.TAKES`, `design.takes()` builds their option): the blouse, dress and
-pajamas add long with cuffs and long with a band, the T-shirt a knit band. Still to do: collars
-and pockets as shared parts in the same way.
+pajamas add long with cuffs and long with a band, the T-shirt a knit band. Collars the same
+way (2026-11-28): `PARTS["collar"]` (stand-up, point, none, collar on a stand, band) and each
+garment's `TAKES`; the summer jacket now takes the stand-up collar too (`garments.stand_collar`,
+the vest's steps: outer collar on the jacket, inner on the facings, the zip up the collar). The
+point collars of the vest / jacket and of the coats differ by under 0.5 mm and stay two
+functions, so no printed collar changes. Pockets: the patch pocket and the added patch pocket
+were shared already; the pocket flap is now drafted once (`garments.pocket_flap`, `FLAP_HOW`)
+for the vest, winter coat and work coat, and the chore jacket offers flaps on its lower
+pockets with it. Every default pattern is unchanged (57 builds hashed before and after). More
+combinations (a collar on the pajamas, hoods on the jackets) wait for someone to want them.
 
 **Missing.** Design options belong to one garment each (`design.OPTIONS`): the tee has
 short / long sleeves, the blouse short / three-quarter, the shirt cuffs. All the tops share
