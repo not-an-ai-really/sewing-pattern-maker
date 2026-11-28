@@ -94,7 +94,7 @@ def bodice(G, T, w, g, hem_y, flare, SA, NSA, HEM, back_cb="fold", min_waist=0.0
     o.to(sb[-1], HEM, "hem")
     o.path(list(reversed(sb)), SA, "side")
     o.path(list(reversed(b["back_arm"])), SA, "armhole")
-    o.to(b["hps"], SA, "shoulder")
+    o.to(b["hps_b"], SA, "shoulder")
     o.path(b["back_neck"], NSA, "neck")
     cuts = [("self", 1, "fold")] if back_cb == "fold" else [("self", 2, "pair")]
     bk = G.add(Piece.build(T, "BACK", o, NSA, cuts,
@@ -314,9 +314,9 @@ def make_blouse(m):
     sdir = unit(b["sp"] - b["hps"])
     ff = G.add(neck_facing(G, T, "FRONT FACING", b["front_neck"], sdir, 60.0,
                            [("self", 1, "fold"), ("interfacing", 1, "fold")]))
-    bf = G.add(neck_facing(G, T, "BACK FACING", b["back_neck"], sdir, 60.0,
+    bf = G.add(neck_facing(G, T, "BACK FACING", b["back_neck"], unit(b["sp"] - b["hps_b"]), 60.0,
                            [("self", 1, "fold"), ("interfacing", 1, "fold")], centre_depth=slit + 30))
-    bf.lines.append(([P(0, 20), P(0, 20 + slit)], "slit"))
+    bf.lines.append(([b["nape"], b["nape"] + P(0, slit)], "slit"))
     B = w["bicep"] + 60
     s = sleeve_base(b, B, *sleeve_size(kind, w["sleeve"] + 15 - g["sh_ext"],
                                        {"short": B - 25, "three_quarter": B - 70,
@@ -399,7 +399,7 @@ def make_dress(m):
     sdir = unit(b["sp"] - b["hps"])
     ff = G.add(neck_facing(G, T, "FRONT FACING", b["front_neck"], sdir, 65.0,
                            [("self", 1, "fold"), ("interfacing", 1, "fold")]))
-    bf = G.add(neck_facing(G, T, "BACK FACING", b["back_neck"], sdir, 65.0,
+    bf = G.add(neck_facing(G, T, "BACK FACING", b["back_neck"], unit(b["sp"] - b["hps_b"]), 65.0,
                            [("self", 2, "pair"), ("interfacing", 2, "pair")], centre="seam"))
     B = w["bicep"] + 55
     s = sleeve_base(b, B, *sleeve_size(kind, w["sleeve"] + 15 - g["sh_ext"],

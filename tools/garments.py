@@ -26,7 +26,7 @@ from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_
                       Garment, GARMENT_BLOCK, body_block, armhole_notch, sleeve_base,
                       one_piece_sleeve, two_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
                       sleeve_size, SLEEVE_WORDS)
-from fit import scaled_ease
+from fit import scaled_ease, extra
 import design
 
 IN = MM_PER_IN
@@ -136,7 +136,7 @@ def make_tee(m):
     o.to(P(sxb, hy), HEM, "hem")
     o.to(b["ub"], SA, "side")
     o.path(list(reversed(b["back_arm"])), SA, "armhole")
-    o.to(b["hps"], SA, "shoulder")
+    o.to(b["hps_b"], SA, "shoulder")
     o.path(b["back_neck"], NSA, "neck")
     bk = G.add(Piece.build(T, "BACK", o, NSA, [("self", 1, "fold")], fold=[(b["nape"], P(0, hy))]))
     bk.notch(P(xb + (sxb - xb) * (wy - sd) / (hy - sd), wy), "A")
@@ -186,10 +186,13 @@ def make_tee(m):
     nb.label_at = P(Lh * 0.42, bw)
     nb.notch(P(Lh / 2, 0), "Q")
     nb.notch(P(Lh / 2, 2 * bw), "Q")
-    # neckline quarter mark (half of the half-neckline from CF)
-    q_pt = point_at(list(reversed(b["front_neck"])) + list(reversed(b["back_neck"]))[1:], NLh / 2)
-    (fr if q_pt[0] <= b["hps"][0] and np.hypot(*(q_pt - b["hps"])) > 1 and
-     q_pt[1] > 1.0 else bk).notch(q_pt, "Q")
+    # neckline quarter mark (half of the half-neckline from CF): on the front from CF to the
+    # shoulder, then on the back from its own shoulder point
+    Lfn = plen(b["front_neck"])
+    if NLh / 2 < Lfn - 1:
+        fr.notch(point_at(list(reversed(b["front_neck"])), NLh / 2), "Q")
+    else:
+        bk.notch(point_at(b["back_neck"], max(0.0, NLh / 2 - Lfn)), "Q")
 
     G.check("tee shoulder back vs front", bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
     G.check("tee side seam back vs front", bk.edge_len("side"), fr.edge_len("side"), 2)
@@ -298,7 +301,7 @@ def make_shirt(m):
     o.to(P(0, yy), 0, "cb")
     o.to(Yp, SA, "yoke seam")
     o.path(list(reversed(upper_b)), SA, "armhole")
-    o.to(b["hps"], SA, "shoulder")
+    o.to(b["hps_b"], SA, "shoulder")
     o.path(b["back_neck"], NSA, "neck")
     yk = G.add(Piece.build(T, "YOKE", o, NSA, [("self", 2, "fold")], fold=[(b["nape"], P(0, yy))],
                            info=["cut 2: outer yoke + inner yoke"]))
@@ -680,7 +683,7 @@ def make_vest(m):
     o.to(P(sxb, hy), HEM, "hem")
     o.to(b["ub"], SA, "side")
     o.path(list(reversed(b["back_arm"])), NSA, "armhole")
-    o.to(b["hps"], SA, "shoulder")
+    o.to(b["hps_b"], SA, "shoulder")
     o.path(b["back_neck"], NSA, "neck")
     bk = G.add(Piece.build(T, "BACK", o, NSA, [("self", 1, "fold")], fold=[(b["nape"], P(0, hy))]))
     bk.notch(P(xb + (sxb - xb) * (wy - sd) / (hy - sd), wy), "A")
@@ -778,7 +781,7 @@ def make_vest(m):
     ff.label_at = P(fw / 2, (hy + b["fnd"]) / 2)
     ff.label_rot = -90
 
-    s40 = b["hps"] + unit(b["sp"] - b["hps"]) * 40
+    s40 = b["hps_b"] + unit(b["sp"] - b["hps_b"]) * 40
     inner_b = cubic(s40, s40 + P(-5, 45), P(30, 90), P(0, 90))
     o = Outline(b["nape"])
     o.path(list(reversed(b["back_neck"])), NSA, "neck")
@@ -979,7 +982,7 @@ def make_jacket(m):
     o.to(P(sxb, hy), HEM, "hem")
     o.to(b["ub"], SA, "side")
     o.path(list(reversed(b["back_arm"])), SA, "armhole")
-    o.to(b["hps"], SA, "shoulder")
+    o.to(b["hps_b"], SA, "shoulder")
     o.path(b["back_neck"], NSA, "neck")
     bk = G.add(Piece.build(T, "BACK", o, NSA, [("self", 1, "fold")], fold=[(b["nape"], P(0, hy))]))
     bk.notch(P(b["side_x"](xb, wy), wy), "A")
@@ -1061,10 +1064,11 @@ def make_jacket(m):
     ff.label_at = P(40, (sd + hy) / 2)
     ff.label_rot = -90
 
-    inner_b = cubic(s40, s40 + P(-5, 45), P(30, 95), P(0, 95))
+    s40b = b["hps_b"] + unit(b["sp"] - b["hps_b"]) * 40          # the back's own shoulder
+    inner_b = cubic(s40b, s40b + P(-5, 45), P(30, 95), P(0, 95))
     o = Outline(b["nape"])
     o.path(list(reversed(b["back_neck"])), NSA, "neck")
-    o.to(s40, SA, "shoulder")
+    o.to(s40b, SA, "shoulder")
     o.path(inner_b, 0, "inner")
     nf = G.add(Piece.build(T, "BACK NECK FACING", o, 0, [("self", 1, "fold"), ("interfacing", 1, "fold")],
                            close_edge="cb", fold=[(P(0, 95), b["nape"])]))
@@ -1265,13 +1269,13 @@ def make_sport_coat(m):
     cbx = lambda y: 0 if y <= b["ab"][1] else 15 * math.sin(math.pi / 2 * min(1, (y - b["ab"][1]) / (wy - b["ab"][1])))
     vent_top = hy - 260
     o = Outline(b["nape"])
-    o.path([P(cbx(y), y) for y in np.linspace(20, vent_top, 40)], SA, "cb")
+    o.path([P(cbx(y), y) for y in np.linspace(b["nape"][1], vent_top, 40)], SA, "cb")
     o.to(P(15 - 40, vent_top + 40), SA, "vent")
     o.to(P(15 - 40, hy), SA, "vent")
     o.to(back_edge[-1], HEM, "hem")
     o.path(list(reversed(back_edge)), SA, "panel seam")
     o.path(list(reversed(upper_b)), SA, "armhole")
-    o.to(b["hps"], SA, "shoulder")
+    o.to(b["hps_b"], SA, "shoulder")
     o.path(b["back_neck"], NSA, "neck")
     bk = G.add(Piece.build(T, "BACK", o, NSA, [("self", 2, "pair")]))
     bk.notch(P(xcb(wy) - s_back, wy), "H", double=True)
@@ -1486,17 +1490,18 @@ def make_sport_coat(m):
                                 info=["fold at the middle"], fold_line=165))
 
     # ---- LINING
-    o = Outline(P(-10, 20))
+    ny = b["nape"][1]
+    o = Outline(P(-10, ny))
     o.to(P(-10, hy), 0, "cb")
     o.to(back_edge[-1], LHEM, "hem")
     o.path(list(reversed(back_edge)), SA, "panel seam")
     o.path(list(reversed(upper_b)), SA, "armhole")
-    o.to(b["hps"], SA, "shoulder")
+    o.to(b["hps_b"], SA, "shoulder")
     o.path(b["back_neck"], NSA, "neck")
     lbk = G.add(Piece.build(T, "BACK LINING", o, NSA, [("lining", 1, "fold")], close_edge="neck",
-                            fold=[(P(-10, 20), P(-10, hy))],
+                            fold=[(P(-10, ny), P(-10, hy))],
                             info=["CB pleat: fold on the dashed line, tack at neck, waist, hem"]))
-    lbk.lines.append(([P(0, 20), P(0, hy)], "fold"))
+    lbk.lines.append(([P(0, ny), P(0, hy)], "fold"))
     lbk.notch(P(xcb(wy) - s_back, wy), "H", double=True)
     lbk.notch(armhole_notch(b, "back"), "C", double=True)
     lbk.grain = (P(120, 120), P(120, hy - 80))
@@ -1732,11 +1737,16 @@ def trouser_draft(m, inseam=None):
     hem_fx = inseam_f[-1][0]
 
     Hb = (S + SE) / 4 + 15
-    ext_b = S / 10 + 15
-    cb_w = P(Hb - 40, -35)
+    # seat shape (fit correction seat_shape): a prominent seat (+) needs the back's centre
+    # seam raised and slanted more (the seat angle) and a longer back crotch point; a flat
+    # seat (-) less. The back waist still meets the side seam where it did.
+    fs = extra(m, "seat_shape")
+    lift = 35.0 + fs                          # CB waist above the side waist
+    ext_b = S / 10 + 15 + 0.6 * fs
+    cb_w = P(Hb - 40 - 0.6 * fs, -lift)
     wb_ = W / 4 + 10 + 20                     # +20 dart
-    dxw = math.sqrt(wb_ ** 2 - 35 ** 2)
-    side_wb = cb_w + P(-dxw, 35)
+    dxw = math.sqrt(wb_ ** 2 - lift ** 2)
+    side_wb = cb_w + P(-dxw, lift)
     xcb_ = (Hb + ext_b) / 2 - 10
     Kb, Hmb = 310.0, 240.0
     sideb = leg(catmull([side_wb, P(-6, yh * 0.55), P(-8, yh), P(0, ycl), P(xcb_ - Kb / 2, yk)], 12)

@@ -370,9 +370,19 @@ every garment with "from a standard size" on the cover; typing a chest measureme
 Measurements page (`fit.FIGURES`, `"figure"` in the person's file), preset existing
 corrections, add to what is typed on the Fit page (which says what comes from the shape),
 are part of the stamp code, and the sweep drafts every garment with all of them at their
-extremes. Still to do: pictures instead of words for the choices, and the two shapes that
-need new drafting (a rounded upper back: extra centre-back length above the chest line; a
-prominent seat: the seat angle and crotch extension of the trousers).
+extremes. **The rest done 2026-11-28:** each choice is a picture (`make_assets.draw_figure`,
+`assets/figures/`; front view for shoulders and arms, side view for the back, tummy and
+seat, the part in question in the accent colour). Two new corrections with their shapes:
+`upper_back` (Upper back: erect / average / rounded; `drafting.round_back`) is the classic
+slash from the centre back neck to the shoulder point, spread at CB: the back's neck and
+shoulder turn about the shoulder point, so every top is longer at the centre back above the
+chest line and not at the armhole, while the neckline (so the collar) and the shoulder seam
+keep their length; the backs now take the back's own HPS (`b["hps_b"]`). A first try that
+only raised the nape changed the neckline, so the collar ease swung 8 mm either way.
+`seat_shape` (Seat: flat / full,
+which before only changed the ease and the rise) raises and slants the back's centre seam
+and lengthens the back crotch point in `trouser_draft` and `pull_on_pants`, the inseams and
+side seams still trued.
 
 **Missing.** The 15 corrections are numbers learned from a muslin. Common figure
 differences (sloping or square shoulders, a rounded upper back, an erect posture, a flat

@@ -24,7 +24,7 @@ from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rou
                       Outline, Piece, Garment, GARMENT_BLOCK, body_block, armhole_notch,
                       sleeve_base, one_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
                       sleeve_size, SLEEVE_WORDS)
-from fit import scaled_ease
+from fit import scaled_ease, extra
 import design
 import garments
 from garments import patch_pocket, rect_piece, stock_zip, inch
@@ -53,7 +53,7 @@ def basic_back(G, T, b, SA, NSA, HEM, flare=0.0):
     o.to(P(sxb, hy), HEM, "hem")
     o.to(b["ub"], SA, "side")
     o.path(list(reversed(b["back_arm"])), SA, "armhole")
-    o.to(b["hps"], SA, "shoulder")
+    o.to(b["hps_b"], SA, "shoulder")
     o.path(b["back_neck"], NSA, "neck")
     bk = G.add(Piece.build(T, "BACK", o, NSA, [("self", 1, "fold")], fold=[(b["nape"], P(0, hy))]))
     bk.notch(P(xb + (sxb - xb) * (wy - sd) / (hy - sd), wy), "A")
@@ -112,10 +112,11 @@ def facings(G, T, b, hem_y, SA, NSA, HEM, fw=70.0, cf_sa=15.0, depth=90.0):
     ff.grain = (P(fw / 2, b["fnd"] + 60), P(fw / 2, hy - 60))
     ff.label_at = P(fw / 2, (hy + b["fnd"]) / 2)
     ff.label_rot = -90
-    inner_b = cubic(s40, s40 + P(-5, 45), P(30, depth), P(0, depth))
+    s40b = b["hps_b"] + unit(b["sp"] - b["hps_b"]) * 40          # the back's own shoulder
+    inner_b = cubic(s40b, s40b + P(-5, 45), P(30, depth), P(0, depth))
     o = Outline(b["nape"])
     o.path(list(reversed(b["back_neck"])), NSA, "neck")
-    o.to(s40, SA, "shoulder")
+    o.to(s40b, SA, "shoulder")
     o.path(inner_b, 0, "inner")
     nf = G.add(Piece.build(T, "BACK NECK FACING", o, 0, [("self", 1, "fold"), ("interfacing", 1, "fold")],
                            close_edge="cb", fold=[(P(0, depth), b["nape"])], info=["inner edge: overlock"]))
@@ -223,17 +224,18 @@ def lining_set(G, T, b, sxb, sxf, hem_y, inner, s, SA, NSA, LHEM, names=("BACK L
     becomes the jump pleat."""
     hy, sd = b["hy"], b["sd"]
     s40 = inner[0]
-    o = Outline(P(-10, 20))
+    ny = b["nape"][1]
+    o = Outline(P(-10, ny))
     o.to(P(-10, hy), 0, "cb")
     o.to(P(sxb, hy), LHEM, "hem")
     o.to(b["ub"], SA, "side")
     o.path(list(reversed(b["back_arm"])), SA, "armhole")
-    o.to(b["hps"], SA, "shoulder")
+    o.to(b["hps_b"], SA, "shoulder")
     o.path(b["back_neck"], NSA, "neck")
     lbk = G.add(Piece.build(T, names[0], o, NSA, [("lining", 1, "fold")], close_edge="neck",
-                            fold=[(P(-10, 20), P(-10, hy))],
+                            fold=[(P(-10, ny), P(-10, hy))],
                             info=["CB pleat: fold on the dashed line, tack at neck, waist, hem"]))
-    lbk.lines.append(([P(0, 20), P(0, hy)], "fold"))
+    lbk.lines.append(([P(0, ny), P(0, hy)], "fold"))
     lbk.notch(armhole_notch(b, "back"), "C", double=True)
     lbk.grain = (P(150, 120), P(150, hy - 80))
     lbk.label_at = P(b["xb"] * 0.55, sd + 60)
@@ -671,7 +673,8 @@ def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRON
     yhem = ycl + m["inseam"]
     PHEM = 30.0
     Hf, Hb = (S + E) / 4 - 10, (S + E) / 4 + 10
-    ext_f, ext_b = S / 16 + 10, S / 10 + 25
+    fs = extra(m, "seat_shape")                 # prominent (+) / flat (-) seat, as in trouser_draft
+    ext_f, ext_b = S / 16 + 10, S / 10 + 25 + 0.6 * fs
     xc, xcb = (Hf + ext_f) / 2, (Hb + ext_b) / 2
     def inseam_curve(x_top, x_hem, y_end=None):
         """Crotch point to hem: the straight line bowed 8 mm outward 200 mm below the crotch."""
@@ -703,7 +706,7 @@ def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRON
     pf.notch(point_at(inseam, 200.0), "J")
     pf.grain = (P(xc, ycl + 300), P(xc, yhem - 200))
     pf.label_at = P(xc - 20, ycl + 420)
-    cb_top = P(Hb - 25, -40)
+    cb_top = P(Hb - 25 - 0.6 * fs, -40 - fs)
     seat = [cb_top, P(Hb, yh)] + cubic(P(Hb, yh), P(Hb, yh + 0.6 * (ycl - yh)), P(Hb + 0.4 * ext_b, ycl),
                                        P(Hb + ext_b, ycl), 16)[1:]
     # TRUE the back to the front: its leg slants further out (bigger crotch extension), so
@@ -727,7 +730,7 @@ def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRON
     o.path(list(reversed(seat)), SA, "seat seam")
     o.to(cb_top + P(0, -top), SA, "seat seam")
     pb = G.add(Piece.build(T, names[1], o, 0, [("self", 2, "pair")], close_edge="waist",
-                           info=["CB rises 40 mm; casing follows the slope"]))
+                           info=["CB rises %.0f mm; casing follows the slope" % (40 + fs)]))
     pb.lines.append(([P(0, 0), cb_top], "fold"))
     pb.texts.append((P(20, -6), "FOLD LINE = finished top", 11, 0))
     pb.lines.append(([P(0, cas), cb_top + P(0, cas)], "ref"))
@@ -798,7 +801,7 @@ def make_pajamas(m):
     fr.label_at = P(xf * 0.5, wy - 40)
     fr.info = ["buttonholes: wearer's LEFT front", "buttons on CF: RIGHT front"]
     bk.name = "TOP BACK"
-    s40 = b["hps"] + unit(b["sp"] - b["hps"]) * 40
+    s40 = b["hps_b"] + unit(b["sp"] - b["hps_b"]) * 40
     inner_b = cubic(s40, s40 + P(-5, 45), P(30, 85), P(0, 85))
     o = Outline(b["nape"])
     o.path(list(reversed(b["back_neck"])), NSA, "neck")

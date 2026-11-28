@@ -140,6 +140,75 @@ def draw_pieces_thumb(G, path, px=(240, 150)):
     plt.close(fig)
 
 
+# ------------------------------------------------------------------ your shape (fit.FIGURES)
+# A small figure for each choice on the Measurements page: the body in grey, the part the
+# choice is about in the accent colour. Coordinates x 0..60, y 0..80 (down). Side views face
+# right (front on the right).
+
+def _profile(back=0.0, tummy=0.0, seat=0.0):
+    """Side view: back line (nape to calf) and front line (throat to shin). back > 0 rounds
+    the upper back (< 0 straightens it), tummy > 0 a round tummy, seat > 0 a fuller seat."""
+    from drafting import catmull
+    bk = catmull([(27, 18), (23.5 - 4.0 * back, 27), (24.5 - 1.2 * back, 35), (26.5, 44),
+                  (22.5 - 4.5 * seat, 53), (24.5 - 1.5 * seat, 61), (26, 70), (27, 80)], 8)
+    fr = catmull([(33, 19), (38.5, 28), (37.5, 36), (36.5 + 5.0 * tummy, 45.5), (37, 55), (35.5, 66),
+                  (34.5, 80)], 8)
+    return [tuple(p) for p in bk], [tuple(p) for p in fr]
+
+
+def _front(slope=0.0, arm=0.0):
+    """Front view, upper body, the right half (x >= 30): neck, shoulder (slope > 0 sloping,
+    < 0 square), the arm hanging (arm > 0 a fuller upper arm). Returns (outline, shoulder
+    line, outer arm line)."""
+    from drafting import catmull
+    sy = 24 + 3.2 * slope
+    r = [tuple(p) for p in catmull([(33.5, 17), (34.5, 21), (45, sy - 0.8), (49.5, sy + 2),
+                                    (51.5 + 2.2 * arm, 36), (51 + 1.4 * arm, 50), (50.5, 62)], 8)]
+    inner = [tuple(p) for p in catmull([(46, 62), (45.5 + 0.6 * arm, 48), (43.5, 35), (42, 37), (41, 50),
+                                        (41.5, 62)], 8)]
+    return r + inner, r[8:25], r[24:41]
+
+
+FIGURE_SHAPE = {   # choice -> how far from the middle one (drawing units of _profile / _front)
+    "shoulders": {"sloping": 1.0, "average": 0.0, "square": -1.0},
+    "back": {"erect": -0.7, "average": 0.0, "rounded": 1.2},
+    "tummy": {"flat": -0.2, "average": 0.0, "round": 1.0},
+    "seat": {"flat": -0.6, "average": 0.0, "full": 1.0},
+    "arms": {"slim": -0.7, "average": 0.0, "full": 1.0},
+}
+
+
+def draw_figure(key, value, path, px=(72, 96)):
+    """The picture of one shape choice (fit.FIGURES): a front view for shoulders and arms,
+    a side view for the back, tummy and seat."""
+    t = FIGURE_SHAPE[key][value]
+    fig = plt.figure(figsize=(px[0] / 100, px[1] / 100), dpi=100)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, 60)
+    ax.set_ylim(80, 0)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    grey = (0.61, 0.64, 0.69, 0.30)
+    accent = dict(color=ACCENT, lw=2.6, solid_capstyle="round")
+    if key in ("shoulders", "arms"):
+        right, shoulder, arm = _front(slope=t if key == "shoulders" else 0.0, arm=t if key == "arms" else 0.0)
+        mirror = lambda pts: [(60 - x, y) for x, y in pts]
+        ax.add_patch(plt.Circle((30, 9), 6.5, facecolor=grey, edgecolor=FIG, lw=1.0))
+        ax.add_patch(plt.Polygon(right + mirror(right)[::-1], closed=True, facecolor=grey, edgecolor=FIG, lw=1.0))
+        part = shoulder if key == "shoulders" else arm
+        for q in (part, mirror(part)):
+            ax.plot(*np.array(q).T, **accent)
+    else:
+        bk, fr = _profile(**{key: t})
+        ax.add_patch(plt.Circle((31, 10), 6.5, facecolor=grey, edgecolor=FIG, lw=1.0))
+        ax.add_patch(plt.Polygon(bk + fr[::-1], closed=True, facecolor=grey, edgecolor=FIG, lw=1.0))
+        n = 8                                                  # points a span (catmull)
+        part = {"back": bk[:3 * n + 1], "seat": bk[3 * n:6 * n + 1], "tummy": fr[2 * n:5 * n + 1]}[key]
+        ax.plot(*np.array(part).T, **accent)
+    fig.savefig(path, transparent=True)
+    plt.close(fig)
+
+
 # ------------------------------------------------------------------ icon
 
 def draw_icon(path_png, path_ico):
@@ -169,10 +238,15 @@ def draw_icon(path_png, path_ico):
 def main():
     os.makedirs(os.path.join(ASSETS, "thumbs"), exist_ok=True)
     draw_icon(os.path.join(ASSETS, "icon.png"), os.path.join(ASSETS, "icon.ico"))
+    import fit
+    os.makedirs(os.path.join(ASSETS, "figures"), exist_ok=True)
     for suf, acc in THEMES.items():
         _set_accent(acc)
         for name, items in DIAGRAMS.items():
             draw_diagram(name, items, os.path.join(ASSETS, name + suf + ".png"))
+        for key, _, opts, _ in fit.FIGURES:
+            for value, _, _ in opts:
+                draw_figure(key, value, os.path.join(ASSETS, "figures", "%s_%s%s.png" % (key, value, suf)))
     import wardrobe as W
     from garments import BUILDERS
     _, mw = W.load_measurements(os.path.join(PROJECT, "models", "womens_sample.json"))

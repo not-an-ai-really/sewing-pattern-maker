@@ -574,6 +574,8 @@ def body_block(m, g):
         cubic(af, P(af[0], af[1] + 0.5 * (sd - af[1])), P(af[0] + 0.35 * (xf - af[0]), sd), uf)[1:]
     back_neck = cubic(hps, P(bnw * 0.9, 15), P(bnw * 0.5, 20), nape)
     front_neck = cubic(hps, P(bnw, fnd * 0.55), P(bnw * 0.55, fnd), P(0, fnd))
+    # the back's own high shoulder point: a rounded upper back (fit correction upper_back)
+    hps_b, back_neck, nape = round_back(hps, sp, back_neck, P(bnw * 0.9, 15), fit.extra(m, "upper_back"))
     wy = 20 + m["nape_waist"]
     hy = 20 + g["cb_len"]
     # belly room: extra width per side seam (back AND front piece) at the waist so the
@@ -583,13 +585,47 @@ def body_block(m, g):
     belly = max(0.0, (need_half - (xb + xf)) / 2)
     # a belly also needs front LENGTH or the front hem rides up: extra drop at CF
     front_drop = max(0.0, (m["waist_body"] - C) / 4)
-    return dict(C=C, Cf=Cf, sd=sd, bnw=bnw, fnd=fnd, hps=hps, nape=nape, sp=sp, xb=xb, xf=xf,
+    return dict(C=C, Cf=Cf, sd=sd, bnw=bnw, fnd=fnd, hps=hps, hps_b=hps_b, nape=nape, sp=sp, xb=xb, xf=xf,
                 ub=ub, uf=uf, ab=ab, af=af, back_arm=back_arm, front_arm=front_arm,
                 back_neck=back_neck, front_neck=front_neck, wy=wy, hy=hy, belly=belly,
                 front_drop=front_drop,
                 side_x=lambda x, y: x + belly * max(0.0, y - sd) / (wy - sd),
                 back_ah=plen(back_arm), front_ah=plen(front_arm),
                 ah=plen(back_arm) + plen(front_arm))
+
+
+def round_back(hps, sp, neck, c1, lift):
+    """A rounded upper back (lift > 0, mm) needs more length at the centre back above the
+    chest line and none at the armhole: the classic slash from the centre back neck to the
+    shoulder point, spread at CB. The back's neck and shoulder turn about the shoulder point
+    until the CB neck is `lift` higher; the neckline keeps its length (re-drawn to meet the
+    fold square, leaving the shoulder at the same angle), so do the shoulder seam and the
+    armhole. An erect back (lift < 0) turns the other way. Returns (the back's HPS, back
+    neck from it to the nape, nape); the front keeps `hps`."""
+    nape = np.asarray(neck[-1], float)
+    if not lift:
+        return hps, neck, nape
+    v = nape - sp
+    r, alpha = float(np.hypot(*v)), math.atan2(v[1], v[0])
+    t = max(-1.0, min(1.0, (nape[1] - lift - sp[1]) / r))
+    cands = [math.asin(t) - alpha, math.pi - math.asin(t) - alpha]
+    phi = min(((c + math.pi) % (2 * math.pi) - math.pi for c in cands), key=abs)
+    cs, sn = math.cos(phi), math.sin(phi)
+    T = lambda p: sp + np.array([[cs, -sn], [sn, cs]]) @ (np.asarray(p, float) - sp)
+    hps_b, c1b = T(hps), T(c1)
+    nape_b = P(0, nape[1] - lift)
+    L0 = plen(neck)
+    curve = lambda c, k=1.0: cubic(hps_b, hps_b + k * (c1b - hps_b), P(c, nape_b[1]), nape_b)
+
+    def solve(f, lo, hi):                              # f grows from lo to hi: f(x) = L0
+        for _ in range(50):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if f(mid) < L0 else (lo, mid)
+        return (lo + hi) / 2
+    if plen(curve(0.0)) <= L0:                         # the length grows as the curve squares up
+        return hps_b, curve(solve(lambda c: plen(curve(c)), 0.0, float(hps_b[0]))), nape_b
+    c = 0.35 * float(hps_b[0])                         # too long even so: a shorter handle at the HPS
+    return hps_b, curve(c, solve(lambda k: plen(curve(c, k)), 0.0, 1.0)), nape_b
 
 
 ARMHOLE_NOTCH_FRAC = 0.45     # armhole notches sit this far up from the underarm (arc)

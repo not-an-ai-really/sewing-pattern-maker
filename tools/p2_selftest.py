@@ -243,6 +243,39 @@ def main():
           "say how much comes from the shape",
           fit.adjustments(both).get("shoulder_slope") == 17.0 and fit.figure_adjust(sl) == {"shoulder_slope": 12.0}
           and fit.measurement_code(sl) != fit.measurement_code(raw))
+    # the two shapes that needed new drafting: a rounded upper back lengthens every top at the
+    # centre back neck, not at the shoulder; a full seat raises and slants the trousers'
+    # back seam and lengthens their back crotch point
+    def nape_and_shoulder(G):
+        nk = [q for pc in G.pieces if pc.name in ("BACK", "YOKE", "TOP BACK") for r in pc.edge_runs("neck") for q in r]
+        sh = [pc.edge_len("shoulder") for pc in G.pieces if pc.name in ("BACK", "YOKE", "TOP BACK") and "shoulder" in pc.edges]
+        ln = sum(pc.edge_len("neck") for pc in G.pieces if pc.name in ("BACK", "YOKE", "TOP BACK"))
+        return (min(nk, key=lambda p: abs(p[0]))[1], sh[0], ln) if nk and sh else None
+    rb = copy.deepcopy(raw)
+    rb["figure"] = {"back": "rounded"}
+    lifts = {}
+    for g in ("tee", "shirt", "vest", "jacket", "sport_coat", "winter_coat", "summer_jacket", "work_coat", "pajamas",
+              "blouse", "dress", "muslin_top", "muslin_bodice"):
+        a_, b_ = nape_and_shoulder(W.build_garment(g, raw, m)), nape_and_shoulder(W.build_garment(g, rb, m))
+        lifts[g] = (round(float(a_[0] - b_[0]), 1), round(float(b_[1] - a_[1]), 1), round(float(b_[2] - a_[2]), 1))
+    check("a rounded upper back: every top's back neck rises 12 mm at the centre back; its shoulder seam and "
+          "its neckline (so the collar) keep their length (%s)" % lifts,
+          all(abs(u - 12.0) < 0.1 and abs(s_) < 0.1 and abs(n_) < 0.3 for u, s_, n_ in lifts.values()), str(lifts))
+    fs_ = copy.deepcopy(raw)
+    fs_["figure"] = {"seat": "full"}
+    seat_ok = {}
+    for g, bname in (("pants", "BACK"), ("shorts", "BACK"), ("muslin_pants", "BACK"), ("womens_pants", "BACK"),
+                     ("pajamas", "PANTS BACK")):
+        Ga, Gb = W.build_garment(g, raw, m), W.build_garment(g, fs_, m)
+        ba, bb = (next(pc for pc in G_.pieces if pc.name == bname) for G_ in (Ga, Gb))
+        top = lambda pc: min(q[1] for q in pc.edge_runs("seat seam")[0] + pc.edge_runs("seat seam")[-1])
+        far = lambda pc: max(q[0] for r in pc.edge_runs("seat seam") for q in r)
+        seat_ok[g] = (round(top(ba) - top(bb)), round(far(bb) - far(ba)),
+                      not any((c[3] is not None and abs(c[1] - c[2]) > c[3]) or (c[3] is None and c[1] < c[2])
+                              for c in Gb.checks))
+    check("a full seat: the trousers' back seam rises 12 mm at the waist and the back crotch point reaches "
+          "further, every seam check still passing (%s)" % seat_ok,
+          all(abs(t_ - 12) <= 1 and e_ > 3 and ok_ for t_, e_, ok_ in seat_ok.values()), str(seat_ok))
     # change a finished measurement directly (IMPROVEMENTS.md, 16)
     fr = copy.deepcopy(raw)
     c0 = dict(W.build_garment("shirt", fr, m).finished)["chest"]

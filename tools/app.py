@@ -693,6 +693,37 @@ def gui():
         paint()
         return f
 
+    def picture_choice(master, var, options):
+        """Picture tiles (value, word, image): the chosen one outlined in the accent colour,
+        the word under each picture. Without pictures, the pill toggle."""
+        if any(img is None for _, _, img in options):
+            return segmented(master, var, [(v, t) for v, t, _ in options]), {}
+        f = tk.Frame(master, bg=C["card"])
+        tiles = {}
+
+        def paint(*_):
+            for v, (fr_, ws) in tiles.items():
+                on = var.get() == v
+                bgc = C["accent_soft"] if on else C["card"]
+                fr_.configure(highlightbackground=C["accent"] if on else C["border"],
+                              highlightthickness=2 if on else 1, bg=bgc)
+                for w_ in ws:
+                    w_.configure(bg=bgc)
+                ws[1].configure(font=F(11, "bold" if on else "normal"))
+        for v, t, img in options:
+            fr_ = tk.Frame(f, bg=C["card"], highlightthickness=1, highlightbackground=C["border"], cursor="hand2")
+            fr_.pack(side="left", padx=(0, S(8)))
+            pic = tk.Label(fr_, image=img, bg=C["card"], cursor="hand2")
+            pic.pack(padx=S(10), pady=(S(6), 0))
+            txt = tk.Label(fr_, text=t, bg=C["card"], fg=C["text"], font=F(11), cursor="hand2")
+            txt.pack(pady=(0, S(6)))
+            for w_ in (fr_, pic, txt):
+                w_.bind("<Button-1>", lambda e, v=v: var.set(v))
+            tiles[v] = (fr_, [pic, txt])
+        var.trace_add("write", paint)
+        paint()
+        return f, tiles
+
     def show(key):
         page.set(key)
         pages[key][0].tkraise()
@@ -812,21 +843,24 @@ def gui():
             e.bind("<KeyRelease>", lambda e: schedule_validation())
             entries[k] = (e, u)
     import fit as fitmod_shape
-    figure_vars = {}
+    figure_vars, figure_tiles = {}, {}
     outer, body = card(sc.inner)
     outer.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
     col = tk.Frame(body, bg=C["card"])
     col.pack(side="left", fill="both", expand=True)
     lab(col, "Your shape", 16, "bold", display=True).pack(anchor="w")
     lab(col, "Known before any test garment: each choice presets corrections on the Fit page "
-        "(what you type there later adds on top).", 11, colour=C["sub"], wraplength=S(700),
+        "(what you type there later adds on top). Seen from the front or the side; the blue line "
+        "is the part each row is about.", 11, colour=C["sub"], wraplength=S(700),
         justify="left").pack(anchor="w", pady=(S(2), S(8)))
     for fkey, flabel, fopts, fdefault in fitmod_shape.FIGURES:
         row = tk.Frame(col, bg=C["card"])
         row.pack(fill="x", pady=S(4))
         lab(row, flabel, 12, "bold", width=14, anchor="w").pack(side="left")
         figure_vars[fkey] = tk.StringVar(value=fdefault)
-        segmented(row, figure_vars[fkey], [(v, t) for v, t, _ in fopts]).pack(side="left")
+        w_, figure_tiles[fkey] = picture_choice(row, figure_vars[fkey], [
+            (v, t, asset("figures/%s_%s%s.png" % (fkey, v, "_dark" if dark else ""), 0.9)) for v, t, _ in fopts])
+        w_.pack(side="left")
     current = {"data": {}, "unit": unit.get()}
 
     def paint_block(*_):
@@ -2586,6 +2620,17 @@ def gui():
             adv.set(False)
             paint_adv()
             res_.append(("the advanced switch shows the expert options", shown_adv and radv.winfo_manager() != "pack"))
+            # your shape as pictures (IMPROVEMENTS.md 15): a tile per choice, a click chooses it
+            pics = all(len(figure_tiles.get(k_, {})) == len(opts_) and
+                       all(t_[1][0].cget("image") for t_ in figure_tiles[k_].values())
+                       for k_, _l, opts_, _d in fitmod_shape.FIGURES)
+            was_back = figure_vars["back"].get()
+            figure_tiles["back"]["rounded"][1][0].event_generate("<Button-1>")
+            root.update_idletasks()
+            clicked = figure_vars["back"].get() == "rounded"
+            figure_vars["back"].set(was_back)
+            res_.append(("your shape: every choice is a picture tile (%d rows), a click on one chooses it"
+                         % len(figure_tiles), pics and clicked))
             # the projector page (IMPROVEMENTS.md 13): calibrate on a mat, then the live view
             import keystone as ks_
             aim.set("mat")

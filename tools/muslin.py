@@ -133,7 +133,7 @@ def make_muslin_top(m):
     o.to(P(sxb, hy), HEM, "hem")
     o.to(b["ub"], SA, "side")
     o.path(list(reversed(b["back_arm"])), SA, "armhole")
-    o.to(b["hps"], SA, "shoulder")
+    o.to(b["hps_b"], SA, "shoulder")
     o.path(b["back_neck"], NSA, "neck")
     bk = G.add(Piece.build(T, "BACK", o, NSA, [("self", 1, "fold")], fold=[(b["nape"], P(0, hy))]))
     bk.notch(P(xb + (sxb - xb) * (wy - sd) / (hy - sd), wy), "A")
@@ -235,7 +235,7 @@ def make_muslin_bodice(m):
         _bal(bk, [P(0, hipy), P(x_at_y(d["sb"], hipy) - 3, hipy)], "HIP LINE - level", P(25, hipy - 8))
     vx = b["xb"] * 0.45
     _bal(bk, [P(vx, 50), P(vx, hem_y - 25)], "PLUMB LINE - hangs straight", P(vx + 10, sd + 120), rot=-90)
-    bk.lines.append(([P(0, 20), P(0, hem_y - 4)], "cf"))
+    bk.lines.append(([b["nape"], P(0, hem_y - 4)], "cf"))
     bk.texts.append((P(8, 80), "CB - PIN CLOSED HERE", 11, -90))
     # front: bust line through the bust point, hip, plumb through the bust point
     yb = apy if apy < d["U"][1] - 15 else d["U"][1] - 15
