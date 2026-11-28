@@ -2457,6 +2457,75 @@ def gui():
         return [keystone.layout_item(L, label="%s: cutting layout, %s, %.0f mm long" % (
             GLABEL[key], L["desc"], L["total"])) for L in lays]
 
+    def pdf_dialog(path, on_ok):
+        """A bought PDF pattern (pdfpattern.py, IMPROVEMENTS.md 25): which of its layers (sizes)
+        and pages to show; on_ok(show, pages) with show None when the file has no layers.
+        Returns the window (tests set .vars / .pages and call .ok())."""
+        import pdfpattern
+        try:
+            found = pdfpattern.layers(path)
+            n = len(pdfpattern.page_sizes(path))
+        except Exception as ex:
+            messagebox.showerror(APP_NAME, "Cannot read %s:\n%s" % (os.path.basename(path), ex))
+            return None
+        dw = tk.Toplevel(root)
+        dw.title("Show a PDF pattern")
+        dw.configure(bg=C["bg"])
+        dw.transient(root)
+        lab(dw, os.path.basename(path), 13, "bold").pack(anchor="w", padx=S(16), pady=(S(14), S(2)))
+        lab(dw, "%d page%s. Use the pattern's projector or A0 (copy shop) file: a print-at-home file is "
+                "shown page by page." % (n, "" if n == 1 else "s"), 10, colour=C["sub"],
+            wraplength=S(460), justify="left").pack(anchor="w", padx=S(16))
+        dw.vars = {}
+        if found:
+            lab(dw, "Layers to show (a size is usually one layer):", 11).pack(anchor="w", padx=S(16), pady=(S(10), 0))
+            box = tk.Frame(dw, bg=C["bg"])
+            box.pack(fill="x", padx=S(28))
+            for name, on in found:
+                dw.vars[name] = tk.BooleanVar(value=on)
+                ttk.Checkbutton(box, text=name, variable=dw.vars[name]).pack(anchor="w")
+        else:
+            lab(dw, "This file has no layers: it is shown as it is.", 11).pack(anchor="w", padx=S(16), pady=(S(10), 0))
+        pr = tk.Frame(dw, bg=C["bg"])
+        pr.pack(fill="x", padx=S(16), pady=S(10))
+        lab(pr, "Pages", 11).pack(side="left")
+        dw.pages = tk.StringVar(value="all")
+        ttk.Entry(pr, textvariable=dw.pages, width=14, font=F(11)).pack(side="left", padx=S(8))
+        lab(pr, "all, or e.g. 1-3, 5", 10, colour=C["sub"]).pack(side="left")
+
+        def ok():
+            show = [k for k, v in dw.vars.items() if v.get()] if found else None
+            pages = pdfpattern.parse_pages(dw.pages.get(), n)
+            if not pages:
+                messagebox.showerror(APP_NAME, "No such page: the file has %d." % n, parent=dw)
+                return
+            dw.destroy()
+            on_ok(show, pages)
+        dw.ok = ok
+        br = tk.Frame(dw, bg=C["bg"])
+        br.pack(fill="x", padx=S(16), pady=(0, S(14)))
+        ttk.Button(br, text="Show it", style="Accent.TButton", command=ok).pack(side="right")
+        ttk.Button(br, text="Cancel", command=dw.destroy).pack(side="right", padx=S(8))
+        return dw
+
+    def do_pdf(path=None):
+        """Show a bought PDF pattern live, like the pieces (keystone.live_items)."""
+        if path is None:
+            from tkinter import filedialog
+            path = filedialog.askopenfilename(
+                parent=root, title="A PDF pattern", filetypes=[("PDF pattern", "*.pdf")],
+                initialdir=settings.get("pdf_dir") or os.path.expanduser("~"))
+            if not path:
+                return None
+            settings["pdf_dir"] = os.path.dirname(path)
+            save_settings(settings)
+
+        def go(show, pages):
+            import keystone
+            show_live(lambda: keystone.live_items([path], show=show, pages=",".join(str(p + 1) for p in pages)),
+                      "the PDF %s" % os.path.basename(path))
+        return pdf_dialog(path, go)
+
     for txt, how, cmd in (
             ("Show the yardstick gauge", "Lay a yardstick on the projected bottom ruler and raise or lower the "
              "projector until 36 inches matches. Check the side ruler too.", do_gauge),
@@ -2465,7 +2534,9 @@ def gui():
              "Arrows move the pattern, R turns it, M mirrors it (the other piece of a pair cut from one "
              "layer), C puts it back, +/- line weight.", do_frames),
             ("Show the cutting layout", "Every piece where it goes on the folded fabric, step by step along "
-             "it (Space), so you can chalk the whole layout and cut.", do_layout)):
+             "it (Space), so you can chalk the whole layout and cut.", do_layout),
+            ("Show a PDF pattern...", "A pattern you bought, at true size: choose its projector (A0) file, "
+             "the sizes (layers) to show and the pages. The same keys as the pieces.", do_pdf)):
         r = tk.Frame(steps, bg=C["card"])
         r.pack(fill="x", pady=S(6))
         ttk.Button(r, text=txt, style="Accent.TButton", command=cmd, width=24).pack(side="left", anchor="n")
@@ -2700,6 +2771,27 @@ def gui():
             aim.set("straight")
             res_.append(("the live viewer shows the vest's cutting layout in the app: next part, turn, mirror, "
                          "move, line weight, room light (%d layouts)" % len(items_), ok_live))
+            # a bought PDF pattern (IMPROVEMENTS.md 25): its layers in the dialog, one size shown live
+            import tempfile
+            import pdfpattern
+            pdf_ = os.path.join(tempfile.mkdtemp(), "bought pattern.pdf")
+            pdfpattern._test_pdf(pdf_)
+            got_ = {}
+            dw_ = pdf_dialog(pdf_, lambda show, pages: got_.update(show=show, pages=pages))
+            n_boxes = len(dw_.vars)
+            dw_.vars["Size 10"].set(False)
+            dw_.pages.set("1")
+            dw_.ok()
+            items_ = ks_.live_items([pdf_], show=got_.get("show"), pages="1")
+            model = ks_.LiveModel(items_, q_, w_, h_)
+            said = []
+            v_ = ks_.Viewer(None, mons[i_][:4], parent=root, live=model, status=said.append)
+            v_.act(model.turn)
+            ok_pdf = (n_boxes == 2 and got_.get("show") == ["Size 12"] and got_.get("pages") == [0]
+                      and len(items_) == 1 and "Size 12" in items_[0][3] and v_.label.image is not None)
+            v_.close()
+            res_.append(("a PDF pattern in the app: its two layers listed, one size chosen, shown live (%s)"
+                         % (items_[0][3] if items_ else "nothing"), ok_pdf))
         except Exception as ex:
             res_.append(("no error: %r" % ex, False))
         for name_, ok_ in res_:

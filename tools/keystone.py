@@ -1366,9 +1366,18 @@ def _say_move(v):
     return ", ".join(parts) or "not at all"
 
 
-def live_items(paths):
-    """Piece pictures (paths, folders, wildcards) -> items for LiveModel."""
-    return [load_pattern(p) for p in _expand_patterns(paths)]
+def live_items(paths, show=None, pages=None):
+    """Piece pictures (paths, folders, wildcards) -> items for LiveModel. A PDF pattern
+    (pdfpattern.py, IMPROVEMENTS.md 25) gives one item per page: `pages` ("1-3, 5", or None
+    for all) and `show` (the layer names to show, or None for the file's own choice)."""
+    out = []
+    for p in _expand_patterns(paths):
+        if p.lower().endswith(".pdf"):
+            import pdfpattern
+            out += pdfpattern.items(p, pdfpattern.parse_pages(pages, len(pdfpattern.page_sizes(p))), show)
+        else:
+            out.append(load_pattern(p))
+    return out
 
 
 class MatCal:
@@ -1693,8 +1702,8 @@ def cmd_live(args):
     if (args.w, args.h) != (w, h):
         print("NOTE: monitor %d is %d x %d but the calibration is for %d x %d: the picture is scaled to "
               "fit (calibrate at %d x %d for the sharpest lines)." % (idx, w, h, args.w, args.h, w, h))
-    model = LiveModel(live_items(args.patterns), quad, args.w, args.h, margin=args.margin,
-                      rulers=not args.no_rulers)
+    model = LiveModel(live_items(args.patterns, show=args.layer, pages=args.pages), quad, args.w, args.h,
+                      margin=args.margin, rulers=not args.no_rulers)
     v = Viewer(None, (x, y, w, h), style=args.style, status=print, live=model)
     if args.auto_close:
         v.win.after(int(args.auto_close * 1000), v.win.destroy)
@@ -2371,7 +2380,11 @@ def main(argv=None):
 
     plv = sub.add_parser("live", help="show pieces live on the projector: warped as shown, moved, "
                                       "turned and mirrored with the keys (no frames to make)")
-    plv.add_argument("patterns", nargs="+", help="pattern PNGs, wildcards or folders")
+    plv.add_argument("patterns", nargs="+", help="pattern PNGs, wildcards or folders, or a PDF pattern")
+    plv.add_argument("--layer", action="append", default=None,
+                     help="a PDF pattern: show this layer (a size); repeat for more (default: as the file has them; "
+                          "pdfpattern.py layers FILE lists them)")
+    plv.add_argument("--pages", default=None, help="a PDF pattern: the pages to show, e.g. 1-3,5 (default: all)")
     calib_args(plv)
     plv.add_argument("--monitor", type=int, default=None)
     plv.add_argument("--margin", type=float, default=15.0)

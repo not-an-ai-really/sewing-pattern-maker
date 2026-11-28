@@ -28,7 +28,7 @@ units, paper, garment selection and projector settings. The pictures and icon ar
 ## Quick start
 
 ```bat
-pip install numpy pillow matplotlib sv-ttk     :: once
+pip install numpy pillow matplotlib sv-ttk pypdfium2 pypdf     :: once (the last two: PDF patterns on the projector)
 python tools\wardrobe.py                        :: draft every garment -> out\wardrobe\
 python tools\paper.py                           :: print-at-home PDFs  -> out\wardrobe\<garment>\print\
 start out\wardrobe\index.html                   :: booklets: what to buy, how to cut, how to sew
@@ -331,6 +331,17 @@ projected a mirror image.
 Any viewer that shows a picture full-screen without cropping works: a laptop over HDMI,
 a USB stick in the projector, or screen-casting.
 
+**A pattern you bought (PDF).** The Projector page's **Show a PDF pattern...** (or
+`python tools\keystone.py live --calib calib.json --w 1920 --h 1080 pattern.pdf --layer "Size 12"
+--pages 1-2`) shows a PDF pattern at true size through the same calibration and with the same
+keys as the pieces: the page's own size (in points) sets the scale, a page bigger than the light
+comes in overlapping parts, and black lines on white become the projector's white on black. Its
+layers (most patterns put each size on one) are listed with checkboxes, so one size can be shown
+alone (`python tools\pdfpattern.py layers pattern.pdf` lists them). Use the pattern's projector
+or A0 (copy shop) file: a print-at-home file is shown page by page, since its pages overlap by
+margins that differ from one designer to the next. pypdfium2 draws the page and pypdf switches
+the layers; both are permissively licensed, unlike PyMuPDF, so the .exe can be passed on.
+
 **Cutting-mat method.** In the app: aiming "On a cutting mat", then "Calibrate on the mat".
 On the command line: `python tools\keystone.py matcal W H --mat 24x18in --out calib.json`.
 Either projects a grid the size of a rectangle of your cutting mat through four corners: Tab
@@ -373,6 +384,7 @@ tools/preview.py           flat front / back sketch of the garment, built from t
 tools/export.py            SVG + DXF vector pieces
 tools/compare.py           compare a drafted pattern with a garment you own
 tools/keystone.py          projector: gauge, tile, show, calibrate, apply, verify
+tools/pdfpattern.py        a bought PDF pattern on the projector: its pages at true size, its layers
 tools/pattern_tool.py      older standalone skirt / waistband / vest generator (not in the .exe)
 tools/rulers.py            the inch-gauge field the 1:1 piece pictures are drawn in
 tools/ui_selftest.py       drives the app window through its SPM_UITEST hook
@@ -406,6 +418,11 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-28** — PDF patterns on the projector (item 25): **Show a PDF pattern...** on the
+  Projector page and `keystone.py live pattern.pdf --layer ... --pages ...` show a bought
+  pattern at true size, one size (layer) at a time if wanted (`tools/pdfpattern.py`; needs
+  `pip install pypdfium2 pypdf`).
 
 - **2026-11-28** — shared collars and pocket flaps (item 24): collars are a shared part like the
   sleeves (`design.PARTS` / `TAKES`); the summer jacket takes the stand-up collar too, its zip

@@ -647,6 +647,19 @@ new sleeves on those four garments.
 
 ## 25. Project any PDF pattern
 
+**Done 2026-11-28** (`tools/pdfpattern.py`): the app's Projector page has **Show a PDF
+pattern...** (a dialog lists the file's layers as checkboxes, and takes the pages), and
+`keystone.py live pattern.pdf --layer NAME --pages 1-3`; `keystone.live_items` gives one
+LiveModel item per page, so the calibration, stops, keys and room light are the pieces' own.
+pypdfium2 draws each page at 5 px/mm (inverted, thin lines strengthened); pypdf rewrites the
+default layer configuration (/D /ON, /OFF, BaseState ON, /AS dropped) in memory before drawing.
+pypdf 7.2 was installed for it (`pip install pypdfium2 pypdf`, in build_exe.bat too). One
+change from the plan: pages of a print-at-home file are shown one by one, not joined edge to
+edge, because their overlap margins differ from one designer to the next; the projector / A0
+file is the one to use. The selftest writes a two-layer PDF, shows each layer alone, and finds
+its 100 mm square 100.8 mm (with the 0.7 mm line) on the floor through a tilted projector;
+the window test opens it in the app's dialog and live viewer.
+
 **Missing.** The projector shows only the pieces this app drafts. Most patterns people buy
 come as PDFs, many with a projector or A0 file, and Pattern Projector's main job is showing
 such a file at true size with its size layers switched on and off. A friend with a bought

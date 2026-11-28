@@ -1,6 +1,7 @@
 @echo off
 rem Headless self-tests (no projector needed):
-rem   1. keystone: homography + inverse warp round-trip, --sides handedness, fit, tiling
+rem   1. keystone: homography + inverse warp round-trip, --sides handedness, fit, tiling;
+rem      a bought PDF pattern: its layers, its true size through a tilted projector
 rem   2. pattern_tool: rendered skirt / vest / collar / jacket geometry vs drafted dimensions
 rem   3. wardrobe: seam-length checks for every garment (no files written)
 rem   4. sweep: every garment for ~50 made-up bodies (sizes, shapes, fit styles); lengths follow height
@@ -14,6 +15,8 @@ rem      the editor's model (no window), the front/back garment sketch
 cd /d "%~dp0"
 echo === keystone selftest ===
 python tools\keystone.py selftest || goto fail
+echo === a PDF pattern on the projector: layers, true size through a tilted projector ===
+python tools\pdfpattern.py --selftest || goto fail
 echo === pattern_tool selftest ===
 python tools\pattern_tool.py selftest || goto fail
 echo === wardrobe seam checks ===
