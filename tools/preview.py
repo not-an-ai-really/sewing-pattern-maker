@@ -389,6 +389,11 @@ def _sleeve(d, arm, back, cuff=None):
     else:
         poly = list(arm) + [R(-hw, L), R(0, L)]
         out += [("fill", poly, "sleeve"), ("line", poly + [poly[0]], "ink")]
+    # where the upper arm's ease is shown (ease_bands): across the sleeve a little below the
+    # underarm, from its fold to its underarm seam; a "mark" is not drawn
+    yb = d["ch"] + min(25.0, 0.25 * max(L - d["ch"], 1.0))
+    xb = -d["bw"] + (d["bw"] - hw) * (yb - d["ch"]) / max(L - d["ch"], 1.0)
+    out.append(("mark", [R(0, yb), R(xb, yb)], "upper arm"))
     if back and d["seam"]:
         a, b = point_at(arm, d["seam"] * plen(arm)), R(-d["seam"] * hw, L)
         out.append(("line", [a, b], "ink"))
@@ -677,23 +682,110 @@ BLOCK_OF = {"pajamas": "pajama_top", "work_coat_hood": "work_coat", "muslin_top"
 def _across(seam, y):
     """Width of a half body piece's seam line at height y, from its centre line (x = 0) out."""
     from drafting import hline_inside
-    return sum(b - a for a, b in hline_inside(seam, y, 0.0, 1e5))
+    # just off y: a line through a vertex of the seam (a notch is one) misses that crossing
+    return sum(b - a for a, b in hline_inside(seam, y + 0.013, 0.0, 1e5))
 
 
-def ease_bands(G):
-    """[{"what", "y", "ease", "word", "colour"}] across the front sketch at the chest
-    (underarm) and the waist (notch A), and the hip when the garment has a hip ease: the
-    garment's circumference there, measured on the FRONT and BACK pieces as they are now
-    (so a pulled side seam shows), minus the body's (G.body, set by wardrobe.build_garment).
-    Judged against the ease the garment is drafted with (drafting.GARMENT_BLOCK)."""
-    from drafting import GARMENT_BLOCK
+def _width_at(seam, y):
+    """Width of a whole piece's seam line at height y."""
+    from drafting import hline_inside
+    return sum(b - a for a, b in hline_inside(seam, y + 0.013, -1e5, 1e5))   # off a vertex, as _across
+
+
+def _sleeve_circ(G, drafted=False):
+    """The sleeve round the upper arm: the width across the ends of its cap (the stitching
+    line), added up over a two-piece sleeve's pieces, as _sleeve_dims takes it. drafted: the
+    pieces as drafted, before any edit. None for a garment without sleeves."""
+    by = {pc.name: pc for pc in G.pieces}
+    parts = [by[n] for n in ("SLEEVE",) if n in by] or [by[n] for n in ("TOP SLEEVE", "UNDER SLEEVE") if n in by]
+    if not parts:
+        return None
+    total = 0.0
+    for pc in parts:
+        seam = getattr(pc, "seam0", pc.seam) if drafted else pc.seam
+        n = len(seam)
+        idx = {j for i in range(n) if pc.edges[i] == "cap" for j in (i, (i + 1) % n)}
+        if not idx:
+            return None
+        total += float(np.ptp([seam[i][0] for i in idx]))
+    return total
+
+
+def ease_bands(G, V=None):
+    """[{"what", "y", "ease", "word", "colour", "step", "spans"}] across the front sketch:
+    - the chest (underarm), the waist (notch A), and the hip when the garment has a hip ease:
+      the garment's circumference there, measured on the FRONT and BACK pieces as they are now
+      (so a pulled side seam shows), minus the body's (G.body, set by wardrobe.build_garment),
+      judged against the ease the garment is drafted with (drafting.GARMENT_BLOCK);
+    - the upper arm, across each sleeve: the sleeve round the upper arm (_sleeve_circ) minus
+      the body's, judged against the sleeve as drafted less the upper-arm correction (the fit
+      style does not change sleeves; the correction shows as more or less room);
+    - the seat of trousers, at their seat line: judged against the seat ease the draft is
+      designed with (G.ease_ref, before the fit style).
+    "y" (where the words go) and "segs" ([(p0, p1)], or None: across the whole sketch at y)
+    are in the front view's coordinates. V: the front view (views(G)["front"]) when the
+    caller has it already."""
+    from drafting import GARMENT_BLOCK, hline_inside
     body = getattr(G, "body", None) or {}
     block = GARMENT_BLOCK.get(BLOCK_OF.get(G.key, G.key))
     by = {pc.name: pc for pc in G.pieces}
     fr = by.get("FRONT") or by.get("TOP FRONT")
     bk = by.get("BACK") or by.get("TOP BACK")
-    if not (block and body and fr is not None and bk is not None and "side" in fr.edges and "side" in bk.edges):
-        return []
+    if fr is not None and "inseam" in fr.edges:
+        fr = bk = None                                  # trousers: no top
+    out = []
+
+    def judge(what, y, ease, ref, segs=None):
+        r = ease / ref
+        word, colour = next((w_, c_) for lim, w_, c_ in EASE_STEPS if r < lim)
+        out.append(dict(what=what, y=y, ease=ease, word=word, colour=colour, segs=segs,
+                        step=[s_[1] for s_ in EASE_STEPS].index(word)))
+    if body and fr is not None and bk is not None:
+        _top_bands(G, block, body, fr, bk, judge)
+    # the upper arm, across each sleeve a little below the underarm (_sleeve's mark)
+    circ = _sleeve_circ(G) if body.get("bicep") and fr is not None else None
+    if circ:
+        room = float((getattr(G, "adjust", None) or {}).get("bicep_room", 0.0))
+        ref = _sleeve_circ(G, drafted=True) - (body["bicep"] + room)
+        V = V if V is not None else _view(G, False)
+        segs = [(np.asarray(q[0], float), np.asarray(q[1], float)) for kind, q, st in V
+                if kind == "mark" and st == "upper arm"]
+        if ref > 5.0 and segs:
+            judge("upper arm", float(np.mean([p[1] for s in segs for p in s])), circ - body["bicep"], ref, segs)
+    # trousers: the seat
+    seat = (getattr(G, "ease_ref", None) or {}).get("seat")
+    bf = next((pc for pc in G.pieces if "inseam" in pc.edges and "crotch" in pc.edges), None)
+    bb = next((pc for pc in G.pieces if "inseam" in pc.edges and "seat seam" in pc.edges), None)
+    if seat and body.get("seat") and bf is not None and bb is not None:
+        y = seat["y"]
+        s0 = lambda pc: getattr(pc, "seam0", pc.seam)
+        now = 2 * (_width_at(bf.seam, y) + _width_at(bb.seam, y))
+        drafted = 2 * (_width_at(s0(bf), y) + _width_at(s0(bb), y))
+        fin = next((v for lab, v in G.finished if lab in ("seat", "pants seat", "hip")), None)
+        h = _Half(bf)
+        w = max((b for a, b in hline_inside(h.poly, y + 0.013, 0.0, 1e5)), default=0.0)
+        # a set (the pajamas): the trousers are drawn under the top (_view)
+        top = next((pc for pc in G.pieces if "inseam" not in pc.edges and _has(pc, "hem")
+                    and pc.name in ("FRONT", "TOP FRONT", "FRONT AND BACK")), None)
+        dy = (max(p[1] for p in _Half(top).poly) + 90.0 - min(p[1] for p in h.poly)) if top is not None else 0.0
+        if w > 0:
+            judge("seat", y + dy, now + ((fin - drafted) if fin else 0.0) - body["seat"], seat["ease"],
+                  [(P(-w, y + dy), P(w, y + dy))])
+    # the chest, waist and hip across the body only (the sleeves have their own band)
+    if any(b["segs"] is None for b in out):
+        V = V if V is not None else _view(G, False)
+        for b in out:
+            xs = [ab[1] for kind, q, st in V if kind == "fill" and st == "body"
+                  for ab in hline_inside(q, b["y"] + 0.013, 0.0, 1e5)]
+            if b["segs"] is None and xs:
+                b["segs"] = [(P(-max(xs), b["y"]), P(max(xs), b["y"]))]
+    return out
+
+
+def _top_bands(G, block, body, fr, bk, judge):
+    """ease_bands() at the chest, waist and hip of a top (GARMENT_BLOCK ease)."""
+    if not (block and "side" in fr.edges and "side" in bk.edges):
+        return
 
     def side_top(pc):
         return float(np.array(max(pc.edge_runs("side"), key=len))[:, 1].min())
@@ -717,24 +809,19 @@ def ease_bands(G):
     fin = dict(G.finished)
     chest_f = next((fin[k] for k in ("chest", "top chest", "bust") if k in fin), None)
     offset = (chest_f - circ_drafted(levels[0][1], levels[0][2])) if chest_f else 0.0
-    out = []
     for what, yf, yb, b, ref in levels:
-        if not b or not ref:
-            continue
+        if not b or not ref or not (_across(fr.seam, yf) > 0 and _across(bk.seam, yb) > 0):
+            continue                                    # (a top that ends above the hip)
         circ = circ_now(yf, yb) + offset
-        if circ <= 0:
-            continue
-        ease = circ - b
-        r = ease / ref
-        word, colour = next((w_, c_) for lim, w_, c_ in EASE_STEPS if r < lim)
-        out.append(dict(what=what, y=yf, ease=ease, word=word, colour=colour, step=[s_[1] for s_ in EASE_STEPS].index(word)))
-    return out
+        if circ > 0:
+            judge(what, yf, circ - b, ref)
 
 
-def draw(ax, shapes, x, y, w, h, ink="black", fills=None, lw=1.0):
+def draw(ax, shapes, x, y, w, h, ink="black", fills=None, lw=1.0, bands=None):
     """Draw shapes (one view) into the box x, y, w, h of a matplotlib axes whose y runs down
     (the pattern pages, render_png), scaled to fit and centred. The one drawing routine of
     the sketch on paper: the booklet picture, the PDF cover and the app's cards use it.
+    bands: ease_bands() of this (front) view, drawn over it in their colours.
     Returns the scale (drawing units per mm)."""
     import matplotlib.pyplot as plt
     fills = fills or FILL
@@ -743,6 +830,8 @@ def draw(ax, shapes, x, y, w, h, ink="black", fills=None, lw=1.0):
     ox = x + (w - (x1 - x0) * k) / 2 - x0 * k
     oy = y + (h - (y1 - y0) * k) / 2 - y0 * k
     for kind, q, st in shapes:
+        if kind == "mark":
+            continue
         a = np.asarray(q, float) * k + [ox, oy]
         if kind == "fill":
             ax.add_patch(plt.Polygon(a, closed=True, facecolor=fills.get(st, "#ffffff"), edgecolor="none"))
@@ -751,11 +840,17 @@ def draw(ax, shapes, x, y, w, h, ink="black", fills=None, lw=1.0):
         else:
             ax.plot(a[:, 0], a[:, 1], color=ink, lw=(1.2 if kind == "line" else 0.8) * lw,
                     ls="-" if kind == "line" else (0, (4, 3)), solid_capstyle="round")
+    for b in bands or ():
+        for p0, p1 in b["segs"] or [((x0, b["y"]), (x1, b["y"]))]:
+            ax.plot([p0[0] * k + ox, p1[0] * k + ox], [p0[1] * k + oy, p1[1] * k + oy], color=b["colour"],
+                    lw=3.2 * lw, alpha=0.85, solid_capstyle="butt")
     return k
 
 
-def draw_views(ax, V, x, y, w, h, gap=0.08, titles=False, ink="black", fills=None, lw=1.0, which=("front", "back")):
-    """The views side by side in one box (same scale for both), optional FRONT / BACK titles."""
+def draw_views(ax, V, x, y, w, h, gap=0.08, titles=False, ink="black", fills=None, lw=1.0, which=("front", "back"),
+               bands=None):
+    """The views side by side in one box (same scale for both), optional FRONT / BACK titles;
+    bands (ease_bands()) over the front view."""
     ext = [extent(V[v]) for v in which]
     tw = sum(e[2] - e[0] for e in ext)
     th = max(e[3] - e[1] for e in ext)
@@ -765,7 +860,7 @@ def draw_views(ax, V, x, y, w, h, gap=0.08, titles=False, ink="black", fills=Non
     top = y + (h - room_h)
     for v, e in zip(which, ext):
         vw = (e[2] - e[0]) * k
-        draw(ax, V[v], cx, top, vw, room_h, ink=ink, fills=fills, lw=lw)
+        draw(ax, V[v], cx, top, vw, room_h, ink=ink, fills=fills, lw=lw, bands=bands if v == "front" else None)
         if titles:
             ax.text(cx + vw / 2, y, v.upper(), ha="center", va="top", fontsize=7, color=ink)
         cx += vw + gap * w
@@ -773,23 +868,31 @@ def draw_views(ax, V, x, y, w, h, gap=0.08, titles=False, ink="black", fills=Non
 
 
 def sketch_png(G, path, px=(640, 400), which=("front", "back"), titles=True, ink="black", fills=None,
-               bg="#ffffff", lw=1.0):
-    """A picture of the sketch: the booklet's (both views) or an app card's (front only,
-    transparent: bg None)."""
+               bg="#ffffff", lw=1.0, bands=False):
+    """A picture of the sketch: the booklet's (both views, with the ease bands: bands=True)
+    or an app card's (front only, transparent: bg None). Returns the bands drawn."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    V = views(G)
+    B = []
+    if bands:
+        try:
+            B = ease_bands(G, V["front"])
+        except Exception:                       # the bands are a nicety: never lose the sketch
+            B = []
     fig = plt.figure(figsize=(px[0] / 100, px[1] / 100), dpi=100)
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, px[0])
     ax.set_ylim(px[1], 0)
     ax.axis("off")
-    draw_views(ax, views(G), 0.04 * px[0], 0.05 * px[1], 0.92 * px[0], 0.90 * px[1], titles=titles,
-               ink=ink, fills=fills, lw=lw, which=which)
+    draw_views(ax, V, 0.04 * px[0], 0.05 * px[1], 0.92 * px[0], 0.90 * px[1], titles=titles,
+               ink=ink, fills=fills, lw=lw, which=which, bands=B)
     if bg:
         fig.patch.set_facecolor(bg)
     fig.savefig(path, transparent=bg is None, facecolor=bg if bg else "none")
     plt.close(fig)
+    return B
 
 
 def render_png(G, path, dark=False):
@@ -918,6 +1021,47 @@ def selftest():
     check(pulled.get("waist", 0) > plain.get("waist", 0) + 40,
           "a side seam pulled 40 mm out: the waist band shows the extra ease (%+.0f -> %+.0f mm)" % (
               plain.get("waist", 0), pulled.get("waist", 0)))
+    # the upper arm and the seat (2026-11-28): every sleeved garment has an upper-arm band
+    # across its sleeves, every pair of trousers a seat band, and no band measures nothing
+    from matplotlib.path import Path as MPath
+    miss, odd, n_arm, n_seat = [], [], 0, 0
+    for g in BUILDERS:
+        G = W.build_garment(g, raw, m)
+        V = views(G)["front"]
+        B = {b["what"]: b for b in ease_bands(G, V)}
+        sleeved = any(pc.name in ("SLEEVE", "TOP SLEEVE") for pc in G.pieces)
+        trousers = any("inseam" in pc.edges for pc in G.pieces)
+        if sleeved != ("upper arm" in B) or trousers != ("seat" in B):
+            miss.append(g)
+        odd += ["%s %s %+.0f" % (g, w_, b["ease"]) for w_, b in B.items() if not -60 < b["ease"] < 700 or not b["segs"]]
+        if "upper arm" in B:
+            n_arm += 1
+            sl = [q for k, q, st in V if k == "fill" and st == "sleeve"]
+            mids = [(np.asarray(a) + np.asarray(b)) / 2 for a, b in B["upper arm"]["segs"]]
+            if not all(any(MPath(np.asarray(q)).contains_point(p_) for q in sl) for p_ in mids):
+                odd.append("%s upper arm band off its sleeve" % g)
+        n_seat += "seat" in B
+    check(not miss and not odd and n_arm >= 12 and n_seat >= 5,
+          "upper-arm bands across the sleeves of %d garments and seat bands on %d trousers, none measuring "
+          "nothing (missing: %s; odd: %s)" % (n_arm, n_seat, miss, odd[:4]))
+    seat_ = {st: next(b["step"] for b in ease_bands(W.build_garment("pants", raw, m, style=st)) if b["what"] == "seat")
+             for st in ("slim", "relaxed")}
+    check(seat_["slim"] < seat_["relaxed"], "the trousers' seat band: slim is tighter than relaxed (%s)" % seat_)
+    arm_ = lambda cfg: next(b for b in ease_bands(W.build_garment("tee", cfg, m)) if b["what"] == "upper arm")
+    rb = copy.deepcopy(raw)
+    rb["adjust"] = dict(rb.get("adjust") or {}, bicep_room=30.0)
+    sl_ = next(pc for pc in W.build_garment("tee", raw, m).pieces if pc.name == "SLEEVE")
+    ua_ = min(sl_.edge_runs("underarm front")[0], key=lambda p_: p_[1])
+    ru = copy.deepcopy(raw)
+    design.store(ru, "tee", {}, [{"piece": "SLEEVE", "at": list(ua_), "d": [20.0 * np.sign(ua_[0]), 0], "r": 120}])
+    a0, a1, a2 = arm_(raw), arm_(rb), arm_(ru)
+    check(a0["word"] == "as drafted" and a1["ease"] > a0["ease"] + 25 and a1["step"] > a0["step"]
+          and a2["ease"] > a0["ease"] + 12,
+          "the T-shirt's upper arm: as drafted (%+.0f mm); 30 mm more room in the upper arm shows %+.0f mm, %s; an "
+          "underarm seam pulled 20 mm out shows %+.0f mm" % (a0["ease"], a1["ease"], a1["word"], a2["ease"]))
+    bl = {b["what"] for b in ease_bands(W.build_garment("blouse", raw, m))}
+    check("waist" in bl and "hip" not in bl,
+          "the blouse (ends above the hip on this body) has a waist band and no hip band (%s)" % sorted(bl))
 
     # the sketch everywhere (IMPROVEMENTS.md, 9): the booklet and page 1 of the PDF of an
     # edited vest show the edited silhouette

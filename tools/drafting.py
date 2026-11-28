@@ -441,6 +441,7 @@ class Garment:
         self.finished = []              # (label, mm)
         self.notes = {}
         self.prep = []                  # garment-specific "before you sew" lines
+        self.ease_ref = {}              # ease a draft is designed with, for the sketch's bands (preview.ease_bands)
 
     def add(self, pc):
         pc.id = "%s%d" % (self.prefix, len(self.pieces) + 1)

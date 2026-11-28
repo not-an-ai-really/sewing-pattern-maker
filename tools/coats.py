@@ -662,6 +662,7 @@ def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRON
     women's pull-on pants). E = seat ease; Hmf / Hmb = front / back hem widths.
     Returns (front, back, dims)."""
     S = m["seat"]
+    E0 = E                                      # seat ease as designed (before the fit style)
     # seat ease under the fit style; an elastic waist must still pull over the hips, which
     # needs E >= 110 (finished waist S + E - 50 >= hip + 60)
     E = max(110.0, scaled_ease(m, E, extra_name="hip_ease"))
@@ -670,6 +671,7 @@ def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRON
     top = cas + turn
     ycl = R
     yh = ycl - R / 4
+    G.ease_ref["seat"] = dict(y=yh, ease=E0)
     yhem = ycl + m["inseam"]
     PHEM = 30.0
     Hf, Hb = (S + E) / 4 - 10, (S + E) / 4 + 10

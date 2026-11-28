@@ -533,8 +533,15 @@ heights. The designer gets the same for one option across its values.
 
 **Done 2026-11-27** for the chest, waist and (women's garments) hip, in the design window
 (`preview.ease_bands`): the builder's finished chest is the baseline, the pieces' geometry
-gives what changed since. Bicep and thigh bands, and the bands on the booklet's sketch, are
-not done.
+gives what changed since. **The rest done 2026-11-28:** an upper-arm band across each sleeve
+(the width across the cap's ends, summed over a two-piece sleeve; judged against the sleeve as
+drafted less the upper-arm correction, since the fit style does not change sleeves; drawn on
+the sketch's own upper-arm line, `_sleeve`'s "mark"), a seat band on trousers (judged against
+the seat ease the draft is designed with, `G.ease_ref`), and the bands on the booklet's sketch
+with their numbers under it. The chest / waist / hip bands now cross the body only. Thigh: not
+measured, so no band; the seat stands in. The sport coat (three-piece body) still has no chest
+or waist band. Fixed on the way: the women's waist and hip bands measured nothing when notch A
+sat on a vertex of the seam (`hline_inside` misses a crossing exactly at a vertex).
 
 **Missing.** Ease (garment minus body) decides how a garment feels, and the app shows it
 only as numbers in the preview. CLO3D colours fit on an avatar; a flat sketch can do the

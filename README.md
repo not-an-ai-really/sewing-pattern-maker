@@ -93,8 +93,10 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
 - **The garment**: beside the board, a flat sketch of the finished garment, front and
   back, built from the pieces as they are now (`tools/preview.py`). It follows every change.
 - **Ease on the sketch**: coloured bands across the front at the chest, the waist (and the hip
-  for the women's garments) give the ease there (garment minus body) and a word for it, from
-  very tight (red) through as drafted (green) to very roomy (blue); they follow every change.
+  for the women's garments), across each sleeve at the upper arm, and across trousers at the
+  seat give the ease there (garment minus body) and a word for it, from very tight (red) through
+  as drafted (green) to very roomy (blue); they follow every change. The booklet's sketch has
+  the same bands, with their numbers under it. (No thigh band: the thigh is not measured.)
 - **Details** (every garment; the three fitting muslins have none). Pieces, placement
   marks, notions, seam checks and the sewing steps are all redrafted for the combination:
 
@@ -404,6 +406,11 @@ Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-28** — ease on the sketch (item 21): an upper-arm band across each sleeve and a seat
+  band on trousers, in the design window and on the booklet's sketch (numbers under it). Fixed:
+  the women's waist and hip bands measured nothing where notch A sat on a corner of the seam
+  line, and a hip band was drawn under a top that ends above the hip.
 
 - **2026-11-28** — curves on paper (item 19): the booklet's "Draw these with a ruler and a curve"
   gives curved pieces as points and offsets from the line between them, every 50 mm (25 or 10

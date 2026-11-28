@@ -1138,12 +1138,18 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
     # the finished garment, front and back, drawn from these very pieces (preview.py)
     try:
         import preview
-        preview.sketch_png(G, os.path.join(gdir, "sketch.png"))
+        bands = preview.sketch_png(G, os.path.join(gdir, "sketch.png"), bands=True)
         import design
         own = design.describe(G.key, G.design["options"]) if getattr(G, "design", None) else []
         h.append("<p><img src='sketch.png' alt='front and back of the finished garment' "
                  "style='max-width:560px;width:100%%;border:1px solid #ddd'></p>%s" % (
                      ("<p class='small'>Your design: %s.</p>" % html.escape("; ".join(own))) if own else ""))
+        if bands:
+            h.append("<p class='small'><b>Ease</b> (the garment minus your body), the coloured bands on the "
+                     "front: %s.</p>" % "; ".join(
+                         "<span style='color:%s'>&#9632;</span> %s %+.0f mm (%+.1f in), %s" % (
+                             b["colour"], html.escape(b["what"]), b["ease"], b["ease"] / MM_PER_IN,
+                             html.escape(b["word"])) for b in bands))
     except Exception as ex:                     # a sketch is a nicety: never fail the booklet for it
         h.append("<p class='small'>(No sketch: %s)</p>" % html.escape(str(ex)))
     done, todo = getattr(G, "checked", ([], []))

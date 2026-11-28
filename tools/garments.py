@@ -1793,7 +1793,8 @@ def trouser_draft(m, inseam=None):
         return [q for q in pts if q[1] < yhem - 1e-6] + [P(x_at_y(pts, yhem, last=False), yhem)]
 
     # ---- FRONT (side seam on the left, CF on the right; = wearer's RIGHT front as printed)
-    SE = scaled_ease(m, 60.0, floor=30.0, extra_name="seat_ease")   # seat ease
+    SE0 = 60.0                                 # seat ease as designed (before the fit style)
+    SE = scaled_ease(m, SE0, floor=30.0, extra_name="seat_ease")   # seat ease
     Hf = (S + SE) / 4 - 15
     ext_f = S / 16 + 5
     cf_w = P(Hf - 12, 0)
@@ -1873,7 +1874,7 @@ def trouser_draft(m, inseam=None):
         dart = max(8.0, min(40.0, 20.0 + float(np.hypot(*(cb_w - side_wb))) - wb_))
     seat = [cb_w, P(Hb, yh), cbm] + cubic(cbm, cbm + P(slope * 40, 40), P(Hb + ext_b - 70, ycl + drop),
                                           P(Hb + ext_b, ycl + drop), 16)[1:]
-    return dict(S=S, W=W, R=R, band=band, ycl=ycl, yh=yh, yk=yk, yhem_full=yhem_full, yhem=yhem, SE=SE, Hf=Hf, ext_f=ext_f, cf_w=cf_w, xc=xc, Kf=Kf, Hmf=Hmf, wf=wf, side_w=side_w, side=side, crotch=crotch, inseam_f=inseam_f, hem_fx=hem_fx, Hb=Hb, ext_b=ext_b, cb_w=cb_w, wb_=wb_, side_wb=side_wb, xcb_=xcb_, Kb=Kb, Hmb=Hmb, sideb=sideb, slope=slope, cbm=cbm, drop=drop, inseamb=inseamb, dart=dart, seat=seat)
+    return dict(S=S, W=W, R=R, band=band, ycl=ycl, yh=yh, yk=yk, yhem_full=yhem_full, yhem=yhem, SE=SE, SE0=SE0, Hf=Hf, ext_f=ext_f, cf_w=cf_w, xc=xc, Kf=Kf, Hmf=Hmf, wf=wf, side_w=side_w, side=side, crotch=crotch, inseam_f=inseam_f, hem_fx=hem_fx, Hb=Hb, ext_b=ext_b, cb_w=cb_w, wb_=wb_, side_wb=side_wb, xcb_=xcb_, Kb=Kb, Hmb=Hmb, sideb=sideb, slope=slope, cbm=cbm, drop=drop, inseamb=inseamb, dart=dart, seat=seat)
 
 
 def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
@@ -1892,6 +1893,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
         "single-welt back pockets, " if has_back else "", " and seven belt loops" if has_loops else ""))
     T = G.title.upper()
     D = trouser_draft(m, inseam)
+    G.ease_ref["seat"] = dict(y=D["yh"], ease=D["SE0"])
     (S, W, R, band, ycl, yh, yk, yhem_full, yhem, SE, Hf, ext_f, cf_w, xc, Kf, Hmf, wf, side_w, side,
      crotch, inseam_f, hem_fx) = (D[k] for k in ("S", "W", "R", "band", "ycl", "yh", "yk", "yhem_full",
                                                  "yhem", "SE", "Hf", "ext_f", "cf_w", "xc", "Kf", "Hmf",

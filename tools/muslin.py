@@ -287,6 +287,7 @@ def make_muslin_pants(m):
                 "closed. Baste it, tie a ribbon round the waist, read the balance lines, then enter what "
                 "you find as fit corrections.")
     T = G.title.upper()
+    G.ease_ref["seat"] = dict(y=D["yh"], ease=D["SE0"])
     SA, WSA, CBSA, HEM = 15.0, 10.0, 25.0, 30.0
     ycl, yh, yk, yhem, Hf, xc = D["ycl"], D["yh"], D["yk"], D["yhem"], D["Hf"], D["xc"]
     side, crotch, inseam_f = D["side"], D["crotch"], D["inseam_f"]

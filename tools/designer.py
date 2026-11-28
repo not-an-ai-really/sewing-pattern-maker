@@ -980,6 +980,8 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
             pv.create_text(8, n_ * cell + 10, anchor="w", text=key.upper(), fill=C["sub"],
                            font=("Segoe UI", 9, "bold"))
             for kind, q, st in V[key]:
+                if kind == "mark":                   # where the upper arm's ease goes, not a line
+                    continue
                 xy = []
                 for p in q:
                     xy += [p[0] * z + ox, p[1] * z + oy]
@@ -991,15 +993,19 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
                 elif len(xy) >= 4:
                     pv.create_line(xy, fill=C["text"] if kind == "line" else C["seam"],
                                    **({"dash": (3, 2)} if kind == "dash" else {}))
-            if key == "front":                       # ease at chest, waist and hip (preview.py)
+            if key == "front":                       # ease at chest, waist, hip, upper arm, seat (preview.py)
                 try:
-                    bands = preview.ease_bands(M.G)
+                    bands = preview.ease_bands(M.G, V["front"])
                 except Exception:
                     bands = []
                 for b in bands:
                     yy = b["y"] * z + oy
-                    pv.create_line(x0 * z + ox, yy, x1 * z + ox, yy, fill=b["colour"], width=4)
-                    pv.create_text(x1 * z + ox + 4, yy, anchor="w", fill=b["colour"], font=("Segoe UI", 8, "bold"),
+                    for p0, p1 in b["segs"] or [((x0, b["y"]), (x1, b["y"]))]:
+                        pv.create_line(p0[0] * z + ox, p0[1] * z + oy, p1[0] * z + ox, p1[1] * z + oy,
+                                       fill=b["colour"], width=4)
+                    left = b["what"] == "upper arm"      # beside the chest's words otherwise
+                    pv.create_text((x0 * z + ox - 4) if left else (x1 * z + ox + 4), yy, anchor="e" if left else "w",
+                                   fill=b["colour"], font=("Segoe UI", 8, "bold"),
                                    text="%s %+.0f\n%s" % (b["what"], b["ease"], b["word"]))
 
     def update():
