@@ -146,8 +146,17 @@ person file still loads.
 
 ## 9. The sketch everywhere
 
-**Done 2026-11-27**, except the last bullet (a better sketch of lapels, side panels,
-two-piece sleeves, hoods, cuffs and flaps), which is still open. `preview.draw` /
+**Done 2026-11-27**; the last bullet done 2026-11-28: the sport coat's lapel folds back on
+its roll line with the collar rising from the notch; its side panel shows in both views
+(bent onto the panel seam, so the waist shaping shows) and its shaped centre back is drawn
+straight; sleeves take the body's armhole as their cap (no more gap under the arm) and
+their size from all their pieces (a two-piece sleeve was drawn half as wide; from the back
+it shows its back seam and vent buttons); cuffs are bands the sleeve gathers into; hoods
+are drawn up, with the face opening; flaps, welts and storm flaps are filled. The sketch
+found a drafting fault, fixed with it: the sport coat's pocket mouth ran across the side
+panel seam by the block, so sewn it was the waist shaping shorter (or longer) than its
+170 mm flap; it now runs 170 mm as sewn (a check in every build), shorter (flap, jetting
+and bag with it) on the smallest coats, whose side panel is too narrow there. `preview.draw` /
 `draw_views` / `sketch_png` are the one drawing routine; page 1 has the sketch at the top
 right (under the 4 in square there was no room on Letter paper); the app draws a person's
 own design for its card in a background thread, cached by stamp code in
