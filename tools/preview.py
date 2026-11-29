@@ -676,7 +676,7 @@ FILL = {"body": "#ffffff", "sleeve": "#f1f1f1", "collar": "#e6e6e6"}
 EASE_STEPS = [(0.5, "very tight", "#d93025"), (0.8, "close", "#e37400"), (1.25, "as drafted", "#1e8e3e"),
               (1.6, "roomy", "#4a86e8"), (float("inf"), "very roomy", "#1a4fa0")]
 BLOCK_OF = {"pajamas": "pajama_top", "work_coat_hood": "work_coat", "muslin_top": "shirt",
-            "muslin_bodice": "dress"}
+            "muslin_bodice": "dress", "hoodie": "sweatshirt"}
 
 
 def _across(seam, y):
@@ -792,7 +792,8 @@ def _top_bands(G, block, body, fr, bk, judge):
 
     def notch_a(pc):
         return next((float(p[1]) for p, l_, _ in pc.notches if l_ == "A"), None)
-    chest = body.get("bust", body.get("chest")) if G.key in ("blouse", "dress", "muslin_bodice") else body.get("chest")
+    chest = body.get("bust", body.get("chest")) if G.key in ("blouse", "dress", "muslin_bodice", "womens_shirt") \
+        else body.get("chest")
     levels = [("chest", side_top(fr) + 15, side_top(bk) + 15, chest, block.get("ease"))]
     if notch_a(fr) is not None and notch_a(bk) is not None:
         levels.append(("waist", notch_a(fr), notch_a(bk), body.get("waist_body"),

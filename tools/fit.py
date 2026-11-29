@@ -273,6 +273,27 @@ def sa_choice(raw):
         return None
 
 
+# the sewing machine a person has ("machine" in the person's file, IMPROVEMENTS.md 28):
+# the steps name one method instead of "zigzag or a serger", and the finishers below choose it
+MACHINE_DEFAULT = {"serger": False, "coverstitch": False, "buttonhole": "four-step"}
+MACHINE_CHOICES = [
+    ("serger", "Overlocker / serger", "bool", False, None),
+    ("coverstitch", "Coverstitch machine", "bool", False, None),
+    ("buttonhole", "Buttonholes", "choice", "four-step", ["four-step", "one-step"]),
+]
+
+
+def machine(raw):
+    """The person's machine settings, every key filled in (old files get the defaults)."""
+    out = dict(MACHINE_DEFAULT)
+    for k, v in (((raw or {}).get("machine")) or {}).items():
+        if k == "buttonhole":
+            out[k] = "one-step" if v == "one-step" else "four-step"
+        elif k in out:
+            out[k] = bool(v)
+    return out
+
+
 SECOND_REL, SECOND_ABS = 0.02, 6.0       # two readings further apart than this: measure again
 
 
@@ -561,6 +582,7 @@ def prepare(m, cfg, garment, style=None):
         else:
             fit[name] = v
     m2["_fit"] = fit
+    m2["_machine"] = machine(cfg)
     return m2
 
 

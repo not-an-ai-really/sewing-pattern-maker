@@ -64,12 +64,16 @@ def data_dir():
 GARMENTS = [  # (key, title, one-line description, group)
     ("skirt", "A-line skirt", "Elastic waist, pockets. The easiest one.", "Women's"),
     ("blouse", "Shell blouse", "Bust darts, short sleeves, pulls on.", "Women's"),
+    ("womens_shirt", "Button-up shirt", "Bust darts, collar on a stand, cuffs.", "Women's"),
     ("dress", "Shift dress", "Bust darts, back zip, short sleeves.", "Women's"),
     ("womens_pants", "Pull-on pants", "Elastic waist, straight leg.", "Women's"),
     ("tee", "T-shirt", "Knit, crew neck, short sleeves.", "Men's & unisex"),
+    ("sweatshirt", "Sweatshirt", "Knit fleece, crew neck, rib bands.", "Men's & unisex"),
+    ("hoodie", "Hoodie", "Knit pullover, lined hood, kangaroo pocket.", "Men's & unisex"),
     ("pajamas", "Pajama set", "Camp-collar top and pull-on pants.", "Men's & unisex"),
     ("shirt", "Button-up shirt", "Collar on a stand, cuffs, yoke.", "Men's & unisex"),
     ("pants", "Trousers", "Flat front, zip fly, pockets.", "Men's & unisex"),
+    ("jeans", "Jeans", "Five-pocket: yoke, coin pocket, patch back pockets.", "Men's & unisex"),
     ("shorts", "Shorts", "The trousers at a 9 in inseam.", "Men's & unisex"),
     ("vest", "Zip vest", "Stand collar, flap pockets.", "Men's & unisex"),
     ("summer_jacket", "Summer jacket", "Unlined coach jacket.", "Men's & unisex"),
@@ -1285,6 +1289,39 @@ def gui():
                 current["data"]["pattern"] = pat
             else:
                 current["data"].pop("pattern", None)
+
+    # the machine the steps are written for (IMPROVEMENTS.md 28), saved with the person
+    import fit as W_mc
+    try:
+        _mc0 = W_mc.machine(load_person(person.get()))
+    except Exception:
+        _mc0 = W_mc.machine({})
+    serger = tk.BooleanVar(value=_mc0["serger"])
+    coverstitch = tk.BooleanVar(value=_mc0["coverstitch"])
+    buttonhole = tk.StringVar(value=_mc0["buttonhole"])
+
+    def store_machine(who):
+        """Write the machine choices into the person's file (before a build)."""
+        mc = {"serger": bool(serger.get()), "coverstitch": bool(coverstitch.get()),
+              "buttonhole": buttonhole.get()}
+        pdata = load_person(who)
+        if (pdata.get("machine") or {}) == mc:
+            return
+        pdata["machine"] = mc
+        save_person(who, pdata)
+        if person.get() == who:
+            current["data"]["machine"] = mc
+
+    def paint_machine():
+        """Show the chosen person's machine (switching person reloads it)."""
+        try:
+            mc_ = W_mc.machine(load_person(person.get()))
+        except Exception:
+            mc_ = W_mc.machine({})
+        serger.set(mc_["serger"])
+        coverstitch.set(mc_["coverstitch"])
+        buttonhole.set(mc_["buttonhole"])
+
     r2b = tk.Frame(copt, bg=C["card"])
     r2b.pack(fill="x", pady=S(4))
     lab(r2b, "Stripes / plaid repeat", 12, "bold").pack(side="left", padx=(0, S(6)))
@@ -1397,6 +1434,16 @@ def gui():
         colour=C["sub"]).pack(side="left", padx=(S(8), 0))
     lab(r2, "(45in, 150cm, blank = as drafted)", 11, colour=C["sub"]).pack(side="left", padx=S(6))
     ttk.Checkbutton(r2, text="Napped / one-way fabric", variable=nap).pack(side="left", padx=(S(14), 0))
+    r2e = tk.Frame(copt, bg=C["card"])
+    r2e.pack(fill="x", pady=S(4))
+    lab(r2e, "Your machine", 12, "bold").pack(side="left", padx=(0, S(6)))
+    ttk.Checkbutton(r2e, text="Overlocker / serger", variable=serger).pack(side="left")
+    ttk.Checkbutton(r2e, text="Coverstitch", variable=coverstitch).pack(side="left", padx=(S(10), 0))
+    lab(r2e, "Buttonholes", 12, "bold").pack(side="left", padx=(S(14), S(6)))
+    ttk.Combobox(r2e, textvariable=buttonhole, values=["four-step", "one-step"], state="readonly",
+                 width=10, font=F(12)).pack(side="left")
+    lab(r2e, "(one method, not \"zigzag or a serger\")", 10,
+        colour=C["sub"]).pack(side="left", padx=(S(8), 0))
     r3 = tk.Frame(copt, bg=C["card"])
     r3.pack(fill="x", pady=(S(6), 0))
     ttk.Checkbutton(r3, text="Also export SVG + DXF (editing, plotter or cutting machine)",
@@ -1641,6 +1688,7 @@ def gui():
         if not do_save(quiet=True):
             return
         store_sa(who)
+        store_machine(who)
         opts = option_values()
         if opts is None:
             return
@@ -1762,6 +1810,7 @@ def gui():
         if not do_save(quiet=True):
             return
         store_sa(who)
+        store_machine(who)
         pdata = load_person(who)
         ck = pdata.get("_checks") or {}
         seen = set(ck.get("compared", [])) | set(ck.get("skipped_compare", []))
@@ -2709,7 +2758,9 @@ def gui():
          "pictures, which open in your web browser. The Output card chooses Letter/A4/A0/roll paper, "
          "printer margins, blank pages, fabric width, nap layout and SVG/DXF export. 'Preview fit + "
          "fabric' shows finished measurements and yardage before anything is written. Long builds show "
-         "one garment at a time and a Cancel button."),
+         "one garment at a time and a Cancel button. Say what your machine can do beside the fabric "
+         "fields (overlocker, coverstitch, one-step or four-step buttonholes) and the steps name one "
+         "method instead of 'zigzag or a serger'."),
         ("Design your own version", "'Design a garment...' on the Make page opens the pattern "
          "pieces of the selected garment on a drawing board, with a flat sketch of the finished garment "
          "(front and back) beside it that follows every change. On the right, switch its details: "
@@ -2759,6 +2810,7 @@ def gui():
         fill_fit()
         paint_versions()
         paint_sa()
+        paint_machine()
         settings["person"] = person.get()
         save_settings(settings)
 
@@ -2792,6 +2844,7 @@ def gui():
     fill_fit()
     paint_versions()
     paint_sa()
+    paint_machine()
     w0, h0 = min(S(1240), root.winfo_screenwidth() - 40), min(S(860), root.winfo_screenheight() - 80)
     root.geometry("%dx%d+%d+%d" % (w0, h0, (root.winfo_screenwidth() - w0) // 2,
                                    max(0, (root.winfo_screenheight() - h0) // 2 - S(20))))

@@ -1564,6 +1564,22 @@ def build_garment(gname, raw, m, style=None, name=None):
             own_design + (["%d hand-moved outline point(s)" % n_out] if n_out else [])
             + (["moved by hand: %s" % ", ".join(moved)] if moved else []))]
         G.prep += G.design_notes
+    # the machine the steps are written for (IMPROVEMENTS.md 28): one method, not "or a serger"
+    G.machine = fit.machine(raw)
+    if not G.machine["serger"]:
+        G.prep = list(G.prep) + ["No overlocker: sew each seam, then zigzag the two allowances "
+                                 "together and trim them (a step that says flat-fell is neater on "
+                                 "an unlined garment)."]
+    if G.machine["coverstitch"]:
+        G.prep = list(G.prep) + ["Coverstitch machine: use it for the knit hems."]
+    if not G.machine["serger"] and sa is not None and sa < 10.0:
+        G.prep = list(G.prep) + ["Seams cut at %.0f mm: a flat-fell or French seam needs 10 mm, "
+                                 "so zigzag and trim these allowances instead." % sa]
+    if not G.machine["serger"]:
+        txt = " ".join(t for s in G.steps for t in s["body"]) + " " + \
+              " ".join(i for pc in G.pieces for i in pc.info)
+        bad = [w for w in ("serger", "overlock", "Overlock") if w in txt]
+        assert not bad, "%s still tells a person with no serger to %s" % (gname, ", ".join(bad))
     # the stamp code covers this garment's selected design only: editing the vest does not
     # date the shirt, and two versions of the vest get different codes and their own folder
     G.version = D["version"]

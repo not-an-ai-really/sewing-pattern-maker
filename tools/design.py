@@ -96,6 +96,9 @@ TAKES = {
     "jacket": {"collar": ["point", "stand", "none"]},
     "summer_jacket": {"collar": ["point", "stand", "none"]},
     "shirt": {"collar": ["classic", "band"]},
+    "womens_shirt": {"sleeve": ["long_cuff", "three_quarter", "short"], "collar": ["classic", "band"]},
+    "sweatshirt": {"sleeve": ["long_band", "short"]},                     # rib bands (more_garments.py)
+    "hoodie": {"sleeve": ["long_band", "short"]},
 }
 
 
@@ -123,9 +126,10 @@ OPTIONS = {
     ],
 }
 _TROUSERS = [
-    ("back_pockets", "Back welt pockets", "bool", True, None),
+    ("back_pockets", "Back pockets", "bool", True, None),
     ("belt_loops", "Belt loops", "bool", True, None),
 ]
+_JEANS = list(_TROUSERS) + [("coin_pocket", "Coin pocket", "bool", True, None)]
 _WORK_COAT = [
     ("chest_pockets", "Chest pockets", "bool", True, None),
     ("chest_flaps", "Flaps on the chest pockets", "bool", True, None),
@@ -148,6 +152,7 @@ OPTIONS.update({
     ],
     "pants": list(_TROUSERS),
     "shorts": list(_TROUSERS),
+    "jeans": list(_JEANS),
     "sport_coat": [
         ("chest_pocket", "Chest welt pocket", "bool", True, None),
         ("flaps", "Flaps on the hip pockets", "bool", True, None),
@@ -175,6 +180,20 @@ OPTIONS.update({
         ("patch_pockets", "Patch pockets at the hip", "bool", False, None),
     ],
     "womens_pants": [("drawstring", "Drawstring (with the elastic)", "bool", True, None)],
+    "womens_shirt": [
+        ("collar", "Collar", "choice", "classic", takes("womens_shirt", "collar")),
+        ("sleeves", "Sleeves", "choice", "long_cuff", takes("womens_shirt", "sleeve")),
+    ],
+    "sweatshirt": [
+        ("sleeves", "Sleeves", "choice", "long_band", takes("sweatshirt", "sleeve")),
+        ("pocket", "Kangaroo pocket", "bool", False, None),
+        ("stretch", "Knit stretch (%)", "int", 25, (15, 100)),
+    ],
+    "hoodie": [
+        ("sleeves", "Sleeves", "choice", "long_band", takes("hoodie", "sleeve")),
+        ("pocket", "Kangaroo pocket", "bool", True, None),
+        ("stretch", "Knit stretch (%)", "int", 25, (15, 100)),
+    ],
 })
 WHEN = {"vest": {"buttons": ("closure", "buttons"), "flaps": ("lower_pockets", True)},
         "jacket": {"flaps": ("lower_pockets", True)},

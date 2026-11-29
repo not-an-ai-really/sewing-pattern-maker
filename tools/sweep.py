@@ -150,7 +150,7 @@ def piece_problems(G, pc):
         room = width / 2 - RES * (GAP if how == "fold" else 2 * GAP) - RES
         if across > room:
             out.append("%s: %.0f mm across the grain, even %.0f mm wide %s folded takes only %.0f" % (
-                pc.ref, across, fab, width, room))
+                pc.ref, across, width, fab, room))
     boxes = []
     for mk in design.marks(pc):
         c = design.mark_clearance(pc, mk)

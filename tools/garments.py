@@ -25,7 +25,7 @@ from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_
                       hline_inside, rect, rounded_rect_bottom, mirror_x, Outline, Piece,
                       Garment, GARMENT_BLOCK, body_block, armhole_notch, sleeve_base,
                       one_piece_sleeve, two_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
-                      sleeve_size, SLEEVE_WORDS)
+                      sleeve_size, SLEEVE_WORDS, finish)
 from fit import scaled_ease, extra
 import design
 
@@ -168,7 +168,7 @@ def sleeve_with_end(G, T, b, m, kind, arm, widths, short_len, B, cap_ease, SA, H
     return sl, s, None
 
 
-def sleeve_end_steps(G, end, when):
+def sleeve_end_steps(G, end, when, m=None):
     """The steps of a cuff or band: when="before" (cuff placket and pleats, sewn flat before
     the sleeve is set in) or "after" (the cuff or band, once the underarm seam is sewn)."""
     if not end:
@@ -205,7 +205,7 @@ def sleeve_end_steps(G, end, when):
                 "open. Fold it in half lengthwise, wrong sides together, raw edges matching." % bd.ref,
                 ("Pin the band to the sleeve end on the right side, raw edges together, its seam on the "
                  "underarm seam and the U notch opposite; stretch the band to fit as you sew at 10 mm with "
-                 "a stretch stitch or a serger.") if end["knit"] else
+                 "%s." % finish(m, "stretch")) if end["knit"] else
                 ("Gather the sleeve end with two rows of long stitches until it is as long as the band. "
                  "Pin the band to it on the right side, raw edges together, its seam on the underarm seam "
                  "and the U notch opposite, and sew at 10 mm."),
@@ -213,7 +213,7 @@ def sleeve_end_steps(G, end, when):
                sew=[[(bd, "end")], [(bd, "sleeve edge"), (sl, "hem")]])
 
 
-def added_patch_pockets(G, T, fr, x, y, w, h, n, name, where, top=30.0, r=14.0):
+def added_patch_pockets(G, T, fr, x, y, w, h, n, name, where, top=30.0, r=14.0, m=None):
     """A patch pocket the standard design does not have: its placement on `fr`, the piece,
     and its own sewing step (so call this where that step belongs in the order). On a
     piece too small for it, it moves toward x = 0 and down, then gets smaller (fit_inside)."""
@@ -226,17 +226,19 @@ def added_patch_pockets(G, T, fr, x, y, w, h, n, name, where, top=30.0, r=14.0):
     fr.texts.append((P(x + 6, y + 24), name, 11, 0))
     pk = G.add(patch_pocket(T, name, w, h, r, top, [("self", n, "single" if n == 1 else "two")]))
     G.step(name.capitalize() + ("s" if n > 1 else ""),
-           [POCKET_HOW[0] % (pk.ref if n == 1 else "each " + pk.ref), POCKET_HOW[1],
+           [pocket_how(m)[0] % (pk.ref if n == 1 else "each " + pk.ref), pocket_how(m)[1],
             "Pin %s on the %s placement %s and edgestitch the sides and bottom; reinforce the top "
             "corners with small triangles." % ("it" if n == 1 else "them", name, where)],
            sew=[[(pk, "edge")]], show=[fr])
     return pk
 
 
-POCKET_HOW = ["Overlock the top edge of %s. Fold the top facing to the RIGHT side along the fold "
-              "line and stitch its sides at 10 mm; turn it right side out.",
-              "Press the remaining 10 mm allowances under (run a gathering stitch round the "
-              "curves to ease them flat)."]
+def pocket_how(m=None):
+    """How to make a patch pocket, finished the way this machine can."""
+    return ["%s the top edge of %%s. Fold the top facing to the RIGHT side along the fold "
+            "line and stitch its sides at 10 mm; turn it right side out." % finish(m, "Seam"),
+            "Press the remaining 10 mm allowances under (run a gathering stitch round the "
+            "curves to ease them flat)."]
 
 
 # ================================================================== T-SHIRT
@@ -247,6 +249,52 @@ def neckband_ratio(stretch):
     usual cotton jersey) -> 0.85, 60% and more -> 0.80."""
     s = max(20.0, min(60.0, float(stretch)))
     return 0.90 - (s - 20.0) / 15.0 * 0.05 if s <= 35.0 else 0.85 - (s - 35.0) / 25.0 * 0.05
+
+
+def knit_neckband(G, T, b, fr, bk, stretch, fabric="self", name="NECKBAND"):
+    """A folded knit neckband, a shared part (the T-shirt, the sweatshirt): half band on the
+    fold at CF, seam at CB, shorter than the neckline so it hugs (neckband_ratio of the knit's
+    stretch); Q notches halfway, and the neckline's own Q mark on the front (or the back).
+    Returns (band, half neckline, ratio, half band length)."""
+    NLh = plen(b["back_neck"]) + plen(b["front_neck"])
+    nbr = neckband_ratio(stretch)
+    Lh, bw = nbr * NLh, 18.0
+    nb = G.add(rect_piece(T, name, Lh, 2 * bw, [(fabric, 1, "fold")], sa=10.0,
+                          edges=("long edge", "cb end", "long edge", "cf"), vertical=True,
+                          info=["fold lengthwise; stretch runs along the band"]))
+    nb.sa[3] = 0.0
+    nb.fold = [(P(0, 2 * bw), P(0, 0))]
+    nb.refresh()
+    nb.lines.append(([P(0, bw), P(Lh, bw)], "fold"))
+    nb.grain = (P(Lh * 0.7, 4), P(Lh * 0.7, 2 * bw - 4))
+    nb.label_at = P(Lh * 0.42, bw)
+    nb.notch(P(Lh / 2, 0), "Q")
+    nb.notch(P(Lh / 2, 2 * bw), "Q")
+    # neckline quarter mark (half of the half-neckline from CF): on the front from CF to the
+    # shoulder, then on the back from its own shoulder point
+    Lfn = plen(b["front_neck"])
+    if NLh / 2 < Lfn - 1:
+        fr.notch(point_at(list(reversed(b["front_neck"])), NLh / 2), "Q")
+    else:
+        bk.notch(point_at(b["back_neck"], max(0.0, NLh / 2 - Lfn)), "Q")
+    return nb, NLh, nbr, Lh
+
+
+def neckband_steps(G, nb, fr, bk, garment="shirt"):
+    """The two steps of a knit_neckband()."""
+    G.step("Make the neckband",
+           ["Fold %s right sides together, short ends matching, and sew the CB end at 10 mm "
+            "to make a ring. Finger-press open." % nb.ref,
+            "Fold the ring in half lengthwise, wrong sides together, so the long raw edges meet."],
+           sew=[[(nb, "cb end")]])
+    G.step("Sew the neckband on",
+           ["Mark the ring in quarters: band seam = CB, fold opposite = CF, the two Q notches "
+            "between. Mark the neckline the same way: CB, CF and the Q notches on %s." % fr.ref,
+            "Pin the band to the right side of the neckline with all raw edges together, "
+            "matching the quarter marks. The band is shorter than the neckline: stretch the "
+            "BAND (not the neckline) to fit between pins and sew at 10 mm.",
+            "Press the allowance toward the %s; optionally topstitch 6 mm from the seam." % garment],
+           sew=[[(nb, "long edge"), (fr, "neck"), (bk, "neck")]])
 
 
 def make_tee(m):
@@ -310,29 +358,7 @@ def make_tee(m):
                                   {"short": B - 30, "three_quarter": B - 55, "long": m.get("wrist", 170.0) + 50},
                                   240.0, B, 0.0, SA, HEM, [("self", 2, "pair")], elbow=False, knit=stretch / 100.0)
 
-    # neckband: half band on the fold at CF, seam at CB; shorter than the neckline so it hugs
-    # (85% for a usual jersey: neckband_ratio)
-    NLh = plen(b["back_neck"]) + plen(b["front_neck"])
-    nbr = neckband_ratio(stretch)
-    Lh, bw = nbr * NLh, 18.0
-    nb = G.add(rect_piece(T, "NECKBAND", Lh, 2 * bw, [("self", 1, "fold")], sa=10.0,
-                          edges=("long edge", "cb end", "long edge", "cf"), vertical=True,
-                          info=["fold lengthwise; stretch runs along the band"]))
-    nb.sa[3] = 0.0
-    nb.fold = [(P(0, 2 * bw), P(0, 0))]
-    nb.refresh()
-    nb.lines.append(([P(0, bw), P(Lh, bw)], "fold"))
-    nb.grain = (P(Lh * 0.7, 4), P(Lh * 0.7, 2 * bw - 4))
-    nb.label_at = P(Lh * 0.42, bw)
-    nb.notch(P(Lh / 2, 0), "Q")
-    nb.notch(P(Lh / 2, 2 * bw), "Q")
-    # neckline quarter mark (half of the half-neckline from CF): on the front from CF to the
-    # shoulder, then on the back from its own shoulder point
-    Lfn = plen(b["front_neck"])
-    if NLh / 2 < Lfn - 1:
-        fr.notch(point_at(list(reversed(b["front_neck"])), NLh / 2), "Q")
-    else:
-        bk.notch(point_at(b["back_neck"], max(0.0, NLh / 2 - Lfn)), "Q")
+    nb, NLh, nbr, Lh = knit_neckband(G, T, b, fr, bk, stretch)
 
     G.check("tee shoulder back vs front", bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
     G.check("tee side seam back vs front", bk.edge_len("side"), fr.edge_len("side"), 2)
@@ -345,15 +371,15 @@ def make_tee(m):
                   ("sleeve length from shoulder", send["length"] if send else s["SL"]), ("neckline", 2 * NLh)]
     G.notions = ["ballpoint or stretch machine needle (75/11 or 80/12)",
                  "%.0f mm of 6 mm clear elastic or stay tape for the shoulders" % (2 * bk.edge_len("shoulder") + 40),
-                 "polyester thread (a serger is optional: every seam is 10 mm)"]
+                 "polyester thread" + ("" if (m.get("_machine") or {}).get("serger") else
+                                       " (the seams are zigzagged and trimmed)")]
     G.prep = ["Pre-wash and dry the knit the way you will launder the shirt.",
-              "Use a narrow zigzag (0.5 x 2.5 mm), a stretch stitch, or a serger for every seam "
-              "so the seams stretch with the fabric."]
+              "Use %s for every seam so the seams stretch with the fabric." % finish(m, "stretch")]
 
     if opt["chest_pocket"]:
         added_patch_pockets(G, T, fr, 70.0, sd - 55, 105.0, 120.0, 1, "CHEST POCKET",
                             "(the wearer's LEFT chest only; stabilise the top edge with a strip of "
-                            "fusible so the knit does not stretch)", top=25.0, r=10.0)
+                            "fusible so the knit does not stretch)", top=25.0, r=10.0, m=m)
     G.step("Stabilise the shoulders",
            ["Cut two strips of clear elastic or stay tape the length of the shoulder seam."],
            sew=[[(fr, "shoulder")], [(bk, "shoulder")]])
@@ -362,19 +388,7 @@ def make_tee(m):
             "laying the elastic over the seam line so it is caught in the stitching." % (fr.ref, bk.ref),
             "Press the allowances toward the back."],
            sew=[[(fr, "shoulder"), (bk, "shoulder")]])
-    G.step("Make the neckband",
-           ["Fold %s right sides together, short ends matching, and sew the CB end at 10 mm "
-            "to make a ring. Finger-press open." % nb.ref,
-            "Fold the ring in half lengthwise, wrong sides together, so the long raw edges meet."],
-           sew=[[(nb, "cb end")]])
-    G.step("Sew the neckband on",
-           ["Mark the ring in quarters: band seam = CB, fold opposite = CF, the two Q notches "
-            "between. Mark the neckline the same way: CB, CF and the Q notches on %s." % fr.ref,
-            "Pin the band to the right side of the neckline with all raw edges together, "
-            "matching the quarter marks. The band is shorter than the neckline: stretch the "
-            "BAND (not the neckline) to fit between pins and sew at 10 mm.",
-            "Press the allowance toward the shirt; optionally topstitch 6 mm from the seam."],
-           sew=[[(nb, "long edge"), (fr, "neck"), (bk, "neck")]])
+    neckband_steps(G, nb, fr, bk)
     G.step("Set in the sleeves (flat)",
            ["Pin %s to the armhole right sides together: notch D to the shoulder seam, "
             "single notch B to the front, double notch C to the back." % sl.ref,
@@ -387,8 +401,7 @@ def make_tee(m):
     sleeve_end_steps(G, send, "after")
     G.step("Hems",
            ["Press 25 mm up on the %s along the HEM LINE." % ("body" if send else "sleeves and body"),
-            "Stitch 20 mm from the fold with a twin needle or a long narrow zigzag, from the "
-            "right side."],
+            "Stitch 20 mm from the fold with %s, from the right side." % finish(m, "hem")],
            sew=([] if send else [[(sl, "hem")]]) + [[(fr, "hem"), (bk, "hem")]])
     return G
 
@@ -496,61 +509,7 @@ def make_shirt(m):
     fr.info = ["buttonholes (vertical, on CF): wearer's LEFT front",
                "buttons on CF: RIGHT front"]
 
-    # ---- COLLAR STAND (on fold at CB)
-    Lb, Lf = plen(b["back_neck"]), plen(b["front_neck"])
-    NLh = Lb + Lf
-    Ls = NLh + ext
-    hs_cb, hs_f, rise = 32.0, 28.0, 14.0
-    ts = np.linspace(0, 1, 80)
-    raw = [P(t, -rise * max(0.0, (t - 0.4) / 0.6) ** 2) for t in ts]
-    k = 1.0
-    for _ in range(30):
-        neck = [P(q[0] * Ls * k, q[1]) for q in raw]
-        k *= Ls / plen(neck)
-    neck = [P(q[0] * Ls * k, q[1]) for q in raw]
-    top = [q + P(0, -(hs_cb + (hs_f - hs_cb) * t)) for q, t in zip(neck, ts)]
-    o = Outline(neck[0])
-    o.path(neck, NSA, "neck")
-    o.path(cubic(neck[-1], neck[-1] + P(12, -3), top[-1] + P(12, 3), top[-1], 10), NSA, "front end")
-    o.path(list(reversed(top)), NSA, "top")
-    st = G.add(Piece.build(T, "COLLAR STAND", o, 0, [("self", 2, "fold"), ("interfacing", 1, "fold")],
-                           close_edge="cb", fold=[(top[0], neck[0])],
-                           info=["outer stand interfaced; band extends %.0f mm past CF" % ext]))
-    cf_i = int(np.argmin([abs(plen(neck[:i + 1]) - NLh) for i in range(len(neck))]))
-    st.notch(point_at(neck, Lb), "E")
-    st.notch(neck[cf_i], "N")
-    st.notch(top[cf_i], "M")
-    st.texts.append((point_at(neck, Lb) + P(-35, -8), "SHOULDER", 10, 0))
-    st.lines.append(([top[0] + P(0, 0), top[cf_i]], "ref"))
-    st.grain = (P(25, -hs_cb + 6), P(25, -6))
-    st.label_at = P(Ls * 0.5, -hs_cb * 0.55)
-    Ltop = plen(top[:cf_i + 1])
-    # buttonhole on the stand (left) / button (right)
-    st.holes.append((P(NLh - 2, -hs_f * 0.5 - 7), P(NLh + 14, -hs_f * 0.5 - 7)))
-    st.buttons.append((P(NLh, -hs_f * 0.5 - 7), 5.5))
-
-    # ---- COLLAR (on fold at CB)
-    tc = np.linspace(0, 1, 60)
-    raw = [P(t, -8 * max(0.0, (t - 0.5) / 0.5) ** 2) for t in tc]
-    k = 1.0
-    for _ in range(30):
-        edge = [P(q[0] * Ltop * k, q[1]) for q in raw]
-        k *= Ltop / plen(edge)
-    edge = [P(q[0] * Ltop * k, q[1]) for q in raw]
-    hc = 45.0
-    CP = edge[-1] + P(24, -74)
-    with G.feature(has_collar):
-        o = Outline(edge[0])
-        o.path(edge, NSA, "neck")
-        o.to(CP, NSA, "end")
-        o.path(catmull([CP, P(Ltop * 0.55, -hc - 3), P(0, -hc)], 14), NSA, "outer")
-        co = G.add(Piece.build(T, "COLLAR", o, 0, [("self", 2, "fold"), ("interfacing", 1, "fold")],
-                               close_edge="cb", fold=[(P(0, -hc), edge[0])],
-                               info=["upper collar interfaced"]))
-        co.notch(point_at(edge, Lb * Ltop / NLh), "E")
-        co.notch(edge[-1], "M")
-        co.grain = (P(30, -hc + 8), P(30, -8))
-        co.label_at = P(Ltop * 0.5, -hc * 0.5)
+    st, co, Ltop, NLh, Lb = shirt_collar(G, T, b, NSA, ext, has_collar)
 
     # ---- SLEEVE: short and hemmed, or long with the shared barrel cuff (sleeve_with_end)
     B = m["bicep"] + 100
@@ -636,6 +595,104 @@ def make_shirt(m):
             "Press the INNER yoke's shoulder allowances under 15 mm, lay the folds over the "
             "seams on the inside, pin, and edgestitch from the outside through all layers."],
            sew=[[(yk, "shoulder"), (fr, "shoulder")]])
+    shirt_collar_steps(G, st, co, has_collar, fr, yk)
+    sleeve_end_steps(G, end, "before")
+    G.step("Set in the sleeves (flat)",
+           ["Pin %s to the armhole right sides together: D to the shoulder seam, single B to "
+            "the front, double C to the back; ease the cap between B and C. Sew at 15 mm." % sl.ref,
+            "Flat-fell (trim the sleeve allowance to 6 mm, fold the body allowance over it, "
+            "stitch flat) or %s; press toward the body." % finish(m, "seam")],
+           sew=[[(sl, "cap"), (fr, "armhole"), (yk, "armhole"), (bk, "armhole")]])
+    G.step("Side seams and underarms in one",
+           ["Right sides together, sew from the %s edge through the underarm to the hem at "
+            "15 mm, matching the armhole seams and the A notches; %s." % (
+                "sleeve hem" if short_sl else "cuff", finish(m, "unlined"))],
+           sew=[[(fr, "side"), (bk, "side")], [(sl, "underarm front"), (sl, "underarm back")]])
+    sleeve_end_steps(G, end, "after")
+    G.step("Hems" if short_sl else "Hem",
+           ["Turn the curved hem up 5 mm and again 5 mm (a narrow double hem) and stitch, "
+            "folding the button band ends neatly at the front.",
+            short_sl and "Sleeves: press 25 mm up on the HEM LINE, turn the raw edge under 10 mm and stitch."],
+           sew=[[(fr, "hem"), (bk, "hem")]] + ([[(sl, "hem")]] if short_sl else []))
+    G.step("Buttons and buttonholes",
+           ["Work the buttonholes with %s." % finish(m, "buttonhole"),
+            "Vertical buttonholes on the CF of the wearer's LEFT front where marked, plus one "
+            "horizontal hole on the left end of the stand%s." % ("" if short_sl else " and one on each cuff"),
+            "Sew the buttons to the RIGHT front's CF%s opposite the "
+            "holes. Press the whole shirt." % (" and the stand" if short_sl else ", the stand, and the cuffs")],
+           show=[fr, st, cuff])
+    return G
+
+
+# ================================================================== VEST
+
+def shirt_collar(G, T, b, NSA, ext, has_collar=True):
+    """The shirt's collar on a stand, a shared part (the shirt, the women's shirt): a COLLAR
+    STAND on the fold at CB whose neck edge runs from CB past the CF to the front edge (ext mm
+    beyond it), with its buttonhole and button, and a COLLAR on its top edge between the CF
+    marks (M), when has_collar (a band collar is the stand alone). Returns (stand, collar,
+    the stand's top from CB to CF, the half neckline, the back neck).
+    """
+    Lb, Lf = plen(b["back_neck"]), plen(b["front_neck"])
+    NLh = Lb + Lf
+    Ls = NLh + ext
+    hs_cb, hs_f, rise = 32.0, 28.0, 14.0
+    ts = np.linspace(0, 1, 80)
+    raw = [P(t, -rise * max(0.0, (t - 0.4) / 0.6) ** 2) for t in ts]
+    k = 1.0
+    for _ in range(30):
+        neck = [P(q[0] * Ls * k, q[1]) for q in raw]
+        k *= Ls / plen(neck)
+    neck = [P(q[0] * Ls * k, q[1]) for q in raw]
+    top = [q + P(0, -(hs_cb + (hs_f - hs_cb) * t)) for q, t in zip(neck, ts)]
+    o = Outline(neck[0])
+    o.path(neck, NSA, "neck")
+    o.path(cubic(neck[-1], neck[-1] + P(12, -3), top[-1] + P(12, 3), top[-1], 10), NSA, "front end")
+    o.path(list(reversed(top)), NSA, "top")
+    st = G.add(Piece.build(T, "COLLAR STAND", o, 0, [("self", 2, "fold"), ("interfacing", 1, "fold")],
+                           close_edge="cb", fold=[(top[0], neck[0])],
+                           info=["outer stand interfaced; band extends %.0f mm past CF" % ext]))
+    cf_i = int(np.argmin([abs(plen(neck[:i + 1]) - NLh) for i in range(len(neck))]))
+    st.notch(point_at(neck, Lb), "E")
+    st.notch(neck[cf_i], "N")
+    st.notch(top[cf_i], "M")
+    st.texts.append((point_at(neck, Lb) + P(-35, -8), "SHOULDER", 10, 0))
+    st.lines.append(([top[0] + P(0, 0), top[cf_i]], "ref"))
+    st.grain = (P(25, -hs_cb + 6), P(25, -6))
+    st.label_at = P(Ls * 0.5, -hs_cb * 0.55)
+    Ltop = plen(top[:cf_i + 1])
+    # buttonhole on the stand (left) / button (right)
+    st.holes.append((P(NLh - 2, -hs_f * 0.5 - 7), P(NLh + 14, -hs_f * 0.5 - 7)))
+    st.buttons.append((P(NLh, -hs_f * 0.5 - 7), 5.5))
+
+    # ---- COLLAR (on fold at CB)
+    tc = np.linspace(0, 1, 60)
+    raw = [P(t, -8 * max(0.0, (t - 0.5) / 0.5) ** 2) for t in tc]
+    k = 1.0
+    for _ in range(30):
+        edge = [P(q[0] * Ltop * k, q[1]) for q in raw]
+        k *= Ltop / plen(edge)
+    edge = [P(q[0] * Ltop * k, q[1]) for q in raw]
+    hc = 45.0
+    CP = edge[-1] + P(24, -74)
+    with G.feature(has_collar):
+        o = Outline(edge[0])
+        o.path(edge, NSA, "neck")
+        o.to(CP, NSA, "end")
+        o.path(catmull([CP, P(Ltop * 0.55, -hc - 3), P(0, -hc)], 14), NSA, "outer")
+        co = G.add(Piece.build(T, "COLLAR", o, 0, [("self", 2, "fold"), ("interfacing", 1, "fold")],
+                               close_edge="cb", fold=[(P(0, -hc), edge[0])],
+                               info=["upper collar interfaced"]))
+        co.notch(point_at(edge, Lb * Ltop / NLh), "E")
+        co.notch(edge[-1], "M")
+        co.grain = (P(30, -hc + 8), P(30, -8))
+        co.label_at = P(Ltop * 0.5, -hc * 0.5)
+    return st, co, Ltop, NLh, Lb
+
+
+def shirt_collar_steps(G, st, co, has_collar, fr, back):
+    """The steps of a shirt_collar(): the collar into the stand (or the band alone), then the
+    stand onto the neckline (back: the piece with the back neckline, the yoke or the back)."""
     if has_collar:
         G.step("Make the collar",
                ["Put the two %s pieces right sides together (interfaced one on top) and sew the "
@@ -663,35 +720,8 @@ def make_shirt(m):
             "Press the allowance into the stand. Turn the interfaced stand's neck edge under "
             "10 mm, bring it to the outside just covering the stitching, and edgestitch all "
             "around the stand."],
-           sew=[[(st, "neck"), (fr, "neck"), (yk, "neck")]])
-    sleeve_end_steps(G, end, "before")
-    G.step("Set in the sleeves (flat)",
-           ["Pin %s to the armhole right sides together: D to the shoulder seam, single B to "
-            "the front, double C to the back; ease the cap between B and C. Sew at 15 mm." % sl.ref,
-            "Flat-fell (trim the sleeve allowance to 6 mm, fold the body allowance over it, "
-            "stitch flat) or overlock; press toward the body."],
-           sew=[[(sl, "cap"), (fr, "armhole"), (yk, "armhole"), (bk, "armhole")]])
-    G.step("Side seams and underarms in one",
-           ["Right sides together, sew from the %s edge through the underarm to the hem at "
-            "15 mm, matching the armhole seams and the A notches; flat-fell or overlock." % (
-                "sleeve hem" if short_sl else "cuff")],
-           sew=[[(fr, "side"), (bk, "side")], [(sl, "underarm front"), (sl, "underarm back")]])
-    sleeve_end_steps(G, end, "after")
-    G.step("Hems" if short_sl else "Hem",
-           ["Turn the curved hem up 5 mm and again 5 mm (a narrow double hem) and stitch, "
-            "folding the button band ends neatly at the front.",
-            short_sl and "Sleeves: press 25 mm up on the HEM LINE, turn the raw edge under 10 mm and stitch."],
-           sew=[[(fr, "hem"), (bk, "hem")]] + ([[(sl, "hem")]] if short_sl else []))
-    G.step("Buttons and buttonholes",
-           ["Vertical buttonholes on the CF of the wearer's LEFT front where marked, plus one "
-            "horizontal hole on the left end of the stand%s." % ("" if short_sl else " and one on each cuff"),
-            "Sew the buttons to the RIGHT front's CF%s opposite the "
-            "holes. Press the whole shirt." % (" and the stand" if short_sl else ", the stand, and the cuffs")],
-           show=[fr, st, cuff])
-    return G
+           sew=[[(st, "neck"), (fr, "neck"), (back, "neck")]])
 
-
-# ================================================================== VEST
 
 def stand_collar(G, T, b, NSA, stand=65.0):
     """Stand-up collar, outer + inner, each cut on the fold; neck edge = CB to CF."""
@@ -868,7 +898,7 @@ def make_vest(m):
     o.to(b["hps"], SA, "shoulder")
     o.path(b["front_neck"], NSA, "neck")
     ff = G.add(Piece.build(T, "FRONT FACING", o, NSA, [("self", 2, "pair"), ("interfacing", 2, "pair")],
-                           info=["inner edge: overlock, no SA"]))
+                           info=["inner edge: %s, no SA" % finish(m, "facing")]))
     if ext and collar != "none":
         ff.notch(P(0, b["fnd"]), "N")
     ff.grain = (P(fw / 2, b["fnd"] + 60), P(fw / 2, hy - 60))
@@ -882,7 +912,7 @@ def make_vest(m):
     o.to(s40, SA, "shoulder")
     o.path(inner_b, 0, "inner")
     nf = G.add(Piece.build(T, "BACK NECK FACING", o, 0, [("self", 1, "fold"), ("interfacing", 1, "fold")],
-                           close_edge="cb", fold=[(P(0, 90), b["nape"])], info=["inner edge: overlock"]))
+                           close_edge="cb", fold=[(P(0, 90), b["nape"])], info=["inner edge: %s" % finish(m, "facing")]))
     nf.grain = (P(25, 35), P(25, 80))
     nf.label_at = P(70, 55)
 
@@ -930,7 +960,7 @@ def make_vest(m):
         fuse = "ONE %s (the %s collar), %s" % (co.ref, "outer" if collar == "stand" else "upper", fuse)
     first = ["Fuse interfacing to %s." % fuse,
              "Staystitch the necklines of %s and %s at 8 mm." % (bk.ref, fr.ref),
-             "Overlock or zigzag the inner (free) edges of the facings."]
+             "%s the inner (free) edges of the facings." % finish(m, "Seam")]
     if not zipped:
         first.append("Mark the buttonholes and buttons on the fronts.")
     G.step("Interface, staystitch, finish edges", first,
@@ -939,7 +969,7 @@ def make_vest(m):
     made_one = False
     if chest:
         G.step("Chest pocket",
-               [POCKET_HOW[0] % cp.ref, POCKET_HOW[1],
+               [pocket_how(m)[0] % cp.ref, pocket_how(m)[1],
                 "Pin it on the LEFT front (lay the front right side up with the CF on your left) on "
                 "the CHEST POCKET placement and edgestitch the sides and bottom; reinforce the top "
                 "corners with small triangles."],
@@ -950,7 +980,7 @@ def make_vest(m):
             body = ["Make the two %s the same way and edgestitch one to each front on the POCKET "
                     "placement." % lp.ref]
         else:
-            body = [POCKET_HOW[0] % ("each " + lp.ref), POCKET_HOW[1],
+            body = [pocket_how(m)[0] % ("each " + lp.ref), pocket_how(m)[1],
                     "Pin one on each front on the POCKET placement and edgestitch the sides and "
                     "bottom; reinforce the top corners with small triangles."]
         G.step("Lower patch pockets", body, sew=[[(lp, "edge")]], show=[fr])
@@ -1016,7 +1046,7 @@ def make_vest(m):
                     [(fr, "neck"), (bk, "neck"), (ff, "neck"), (nf, "neck")]])
     G.step("Side seams",
            ["Sew %s to %s at the sides, right sides together, matching the A notches, 15 mm. "
-            "Press open and overlock each allowance." % (fr.ref, bk.ref)],
+            "Press open and %s each allowance." % (fr.ref, bk.ref, finish(m, "seam"))],
            sew=[[(fr, "side"), (bk, "side")]])
     G.step("Bind the armholes",
            ["Open one fold of the bias tape and sew it to the right side of each armhole along "
@@ -1032,7 +1062,8 @@ def make_vest(m):
            sew=[[(fr, "hem"), (bk, "hem")]])
     if not zipped:
         G.step("Buttonholes and buttons",
-               ["%d horizontal 19 mm buttonholes on the wearer's LEFT front where marked (they "
+               ["Work the buttonholes with %s." % finish(m, "buttonhole"),
+                "%d horizontal 19 mm buttonholes on the wearer's LEFT front where marked (they "
                 "start 3 mm past the CF toward the edge); buttons on the RIGHT front on the CF." % nbut],
                show=[fr])
     return G
@@ -1148,7 +1179,7 @@ def make_jacket(m):
     o.to(b["hps"], SA, "shoulder")
     o.path(b["front_neck"], NSA, "neck")
     ff = G.add(Piece.build(T, "FRONT FACING", o, NSA, [("self", 2, "pair"), ("interfacing", 2, "pair")],
-                           info=["inner edge: overlock, no SA"]))
+                           info=["inner edge: %s, no SA" % finish(m, "facing")]))
     if collar != "none":
         ff.notch(P(0, b["fnd"]), "N")
     ff.lines.append(([P(-ext, hem_y(-ext)), inner[-1]], "fold"))
@@ -1216,7 +1247,7 @@ def make_jacket(m):
         fuse += ", and one of each %s pair" % fp.ref
     G.step("Interface and mark",
            ["Fuse interfacing to %s." % fuse,
-            "Staystitch the necklines at 8 mm. Overlock the facings' inner edges.",
+            "Staystitch the necklines at 8 mm. %s the facings' inner edges." % finish(m, "Seam"),
             "Mark the %sbuttonholes and buttons." % ("pocket placements, " if (lower or chest) else "")],
            sew=[[(ff, "inner")], [(nf, "inner")]], show=[col] if col is not None else [])
     if lower or chest:
@@ -1224,8 +1255,8 @@ def make_jacket(m):
                                              ("%s to the LEFT front (front right side up, CF on "
                                               "your left)" % (cp.ref if cp else ""), chest)) if on)
         G.step("Patch pockets",
-               ["Overlock each pocket's top edge, fold the top facing to the RIGHT side on the fold "
-                "line, stitch the sides at 10 mm, turn, press the 10 mm allowances under.",
+               ["%s each pocket's top edge, fold the top facing to the RIGHT side on the fold "
+                "line, stitch the sides at 10 mm, turn, press the 10 mm allowances under." % finish(m, "Seam"),
                 "Edgestitch %s on the placement%s; bar-tack the top corners." % (
                     where, "s" if (lower and chest) else "")],
                sew=[[(p_, "edge")] for p_ in (lp, cp) if p_ is not None], show=[fr])
@@ -1235,7 +1266,7 @@ def make_jacket(m):
                                 "if you want them closed."],
                sew=[[(fp, "edge")], [(fp, "top")]], show=[fr])
     G.step("Shoulders",
-           ["Sew %s to %s at the shoulders, 15 mm; press open and overlock (or flat-fell)." % (fr.ref, bk.ref),
+           ["Sew %s to %s at the shoulders, 15 mm; press open and %s." % (fr.ref, bk.ref, finish(m, "unlined")),
             "Sew %s to %s at the shoulders the same way." % (ff.ref, nf.ref)],
            sew=[[(fr, "shoulder"), (bk, "shoulder")], [(ff, "shoulder"), (nf, "shoulder")]])
     if collar == "point":
@@ -1282,11 +1313,11 @@ def make_jacket(m):
     G.step("Set in the sleeves (flat)",
            ["Run two rows of long stitches in the cap allowance between B and C. Pin %s to the "
             "armhole right sides together: D to the shoulder seam, B to B, C to C. Pull up the "
-            "ease (15 mm) evenly, sew at 15 mm, overlock, press toward the sleeve." % sl.ref],
+            "ease (15 mm) evenly, sew at 15 mm, %s, press toward the sleeve." % (sl.ref, finish(m, "seam"))],
            sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")]])
     G.step("Side seams and underarms in one",
            ["Sew from the sleeve hem through the underarm to the body hem at 15 mm, matching A "
-            "and the armhole seams. Overlock, press."],
+            "and the armhole seams. %s, press." % finish(m, "Seam")],
            sew=[[(fr, "side"), (bk, "side")], [(sl, "underarm front"), (sl, "underarm back")]])
     G.step("Hems",
            ["Sleeves: press 40 mm up on the HEM LINE, turn the raw edge under 10 mm, stitch.",
@@ -1295,6 +1326,7 @@ def make_jacket(m):
            sew=[[(sl, "hem")], [(fr, "hem"), (bk, "hem")]])
     G.step("Topstitch, buttonholes, buttons",
            ["Topstitch 6 mm round the front edges and neckline.",
+            "Work the buttonholes with %s." % finish(m, "buttonhole"),
             "%s 25 mm horizontal buttonholes on the wearer's LEFT front where marked (they start "
             "3 mm past the CF toward the edge); buttons on the RIGHT front on the CF." % words[nbut].capitalize()],
            show=[fr])
@@ -1791,7 +1823,8 @@ def make_sport_coat(m):
             "machine. Tack the lining to the shoulder pads and underarm seams."],
            sew=[[(lbk, "cb")]])
     G.step("Buttonholes, buttons, press",
-           ["Two 24 mm keyhole buttonholes on the wearer's LEFT front where marked; buttons on "
+           ["Work the buttonholes with %s." % finish(m, "buttonhole"),
+            "Two 24 mm keyhole buttonholes on the wearer's LEFT front where marked; buttons on "
             "the RIGHT front on the CF. Four 15 mm buttons on each cuff vent.",
             "Final press with a press cloth; roll the lapels over your hand and steam them along "
             "the roll line, then let them cool."],
@@ -1801,7 +1834,7 @@ def make_sport_coat(m):
 
 # ================================================================== PANTS
 
-def trouser_draft(m, inseam=None):
+def trouser_draft(m, inseam=None, se0=60.0):
     """The trouser legs, shared by the trousers, the shorts and the trouser muslin: front and
     back side seams, crotch / seat curves and inseams (seam lines, mm, y down from the waist
     seam), the back trued to the front. inseam=<mm> cuts the legs square at that inseam.
@@ -1824,8 +1857,8 @@ def trouser_draft(m, inseam=None):
         return [q for q in pts if q[1] < yhem - 1e-6] + [P(x_at_y(pts, yhem, last=False), yhem)]
 
     # ---- FRONT (side seam on the left, CF on the right; = wearer's RIGHT front as printed)
-    SE0 = 60.0                                 # seat ease as designed (before the fit style)
-    SE = scaled_ease(m, SE0, floor=30.0, extra_name="seat_ease")   # seat ease
+    SE0 = float(se0)                           # seat ease as designed (before the fit style): 60, jeans 35
+    SE = scaled_ease(m, SE0, floor=min(30.0, SE0 * 0.6), extra_name="seat_ease")   # seat ease
     Hf = (S + SE) / 4 - 15
     ext_f = S / 16 + 5
     cf_w = P(Hf - 12, 0)
@@ -1908,35 +1941,51 @@ def trouser_draft(m, inseam=None):
     return dict(S=S, W=W, R=R, band=band, ycl=ycl, yh=yh, yk=yk, yhem_full=yhem_full, yhem=yhem, SE=SE, SE0=SE0, Hf=Hf, ext_f=ext_f, cf_w=cf_w, xc=xc, Kf=Kf, Hmf=Hmf, wf=wf, side_w=side_w, side=side, crotch=crotch, inseam_f=inseam_f, hem_fx=hem_fx, Hb=Hb, ext_b=ext_b, cb_w=cb_w, wb_=wb_, side_wb=side_wb, xcb_=xcb_, Kb=Kb, Hmb=Hmb, sideb=sideb, slope=slope, cbm=cbm, drop=drop, inseamb=inseamb, dart=dart, seat=seat)
 
 
-def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
+def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=False):
     """Flat-front trousers. inseam=<mm> cuts the same draft off above the knee for SHORTS
-    (same waist, pockets, fly and welts; the legs end square at that inseam)."""
+    (same waist, pockets, fly and welts; the legs end square at that inseam). jeans: the same
+    draft closer at the seat, with scoop front pockets and a coin pocket, a back yoke that takes
+    the dart, patch back pockets and flat-felled seams (IMPROVEMENTS.md, 27)."""
     short = inseam is not None
     G = Garment(key, title, prefix,
-                {"self": ("cotton twill, chino, denim, wool flannel or suiting", 1450),
+                {"self": (("denim, 10-14 oz (with 1-2% elastane it fits closer)" if jeans else
+                           "cotton twill, chino, denim, wool flannel or suiting"), 1450),
                  "interfacing": ("medium fusible interfacing", 1120),
                  "pocketing": ("cotton pocketing", 1120)},
-                ("Flat-front shorts, %.0f in inseam: " % (inseam / IN) if short else "Flat-front trousers: ")
-                + "slant front pockets, zip fly, ")
+                ("Five-pocket jeans: scoop front pockets, a coin pocket, " if jeans else
+                 "Flat-front shorts, %.0f in inseam: " % (inseam / IN) if short else "Flat-front trousers: ")
+                + ("" if jeans else "slant front pockets, ") + "zip fly, ")
     opt = design.opts(m, key)
     has_back, has_loops = opt["back_pockets"], opt["belt_loops"]
-    G.blurb += ("%sa two-piece waistband with a CB seam (easy to let out)%s." % (
-        "single-welt back pockets, " if has_back else "", " and seven belt loops" if has_loops else ""))
+    has_coin = jeans and opt.get("coin_pocket", True)
+    G.blurb += ("%s%sa two-piece waistband with a CB seam%s%s." % (
+        "a back yoke, " if jeans else "",
+        ("patch back pockets, " if jeans else "single-welt back pockets, ") if has_back else "",
+        "" if jeans else " (easy to let out)", " and seven belt loops" if has_loops else ""))
+    if jeans and not has_coin:
+        G.blurb = G.blurb.replace("a coin pocket, ", "")
     T = G.title.upper()
-    D = trouser_draft(m, inseam)
+    D = trouser_draft(m, inseam, se0=35.0 if jeans else 60.0)
     G.ease_ref["seat"] = dict(y=D["yh"], ease=D["SE0"])
     (S, W, R, band, ycl, yh, yk, yhem_full, yhem, SE, Hf, ext_f, cf_w, xc, Kf, Hmf, wf, side_w, side,
      crotch, inseam_f, hem_fx) = (D[k] for k in ("S", "W", "R", "band", "ycl", "yh", "yk", "yhem_full",
                                                  "yhem", "SE", "Hf", "ext_f", "cf_w", "xc", "Kf", "Hmf",
                                                  "wf", "side_w", "side", "crotch", "inseam_f", "hem_fx"))
-    SA, WSA, CBSA, HEM = 15.0, 10.0, 25.0, (30.0 if short else 50.0)
+    SA, WSA, CBSA, HEM = 15.0, 10.0, (15.0 if jeans else 25.0), (30.0 if short or jeans else 50.0)
 
     # ---- FRONT (side seam on the left, CF on the right; = wearer's RIGHT front as printed)
-    op_top = side_w + P(42, 0)
-    op_y = 180.0
-    op_bot = P(x_at_y(side, op_y, last=False), op_y)
+    if jeans:                                    # a scoop: down from the waist, round to the side
+        op_top = side_w + P(100, 0)
+        op_y = 75.0
+        op_bot = P(x_at_y(side, op_y, last=False), op_y)
+        opening = cubic(op_top, op_top + P(0, 45), op_bot + P(50, 0), op_bot, 12)
+    else:
+        op_top = side_w + P(42, 0)
+        op_y = 180.0
+        op_bot = P(x_at_y(side, op_y, last=False), op_y)
+        opening = [op_top, op_bot]
     o = Outline(op_top)
-    o.to(op_bot, 10, "pocket opening")
+    o.path(opening[1:], 10, "pocket opening")
     o.path([op_bot] + [q for q in side if q[1] > op_y + 0.5], SA, "side")
     o.to(P(hem_fx, yhem), HEM, "hem")
     o.path(list(reversed(inseam_f)), SA, "inseam")
@@ -1970,12 +2019,34 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
     (Hb, ext_b, cb_w, wb_, side_wb, xcb_, Kb, Hmb, sideb, slope, cbm, drop, inseamb, dart, seat) = (
         D[k] for k in ("Hb", "ext_b", "cb_w", "wb_", "side_wb", "xcb_", "Kb", "Hmb", "sideb", "slope",
                        "cbm", "drop", "inseamb", "dart", "seat"))
-    o = Outline(side_wb)
-    o.path(sideb, SA, "side")
-    o.to(P(inseamb[-1][0], yhem), HEM, "hem")
-    o.path(list(reversed(inseamb)), SA, "inseam")
-    o.path(list(reversed(seat)), CBSA, "seat seam")
-    bk = G.add(Piece.build(T, "BACK", o, WSA, [("self", 2, "pair")], close_edge="waist"))
+    yoke = None
+    if jeans:
+        # five-pocket jeans: the back is cut in two at the yoke, and the yoke carries the dart
+        y_yoke = min(90.0, max(45.0, 0.34 * ycl))
+        p_side = P(x_at_y(sideb, y_yoke, last=False), y_yoke)
+        p_cb = P(x_at_y(seat, y_yoke, last=False), y_yoke)
+        o = Outline(p_side)
+        o.path([p_side] + list(reversed([q for q in sideb if q[1] < y_yoke - 0.5])), SA, "side")
+        o.to(cb_w, WSA, "waist")
+        o.path([cb_w, p_cb], CBSA, "seat seam")
+        yoke = G.add(Piece.build(T, "BACK YOKE", o, SA, [("self", 2, "pair")],
+                                 close_edge="yoke seam"))
+        yoke.grain = (P((p_side[0] + p_cb[0]) / 2, y_yoke - 30),
+                      P((p_side[0] + p_cb[0]) / 2, y_yoke - 6))
+        yoke.label_at = P((p_side[0] + cb_w[0]) / 2, (y_yoke + cb_w[1]) / 2)
+        o = Outline(p_side)
+        o.path([p_side] + [q for q in sideb if q[1] > y_yoke + 0.5], SA, "side")
+        o.to(P(inseamb[-1][0], yhem), HEM, "hem")
+        o.path(list(reversed(inseamb)), SA, "inseam")
+        o.path(list(reversed([p_cb] + [q for q in seat if q[1] > y_yoke + 0.5])), CBSA, "seat seam")
+    else:
+        o = Outline(side_wb)
+        o.path(sideb, SA, "side")
+        o.to(P(inseamb[-1][0], yhem), HEM, "hem")
+        o.path(list(reversed(inseamb)), SA, "inseam")
+        o.path(list(reversed(seat)), CBSA, "seat seam")
+    bk = G.add(Piece.build(T, "BACK", o, WSA, [("self", 2, "pair")],
+                           close_edge="yoke seam" if jeans else "waist"))
     if not short:
         bk.lines.append(([P(xcb_, 30), P(xcb_, yhem - 15)], "crease"))
         bk.texts.append((P(xcb_ + 8, ycl + 200), "CREASE / GRAIN", 12, -90))
@@ -1985,19 +2056,39 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
         x1 = x_at_y(inseamb, y) if y >= ycl + drop else Hb + slope * (y - yh)
         bk.lines.append(([P(x_at_y(sideb, y, last=False), y), P(x1, y)], "ref"))
         bk.texts.append((P(xcb_ - 130, y - 7), t, 11, 0))
+    waist_pc = yoke if jeans else bk                       # the piece with the waist edge + dart
     wdir = unit(cb_w - side_wb)
     dn = np.array([-wdir[1], wdir[0]])
     if dn[1] < 0:
         dn = -dn
     dc = side_wb + wdir * (float(np.hypot(*(cb_w - side_wb))) / 2)
     tip = dc + dn * 110
-    bk.lines.append(([dc - wdir * dart / 2, tip, dc + wdir * dart / 2], "dart"))
-    bk.texts.append((tip + P(6, 10), "DART", 11, 0))
+    waist_pc.lines.append(([dc - wdir * dart / 2, tip, dc + wdir * dart / 2], "dart"))
+    waist_pc.texts.append((tip + P(6, 10), "DART", 11, 0))
     pc_c = dc + dn * 65
-    for off, txt in ((7.5, "WELT STITCH LINE"), (-7.5, "FACING STITCH LINE")) if has_back else ():
-        c = pc_c + dn * off
-        bk.lines.append(([c - wdir * 70, c + wdir * 70], "pocket"))
-    if has_back:
+    pw2 = ph2 = 0.0
+    if jeans:
+        if has_back:
+            # a patch back pocket, placed between the seat seam and the side seam
+            ytop = yh + 55
+            xl = xcb_ + 32.0
+            xr = x_at_y(sideb, ytop + 40, last=False) - 32.0
+            pw2, ph2 = min(140.0, max(90.0, xr - xl)), 150.0
+
+            def _bp(q):
+                return [P(q["x"], q["y"]) + P(dx, dy) for dx, dy in rounded_rect_bottom(q["w"], q["h"], 18.0)]
+            q, _c = fit_inside(bk.seam, _bp, dict(x=xl, y=ytop, w=pw2, h=ph2),
+                               [("x", xl + 55.0), ("y", ytop - 45.0), ("w", 0.55 * pw2),
+                                ("h", 0.55 * ph2)])
+            xl, ytop, pw2, ph2 = q["x"], q["y"], q["w"], q["h"]
+            place = _bp(q)
+            bk.lines.append((place + [place[0]], "place"))
+            bk.texts.append((P(xl + 4, ytop + 16), "BACK POCKET", 10, 0))
+            bk.info.append("back pocket placement %.0f x %.0f" % (pw2, ph2))
+    elif has_back:
+        for off, txt in ((7.5, "WELT STITCH LINE"), (-7.5, "FACING STITCH LINE")):
+            c = pc_c + dn * off
+            bk.lines.append(([c - wdir * 70, c + wdir * 70], "pocket"))
         bk.texts.append((pc_c + dn * 26 - wdir * 70, "WELT POCKET 140 (welt below, facing above)", 10, 0))
     if not short:
         bk.notch(P(x_at_y(sideb, yk, last=False), yk), "K")
@@ -2005,8 +2096,14 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
     bk.notch(P(Hb, yh), "S")
     bk.grain = (P(xcb_, ycl + (40 if short else 400)), P(xcb_, yhem - (40 if short else 200)))
     bk.label_at = P(xcb_ - 30, ycl + 330) if not short else P(xcb_ - 10, (ycl + yhem) / 2 + 20)
-    bk.info = ["CB seat seam: 25 mm SA (let-out)", "dart %.0f x 110" % dart]
-    bk_waist = bk.edge_len("waist") - dart
+    bk.info = ["CB seat seam: 25 mm SA (let-out)"] + ([] if jeans else ["dart %.0f x 110" % dart]) + bk.info
+    if jeans:
+        yoke.info = ["dart %.0f x 110 (the yoke shapes the waist)" % dart]
+    if jeans:
+        G.check("jeans back yoke seam vs yoke", bk.edge_len("yoke seam"), yoke.edge_len("yoke seam"), 1)
+        G.check("jeans yoke + back seat seam = one line", yoke.edge_len("seat seam") + bk.edge_len("seat seam"),
+                plen(seat), 2)
+    bk_waist = waist_pc.edge_len("waist") - dart
 
     # ---- WAISTBAND halves (left ends at the fly edge, right extends under the fly)
     half = W / 2
@@ -2032,7 +2129,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
     ffc = G.add(Piece(T, "FLY FACING", ff_pts, [WSA] + [0] * (n_ff - 2) + [SA],
                       [("self", 1, "single"), ("interfacing", 1, "single")],
                       edges=["waist"] + ["curve"] * (n_ff - 2) + ["cf"],
-                      info=["left front; curved edge overlocked"]))
+                      info=["left front; curved edge %s" % finish(m, "seam")]))
     ffc.grain = (P(-15, 20), P(-15, 170))
     ffc.label_at = P(-28, 100)
     ffc.label_rot = -90
@@ -2049,7 +2146,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
     o.to(P(xr, 230), 0, "bottom")
     o.to(P(xr, 0), 0, "inner")
     psp = G.add(Piece.build(T, "POCKET SIDE PIECE", o, WSA, [("self", 2, "pair")], close_edge="waist",
-                            info=["bottom + inner edges overlocked onto the bag"]))
+                            info=["bottom + inner edges %s onto the bag" % finish(m, "seam")]))
     psp.lines.append(([op_top, op_bot], "pocket"))
     psp.notch(op_bot, "P")
     psp.grain = (P(xr - 20, 30), P(xr - 20, 200))
@@ -2082,20 +2179,45 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
     pbf.label_at = P((op_top[0] + xr2) / 2 + 5, 200)
     pbf.label_rot = -90
 
-    with G.feature(has_back):
-        bw_ = G.add(rect_piece(T, "BACK WELT", 180, 50, [("self", 2, "two"), ("interfacing", 2, "two")],
-                               info=["fold lengthwise: 15 mm welt"], fold_line=25, vertical=False))
-        bpf = G.add(rect_piece(T, "BACK POCKET FACING", 180, 70, [("self", 2, "two")],
-                               info=["shows inside the opening"], vertical=False))
-        bpb = G.add(rect_piece(T, "BACK POCKET BAG", 180, 420, [("pocketing", 2, "two")],
-                               info=["fold at the middle: 210 deep"], fold_line=210, vertical=True))
+    cpk = bpk = None
+    if jeans:
+        # a coin pocket: a small patch inside the right front pocket, its bottom caught in the side seam
+        x0, y0 = op_top[0] + 45.0, 16.0
+
+        def _cp(q):
+            return [P(q["x"], q["y"]) + P(dx, dy) for dx, dy in rounded_rect_bottom(q["w"], q["h"], 8.0)]
+        q, c_place = fit_inside(fr.seam, _cp, dict(x=x0, y=y0, w=58.0, h=50.0),
+                                [("x", x0 + 90.0), ("y", y0 + 45.0), ("w", 0.42 * 58.0), ("h", 0.42 * 50.0)])
+        if c_place >= PLACE_MIN:
+            x0, y0 = q["x"], q["y"]
+            cpk = G.add(rect_piece(T, "COIN POCKET", q["w"], q["h"], [("self", 1, "single")], sa=8.0,
+                                   info=["right front, inside the pocket opening"]))
+            cpk.lines.append(([P(0, 12), P(q["w"], 12)], "fold"))
+            cpk.texts.append((P(4, 10), "FOLD LINE", 7, 0))
+            cpk.label_at = P(q["w"] / 2, q["h"] * 0.7)
+            place = _cp(q)
+            fr.lines.append((place + [place[0]], "place"))
+            fr.texts.append((P(x0 + 3, y0 + 14), "COIN", 8, 0))
+    if jeans:
+        if has_back:
+            bpk = G.add(patch_pocket(T, "BACK POCKET", pw2, ph2, 18, 25, [("self", 2, "two")],
+                                     info=["five-pocket jeans"]))
+    else:
+        with G.feature(has_back):
+            bw_ = G.add(rect_piece(T, "BACK WELT", 180, 50, [("self", 2, "two"), ("interfacing", 2, "two")],
+                                   info=["fold lengthwise: 15 mm welt"], fold_line=25, vertical=False))
+            bpf = G.add(rect_piece(T, "BACK POCKET FACING", 180, 70, [("self", 2, "two")],
+                                   info=["shows inside the opening"], vertical=False))
+            bpb = G.add(rect_piece(T, "BACK POCKET BAG", 180, 420, [("pocketing", 2, "two")],
+                                   info=["fold at the middle: 210 deep"], fold_line=210, vertical=True))
     with G.feature(has_loops):
         loops = G.add(rect_piece(T, "BELT LOOP STRIP", 48, 700, [("self", 1, "single")], sa=0.0,
                                  info=["fold in quarters: 12 mm wide; cut 7 x 95 mm"], vertical=True))
 
     # the front side swings out to feed the slant pocket; the few mm are eased onto the back
     # above the P notch (the full-length leg balances most of it back out)
-    G.check("%s side seam front vs back" % key, plen(side), bk.edge_len("side"), 10 if short else 8)
+    G.check("%s side seam front vs back" % key, plen(side),
+            bk.edge_len("side") + (yoke.edge_len("side") if jeans else 0.0), 10 if short else 8)
     G.check("%s inseam front - back (back 0-10 shorter, stretched)" % key,
             fr.edge_len("inseam") - bk.edge_len("inseam"), 5.0, 5.0 if short else 6.0)
     G.check("%s waistband to CF vs front + back waist" % key, half, fr_waist + bk_waist, 3)
@@ -2112,19 +2234,36 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
     G.prep = ["Seam allowances: 15 mm seams, 25 mm on the back seat seam (room to let out), "
               "10 mm waist and pocket edges, 50 mm hems.",
               "The FRONT pattern as printed is the wearer's RIGHT front; its mirror is the left."]
+    if jeans and cpk is None:
+        G.prep.append("The coin pocket is left out: this front is too small for it.")
 
-    G.step("Interface and finish edges",
-           [("Fuse interfacing to %s, %s, %s and both %s." % (wbl.ref, wbr.ref, ffc.ref, bw_.ref)) if has_back
-            else "Fuse interfacing to %s, %s and %s." % (wbl.ref, wbr.ref, ffc.ref),
-            "Overlock the side, inseam and crotch edges of %s and %s, the curved edge of %s, "
-            "and the bottom/inner edges of %s." % (fr.ref, bk.ref, ffc.ref, psp.ref)],
-           sew=[[(fr, "side")], [(fr, "inseam")], [(bk, "side")], [(bk, "inseam")], [(ffc, "curve")]],
-           show=[psp])
+    if jeans:
+        G.step("Interface and finish edges",
+               ["Fuse interfacing to %s, %s and %s." % (wbl.ref, wbr.ref, ffc.ref),
+                "%s the fly facing's curved edge, the crotch edges and the bag pieces. The side "
+                "and inseam edges are flat-felled later, so they are not finished now." % finish(m, "Seam")],
+               sew=[[(ffc, "curve")]], show=[psp])
+    else:
+        G.step("Interface and finish edges",
+               [("Fuse interfacing to %s, %s, %s and both %s." % (wbl.ref, wbr.ref, ffc.ref, bw_.ref)) if has_back
+                else "Fuse interfacing to %s, %s and %s." % (wbl.ref, wbr.ref, ffc.ref),
+                "%s the side, inseam and crotch edges of %s and %s, the curved edge of %s, "
+                "and the bottom/inner edges of %s." % (finish(m, "Seam"), fr.ref, bk.ref, ffc.ref, psp.ref)],
+               sew=[[(fr, "side")], [(fr, "inseam")], [(bk, "side")], [(bk, "inseam")], [(ffc, "curve")]],
+               show=[psp])
     G.step("Back darts",
            ["Sew the dart on each %s from the waist to the point (20 mm wide, 110 long); press "
-            "toward the CB." % bk.ref],
-           show=[bk])
-    if has_back:
+            "toward the CB." % waist_pc.ref],
+           show=[waist_pc])
+    if jeans:
+        if has_back:
+            G.step("Back patch pockets",
+                   ["Fold the top of each %s down 25 mm to the inside and topstitch 12 mm from the "
+                    "fold. Press the 10 mm allowances under." % bpk.ref,
+                    "Pin them on the BACK POCKET placements, top and sides matching, and topstitch "
+                    "2 mm from the edge round the sides and bottom; bar-tack the top corners."],
+                   sew=[[(bpk, "edge")]], show=[bk, bpk])
+    elif has_back:
         G.step("Back welt pockets",
                ["Fold %s lengthwise wrong sides together. On the back's right side lay it BELOW "
                 "the welt line, raw edges up, and stitch on the WELT STITCH LINE (140 mm, "
@@ -2137,9 +2276,9 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
                 "the end triangles. Fold the bag up, sew its free end to the welt allowance, sew "
                 "the sides, and topstitch or bar-tack the welt ends."],
                show=[bk, bw_, bpf, bpb])
-    G.step("Slant front pockets",
+    G.step("Scoop front pockets" if jeans else "Slant front pockets",
            ["Lay %s right side up on %s, side and waist edges matching, and edgestitch its "
-            "overlocked bottom and inner edges to the bag." % (psp.ref, pbu.ref),
+            "finished bottom and inner edges to the bag." % (psp.ref, pbu.ref),
             "Sew %s to the front's pocket opening right sides together at 10 mm. Understitch, "
             "turn to the inside, press, topstitch 8 mm." % pbf.ref,
             "Lay the under bag behind it, P notches and waist matching, and sew the two bag "
@@ -2148,6 +2287,12 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
             "bar-tack the top and bottom (P) of the opening."],
            sew=[[(fr, "pocket opening"), (pbf, "pocket opening")], [(pbf, "bottom"), (pbu, "bottom")]],
            show=[psp])
+    if jeans and cpk is not None:
+        G.step("Coin pocket",
+               ["Fold the top of %s down 12 mm and topstitch. Pin it on the COIN placement of %s, "
+                "inside the pocket opening, raw side edges matching; edgestitch round the sides "
+                "and bottom." % (cpk.ref, fr.ref)],
+               sew=[[(cpk, "top")]], show=[fr, cpk])
     G.step("Fly facing (left front)",
            ["Sew %s to the LEFT front's CF edge right sides together, from the waist to the Z "
             "notch, 15 mm. Understitch and fold it to the inside." % ffc.ref],
@@ -2157,7 +2302,8 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
             "inseam point, 15 mm; stitch it twice."],
            sew=[[(fr, "crotch")]])
     G.step("Zip and fly shield (right front)",
-           ["Fold %s lengthwise wrong sides together and overlock its long raw edges together." % fs.ref,
+           ["Fold %s lengthwise wrong sides together and %s its long raw edges together." % (
+               fs.ref, finish(m, "seam")),
             "On the RIGHT front press the CF allowance under 12 mm (3 mm proud of the seam "
             "line). Lay the zip under the fold with the teeth beside it and the stop at Z, the "
             "shield under the zip; edgestitch through front, tape and shield.",
@@ -2168,12 +2314,16 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
            sew=[[(fr, "cf")]], show=[fs, ffc])
     G.step("Side seams",
            ["Sew %s to %s at the sides right sides together, %s, 15 mm. Above "
-            "the P notch the front edge is the pocket side piece + bag (basted). Press open."
-            % (fr.ref, bk.ref, "hems matching" if short else "K notches matching")],
+            "the P notch the front edge is the pocket side piece + bag (basted). %s."
+            % (fr.ref, bk.ref, "hems matching" if short else "K notches matching",
+               "Trim the front allowance to 8 mm, fold the back allowance over it and edgestitch "
+               "through all layers (flat-fell)" if jeans else "Press open")],
            sew=[[(fr, "side"), (bk, "side"), (psp, "side"), (pbu, "side")]])
     G.step("Inseams",
            ["Sew the inseams%s; the back is a few mm shorter: stretch it slightly "
-            "below the crotch. Press open." % ("" if short else ", J notches matching")],
+            "below the crotch. %s." % ("" if short else ", J notches matching",
+                                       "Trim the back allowance to 8 mm and flat-fell the front "
+                                       "allowance over it" if jeans else "Press open")],
            sew=[[(fr, "inseam"), (bk, "inseam")]])
     if has_loops:
         G.step("Belt loops",
@@ -2186,13 +2336,14 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
             "seam edge to the trouser waist, right sides together, W notches on the side seams, "
             "N at the CF, 10 mm. The left band ends at the fly front edge; the right band's "
             "40 mm extension runs past the CF over the shield." % (wbl.ref, wbr.ref)],
-           sew=[[(wbl, "waist seam"), (fr, "waist"), (bk, "waist")], [(wbr, "waist seam")]])
+           sew=[[(wbl, "waist seam"), (fr, "waist"), (waist_pc, "waist")], [(wbr, "waist seam")]])
     G.step("Seat seam (through the waistband)",
-           ["Right sides together, sew the CB from the top of the waistband down the seat "
+           ["Right sides together, sew the CB from the top of the waistband%s down the seat "
             "curve, S notches matching, to meet the front crotch stitching: 25 mm at the waist "
             "tapering to 15 mm at the crotch; stitch the curve twice. Press open (the 25 mm "
-            "allowance is the let-out room)."],
-           sew=[[(bk, "seat seam")], [(wbl, "cb end"), (wbr, "cb end")]])
+            "allowance is the let-out room)." % (", through the yoke" if jeans else "")],
+           sew=[[(bk, "seat seam")] + ([(yoke, "seat seam")] if jeans else []),
+                [(wbl, "cb end"), (wbr, "cb end")]])
     G.step("Finish the waistband",
            ["Fold each band right sides together on the FOLD LINE, sew across the front ends "
             "at 10 mm, trim and turn. Press the inside edge under 10 mm, pin it just past the "
@@ -2210,9 +2361,11 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P"):
 
 
 BUILDERS = {"tee": make_tee, "shirt": make_shirt, "pants": make_pants, "vest": make_vest,
-            "jacket": make_jacket, "sport_coat": make_sport_coat}
+            "jacket": make_jacket, "sport_coat": make_sport_coat,
+            "jeans": lambda m: make_pants(m, key="jeans", title="Jeans", prefix="J", jeans=True)}
 
 # the coats, shorts and pajamas live in coats.py and register themselves here
 import coats  # noqa: E402,F401
 import womens  # noqa: E402,F401  (women's garments)
+import more_garments  # noqa: E402,F401  (sweatshirt, hoodie, ... from the shared parts)
 import muslin  # noqa: E402,F401  (fitting muslins)

@@ -39,6 +39,37 @@ def unit(v):
     return v / np.hypot(v[0], v[1])
 
 
+def finish(m, kind="seam"):
+    """One phrase naming how to finish a seam with the machine this person has
+    (IMPROVEMENTS.md 28; "machine" in the person's file, filled in by fit.prepare).
+
+    kind: "seam" / "Seam" (a woven seam allowance), "stretch" / "Stretch" (a knit seam),
+    "unlined" / "Unlined" (inside a garment with no lining), "hem" (a knit hem),
+    "buttonhole", "facing" (a facing's free inner edge)."""
+    mc = (m or {}).get("_machine") or {}
+    serger, cover = bool(mc.get("serger")), bool(mc.get("coverstitch"))
+    if kind == "seam":
+        return "overlock" if serger else "zigzag and trim"
+    if kind == "Seam":
+        return "Overlock" if serger else "Zigzag and trim"
+    if kind == "stretch":
+        return "a serger" if serger else "a narrow zigzag (0.5 x 2.5 mm)"
+    if kind == "Stretch":
+        return "Overlock" if serger else "Zigzag"
+    if kind == "unlined":
+        return "overlock" if serger else "flat-fell"
+    if kind == "Unlined":
+        return "Overlock" if serger else "Flat-fell"
+    if kind == "hem":
+        return "a coverstitch" if cover else "a twin needle or a long narrow zigzag"
+    if kind == "buttonhole":
+        return "the one-step buttonhole foot" if mc.get("buttonhole") == "one-step" else \
+            "the four-step buttonhole (1-2-3-4, then 1-2 to secure)"
+    if kind == "facing":
+        return "overlock" if serger else "zigzag"
+    return "overlock" if serger else "zigzag"
+
+
 def cubic(p0, p1, p2, p3, n=24):
     p0, p1, p2, p3 = map(np.asarray, (p0, p1, p2, p3))
     t = np.linspace(0.0, 1.0, n + 1)[:, None]

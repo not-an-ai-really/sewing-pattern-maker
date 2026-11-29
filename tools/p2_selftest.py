@@ -104,6 +104,33 @@ def main():
           app.fit_values({"adjust": {"sleeve_length": "12.5", "bad": "x", "zero": 0}})
           == {"sleeve_length": 12.5, "zero": 0.0})
 
+    import fit
+    import wardrobe
+    raw, m = wardrobe.load_measurements(os.path.join(PROJECT, "models", "measurements.json"))
+    plain = fit.machine({})
+    check("machine defaults: no overlocker, four-step buttonholes",
+          plain == {"serger": False, "coverstitch": False, "buttonhole": "four-step"}, str(plain))
+    mixed = fit.machine({"machine": {"serger": True, "buttonhole": "one-step", "junk": 1}})
+    check("machine settings merge and ignore junk",
+          mixed["serger"] and mixed["buttonhole"] == "one-step" and "junk" not in mixed, str(mixed))
+
+    def steps_of(machine):
+        r2 = dict(raw, machine=machine)
+        out = []
+        for key in ("jacket", "tee", "shirt", "jeans"):
+            G = wardrobe.build_garment(key, r2, m)
+            out += [t for s in G.steps for t in s["body"]]
+        return " ".join(out)
+
+    no_serger = steps_of({"serger": False})
+    check("no overlocker: no step says serger or overlock",
+          "serger" not in no_serger and "overlock" not in no_serger.lower(),
+          no_serger[:200])
+    with_serger = steps_of({"serger": True, "buttonhole": "one-step"})
+    check("with an overlocker the steps say overlock, and the one-step foot",
+          "overlock" in with_serger.lower() and "one-step buttonhole" in with_serger,
+          with_serger[:200])
+
     issues = app.inline_issues({"chest": 500})
     check("inline check omits missing fields but keeps range errors",
           [i for i in issues if i[0] == "error" and i[1] == "chest"]

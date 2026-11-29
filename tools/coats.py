@@ -23,7 +23,7 @@ import numpy as np
 from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rounded_rect_bottom,
                       Outline, Piece, Garment, GARMENT_BLOCK, body_block, armhole_notch,
                       sleeve_base, one_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
-                      sleeve_size, SLEEVE_WORDS)
+                      sleeve_size, SLEEVE_WORDS, finish)
 from fit import scaled_ease, extra
 import design
 import garments
@@ -94,7 +94,7 @@ def zip_front(G, T, b, SA, NSA, HEM, fd, flare=0.0, cf_sa=15.0):
     return fr, hem_y, sxf
 
 
-def facings(G, T, b, hem_y, SA, NSA, HEM, fw=70.0, cf_sa=15.0, depth=90.0):
+def facings(G, T, b, hem_y, SA, NSA, HEM, fw=70.0, cf_sa=15.0, depth=90.0, m=None):
     """Front facing (CF to a curved inner edge, up to 40 mm along the shoulder) and a back
     neck facing on the fold; the two facings' shoulders match (40 mm)."""
     hy, sd = b["hy"], b["sd"]
@@ -107,7 +107,7 @@ def facings(G, T, b, hem_y, SA, NSA, HEM, fw=70.0, cf_sa=15.0, depth=90.0):
     o.to(b["hps"], SA, "shoulder")
     o.path(b["front_neck"], NSA, "neck")
     ff = G.add(Piece.build(T, "FRONT FACING", o, NSA, [("self", 2, "pair"), ("interfacing", 2, "pair")],
-                           info=["inner edge: overlock, no SA"]))
+                           info=["inner edge: %s, no SA" % finish(m, "facing")]))
     ff.notch(P(0, b["fnd"]), "N")
     ff.grain = (P(fw / 2, b["fnd"] + 60), P(fw / 2, hy - 60))
     ff.label_at = P(fw / 2, (hy + b["fnd"]) / 2)
@@ -119,7 +119,8 @@ def facings(G, T, b, hem_y, SA, NSA, HEM, fw=70.0, cf_sa=15.0, depth=90.0):
     o.to(s40b, SA, "shoulder")
     o.path(inner_b, 0, "inner")
     nf = G.add(Piece.build(T, "BACK NECK FACING", o, 0, [("self", 1, "fold"), ("interfacing", 1, "fold")],
-                           close_edge="cb", fold=[(P(0, depth), b["nape"])], info=["inner edge: overlock"]))
+                           close_edge="cb", fold=[(P(0, depth), b["nape"])],
+                           info=["inner edge: %s" % finish(m, "facing")]))
     nf.grain = (P(25, 35), P(25, depth - 10))
     nf.label_at = P(70, depth * 0.6)
     return ff, nf, inner
@@ -311,7 +312,7 @@ def make_winter_coat(m):
         fr.lines.append(([P(px - 5, py - 20), P(px + pw + 5, py - 20)], "pocket"))
         fr.texts.append((P(px + 12, py - 28), "FLAP LINE", 11, 0))
     fr.info = ["storm flap + snaps: wearer's LEFT front"] * has_sf + ["zip: separating, %s" % "see notions"]
-    ff, nf, inner = facings(G, T, b, hem_y, SA, NSA, HEM, fw=75.0)
+    ff, nf, inner = facings(G, T, b, hem_y, SA, NSA, HEM, fw=75.0, m=m)
     Lb, Lf = plen(b["back_neck"]), plen(b["front_neck"])
     hd = hood_piece(G, T, "HOOD", Lb + Lf, Lb, [("self", 2, "pair")], face_sa=10.0,
                     info=["CB seam; face edge bagged with the hood lining,", "casing 25 mm from the edge"])
@@ -442,7 +443,7 @@ def make_summer_jacket(m):
     fr.holes.append((P(32, hem_y(32) - 14), P(32, hem_y(32) - 28)))
     fr.texts.append((P(40, hem_y(40) - 20), "CORD EYELET", 9, 0))
     fr.info = ["hem: 42 mm = 10 turn + 32 casing for the drawcord"]
-    ff, nf, inner = facings(G, T, b, hem_y, SA, NSA, HEM, fw=65.0)
+    ff, nf, inner = facings(G, T, b, hem_y, SA, NSA, HEM, fw=65.0, m=m)
     Lb, Lf = plen(b["back_neck"]), plen(b["front_neck"])
     STAND = 60.0                                # stand-up collar height (the shared garments.stand_collar)
     with G.feature(has_col):
@@ -519,7 +520,7 @@ def make_summer_jacket(m):
     G.step("Sleeves and sides",
            ["Set each %s flat: D to the shoulder seam, B front, C back, easing 15 mm; sew at 15 mm." % sl.ref,
             "Sew from the sleeve hem through the underarm to the body hem in one seam, A notches matching; "
-            "overlock, press."],
+            "%s, press." % finish(m, "Seam")],
            sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")], [(fr, "side"), (bk, "side")],
                 [(sl, "underarm front"), (sl, "underarm back")]])
     G.step("Hem casing and cuffs",
@@ -583,7 +584,7 @@ def make_work_coat(m, hood=False):
         fr.lines.append(([P(cx - 5, cy - 18), P(cx + cw + 5, cy - 18)], "pocket"))
         fr.texts.append((P(cx + 8, cy - 26), "FLAP LINE", 10, 0))
     fr.info = ["storm flap + snaps: wearer's LEFT front"] * has_sf
-    ff, nf, inner = facings(G, T, b, hem_y, SA, NSA, HEM, fw=70.0)
+    ff, nf, inner = facings(G, T, b, hem_y, SA, NSA, HEM, fw=70.0, m=m)
     Lb, Lf = plen(b["back_neck"]), plen(b["front_neck"])
     if hood:
         neck = hood_piece(G, T, "HOOD", Lb + Lf, Lb, [("self", 2, "pair")], face_sa=35.0,
@@ -663,7 +664,7 @@ def make_work_coat(m, hood=False):
            ["Set each %s flat (D to the shoulder seam, B front, C back, ease 20 mm), 15 mm; press toward "
             "the sleeve, topstitch the body side of the seam." % sl.ref,
             "Sew from the sleeve hem through the underarm to the body hem in one seam, A notches matching. "
-            "Overlock or flat-fell, press."],
+            "%s, press." % finish(m, "Unlined")],
            sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")], [(fr, "side"), (bk, "side")],
                 [(sl, "underarm front"), (sl, "underarm back")]])
     G.step("Hems, snaps, finish",
@@ -830,7 +831,7 @@ def make_pajamas(m):
     o.to(s40, SA, "shoulder")
     o.path(inner_b, 0, "inner")
     nf = G.add(Piece.build(T, "BACK NECK FACING", o, 0, [("self", 1, "fold")], close_edge="cb",
-                           fold=[(P(0, 85), b["nape"])], info=["inner edge: overlock"]))
+                           fold=[(P(0, 85), b["nape"])], info=["inner edge: %s" % finish(m, "facing")]))
     nf.grain = (P(25, 35), P(25, 75))
     nf.label_at = P(70, 50)
     Lb, Lf = plen(b["back_neck"]), plen(b["front_neck"])
@@ -888,8 +889,8 @@ def make_pajamas(m):
     G.step("Top: sleeves, sides, hem, buttons",
            ["Set each %s flat (D to the shoulder seam, B front, C back), 15 mm. Sew from the %s through "
             "the underarm to the hem in one seam, A notches matching." % (sl.ref, "sleeve end" if send else "cuff"),
-            "Press the hem %sup 25 mm, turn under 10, stitch. Vertical buttonholes on the CF of the "
-            "wearer's LEFT front; buttons on the RIGHT front." % ("" if send else "and cuffs ")],
+            "Press the hem %sup 25 mm, turn under 10, stitch. Work the buttonholes with %s. Vertical buttonholes on the CF of the "
+            "wearer's LEFT front; buttons on the RIGHT front." % ("" if send else "and cuffs ", finish(m, "buttonhole"))],
            sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")], [(fr, "side"), (bk, "side")],
                 [(sl, "underarm front"), (sl, "underarm back")], [(fr, "hem"), (bk, "hem")]] +
                ([] if send else [[(sl, "hem")]]))

@@ -14,9 +14,10 @@ found that garment lengths did not follow height; that is fixed (commit 753fc93)
 Items 25-28 were added 2026-11-28 (PDF patterns on the projector, shrinkage and saved
 fabrics, four more garments, steps for the machine you have).
 
-A note that applies to all of them: **nothing drafted here has been sewn yet.** Whatever
-the first vest teaches (ease, step order, notch positions) outranks this list. Fixes to
-`drafting.body_block` carry over to every garment built on it.
+A note that applies to all of them: **the vest has been sewn and worked (2026-11-28); the rest
+of the wardrobe has not been sewn yet.** Whatever the next garment teaches (ease, step order,
+notch positions) outranks this list. Fixes to `drafting.body_block` carry over to every garment
+built on it.
 
 ## How the design code fits together
 
@@ -719,7 +720,18 @@ the Make page's fields.
 
 ## 27. More garments from the shared parts
 
-**Missing.** Garments people ask for that are mostly parts already drafted here: a
+**Done 2026-11-28** (`tools/more_garments.py`, and the jeans in `garments.make_pants(jeans=True)`).
+The sweatshirt is the T-shirt's body block with more ease, the shared rib neckband, rib cuffs
+(`sleeve_with_end`) and a rib hem band; the hoodie adds the work coat's hood (`coats.hood_piece`,
+lined) and a kangaroo pocket. The women's shirt is the bust-darted block with the shirt's collar
+on a stand, placket binding and cuffs, drafted by the same shared parts. Jeans are the trouser
+draft at a 35 mm seat ease with no slant pockets: the front is cut with a scoop opening, a coin
+pocket piece and placement are added, and the back is cut in two at a yoke seam (the yoke
+carries the dart, 110 mm long) with patch back pockets and flat-felled side and inseam steps.
+All four register in `BUILDERS`, have design options, card pictures, sketches, steps and seam
+checks like the rest; the sweep drafts them for every body.
+
+**Was missing.** Garments people ask for that are mostly parts already drafted here: a
 sweatshirt and a hoodie (the T-shirt body, a hood, knit bands), a women's button-up shirt
 (the bust-darted block with the shirt's collar, front band and cuffs) and jeans (the trouser
 draft with a back yoke, patch back pockets, scooped front pockets and a coin pocket).
@@ -741,7 +753,17 @@ garments they come from.
 
 ## 28. Steps for the machine you have
 
-**Missing.** The sewing steps say "zigzag or a serger", "a stretch stitch or a serger": they
+**Done 2026-11-28.** `fit.MACHINE_DEFAULT` / `fit.machine()` hold the choices ("machine" in the
+person's file); `drafting.finish(m, kind)` gives one phrase per kind of seam ("overlock" or
+"zigzag and trim", "a serger" or "a narrow zigzag (0.5 x 2.5 mm)", "overlock" or "flat-fell",
+"coverstitch" or "a twin needle ...", "the one-step buttonhole foot" or "the four-step
+buttonhole"). Every builder and shared step helper uses it, so no step or piece note says
+"or a serger" any more; `wardrobe.build_garment` asserts that when there is no serger, and adds
+the "no overlocker" and "coverstitch" notes to the booklet. The Make page has the three
+controls beside the fabric fields. A person who has said they have no serger gets flat-felled
+insides on the unlined garments, and jeans always flat-fell their side and inseam seams.
+
+**Was missing.** The sewing steps say "zigzag or a serger", "a stretch stitch or a serger": they
 are written for every machine at once. Without a serger, a seam that shows inside an
 unlined jacket is better French-seamed or flat-felled; a knit hem without a coverstitch
 machine wants a twin needle; a buttonhole without a one-step foot needs its own words.

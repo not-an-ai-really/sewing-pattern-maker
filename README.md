@@ -60,8 +60,11 @@ or constant, rebuild. Do not cut from a failing build.
 | Key | Garment | Pieces | Notes |
 |---|---|---|---|
 | `tee` | T-shirt | 4 | knit, crew neck, self neckband |
+| `sweatshirt` | Sweatshirt | 6 | knit fleece, crew neck, rib neckband and hem band, rib cuffs |
+| `hoodie` | Hoodie | 7 | the sweatshirt with a lined hood and a kangaroo pocket |
 | `shirt` | Button-up shirt | 10 | yoke, collar on a stand, plackets, cuffs |
 | `pants` | Trousers | 13 | flat front, slant pockets, zip fly, welt pockets, belt loops |
+| `jeans` | Jeans | 13 | five-pocket: scoop and coin pockets, back yoke, patch back pockets, flat-felled seams |
 | `shorts` | Shorts | 13 | the trouser draft cut at a 9″ inseam |
 | `vest` | Zip vest | 8 | stand collar, flapped patch pockets |
 | `summer_jacket` | Summer jacket | 9 | unlined coach jacket: collar, zip, welt pockets, drawcord hem |
@@ -73,6 +76,7 @@ or constant, rebuild. Do not cut from a failing build.
 | `pajamas` | Pajama set | 8 | camp-collar top + pull-on pants with elastic/drawstring casing |
 | `skirt` | A-line skirt (women's) | 2 | pull-on, elastic casing, in-seam pockets; front = back |
 | `blouse` | Shell blouse (women's) | 5 | bust darts, scoop neck + facings, back keyhole, short sleeves |
+| `womens_shirt` | Button-up shirt (women's) | 7 | the bust-darted block with a collar on a stand, band and cuffs |
 | `dress` | Shift dress (women's) | 5 | bust darts, shaped sides, CB invisible zip, facings, short sleeves |
 | `womens_pants` | Pull-on pants (women's) | 2 | elastic + drawstring casing, straight leg |
 
@@ -103,8 +107,11 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
   | Garment | What you can switch |
   |---|---|
   | T-shirt | short / three-quarter / long sleeves, long with a knit band; add a chest pocket; knit stretch |
+  | Sweatshirt, hoodie | short / long sleeves with rib bands; kangaroo pocket; knit stretch |
   | Shirt | collar on a stand / band collar; long sleeves with cuffs / short; chest pocket |
+  | Women's shirt | collar on a stand / band collar; long sleeves with cuffs / three-quarter / short |
   | Trousers, shorts | back welt pockets; belt loops |
+  | Jeans | back patch pockets; belt loops; coin pocket |
   | Vest | stand-up / point / no collar; zip / buttons (3-9); lower pockets; flaps; chest pocket |
   | Chore jacket | point / stand-up / no collar; buttons (4-9); lower pockets; flaps on them; chest pocket |
   | Sport coat | chest welt pocket; flaps on the hip pockets |
@@ -265,6 +272,13 @@ stitching line, for tracing from the projector and adding your own). The main se
 new value, narrower ones (necklines, collars) scale down with it, hems and folds keep theirs,
 and the sewing steps' "at N mm" follow.
 
+**The machine you have.** Tell the app on the Make page whether you have an overlocker /
+serger, a coverstitch machine, and whether your buttonholes are one-step or four-step (saved
+with the person). Every step then names one method instead of "zigzag or a serger": knit
+seams are overlocked or narrow-zigzagged, the insides of unlined garments are flat-felled
+when there is no overlocker, knit hems use the coverstitch, and the buttonhole steps name
+the foot. A step never says "a serger" to someone who has none.
+
 **Stripes and plaids.** `wardrobe.py --repeat 2in` (or `2in x 3in` for a plaid, `--uneven` for
 one-way stripes; the app's *Stripes / plaid repeat* field) lays the main fabric so the stripes
 meet: each piece's matching notch (the side seam A first, then the armhole notches) lands on
@@ -383,6 +397,7 @@ models/measurements.json   your measurements (the only input); sample man/woman 
 tools/app.py               the windowed app (and the .exe's --tool entry point)
 tools/drafting.py          body block, sleeves, the piece/garment model, GARMENT_BLOCK (ease per garment)
 tools/garments.py          tee, shirt, trousers (+ shorts), vest, chore jacket, sport coat
+tools/more_garments.py     sweatshirt, hoodie, women's button-up shirt (from the shared parts)
 tools/coats.py             winter coat, summer jacket, work coat (+ hooded), pajamas
 tools/womens.py            skirt, blouse, dress, pull-on pants (bust-darted block)
 tools/muslin.py            fitting muslins: top, bodice, trousers
@@ -426,10 +441,16 @@ save-before-build, print-only-after-success and atomic writes.
 argument, five tape sides and four corners in inches, fit-style and correction merging with
 clamping, inline measurement notes, the finished-measurement and yardage preview, frame
 discovery, and the restored start page.
-Last verified: 2026-11-07, 19 garments (16 catalog + 3 muslins), 145 pieces,
+Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-28** — steps for the machine you have (item 28): an overlocker, a coverstitch and
+  one-step or four-step buttonholes are chosen on the Make page and saved with the person;
+  every step names one method, and the insides of unlined garments are flat-felled without a
+  serger. Also: jeans (item 27) — the trouser draft closer at the seat, scoop and coin
+  pockets, a back yoke that carries the dart, patch back pockets and flat-felled seams.
 
 - **2026-11-28** — fabric that shrinks, and saved fabrics (item 26): `--shrink 4x1` (the app's
   *Shrinkage (%)* field, with a washed test square to work it out) cuts the main-fabric pieces

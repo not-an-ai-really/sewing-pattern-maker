@@ -26,7 +26,7 @@ import numpy as np
 
 from drafting import (P, unit, cubic, catmull, plen, split_at_y, rect, Outline, Piece, Garment,
                       GARMENT_BLOCK, body_block, armhole_notch, sleeve_base, one_piece_sleeve,
-                      MM_PER_IN, block, sleeve_size, SLEEVE_WORDS)
+                      MM_PER_IN, block, sleeve_size, SLEEVE_WORDS, finish)
 from fit import scaled_ease, extra
 import design
 
@@ -154,7 +154,7 @@ def bodice(G, T, w, g, hem_y, flare, SA, NSA, HEM, back_cb="fold", min_waist=0.0
     return bk, fr, b, d
 
 
-def neck_facing(G, T, name, neck, sdir, depth, cuts, centre="fold", centre_sa=15.0, centre_depth=None):
+def neck_facing(G, T, name, neck, sdir, depth, cuts, centre="fold", centre_sa=15.0, centre_depth=None, m=None):
     """Facing that follows a neckline. `neck` runs from the high shoulder point to the centre
     (x = 0); the facing is `depth` mm deep, along the shoulder at the HPS end, and
     `centre_depth` (default `depth`) deep at the centre."""
@@ -177,10 +177,10 @@ def neck_facing(G, T, name, neck, sdir, depth, cuts, centre="fold", centre_sa=15
     o.path(inner, 0.0, "outer edge")
     if centre == "fold":
         pc = Piece.build(T, name, o, 0.0, cuts, close_edge="centre", fold=[(P(0, yc + cdep), P(0, yc))],
-                         info=["outer edge: zigzag or overlock"])
+                         info=["outer edge: %s" % finish(m, "facing")])
     else:
         pc = Piece.build(T, name, o, centre_sa, cuts, close_edge="centre",
-                         info=["outer edge: zigzag or overlock"])
+                         info=["outer edge: %s" % finish(m, "facing")])
     mid = inner[len(inner) // 2]
     pc.grain = (P(max(12.0, mid[0] * 0.3), yc + 8), P(max(12.0, mid[0] * 0.3), yc + min(depth, cdep) - 8))
     pc.label_at = (neck[len(neck) // 2] + inner[len(inner) // 2]) / 2
@@ -257,7 +257,7 @@ def make_skirt(m):
     G.prep = ["Seam allowances: 15 mm side seams, %s30 mm hem. The skirt's top edge has no " % (
         "10 mm pockets, " if has_pk else "") +
               "allowance: the part above the FOLD LINE is the casing.",
-              "Finish the side-seam edges with zigzag or a serger before you start: it is easier flat."]
+              "Finish the side-seam edges with %s before you start: it is easier flat." % finish(m, "seam")]
     if has_pk:
         G.step("Pockets onto the side seams",
                ["Lay a %s on each side edge of both skirt pieces, right sides together, matching its P notches "
@@ -313,9 +313,9 @@ def make_blouse(m):
     bk.buttons.append((b["nape"] + P(8, 12), 6))
     sdir = unit(b["sp"] - b["hps"])
     ff = G.add(neck_facing(G, T, "FRONT FACING", b["front_neck"], sdir, 60.0,
-                           [("self", 1, "fold"), ("interfacing", 1, "fold")]))
+                           [("self", 1, "fold"), ("interfacing", 1, "fold")], m=m))
     bf = G.add(neck_facing(G, T, "BACK FACING", b["back_neck"], unit(b["sp"] - b["hps_b"]), 60.0,
-                           [("self", 1, "fold"), ("interfacing", 1, "fold")], centre_depth=slit + 30))
+                           [("self", 1, "fold"), ("interfacing", 1, "fold")], centre_depth=slit + 30, m=m))
     bf.lines.append(([b["nape"], b["nape"] + P(0, slit)], "slit"))
     B = w["bicep"] + 60
     sl, s, send = garments.sleeve_with_end(G, T, b, w, kind, w["sleeve"] + 15 - g["sh_ext"],
@@ -338,7 +338,7 @@ def make_blouse(m):
     if send and send["kind"] == "long_cuff":
         G.notions[-1:-1] = ["2 buttons 11 mm for the cuffs (+ 0.2 m fusible interfacing)"]
     G.prep = ["Seam allowances: 15 mm seams, 10 mm neckline, 25 mm hems.",
-              "Interface the facings. Finish the side and shoulder edges with zigzag or a serger.",
+              "Interface the facings. Finish the side and shoulder edges with %s." % finish(m, "seam"),
               "Mark the dart legs and the tip (a pin through the tip, chalk both sides)."]
     G.step("Bust darts",
            ["On %s fold each dart right sides together so the two dart legs lie on top of each other. Sew "
@@ -348,7 +348,7 @@ def make_blouse(m):
            sew=[[(fr, "dart mouth")]])
     G.step("Shoulders",
            ["Sew %s to %s at the shoulders, 15 mm. Press open. Sew the facings' shoulders the same way "
-            "and zigzag their outer edge." % (fr.ref, bk.ref)],
+            "and %s their outer edge." % (fr.ref, bk.ref, finish(m, "facing"))],
            sew=[[(fr, "shoulder"), (bk, "shoulder")], [(ff, "shoulder"), (bf, "shoulder")]])
     G.step("Neckline and keyhole",
            ["Pin the facing to the neckline right sides together, shoulder seams matching. Stitch round "
@@ -402,9 +402,9 @@ def make_dress(m):
     bk.lines.append(([b["nape"] + P(0, 0), P(0, zip_end)], "place"))
     sdir = unit(b["sp"] - b["hps"])
     ff = G.add(neck_facing(G, T, "FRONT FACING", b["front_neck"], sdir, 65.0,
-                           [("self", 1, "fold"), ("interfacing", 1, "fold")]))
+                           [("self", 1, "fold"), ("interfacing", 1, "fold")], m=m))
     bf = G.add(neck_facing(G, T, "BACK FACING", b["back_neck"], unit(b["sp"] - b["hps_b"]), 65.0,
-                           [("self", 2, "pair"), ("interfacing", 2, "pair")], centre="seam"))
+                           [("self", 2, "pair"), ("interfacing", 2, "pair")], centre="seam", m=m))
     B = w["bicep"] + 55
     sl, s, send = garments.sleeve_with_end(G, T, b, w, kind, w["sleeve"] + 15 - g["sh_ext"],
                                            {"short": B - 25, "three_quarter": B - 70,
@@ -424,7 +424,7 @@ def make_dress(m):
     if send and send["kind"] == "long_cuff":
         G.notions[-1:-1] = ["2 buttons 11 mm for the cuffs (+ 0.2 m fusible interfacing)"]
     G.prep = ["Seam allowances: 15 mm seams (the zip seam too), 10 mm neckline, 40 mm hem.",
-              "Interface the facings. Finish all the seam edges with zigzag or a serger before sewing.",
+              "Interface the facings. Finish all the seam edges with %s before sewing." % finish(m, "seam"),
               "Mark the dart legs and tips and the Z notch at the bottom of the zip."]
     G.step("Bust darts",
            ["On %s fold each dart right sides together, legs on top of each other, and sew from the side "
@@ -433,7 +433,7 @@ def make_dress(m):
     if has_pp:
         garments.added_patch_pockets(G, T, fr, 45.0, d["wy"] + 70, 140.0, 155.0, 2, "PATCH POCKET",
                                      "on each side of the front (the placement is drawn on the half "
-                                     "pattern: mark it on both halves)")
+                                     "pattern: mark it on both halves)", m=m)
     G.step("Invisible zip",
            ["Open the zip and press its coils flat. With the invisible-zip foot, sew each zip tape to one "
             "%s's CB edge, right sides together, coil on the 15 mm seam line, from the neck down to the Z "
@@ -443,7 +443,7 @@ def make_dress(m):
            sew=[[(bk, "cb")]])
     G.step("Shoulders and facings",
            ["Sew %s to the backs at the shoulders, 15 mm, press open. Join the facings at the shoulders, "
-            "zigzag their outer edge." % fr.ref],
+            "%s their outer edge." % (fr.ref, finish(m, "facing"))],
            sew=[[(fr, "shoulder"), (bk, "shoulder")], [(ff, "shoulder"), (bf, "shoulder")]])
     G.step("Neckline",
            ["Pin the facing to the neckline right sides together. At the back, fold the facing's CB ends "
@@ -496,7 +496,7 @@ def make_womens_pants(m):
         "polyester thread"]
     G.prep = ["Seam allowances: 15 mm seams, 30 mm hems; the top edge has no allowance: above the FOLD "
               "LINE is the casing.",
-              "Finish every seam edge with zigzag or a serger before sewing."]
+              "Finish every seam edge with %s before sewing." % finish(m, "seam")]
     if has_ds:
         G.step("Drawstring holes",
                ["On each %s, iron a small square of interfacing behind the DRAWSTRING HOLE mark and sew a "
