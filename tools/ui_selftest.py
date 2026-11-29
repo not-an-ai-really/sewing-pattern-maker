@@ -5,6 +5,8 @@ hides the women's fields, the options fold and the advanced switch work. It open
 for a couple of seconds. Ends UITEST PASS / UITEST FAIL.
 
     python tools/ui_selftest.py
+    python tools/ui_selftest.py --app "dist/Sewing Pattern Maker.app/Contents/MacOS/Sewing Pattern Maker"
+                                    # the same test on a built app (build_mac.sh)
 """
 import json
 import os
@@ -17,7 +19,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.abspath(os.path.join(HERE, ".."))
 
 
-def main():
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    cmd = [sys.executable, os.path.join(HERE, "app.py")]
+    if argv[:1] == ["--app"] and len(argv) > 1:
+        cmd = [os.path.abspath(argv[1])]
     home = tempfile.mkdtemp()
     try:
         pdir = os.path.join(home, "Documents", "Sewing Patterns", "people")
@@ -26,7 +32,7 @@ def main():
         with open(os.path.join(home, "Documents", "Sewing Patterns", "settings.json"), "w") as f:
             json.dump({"person": "Sample man", "unit": "in"}, f)
         env = dict(os.environ, USERPROFILE=home, HOME=home, SPM_PAGE="measure", SPM_UITEST="1")
-        r = subprocess.run([sys.executable, os.path.join(HERE, "app.py")], env=env, cwd=PROJECT,
+        r = subprocess.run(cmd, env=env, cwd=PROJECT,
                            capture_output=True, text=True, timeout=180)
         print(r.stdout.strip())
         if r.returncode or "UITEST PASS" not in r.stdout:

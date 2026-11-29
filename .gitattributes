@@ -1,0 +1,3 @@
+# shell scripts and the GitHub workflow run on a Mac: Unix line ends, whatever this checkout uses
+*.sh text eol=lf
+*.yml text eol=lf

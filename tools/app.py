@@ -24,6 +24,9 @@ import sys
 import threading
 import traceback
 
+# pictures are drawn off-screen (and on worker threads): never a GUI backend, which on a Mac
+# must not be touched outside the main thread
+os.environ.setdefault("MPLBACKEND", "Agg")
 FROZEN = getattr(sys, "frozen", False)
 HERE = sys._MEIPASS if FROZEN else os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -48,6 +51,18 @@ def run_tool(argv):
     matplotlib.use("Agg")
     mod = __import__(TOOL_MODULES[name])
     return mod.main(rest) or 0
+
+
+MAC = sys.platform == "darwin"
+
+
+def open_path(p):
+    """Open a file or folder the way a double-click would (Explorer / Finder / the default app)."""
+    if sys.platform == "win32":
+        os.startfile(p)
+    else:
+        import subprocess
+        subprocess.Popen(["open" if MAC else "xdg-open", p])
 
 
 def data_dir():
@@ -522,6 +537,80 @@ def windows_dark_mode():
         return False
 
 
+def system_dark_mode():
+    """True when the computer's apps are set to dark: Windows (above) or macOS (System
+    Settings > Appearance)."""
+    if MAC:
+        try:
+            import subprocess
+            r = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"],
+                               capture_output=True, text=True, timeout=3)
+            return r.stdout.strip().lower() == "dark"
+        except Exception:
+            return False
+    return windows_dark_mode()
+
+
+def wheel_units(delta):
+    """Scroll steps for a <MouseWheel> event's delta. Windows (and Tk 9 everywhere) sends 120
+    a notch; Tk 8.6 on macOS sends small numbers (1, 2, ... a notch, many small ones from a
+    trackpad), which divided by 120 would never scroll."""
+    if MAC and abs(delta) < 120:
+        return -delta
+    return int(-delta / 120)
+
+
+def ui_fonts(families):
+    """(text font, display font, fixed-width font) for the window, from the installed families."""
+    if MAC:
+        ui = next((f for f in ("SF Pro Text", "SF Pro", "Helvetica Neue") if f in families), "Helvetica")
+        return ui, ("SF Pro Display" if "SF Pro Display" in families else ui), "Menlo"
+    ui = "Segoe UI Variable Text" if "Segoe UI Variable Text" in families else "Segoe UI"
+    return ui, ("Segoe UI Variable Display" if "Segoe UI Variable Display" in families else ui), "Cascadia Mono"
+
+
+def draw_nav_icon(name, n, colour):
+    """A sidebar icon drawn in lines (PIL RGBA, n x n): used where the Windows icon font is
+    missing (macOS). name: measure (a ruler), fit (a figure), make (scissors), project (a
+    projector), help (a question mark in a circle)."""
+    from PIL import Image, ImageDraw, ImageFont
+    k = 4                                    # drawn 4x and scaled down: smooth edges
+    big = n * k
+    u = big / 24.0                           # a 24-unit grid, like icon fonts
+    im = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    lw = max(1, int(round(1.7 * u)))
+    P = lambda *xy: [(x * u, y * u) for x, y in zip(xy[::2], xy[1::2])]
+    ring = lambda cx, cy, r: d.ellipse(((cx - r) * u, (cy - r) * u, (cx + r) * u, (cy + r) * u),
+                                       outline=colour, width=lw)
+    if name == "measure":
+        d.rounded_rectangle((2 * u, 8 * u, 22 * u, 17 * u), radius=1.5 * u, outline=colour, width=lw)
+        for i, x in enumerate(range(6, 20, 3)):
+            d.line(P(x, 8, x, 11.5 if i % 2 else 13.5), fill=colour, width=lw)
+    elif name == "fit":
+        ring(12, 5.5, 3)
+        d.line(P(5.5, 21.5, 7, 13.5, 9.5, 11, 14.5, 11, 17, 13.5, 18.5, 21.5), fill=colour, width=lw, joint="curve")
+    elif name == "make":
+        ring(7, 18, 3)
+        ring(17, 18, 3)
+        d.line(P(8.8, 15.6, 17, 3), fill=colour, width=lw)
+        d.line(P(15.2, 15.6, 7, 3), fill=colour, width=lw)
+    elif name == "project":
+        d.rounded_rectangle((2.5 * u, 7 * u, 21.5 * u, 17 * u), radius=2 * u, outline=colour, width=lw)
+        ring(15, 12, 3)
+        d.line(P(6, 10.5, 9, 10.5), fill=colour, width=lw)
+        d.line(P(6, 19.5, 6, 17.5), fill=colour, width=lw)
+        d.line(P(18, 19.5, 18, 17.5), fill=colour, width=lw)
+    else:                                    # help
+        ring(12, 12, 9.5)
+        try:
+            f = ImageFont.load_default(size=int(13 * u))
+            d.text((12 * u, 12.4 * u), "?", font=f, fill=colour, anchor="mm")
+        except Exception:
+            d.line(P(12, 14, 12, 15), fill=colour, width=lw)
+    return im.resize((n, n), Image.LANCZOS)
+
+
 PALETTES = {
     # accent = the Sun Valley theme's own accent, so cards, toggles and buttons match
     False: dict(bg="#f3f3f3", side="#ebebeb", card="#ffffff", hover="#e3e3e3", border="#e1e1e1",
@@ -547,7 +636,7 @@ def gui():
             pass
     seed_people()
     settings = load_settings()
-    dark = {"light": False, "dark": True}.get(os.environ.get("SPM_THEME", ""), windows_dark_mode())
+    dark = {"light": False, "dark": True}.get(os.environ.get("SPM_THEME", ""), system_dark_mode())
     C = PALETTES[dark]
 
     root = tk.Tk()
@@ -557,6 +646,15 @@ def gui():
         root.iconbitmap(default=os.path.join(ASSETS, "icon.ico"))
     except Exception:
         pass
+    if MAC:
+        # Tk on a Mac counts 72 points to the inch, so the 12-point text laid out for Windows
+        # (96 to the inch) would come out a quarter smaller; 1.15 gives the Mac's own ~14 pt
+        # text while the layout's pixel sizes stay as they are (kdpi below stays 1)
+        try:
+            root.tk.call("tk", "scaling", 1.15)
+            root.iconphoto(True, tk.PhotoImage(file=os.path.join(ASSETS, "icon.png")))
+        except Exception:
+            pass
     kdpi = max(1.0, root.winfo_fpixels("1i") / 96.0)
     S = lambda px: int(px * kdpi)
     try:
@@ -564,9 +662,7 @@ def gui():
         sv_ttk.set_theme("dark" if dark else "light")
     except Exception:
         pass
-    fams = set(tkfont.families())
-    UI = "Segoe UI Variable Text" if "Segoe UI Variable Text" in fams else "Segoe UI"
-    UID = "Segoe UI Variable Display" if "Segoe UI Variable Display" in fams else UI
+    UI, UID, MONO = ui_fonts(set(tkfont.families()))
     for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
         tkfont.nametofont(name).configure(family=UI, size=12)
     F = lambda size, w="normal": (UI, size, w)
@@ -593,7 +689,7 @@ def gui():
             except Exception:
                 pass
 
-    # ---- images: Windows icon-font glyphs for the sidebar, assets for the rest
+    # ---- images: Windows icon-font glyphs for the sidebar (drawn ones on a Mac), assets for the rest
     imgs = {}
     glyph_font = None
     for fn in ("SegoeIcons.ttf", "segmdl2.ttf"):
@@ -603,13 +699,15 @@ def gui():
         except OSError:
             pass
 
-    def glyph(code, colour):
+    def glyph(name, code, colour):
         key = ("g", code, colour)
         if key not in imgs:
             n = S(26)
-            im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
             if glyph_font:
+                im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
                 ImageDraw.Draw(im).text((n / 2, n / 2), chr(code), font=glyph_font, fill=colour, anchor="mm")
+            else:
+                im = draw_nav_icon(name, n, colour)
             imgs[key] = ImageTk.PhotoImage(im)
         return imgs[key]
 
@@ -638,7 +736,7 @@ def gui():
             self.cv.configure(yscrollcommand=self.sb.set)
             self.cv.pack(side="left", fill="both", expand=True)
             self.sb.pack(side="right", fill="y")
-            wheel = lambda e: self.cv.yview_scroll(int(-e.delta / 120), "units")
+            wheel = lambda e: self.cv.yview_scroll(wheel_units(e.delta), "units")
             self.bind("<Enter>", lambda e: self.cv.bind_all("<MouseWheel>", wheel))
             self.bind("<Leave>", lambda e: self.cv.unbind_all("<MouseWheel>"))
 
@@ -685,7 +783,7 @@ def gui():
         row.pack(fill="x", pady=S(2))
         bar_ = tk.Frame(row, bg=C["side"], width=S(4), height=S(22))
         bar_.pack(side="left", padx=(S(4), S(6)))
-        l_ = tk.Label(row, text="  " + text, image=glyph(code, C["text"]), compound="left", font=F(13),
+        l_ = tk.Label(row, text="  " + text, image=glyph(key, code, C["text"]), compound="left", font=F(13),
                       fg=C["text"], bg=C["side"], anchor="w", padx=S(8), pady=S(9))
         l_.pack(side="left", fill="x", expand=True)
         navrows[key] = (row, bar_, l_)
@@ -695,7 +793,7 @@ def gui():
             w_.bind("<Leave>", lambda e: paint_nav())
     foot = tk.Frame(side, bg=C["side"])
     foot.pack(side="bottom", fill="x", padx=S(16), pady=S(16))
-    ttk.Button(foot, text="Open my files", command=lambda: os.startfile(data_dir())).pack(fill="x")
+    ttk.Button(foot, text="Open my files", command=lambda: open_path(data_dir())).pack(fill="x")
 
     pages = {}
 
@@ -1639,7 +1737,7 @@ def gui():
         w.title("Details")
         w.configure(bg=C["bg"])
         w.geometry("%dx%d" % (S(820), S(520)))
-        t = tk.Text(w, wrap="word", font=("Cascadia Mono", 10), bg=C["log"], fg=C["text"], relief="flat",
+        t = tk.Text(w, wrap="word", font=(MONO, 10), bg=C["log"], fg=C["text"], relief="flat",
                     padx=S(12), pady=S(10), insertbackground=C["text"])
         t.pack(fill="both", expand=True)
         t.insert("end", "".join(logbuf))
@@ -1701,7 +1799,7 @@ def gui():
         lab(head, "What you will get", 18, "bold", display=True).pack(anchor="w")
         lab(head, "No files are written. Yardage follows the cutting layout, including waste.",
             11, colour=C["sub"]).pack(anchor="w")
-        txt = tk.Text(win, wrap="none", font=("Cascadia Mono", 10), bg=C["log"], fg=C["text"],
+        txt = tk.Text(win, wrap="none", font=(MONO, 10), bg=C["log"], fg=C["text"],
                       relief="flat", padx=S(12), pady=S(10), insertbackground=C["text"])
         txt.pack(fill="both", expand=True, padx=S(20), pady=(0, S(8)))
         import fit as fitmod_f
@@ -1891,7 +1989,7 @@ def gui():
             lab(top, title, 14, "bold", colour=C["accent"] if ok else "#d93025",
                 display=True).pack(side="left")
             ttk.Button(top, text="Details", command=show_log).pack(side="right")
-            ttk.Button(top, text="Open folder", command=lambda: os.startfile(person_out)).pack(
+            ttk.Button(top, text="Open folder", command=lambda: open_path(person_out)).pack(
                 side="right", padx=S(8))
             if not ok:
                 lab(body, ("Stopped at your request. Any garments finished before the stop are kept."
@@ -1911,7 +2009,7 @@ def gui():
                 chg = os.path.splitext(pdf)[0] + "_changed.pdf"
 
                 def open_print(p, full):
-                    os.startfile(p)
+                    open_path(p)
                     try:                                 # opening a print counts as printing it:
                         import paper                     # later changes are measured against it
                         paper.mark_printed(full)
@@ -1925,12 +2023,12 @@ def gui():
                                command=lambda p=chg, f=pdf: open_print(p, f)).pack(side="right", padx=S(8))
                 if os.path.exists(html):
                     ttk.Button(r, text="Sewing instructions",
-                               command=lambda p=html: os.startfile(p)).pack(side="right", padx=S(8))
+                               command=lambda p=html: open_path(p)).pack(side="right", padx=S(8))
                 if opts["export"]:
                     ex = os.path.join(kdir, "export")
                     if os.path.isdir(ex):
                         ttk.Button(r, text="SVG / DXF",
-                                   command=lambda p=ex: os.startfile(p)).pack(side="right", padx=S(8))
+                                   command=lambda p=ex: open_path(p)).pack(side="right", padx=S(8))
 
         if work(job, done):
             go.state(["disabled"])
@@ -2051,7 +2149,7 @@ def gui():
         uvar.trace_add("write", on_compare_unit)
         statusc = lab(win, "", 11, colour=C["sub"], wraplength=S(700), justify="left")
         statusc.pack(anchor="w", padx=S(20), pady=(S(4), S(8)))
-        txt = tk.Text(win, height=10, wrap="none", font=("Cascadia Mono", 10), bg=C["log"],
+        txt = tk.Text(win, height=10, wrap="none", font=(MONO, 10), bg=C["log"],
                       fg=C["text"], relief="flat", padx=S(10), pady=S(8))
         txt.pack(fill="both", expand=True, padx=S(20))
         btns = tk.Frame(win, bg=C["bg"])
@@ -2301,7 +2399,8 @@ def gui():
     o1.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
     lab(c1, "1   Set up", 16, "bold", display=True).pack(anchor="w")
     lab(c1, "Connect the projector as a second screen, point it straight down, and turn its own keystone "
-        "correction off.", 11, colour=C["sub"], wraplength=S(760), justify="left").pack(anchor="w", pady=(S(2), S(12)))
+        "correction off." + (" On a Mac, set it to extend the desktop, not mirror it (System Settings > "
+                             "Displays), before you open this app." if MAC else ""), 11, colour=C["sub"], wraplength=S(760), justify="left").pack(anchor="w", pady=(S(2), S(12)))
     g1 = tk.Frame(c1, bg=C["card"])
     g1.pack(fill="x")
     srow = tk.Frame(g1, bg=C["card"])

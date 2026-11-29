@@ -28,6 +28,20 @@ units, paper, garment selection and projector settings. The pictures and icon ar
 `Documents\Sewing Patterns`; from a source checkout the defaults stay `models\measurements.json`
 and `out\wardrobe`).
 
+### For friends with a Mac
+
+A Mac app has to be built on a Mac, so GitHub builds it: push a tag that starts with `mac-`
+(`git tag mac-2026-11-29 && git push origin mac-2026-11-29`) and the **Mac app** workflow
+(`.github/workflows/mac.yml`) builds two disk images, **`SewingPatternMaker-Mac-AppleSilicon.dmg`**
+(M1 and newer) and **`SewingPatternMaker-Mac-Intel.dmg`**. Each one has run every self-test on a
+Mac and is kept under the run's *Artifacts*. Both need macOS 11 or newer. Send the one for
+their kind of Mac (Apple menu → About This Mac: "Chip" = Apple silicon). They drag the app into
+Applications. The app isn't from the App Store, so the first time they open it they have to
+confirm it once (*Read me first.txt* on the disk image explains how). On a Mac, `./build_mac.sh` (with
+Python 3.12 from python.org) builds the same thing locally, and `./run_selftest.sh` runs the
+tests. The app follows the Mac's light/dark setting, opens files in Finder, and lists the
+projector as a screen of its own when the Mac's display settings extend the desktop to it.
+
 ## Quick start
 
 ```bat
@@ -421,6 +435,11 @@ tools/ui_selftest.py       drives the app window through its SPM_UITEST hook
 tools/sweep.py             every garment for many made-up bodies (selftest)
 tools/p2_selftest.py       app helper checks: options, fit merge, preview, geometry
 docs/brief.md              the original design brief
+docs/mac_read_me_first.txt "Read me first.txt" on the Mac disk image: installing, first open
+build_exe.bat              the Windows .exe          build_mac.sh   the Mac app + .dmg (on a Mac)
+run_selftest.bat           every self-test           run_selftest.sh  the same on a Mac
+requirements.txt           the library versions the app is built and tested with
+.github/workflows/mac.yml  GitHub builds and tests the Mac app (Apple silicon + Intel)
 out/                       everything generated (safe to delete and rebuild)
 ```
 
@@ -448,6 +467,13 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-11-29** — a Mac version: `build_mac.sh` makes `Sewing Pattern Maker.app` and a disk
+  image, and a GitHub workflow builds it for Apple silicon and Intel and runs every self-test on
+  a Mac. The app opens files with Finder, uses the Mac's fonts, text size, light/dark setting
+  and Cmd keys, scrolls with a trackpad, draws its own sidebar icons where the Windows icon font
+  is missing, finds a projector screen through CoreGraphics, and shows the projector picture
+  full screen in its own Space, above the menu bar.
 
 - **2026-11-28** — steps for the machine you have (item 28): an overlocker, a coverstitch and
   one-step or four-step buttonholes are chosen on the Make page and saved with the person;

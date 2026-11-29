@@ -1046,10 +1046,73 @@ def cmd_apply(args):
               "%.0f mm (height) are cut off. Use `keystone.py tile` instead." % (cx, cy))
 
 
+UI_FONT = "Helvetica Neue" if sys.platform == "darwin" else "Segoe UI"   # words on the projector
+
+
+def _mac_monitors():
+    """[(x, y, w, h, main)] of the Mac's displays, from CoreGraphics: x, y from the top left of
+    the main display, y down, in points (the units Tk places windows in, and on a projector,
+    which is never a Retina screen, its pixels). A display that mirrors another is left out."""
+    import ctypes
+
+    class CGRect(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double),
+                    ("w", ctypes.c_double), ("h", ctypes.c_double)]
+
+    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    cg.CGGetActiveDisplayList.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32),
+                                          ctypes.POINTER(ctypes.c_uint32)]
+    cg.CGGetActiveDisplayList.restype = ctypes.c_int32
+    cg.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+    cg.CGDisplayBounds.restype = CGRect
+    cg.CGMainDisplayID.restype = ctypes.c_uint32
+    cg.CGDisplayMirrorsDisplay.argtypes = [ctypes.c_uint32]
+    cg.CGDisplayMirrorsDisplay.restype = ctypes.c_uint32
+    ids, n = (ctypes.c_uint32 * 16)(), ctypes.c_uint32(0)
+    if cg.CGGetActiveDisplayList(16, ids, ctypes.byref(n)) != 0:
+        return []
+    main = cg.CGMainDisplayID()
+    mons = []
+    for d in ids[:n.value]:
+        if cg.CGDisplayMirrorsDisplay(d):
+            continue
+        b = cg.CGDisplayBounds(d)
+        mons.append((int(round(b.x)), int(round(b.y)), int(round(b.w)), int(round(b.h)), d == main))
+    mons.sort(key=lambda m: not m[4])       # the Mac's own screen first
+    return mons
+
+
+def fill_screen(win, rect, child):
+    """Make the Tk window `win` cover the monitor rect (x, y, w, h). Windows: a borderless
+    window kept on top (child: inside the app) or Tk's full screen (a window of its own).
+    macOS: a borderless window stays under the menu bar, so the window is moved onto that
+    screen and made full screen there (its own Space; the app stays on the Mac's screen)."""
+    x, y, w, h = rect
+    if sys.platform == "darwin":
+        win.geometry("%dx%d+%d+%d" % (w, h, x, y))
+        win.update()
+        win.attributes("-fullscreen", True)
+        return
+    if child:
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+    win.geometry("%dx%d+%d+%d" % (w, h, x, y))
+    if not child:
+        win.update_idletasks()
+        win.attributes("-fullscreen", True)
+
+
+def hide_cursor(win):
+    try:
+        win.configure(cursor="none")
+    except Exception:                        # a Tk without the "none" cursor
+        pass
+
+
 def list_monitors():
     """[(x, y, w, h, primary)] in physical pixels. On Windows every display is listed (the
-    process is made DPI-aware first, so 125%/150% scaling doesn't shrink the numbers);
-    elsewhere just Tk's screen."""
+    process is made DPI-aware first, so 125%/150% scaling doesn't shrink the numbers); on a
+    Mac too (CoreGraphics, in points: see _mac_monitors); elsewhere just Tk's screen."""
     if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
@@ -1081,7 +1144,17 @@ def list_monitors():
         ctypes.windll.user32.EnumDisplayMonitors(0, 0, cb, 0)
         if mons:
             return mons
+    if sys.platform == "darwin":
+        try:
+            mons = _mac_monitors()
+            if mons:
+                return mons
+        except Exception:
+            pass
     import tkinter as tk
+    r0 = getattr(tk, "_default_root", None)     # inside the app: ask its window, never a 2nd Tk
+    if r0 is not None:
+        return [(0, 0, r0.winfo_screenwidth(), r0.winfo_screenheight(), True)]
     r = tk.Tk()
     r.withdraw()
     w, h = r.winfo_screenwidth(), r.winfo_screenheight()
@@ -1404,14 +1477,9 @@ class MatCal:
         self.k, self.saved = 0, None
         self.own_root = parent is None
         self.win = tk.Tk() if parent is None else tk.Toplevel(parent)
-        if parent is not None:
-            self.win.overrideredirect(True)
-            self.win.attributes("-topmost", True)
-        self.win.configure(bg="black", cursor="none")
-        self.win.geometry("%dx%d+%d+%d" % (w, h, x, y))
-        if parent is None:
-            self.win.update_idletasks()
-            self.win.attributes("-fullscreen", True)
+        self.win.configure(bg="black")
+        hide_cursor(self.win)
+        fill_screen(self.win, rect, parent is not None)
         self.cv = tk.Canvas(self.win, bg="black", highlightthickness=0)
         self.cv.pack(fill="both", expand=True)
         for key, (dx, dy) in (("Left", (-1, 0)), ("Right", (1, 0)), ("Up", (0, -1)), ("Down", (0, 1))):
@@ -1447,8 +1515,8 @@ class MatCal:
         for i, (px, py) in enumerate(self.pts):
             r = 12 if i == self.k else 7
             cv.create_oval(px - r, py - r, px + r, py + r, outline="#ffeb00" if i == self.k else "#888888", width=3)
-            cv.create_text(px + 16, py + 16, text=str(i + 1), fill="#ffeb00", font=("Segoe UI", 16, "bold"))
-        cv.create_text(self.W / 2, 30, fill="#ffffff", font=("Segoe UI", 14),
+            cv.create_text(px + 16, py + 16, text=str(i + 1), fill="#ffeb00", font=(UI_FONT, 16, "bold"))
+        cv.create_text(self.W / 2, 30, fill="#ffffff", font=(UI_FONT, 14),
                        text="Lay the projected grid on the mat's lines: Tab = next corner, arrows = move 1 px "
                             "(Shift: 10), Enter = save, Esc = cancel. Corner 1 = top left of the %s x %s rectangle."
                             % (self.size_text(mat[0]), self.size_text(mat[1])))
@@ -1519,14 +1587,9 @@ class Viewer:
         self.i, self.blank = 0, False
         self.own_root = parent is None
         self.win = tk.Tk() if parent is None else tk.Toplevel(parent)
-        if parent is not None:
-            self.win.overrideredirect(True)
-            self.win.attributes("-topmost", True)
-        self.win.configure(bg="black", cursor="none")
-        self.win.geometry("%dx%d+%d+%d" % (self.w, self.h, self.x, self.y))
-        if parent is None:
-            self.win.update_idletasks()
-            self.win.attributes("-fullscreen", True)
+        self.win.configure(bg="black")
+        hide_cursor(self.win)
+        fill_screen(self.win, (self.x, self.y, self.w, self.h), parent is not None)
         self.label = tk.Label(self.win, bg="black", bd=0, highlightthickness=0)
         self.label.pack(fill="both", expand=True)
         if live is not None:

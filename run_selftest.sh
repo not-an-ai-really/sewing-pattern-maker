@@ -1,0 +1,32 @@
+#!/bin/bash
+# The same headless self-tests as run_selftest.bat, for a Mac (or Linux):   ./run_selftest.sh
+# PYTHON=... picks the Python (default python3). Ends ALL SELFTESTS HEADLESS PASS.
+set -u
+cd "$(dirname "$0")"
+PY="${PYTHON:-python3}"
+
+step() {
+    echo "=== $1 ==="
+    shift
+    "$@" || { echo "HEADLESS FAIL ($*)"; exit 1; }
+}
+
+step "keystone selftest" "$PY" tools/keystone.py selftest
+step "a PDF pattern on the projector: layers, true size through a tilted projector" "$PY" tools/pdfpattern.py --selftest
+step "pattern_tool selftest" "$PY" tools/pattern_tool.py selftest
+step "wardrobe seam checks" "$PY" tools/wardrobe.py --check
+step "wardrobe seam checks, sample woman" "$PY" tools/wardrobe.py --check --measurements models/womens_sample.json
+step "wardrobe seam checks, sample man" "$PY" tools/wardrobe.py --check --measurements models/mens_sample.json
+step "size sweep: ~50 made-up bodies x every garment x fit styles" "$PY" tools/sweep.py
+step "measurement checks: models/measurements.json" "$PY" tools/fit.py models/measurements.json
+step "measurement checks: models/mens_sample.json" "$PY" tools/fit.py models/mens_sample.json
+step "measurement checks: models/womens_sample.json" "$PY" tools/fit.py models/womens_sample.json
+step "paper selftest" "$PY" tools/paper.py --selftest
+step "export selftest: SVG + DXF read back" "$PY" tools/export.py --selftest
+step "safe output: index fit/adjust, measurement gate, JPG frames, import order" "$PY" tools/safe_output_selftest.py
+step "app helpers: output options, fit merge, preview, projector geometry, start page" "$PY" tools/p2_selftest.py
+step "design options + outline edits" "$PY" tools/design.py
+step "the designer's editing model" "$PY" tools/designer.py --selftest
+step "the garment sketch" "$PY" tools/preview.py --selftest
+step "the app window: form read-back, units, bust-dart block, option folds (opens for about 2 s)" "$PY" tools/ui_selftest.py
+echo "ALL SELFTESTS HEADLESS PASS"

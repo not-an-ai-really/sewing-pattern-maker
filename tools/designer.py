@@ -24,7 +24,7 @@ is selected.
     Reach                         how far along the seam the outline follows the point
     Delete                        remove the selected point
     mouse wheel / right-drag      zoom / pan            F  fit everything in the window
-    Ctrl+Z / Ctrl+Y               undo / redo
+    Ctrl+Z / Ctrl+Y               undo / redo (on a Mac also Cmd+Z / Cmd+Shift+Z, Cmd+S saves)
     Finished (under the sketch)   type the finished chest, length, sleeve ... you want and press
                                   Enter: the correction that gives it is kept for this garment only
                                   ("adjust_garment"), on top of the design as it is now
@@ -58,6 +58,9 @@ from drafting import plen
 GAP = 45.0            # mm between pieces on the drawing board
 PICK_PX = 9           # px: how close a click must be to a point or to the stitching line
 DEFAULT_REACH = 120.0
+MAC = sys.platform == "darwin"
+UIF = "Helvetica Neue" if MAC else "Segoe UI"   # the window's text
+ALT = 0x10 if MAC else 0x20000                  # Option on a Mac, Alt on Windows (event.state)
 
 
 class Model:
@@ -579,11 +582,11 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
     win.geometry("%dx%d" % (min(S(1500), win.winfo_screenwidth() - 80),
                             min(S(800), win.winfo_screenheight() - 120)))
     win.minsize(min(S(900), win.winfo_screenwidth() - 80), min(S(560), win.winfo_screenheight() - 120))
-    FS = ("Segoe UI", 10)
+    FS = (UIF, 10)
     st = ttk.Style(win)
     st.configure("Design.TCheckbutton", font=FS, background=C["card"], foreground=C["text"])
     st.configure("Design.TButton", font=FS, padding=(10, 4))
-    st.configure("Design.Accent.TButton", font=("Segoe UI", 10, "bold"), padding=(12, 4))
+    st.configure("Design.Accent.TButton", font=(UIF, 10, "bold"), padding=(12, 4))
     win.model = M
     view = dict(z=0.5, px=40.0, py=40.0, hover=None, hover_mark=None, drag=None, pan=None)
 
@@ -596,9 +599,9 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
     pvf.pack(side="right", fill="y")
     pvf.pack_propagate(False)
     tk.Label(pvf, text="The garment", bg=C["card"], fg=C["text"], anchor="w",
-             font=("Segoe UI", 11, "bold")).pack(fill="x", padx=S(12), pady=(S(12), 0))
+             font=(UIF, 11, "bold")).pack(fill="x", padx=S(12), pady=(S(12), 0))
     tk.Label(pvf, text="a flat sketch built from the pieces as they are now", bg=C["card"], fg=C["sub"],
-             anchor="w", justify="left", wraplength=S(225), font=("Segoe UI", 9)).pack(fill="x", padx=S(12))
+             anchor="w", justify="left", wraplength=S(225), font=(UIF, 9)).pack(fill="x", padx=S(12))
     # finished measurements: type the one you want (IMPROVEMENTS.md, 16)
     finf = tk.Frame(pvf, bg=C["card"])
     finf.pack(side="bottom", fill="x", padx=S(12), pady=(0, S(10)))
@@ -612,10 +615,10 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
             ch.destroy()
         fin_entries.clear()
         tk.Label(finf, text="Finished", bg=C["card"], fg=C["text"], anchor="w",
-                 font=("Segoe UI", 11, "bold")).pack(fill="x")
+                 font=(UIF, 11, "bold")).pack(fill="x")
         tk.Label(finf, text="mm; type a number and press Enter to change it for this garment only",
                  bg=C["card"], fg=C["sub"], anchor="w", justify="left", wraplength=S(225),
-                 font=("Segoe UI", 9)).pack(fill="x", pady=(0, S(4)))
+                 font=(UIF, 9)).pack(fill="x", pady=(0, S(4)))
         body = getattr(M.G, "body", None) or {}
         for label, mm, can in M.finished():
             row = tk.Frame(finf, bg=C["card"])
@@ -631,7 +634,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
             ref = body.get("bust", body.get("chest")) if label in ("chest", "top chest", "bust") else None
             tk.Label(row, text=label + (" (ease %+.0f)" % (mm - ref) if ref else ""), bg=C["card"],
                      fg=C["text"] if can else C["sub"], anchor="w", justify="left", wraplength=S(160),
-                     font=("Segoe UI", 9)).pack(side="left", fill="x", expand=True)
+                     font=(UIF, 9)).pack(side="left", fill="x", expand=True)
 
     def set_finished(label, e):
         try:
@@ -658,7 +661,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
 
     def L(master, text, bold=False, colour=None, **kw):
         return tk.Label(master, text=text, bg=C["card"], fg=colour or C["text"], anchor="w",
-                        justify="left", font=("Segoe UI", 10 if not bold else 11, "bold" if bold else "normal"),
+                        justify="left", font=(UIF, 10 if not bold else 11, "bold" if bold else "normal"),
                         **kw)
 
     pad = dict(padx=S(16))
@@ -776,7 +779,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
     c_link.pack(fill="x", pady=(S(6), 0), **pad)
     L(side, "Notes", True).pack(fill="x", pady=(S(10), S(2)), **pad)
     notes = tk.Text(side, height=6, wrap="word", relief="flat", bg=C["bg"], fg=C["text"],
-                    font=("Segoe UI", 10), padx=S(8), pady=S(6))
+                    font=(UIF, 10), padx=S(8), pady=S(6))
     notes.tag_configure("warn", foreground=C["warn"])
     notes.pack(fill="both", expand=True, **pad)
     b_save = ttk.Button(foot, text="Save design", style="Design.Accent.TButton")
@@ -821,7 +824,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
             major = abs(y / step) % (5 if step == 10 else 2) < 1e-6
             cv.create_line(0, SY(y), w, SY(y), fill=C["grid2"] if major else C["grid"])
             y += step
-        cv.create_text(8, h - 8, anchor="sw", fill=C["sub"], font=("Segoe UI", 9),
+        cv.create_text(8, h - 8, anchor="sw", fill=C["sub"], font=(UIF, 9),
                        text="grid %g mm" % step)
         ink = C["text"]
         for pc in M.G.pieces:
@@ -847,11 +850,11 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
                                SY(p[1] + off[1]) + 3, fill=ink, outline="")
                 if letter and z > 0.3:
                     cv.create_text(SX(p[0] + off[0]) + 9, SY(p[1] + off[1]) - 9, text=letter, fill=ink,
-                                   font=("Segoe UI", 9, "bold"))
+                                   font=(UIF, 9, "bold"))
             for p, txt, size, rot in pc.texts:
                 if z > 0.55:
                     cv.create_text(SX(p[0] + off[0]), SY(p[1] + off[1]), text=txt, anchor="sw",
-                                   fill=C["sub"], font=("Segoe UI", max(7, int(size * z * 0.75))),
+                                   fill=C["sub"], font=(UIF, max(7, int(size * z * 0.75))),
                                    angle=rot)
             lab = pc.label_at if pc.label_at is not None else np.mean(np.array(pc.seam), axis=0)
             name = "%s  %s" % (pc.id, pc.name)
@@ -860,7 +863,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
             bx0, bx1, by0, by1 = pc.bbox
             room = ((bx1 - bx0) if pc.label_rot == 0 else (by1 - by0)) * z      # px along the text
             cv.create_text(SX(lab[0] + off[0]), SY(lab[1] + off[1]), text=name, fill=ink,
-                           font=("Segoe UI", -max(9, min(int(17 * scale), int(room / (0.62 * len(name))))),
+                           font=(UIF, -max(9, min(int(17 * scale), int(room / (0.62 * len(name))))),
                                  "bold"), angle=pc.label_rot)
             for p in design.seam_points(pc):           # corners: good places to grab
                 x_, y_ = SX(p[0] + off[0]), SY(p[1] + off[1])
@@ -887,7 +890,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
                 r = 7 if k == M.sel else 5
                 cv.create_rectangle(hx - r, hy - r, hx + r, hy + r, fill=C["accent"], outline=C["piece"], width=2)
                 if k == M.sel:
-                    cv.create_text(hx + 12, hy - 12, anchor="sw", fill=C["accent"], font=("Segoe UI", 10, "bold"),
+                    cv.create_text(hx + 12, hy - 12, anchor="sw", fill=C["accent"], font=(UIF, 10, "bold"),
                                    text="%s %+.0f, %+.0f mm" % (e["mark"].lower(), e["d"][0], e["d"][1]))
                 continue
             off = M.pos[pc.name]
@@ -899,7 +902,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
             r = 7 if k == M.sel else 5
             cv.create_oval(hx - r, hy - r, hx + r, hy + r, fill=col, outline=C["piece"], width=2)
             if k == M.sel:
-                cv.create_text(hx + 12, hy - 12, anchor="sw", fill=col, font=("Segoe UI", 10, "bold"),
+                cv.create_text(hx + 12, hy - 12, anchor="sw", fill=col, font=(UIF, 10, "bold"),
                                text="%+.0f, %+.0f mm" % (e["d"][0], e["d"][1]))
         for hp in M.linked():                         # moved along: not draggable
             hx, hy = SX(hp[0]), SY(hp[1])
@@ -983,7 +986,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
             ox = w / 2 - (x0 + x1) / 2 * z
             oy = n_ * cell + 24 + (cell - 30 - (y1 - y0) * z) / 2 - y0 * z
             pv.create_text(8, n_ * cell + 10, anchor="w", text=key.upper(), fill=C["sub"],
-                           font=("Segoe UI", 9, "bold"))
+                           font=(UIF, 9, "bold"))
             for kind, q, st in V[key]:
                 if kind == "mark":                   # where the upper arm's ease goes, not a line
                     continue
@@ -1010,7 +1013,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
                                        fill=b["colour"], width=4)
                     left = b["what"] == "upper arm"      # beside the chest's words otherwise
                     pv.create_text((x0 * z + ox - 4) if left else (x1 * z + ox + 4), yy, anchor="e" if left else "w",
-                                   fill=b["colour"], font=("Segoe UI", 8, "bold"),
+                                   fill=b["colour"], font=(UIF, 8, "bold"),
                                    text="%s %+.0f\n%s" % (b["what"], b["ease"], b["word"]))
 
     def update():
@@ -1033,7 +1036,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
         cw.geometry("%dx%d" % (min(S(1000), win.winfo_screenwidth() - 80), min(S(640), win.winfo_screenheight() - 120)))
         top = tk.Frame(cw, bg=C["bg"])
         top.pack(fill="x", padx=S(12), pady=S(8))
-        tk.Label(top, text="Option", bg=C["bg"], fg=C["text"], font=("Segoe UI", 10, "bold")).pack(side="left")
+        tk.Label(top, text="Option", bg=C["bg"], fg=C["text"], font=(UIF, 10, "bold")).pack(side="left")
         box = ttk.Combobox(top, values=labels, state="readonly", font=FS, width=32)
         box.set(labels[0])
         box.pack(side="left", padx=S(8))
@@ -1041,7 +1044,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
         legend.pack(side="left", padx=S(12))
         tk.Label(cw, text="Each value of the option, everything else as designed now; only the pieces it changes "
                           "are drawn, each at its top point.", bg=C["bg"], fg=C["sub"], anchor="w",
-                 font=("Segoe UI", 9)).pack(fill="x", padx=S(12))
+                 font=(UIF, 9)).pack(fill="x", padx=S(12))
         cc = tk.Canvas(cw, bg=C["board"], highlightthickness=0)
         cc.pack(fill="both", expand=True, padx=S(12), pady=(S(4), S(12)))
         data = {}
@@ -1081,7 +1084,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
             x = 20.0
             for (n, ser), (lo, hi) in zip(rows, exts):
                 ox, oy = x - lo[0] * z, 45 - lo[1] * z
-                cc.create_text(x, 22, text=n.title(), anchor="w", fill=C["text"], font=("Segoe UI", 9, "bold"))
+                cc.create_text(x, 22, text=n.title(), anchor="w", fill=C["text"], font=(UIF, 9, "bold"))
                 for i, q in enumerate(ser):
                     if q is None:
                         continue
@@ -1204,7 +1207,7 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
 
     def on_drag(e):
         if view["drag"] is not None:
-            M.drag_to(view["drag"], WX(e.x), WY(e.y), snap=0 if (e.state & 0x20000) else 1.0)
+            M.drag_to(view["drag"], WX(e.x), WY(e.y), snap=0 if (e.state & ALT) else 1.0)
             d = M.edits[view["drag"]]["d"]
             statusbar.configure(text="moved %+.0f, %+.0f mm (%.0f mm)" % (d[0], d[1], math.hypot(*d)))
             update()
@@ -1318,6 +1321,11 @@ def open_designer(parent, path, key="vest", garments=None, dark=False, on_saved=
     win.bind("<Control-z>", lambda e: undo(True))
     win.bind("<Control-y>", lambda e: undo(False))
     win.bind("<Control-s>", do_save)
+    if MAC:                                  # and the Mac's own keys: Cmd+Z, Cmd+Shift+Z, Cmd+S
+        win.bind("<Command-z>", lambda e: undo(True))
+        win.bind("<Command-Z>", lambda e: undo(False))
+        win.bind("<Command-y>", lambda e: undo(False))
+        win.bind("<Command-s>", do_save)
     for ent in (edx, edy):
         ent.bind("<Return>", typed)
         ent.bind("<FocusOut>", typed)

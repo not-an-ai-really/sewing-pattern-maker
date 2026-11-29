@@ -1,0 +1,8 @@
+# The libraries the app is tested and built with (build_exe.bat on Windows, build_mac.sh on a Mac).
+#   pip install -r requirements.txt pyinstaller
+numpy==2.4.3
+pillow==12.1.1
+matplotlib==3.10.8
+sv-ttk==2.6.1
+pypdfium2==5.6.0
+pypdf==7.2.0
