@@ -51,6 +51,45 @@ import fit
 DPI = 100.0
 
 
+def app_data_home():
+    """(folder, last person) of the app's own data, when this is the .exe (or the app has
+    been used on this computer): Documents\\Sewing Patterns. None when neither is true."""
+    base = os.path.join(os.path.expanduser("~"), "Documents", "Sewing Patterns")
+    if not (getattr(sys, "frozen", False) or os.path.isdir(base)):
+        return None, None
+    who = None
+    try:
+        with open(os.path.join(base, "settings.json"), encoding="utf-8") as f:
+            who = (json.load(f) or {}).get("person")
+    except (OSError, ValueError):
+        pass
+    return base, who
+
+
+def default_measurements():
+    """The file a command-line tool drafts from when --measurements is not given: the person
+    the app last used (in the .exe), else the repository's models/measurements.json."""
+    if not getattr(sys, "frozen", False):
+        return os.path.join(PROJECT, "models", "measurements.json")
+    base, who = app_data_home()
+    if base and who:
+        p = os.path.join(base, "people", "%s.json" % who)
+        if os.path.exists(p):
+            return p
+    return os.path.join(PROJECT, "models", "measurements.json")
+
+
+def default_out():
+    """Where a command-line tool writes when --out is not given: the app's own folder for
+    the last person (in the .exe), else out/wardrobe."""
+    if not getattr(sys, "frozen", False):
+        return os.path.join(PROJECT, "out", "wardrobe")
+    base, who = app_data_home()
+    if base:
+        return os.path.join(base, who or "patterns")
+    return os.path.join(PROJECT, "out", "wardrobe")
+
+
 def fftconvolve(a, k, mode="valid"):
     """2-D 'valid' convolution by FFT (numpy only; replaces scipy.signal.fftconvolve so the
     packaged app doesn't need scipy)."""
@@ -1672,8 +1711,8 @@ def garment_layouts(G, nap=False, width=None, stripes=None, uneven=False):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments to build (default all)")
-    ap.add_argument("--measurements", default=os.path.join(PROJECT, "models", "measurements.json"))
-    ap.add_argument("--out", default=os.path.join(PROJECT, "out", "wardrobe"))
+    ap.add_argument("--measurements", default=default_measurements())
+    ap.add_argument("--out", default=default_out())
     ap.add_argument("--check", action="store_true", help="seam checks only (no files)")
     ap.add_argument("--no-steps", action="store_true", help="skip the step diagrams (faster)")
     ap.add_argument("--fit", choices=fit.FIT_ORDER,

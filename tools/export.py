@@ -393,8 +393,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments (default all)")
     ap.add_argument("--format", nargs="*", choices=["svg", "dxf"], default=["svg", "dxf"])
-    ap.add_argument("--measurements", default=os.path.join(PROJECT, "models", "measurements.json"))
-    ap.add_argument("--out", default=os.path.join(PROJECT, "out", "wardrobe"))
+    ap.add_argument("--measurements", default=W.default_measurements())
+    ap.add_argument("--out", default=W.default_out())
     ap.add_argument("--fit", choices=fit.FIT_ORDER)
     ap.add_argument("--name")
     ap.add_argument("--force", action="store_true",

@@ -167,7 +167,7 @@ def main(argv=None):
     import wardrobe as W
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--garment", required=True, choices=list(BUILDERS))
-    ap.add_argument("--measurements", default=os.path.join(PROJECT, "models", "measurements.json"))
+    ap.add_argument("--measurements", default=W.default_measurements())
     ap.add_argument("--unit", choices=["mm", "cm", "in"], default="mm")
     ap.add_argument("--flat", action="store_true", help="chest / waist / hip / leg opening were measured "
                                                          "across the flat garment (doubled)")

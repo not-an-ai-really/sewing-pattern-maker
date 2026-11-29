@@ -966,8 +966,8 @@ def main(argv=None):
                     help="leave out grid pages with nothing on them (saves paper; page 1 and the "
                          "neighbours' margins name them). Default: print them, each marked 'nothing on "
                          "this page', so the page IDs run without gaps")
-    ap.add_argument("--measurements", default=os.path.join(PROJECT, "models", "measurements.json"))
-    ap.add_argument("--out", default=os.path.join(PROJECT, "out", "wardrobe"))
+    ap.add_argument("--measurements", default=W.default_measurements())
+    ap.add_argument("--out", default=W.default_out())
     ap.add_argument("--trim", action="store_true",
                     help="classic assembly: cut off the right/bottom margins (default: no-trim overlap)")
     ap.add_argument("--margin", type=float, help="printer margin, mm (no-trim default %.0f; raise it "
