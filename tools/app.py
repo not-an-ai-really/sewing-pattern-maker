@@ -28,6 +28,16 @@ import traceback
 # must not be touched outside the main thread
 os.environ.setdefault("MPLBACKEND", "Agg")
 FROZEN = getattr(sys, "frozen", False)
+if FROZEN and sys.platform == "darwin":
+    # PyInstaller gives matplotlib a new empty folder at every start, so it would list every
+    # font on the Mac again before the window shows (10 to 40 s). The Mac app's files don't
+    # move between starts (the .exe unpacks to a new folder each time), so keep the list.
+    try:
+        _mpl = os.path.join(os.path.expanduser("~"), "Library", "Caches", "Sewing Pattern Maker", "matplotlib")
+        os.makedirs(_mpl, exist_ok=True)
+        os.environ["MPLCONFIGDIR"] = _mpl
+    except OSError:
+        pass
 HERE = sys._MEIPASS if FROZEN else os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 BUNDLED_MODELS = os.path.join(HERE, "models") if FROZEN else os.path.join(HERE, "..", "models")

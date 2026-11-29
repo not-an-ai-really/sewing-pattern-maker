@@ -57,17 +57,30 @@ jobs:
           build/mac-venv/bin/python tools/ui_selftest.py --app "$APP"
           build/mac-venv/bin/python -c "import sys; sys.path.insert(0, 'tools'); import keystone; print('screens:', keystone.list_monitors())"
 
+      - name: How long the built app takes to open, the first time and after
+        run: |
+          APP="$PWD/dist/Sewing Pattern Maker.app/Contents/MacOS/Sewing Pattern Maker"
+          H="$RUNNER_TEMP/home"
+          mkdir -p "$H/Documents/Sewing Patterns/people"
+          cp models/mens_sample.json "$H/Documents/Sewing Patterns/people/Sample man.json"
+          echo '{"person": "Sample man", "unit": "in"}' > "$H/Documents/Sewing Patterns/settings.json"
+          for n in 1 2 3; do
+            s=$(date +%s)
+            HOME="$H" SPM_PAGE=measure SPM_UITEST=1 "$APP" | grep UITEST
+            echo "start $n: window open, tested and closed in $(( $(date +%s) - s )) s"
+          done
+
       - name: Screenshots of the built app
         continue-on-error: true
         run: |
           APP="$PWD/dist/Sewing Pattern Maker.app/Contents/MacOS/Sewing Pattern Maker"
           mkdir -p build/shots
-          H="$(mktemp -d)"
+          H="$RUNNER_TEMP/home"
           for shot in measure:light make:light project:light measure:dark make:dark; do
             page="${shot%%:*}"; theme="${shot#*:}"
             HOME="$H" SPM_PAGE="$page" SPM_THEME="$theme" SPM_TOPMOST=1 "$APP" &
             pid=$!
-            sleep 15
+            sleep 20
             screencapture -x "build/shots/${page}_${theme}.png" || true
             kill "$pid" || true
             wait "$pid" || true
