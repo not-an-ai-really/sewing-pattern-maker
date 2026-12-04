@@ -276,6 +276,14 @@ def write_dxf(G, path, width=SHEET_W):
 
 def export_garment(G, outdir, formats=("svg", "dxf")):
     os.makedirs(os.path.join(outdir, "pieces"), exist_ok=True)
+    # a design can remove pieces: do not leave their old SVGs beside the new ones
+    for fn in os.listdir(outdir):
+        if fn in (G.key + ".svg", G.key + ".dxf"):
+            os.remove(os.path.join(outdir, fn))
+    pdir = os.path.join(outdir, "pieces")
+    for fn in os.listdir(pdir):
+        if fn.endswith(".svg"):
+            os.remove(os.path.join(pdir, fn))
     files = []
     if "svg" in formats:
         p = os.path.join(outdir, G.key + ".svg")
@@ -343,8 +351,14 @@ def selftest():
     raw, m = W.load_measurements(os.path.join(PROJECT, "models", "measurements.json"))
     G = W.build_garment("shirt", raw, m)
     out = os.path.join(PROJECT, "out", "selftest_export")
+    os.makedirs(os.path.join(out, "pieces"), exist_ok=True)
+    stale = os.path.join(out, "pieces", "stale.svg")
+    with open(stale, "w", encoding="utf-8") as f:
+        f.write("stale")
     files = export_garment(G, out)
-    ok = True
+    ok = not os.path.exists(stale)
+    print("  [%s] a piece removed from the design does not leave its old SVG behind" % (
+        "PASS" if ok else "FAIL"))
     # SVG: the document is mm (width "...mm" = viewBox units), every piece's cut path has the
     # piece's own size, and the pieces don't overlap
     root = ET.parse(files[0]).getroot()
@@ -381,7 +395,7 @@ def selftest():
     ok4 = agree < 0.01
     print("  [%s] DXF %s: R12, %d blocks + inserts, cut lines true to %.4f mm, same layout as the SVG (%.4f mm)"
           % ("PASS" if ok3 and ok4 else "FAIL", os.path.basename(files[1]), len(blocks), worst_d, agree))
-    ok = ok1 and ok2 and ok3 and ok4
+    ok = ok and ok1 and ok2 and ok3 and ok4
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
@@ -391,14 +405,14 @@ def main(argv=None):
     import wardrobe as W
     import fit
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments (default all)")
-    ap.add_argument("--format", nargs="*", choices=["svg", "dxf"], default=["svg", "dxf"])
+    ap.add_argument("--only", nargs="+", choices=list(BUILDERS), help="garments (default all)")
+    ap.add_argument("--format", nargs="+", choices=["svg", "dxf"], default=["svg", "dxf"])
     ap.add_argument("--measurements", default=W.default_measurements())
     ap.add_argument("--out", default=W.default_out())
     ap.add_argument("--fit", choices=fit.FIT_ORDER)
     ap.add_argument("--name")
     ap.add_argument("--force", action="store_true",
-                    help="export even if a measurement looks impossible (see the ERROR lines)")
+                    help="export even when a check fails; every piece is stamped with the failure")
     ap.add_argument("--shrink", help="main fabric not washed before cutting: %% along the grain, or along x "
                                      "across ('4' or '4x1'); the pieces are exported that much larger")
     ap.add_argument("--selftest", action="store_true")
@@ -409,7 +423,10 @@ def main(argv=None):
         shrink = W.parse_shrink(args.shrink)
     except ValueError as ex:
         raise SystemExit(str(ex))
-    raw, m = W.load_measurements(args.measurements)
+    try:
+        raw, m = W.load_measurements(args.measurements)
+    except (OSError, ValueError) as ex:
+        raise SystemExit("Cannot read %s: %s" % (args.measurements, ex))
     names = args.only or list(BUILDERS)
     try:
         issues = fit.validate_measurements(raw, "mm", women=W.has_womens(names) or None,
@@ -423,10 +440,25 @@ def main(argv=None):
     for line in fit.report(issues):
         print("  [MEASUREMENTS] " + line)
     name = args.name or fit.person_name(raw, args.measurements)
+    measurement_errors = any(level == "error" for level, _, _ in issues)
+    built = []
     for gname in names:
         G = W.build_garment(gname, raw, m, args.fit, name)
         if shrink:
             W.add_shrinkage(G, *shrink)
+        bad = W.failed_checks(G)
+        if bad and not args.force:
+            print("%-24s %d seam check(s) failed: %s" % (
+                G.title, len(bad), "; ".join(b[0] for b in bad)))
+            print("No SVG/DXF written. Fix the measurements or design, or use --force to stamp the failure.")
+            print("EXPORT FAIL")
+            return 2
+        if bad:
+            W.mark_warning(G, "SEAM CHECK FAILED")
+        if measurement_errors:
+            W.mark_warning(G, "MEASUREMENTS FORCED")
+        built.append(G)
+    for G in built:
         files = export_garment(G, os.path.join(args.out, *G.folder.split("/"), "export"), args.format)
         print("%-24s %s" % (G.title, "  ".join(files)))
     return 0

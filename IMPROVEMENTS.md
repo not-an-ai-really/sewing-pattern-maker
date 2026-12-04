@@ -19,6 +19,23 @@ of the wardrobe has not been sewn yet.** Whatever the next garment teaches (ease
 notch positions) outranks this list. Fixes to `drafting.body_block` carry over to every garment
 built on it.
 
+## Review follow-up, 2026-12-03
+
+Done from the code review: `output_safety.py` is the shared gate for wardrobe, paper and export
+(failed seam checks are not written; `--force` stamps every piece); wardrobe output is staged
+and promoted only when complete; non-finite second readings are refused; corrupt app settings
+and person files are moved aside and logged; the app builds each garment once for pieces, PDF
+and SVG/DXF; opening a PDF no longer silently updates the print baseline; `app.py --help` and
+`--version` work; `--width` errors are friendly; roll `--printed`, stale per-piece SVG exports
+and empty `--only` are fixed. `keystone.py` takes an independent `--check` centre or a sixth
+`d24` tape length, and refuses a pattern PNG with no dpi metadata. The main line is Windows:
+`.github/workflows/windows.yml` runs the suite and builds the .exe; the Mac workflow is on the
+`mac-app` branch.
+
+Still to do: the physical fit testing above (the biggest remaining risk), and splitting
+`app.gui()` into page classes (item 23). The new one-build pipeline is the place to start that
+split.
+
 ## How the design code fits together
 
 | File | What it holds |

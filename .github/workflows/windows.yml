@@ -1,0 +1,36 @@
+# The Windows app is the main product. Every push and pull request runs the
+# headless suite, builds the .exe, and smoke-tests its command-line entry point.
+name: Windows app
+
+on: [push, pull_request]
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the Windows app (installs the pinned requirements)
+        run: cmd /c build_exe.bat
+
+      - name: Every self-test
+        run: cmd /c run_selftest.bat
+
+      - name: The built app's command-line entry point
+        shell: powershell
+        run: |
+          $p = Start-Process -FilePath "dist\SewingPatternMaker.exe" `
+            -ArgumentList "--tool", "pdfpattern", "--selftest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+
+      - name: Keep the .exe for this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: SewingPatternMaker-Windows
+          path: dist/SewingPatternMaker.exe
+          if-no-files-found: error

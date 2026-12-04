@@ -14,6 +14,7 @@ Everything the app makes goes to  Documents\\Sewing Patterns\\ :
     projector\\gauge.png           the yardstick gauge
 """
 import contextlib
+import datetime
 import glob
 import io
 import json
@@ -43,6 +44,9 @@ sys.path.insert(0, HERE)
 BUNDLED_MODELS = os.path.join(HERE, "models") if FROZEN else os.path.join(HERE, "..", "models")
 ASSETS = os.path.join(HERE, "assets") if FROZEN else os.path.join(HERE, "..", "assets")
 
+from output_safety import replace_dir as _replace_dir_impl
+from version import APP_VERSION
+
 APP_NAME = "Sewing Pattern Maker"
 MM_PER_IN = 25.4
 
@@ -56,6 +60,8 @@ TOOL_MODULES = {
 def run_tool(argv):
     """--tool <wardrobe|paper|keystone|export|compare|pdfpattern> args... : a command-line tool,
     in-process (pdfpattern --selftest checks the PDF libraries made it into the .exe)."""
+    if not argv or argv[0] not in TOOL_MODULES:
+        raise SystemExit("use --tool <%s> ..." % "|".join(TOOL_MODULES))
     name, rest = argv[0], argv[1:]
     import matplotlib
     matplotlib.use("Agg")
@@ -82,6 +88,43 @@ def data_dir():
     d = os.path.join(docs, "Sewing Patterns")
     os.makedirs(os.path.join(d, "people"), exist_ok=True)
     return d
+
+
+DATA_WARNINGS = []          # unreadable files found at startup, shown once the window exists
+
+
+def log_exception(context, exc=None):
+    """Append a diagnostic to Documents/Sewing Patterns/app.log (never a person's pattern)."""
+    try:
+        path = os.path.join(data_dir(), "app.log")
+        if os.path.exists(path) and os.path.getsize(path) > 1_000_000:
+            os.replace(path, path + ".old")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("\n[%s] %s %s\n" % (datetime.datetime.now().isoformat(timespec="seconds"),
+                                        APP_VERSION, context))
+            if exc is not None:
+                traceback.print_exception(type(exc), exc, exc.__traceback__, file=f)
+            else:
+                traceback.print_exc(file=f)
+    except OSError:
+        pass
+
+
+def _quarantine(path):
+    """Move an unreadable file aside so the next save cannot overwrite it. -> new path or None."""
+    if not os.path.exists(path):
+        return None
+    base, ext = os.path.splitext(path)
+    dest = base + ".bad" + ext
+    n = 2
+    while os.path.exists(dest):
+        dest = "%s.bad%d%s" % (base, n, ext)
+        n += 1
+    try:
+        os.replace(path, dest)
+        return dest
+    except OSError:
+        return None
 
 
 # ------------------------------------------------------------------ garments + measurements
@@ -204,9 +247,13 @@ def parse_float_opt(text, what):
     if not t:
         return None
     try:
-        return float(t)
+        value = float(t)
     except ValueError:
         raise ValueError("%s must be a number, or blank for the default." % what)
+    import math
+    if not math.isfinite(value):
+        raise ValueError("%s must be a finite number." % what)
+    return value
 
 
 def parse_int_opt(text, what):
@@ -314,9 +361,13 @@ FRACTIONS = {"\u215b": 0.125, "\u00bc": 0.25, "\u215c": 0.375, "\u00bd": 0.5, "\
 def parse_length(text, unit):
     """A length typed in the form -> mm. Inches take fractions: '18 1/8', '18-1/8', '18 1/8"',
     '1/2', '18\u215b'; a comma works as a decimal point. Raises ValueError."""
+    import math
     t = str(text).strip().replace(",", ".").rstrip('"').strip()
     if unit != "in":
-        return float(t) * 10.0
+        value = float(t) * 10.0
+        if not math.isfinite(value):
+            raise ValueError("'%s' is not a finite length" % text)
+        return value
     whole, frac = 0.0, 0.0
     for ch, v in FRACTIONS.items():
         if t.endswith(ch):
@@ -333,11 +384,20 @@ def parse_length(text, unit):
         whole = float(t)
     elif not frac:
         raise ValueError("'%s' is not a length" % text)
-    return (whole + frac) * MM_PER_IN
+    value = (whole + frac) * MM_PER_IN
+    if not math.isfinite(value):
+        raise ValueError("'%s' is not a finite length" % text)
+    return value
 
 
 def format_length(mm, unit):
     """mm -> what the form shows: inches to the nearest eighth ('18 1/8'), cm to 0.1."""
+    import math
+    try:
+        if not math.isfinite(float(mm)):
+            return str(mm)
+    except (TypeError, ValueError):
+        return str(mm)
     if unit != "in":
         return ("%.1f" % (mm / 10.0)).rstrip("0").rstrip(".")
     eighths = int(round(mm / MM_PER_IN * 8))
@@ -484,8 +544,11 @@ def person_path(name):
 
 
 def load_person(name):
-    with open(person_path(name)) as f:
-        return json.load(f)
+    with open(person_path(name), encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError("a person file must contain a JSON object")
+    return data
 
 
 def save_person(name, data):
@@ -505,26 +568,26 @@ def _write_json(path, data):
 
 
 def _replace_dir(src, dst):
-    """Swap a finished build directory into place, keeping the old one until the swap works."""
-    backup = dst + ".old"
-    if os.path.isdir(backup):
-        shutil.rmtree(backup)
-    if os.path.isdir(dst):
-        os.replace(dst, backup)
-    try:
-        os.replace(src, dst)
-    except Exception:
-        if os.path.isdir(backup) and not os.path.isdir(dst):
-            os.replace(backup, dst)
-        raise
-    shutil.rmtree(backup, ignore_errors=True)
+    """Swap a finished build directory into place (shared with wardrobe.py)."""
+    return _replace_dir_impl(src, dst)
 
 
 def load_settings():
+    path = None
     try:
-        with open(os.path.join(data_dir(), "settings.json")) as f:
-            return json.load(f)
-    except Exception:
+        path = os.path.join(data_dir(), "settings.json")
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError("settings must be a JSON object")
+        return data
+    except FileNotFoundError:
+        return {}
+    except Exception as ex:
+        kept = _quarantine(path) if path else None
+        DATA_WARNINGS.append("The settings file could not be read%s. %s" % (
+            (" and was moved to " + kept) if kept else "", ex))
+        log_exception("reading " + (path or "settings.json"), ex)
         return {}
 
 
@@ -650,7 +713,7 @@ def gui():
     C = PALETTES[dark]
 
     root = tk.Tk()
-    root.title(APP_NAME)
+    root.title("%s %s" % (APP_NAME, APP_VERSION))
     root.withdraw()
     try:
         root.iconbitmap(default=os.path.join(ASSETS, "icon.ico"))
@@ -911,8 +974,9 @@ def gui():
             except SystemExit as ex:
                 ok = False
                 q.put(("log", "\nSTOPPED: %s\n" % ex))
-            except Exception:
+            except Exception as ex:
                 ok = False
+                log_exception("background job", ex)
                 q.put(("log", "\nSOMETHING WENT WRONG:\n" + traceback.format_exc()))
             q.put(("done", (ok, done)))
 
@@ -1037,7 +1101,14 @@ def gui():
     def fill_form():
         try:
             d = load_person(person.get())
-        except Exception:
+        except FileNotFoundError:
+            d = {}
+        except Exception as ex:
+            path = person_path(person.get())
+            kept = _quarantine(path)
+            DATA_WARNINGS.append("%s could not be read%s. %s" % (
+                person.get(), (" and was moved to " + kept) if kept else "", ex))
+            log_exception("reading " + path, ex)
             d = {}
         current["data"] = d
         current["unit"] = unit.get()
@@ -1598,8 +1669,8 @@ def gui():
                                    fills=make_assets.thumb_fills(), bg=None, lw=1.1)
                 os.replace(path + ".tmp.png", path)
             q.put(("thumb", (k_, path)))
-        except Exception:
-            pass
+        except Exception as ex:
+            log_exception("garment card sketch %s" % k_, ex)
 
     def paint_versions():
         import design
@@ -1957,27 +2028,39 @@ def gui():
         busy["cancel"] = cancel_ev
 
         def job():
-            import paper as paper_mod
-            import export as export_mod
+            import fit as fit_mod
+            import pipeline
+            import wardrobe as W
             total = len(keys)
+            raw, m = W.load_measurements(person_path(who))
+            try:
+                issues = fit_mod.validate_measurements(
+                    raw, "mm", women=W.has_womens(keys) or None, path=person_path(who))
+            except fit_mod.MeasurementError as ex:
+                for line in fit_mod.report(ex.issues):
+                    print("  [MEASUREMENTS] " + line)
+                return False
+            for line in fit_mod.report(issues):
+                print("  [MEASUREMENTS] " + line)
+            width_mm = W.parse_width(opts["width"]) if opts["width"] else None
             for i, k in enumerate(keys, 1):
                 if cancel_ev.is_set():
                     return False
                 q.put(("progress", (i - 1, total, "Building " + GLABEL[k])))
-                if not build_pieces([k], who, nap=opts["nap"], width=opts["width"], repeat=opts["repeat"],
-                                    uneven=opts["uneven"], shrink=opts["shrink"]):
+                # one draft feeds pieces, PDF and SVG/DXF: they cannot disagree
+                res = pipeline.build_outputs(
+                    k, raw, m, person_out, name=who, nap=opts["nap"], width=width_mm,
+                    repeat=opts["repeat"], uneven=opts["uneven"], shrink=opts["shrink"],
+                    paper_kind=paper_kind, trim=trim_flag, margin=opts["margin"],
+                    blanks=opts["blanks"], cols=opts["cols"],
+                    export_formats=("svg", "dxf") if opts["export"] else (),
+                    log=lambda s: print(s))
+                if not res["ok"]:
+                    if res["failures"]:
+                        print("%s: %d check(s) failed: %s" % (
+                            res["G"].title, len(res["failures"]),
+                            "; ".join(b[0] for b in res["failures"])))
                     return False
-                if cancel_ev.is_set():
-                    return False
-                rc = paper_mod.main(paper_argv([k], person_path(who), person_out, paper_kind,
-                                               trim=trim_flag, margin=opts["margin"],
-                                               blanks=opts["blanks"], cols=opts["cols"], shrink=opts["shrink"]))
-                if rc:
-                    return False
-                if opts["export"]:
-                    rc = export_mod.main(export_argv([k], person_path(who), person_out, shrink=opts["shrink"]))
-                    if rc:
-                        return False
                 q.put(("progress", (i, total, "Built " + GLABEL[k])))
             return True
 
@@ -2019,12 +2102,21 @@ def gui():
                 chg = os.path.splitext(pdf)[0] + "_changed.pdf"
 
                 def open_print(p, full):
+                    # Opening a PDF is not proof that it was printed: the changed-pieces
+                    # baseline must describe the paper actually in the user's hand.
                     open_path(p)
-                    try:                                 # opening a print counts as printing it:
-                        import paper                     # later changes are measured against it
-                        paper.mark_printed(full)
-                    except Exception:
-                        pass
+                    try:
+                        import paper
+                        if messagebox.askyesno(
+                                APP_NAME,
+                                "Did you print every page of this PDF?\n\n"
+                                "Yes: later builds compare against this print.\n"
+                                "No: the previous printed baseline is kept.",
+                                parent=root):
+                            paper.mark_printed(full)
+                            status.configure(text="Print baseline updated.")
+                    except Exception as ex:
+                        log_exception("marking a print", ex)
                 if os.path.exists(pdf):
                     ttk.Button(r, text="Print PDF", style="Accent.TButton",
                                command=lambda p=pdf: open_print(p, p)).pack(side="right")
@@ -2474,6 +2566,26 @@ def gui():
         lab(crow, "in", 10, colour=C["sub"]).pack(side="left", padx=(0, S(12)))
         corner_vars.append((xv, yv))
 
+    # optional independent calibration check (the 4 corners / 5 tape lengths fit exactly,
+    # so their residual cannot reveal a bad measurement): where the sheet's centre lands
+    check_f = tk.Frame(geo, bg=C["card"])
+    lab(check_f, "Independent check (recommended): where the calibration sheet's centre lands, "
+        "in inches from the same origin. Leave blank to skip.", 11, colour=C["sub"],
+        wraplength=S(760), justify="left").pack(anchor="w", pady=(0, S(4)))
+    check_row = tk.Frame(check_f, bg=C["card"])
+    check_row.pack(fill="x")
+    check_vals = str(settings.get("check_in", "")).split()
+    if len(check_vals) != 2:
+        check_vals = ["", ""]
+    lab(check_row, "centre x, y", 11, colour=C["sub"]).pack(side="left", padx=(0, S(3)))
+    check_vars = []
+    for val_ in check_vals:
+        v = tk.StringVar(value=val_)
+        ttk.Entry(check_row, textvariable=v, width=6, font=F(12), justify="right").pack(
+            side="left", padx=(0, S(4)))
+        lab(check_row, "in", 10, colour=C["sub"]).pack(side="left", padx=(0, S(10)))
+        check_vars.append(v)
+
     # on a cutting mat (IMPROVEMENTS.md 13.2): a grid projected through four corners that
     # are nudged until it lies on the mat's printed lines; no tape, no typing
     mat_f = tk.Frame(geo, bg=C["card"])
@@ -2505,10 +2617,12 @@ def gui():
                            "lines: Tab picks a corner, the arrow keys move it (Shift: 10x), Enter saves.")
 
     def paint_aim(*_):
-        for f_ in (straight_f, mat_f, sides_f, corners_f):
+        for f_ in (straight_f, mat_f, sides_f, corners_f, check_f):
             f_.pack_forget()
         {"straight": straight_f, "mat": mat_f, "sides": sides_f, "corners": corners_f}[aim.get()].pack(
             fill="x", pady=(S(2), 0))
+        if aim.get() in ("sides", "corners"):
+            check_f.pack(fill="x", pady=(S(8), 0))
         if aim.get() == "mat":
             paint_mat_note()
 
@@ -2583,6 +2697,21 @@ def gui():
     paint_mat_note()
     mon.trace_add("write", paint_mat_note)
 
+    def with_check(geom):
+        """Append --check when the optional independent centre was measured."""
+        x, y = (v.get().strip().replace(",", ".") for v in check_vars)
+        if not x and not y:
+            return geom
+        if not x or not y:
+            raise ValueError("The independent centre check needs both x and y, or leave both blank.")
+        try:
+            xf, yf = float(x), float(y)
+        except ValueError:
+            raise ValueError("The independent centre check must be two numbers in inches.")
+        if xf < 0 or yf < 0:
+            raise ValueError("The independent centre check must be on the measured floor (positive).")
+        return geom + ["--check", "%.1f,%.1f" % (xf * MM_PER_IN, yf * MM_PER_IN)]
+
     def geom_args(w=None, h=None):
         if aim.get() == "mat":
             p_ = mat_calib_path(w, h)
@@ -2600,9 +2729,9 @@ def gui():
             return ["--span", "%.1f" % (sp * MM_PER_IN)]
         if aim.get() == "sides":
             vals = parse_sides_in(" ".join(v.get() for v in side_vars))
-            return ["--sides", " ".join("%.1f" % v for v in vals)]
+            return with_check(["--sides", " ".join("%.1f" % v for v in vals)])
         pts = parse_corners_in([(x.get(), y.get()) for x, y in corner_vars])
-        return ["--corners", " ".join("%.1f,%.1f" % p for p in pts)]
+        return with_check(["--corners", " ".join("%.1f,%.1f" % p for p in pts)])
 
     def proj_params():
         i, w, h = screen_params()
@@ -2611,7 +2740,9 @@ def gui():
                         pgarment=next(k for k, t, _, _ in ALL_GARMENTS if t == pg.get()),
                         aim=aim.get(), sides=" ".join(v.get() for v in side_vars),
                         corners=" ".join("%s,%s" % (x.get().strip(), y.get().strip())
-                                         for x, y in corner_vars), mat=mat_size.get().strip())
+                                         for x, y in corner_vars),
+                         check_in=" ".join(v.get().strip() for v in check_vars),
+                         mat=mat_size.get().strip())
         save_settings(settings)
         return i, geom, w, h
 
@@ -2619,10 +2750,18 @@ def gui():
         """The light on the floor (keystone's quad) from the aiming arguments."""
         import types
         import keystone
-        ns = types.SimpleNamespace(span=None, corners=None, sides=None, calib=None, w=w, h=h)
-        setattr(ns, geom[0][2:], geom[1])
+        ns = types.SimpleNamespace(span=None, corners=None, sides=None, calib=None, check=None, w=w, h=h)
+        for i in range(0, len(geom) - 1, 2):
+            setattr(ns, geom[i].lstrip("-"), geom[i + 1])
         with contextlib.redirect_stdout(io.StringIO()):
-            return keystone._fabric_quad(ns)
+            quad = keystone._fabric_quad(ns)
+        H, _ = keystone.solve_homography(keystone.display_corners(w, h), quad)
+        rep = keystone.calibration_report(ns, H)
+        worst = max([rep.get("d24_error_mm", 0.0), rep.get("center_error_mm", 0.0)])
+        if worst > 2.0:
+            plog.configure(text="WARNING: the independent calibration check is %.1f mm off. "
+                                "Re-measure before cutting." % worst, fg="#d93025")
+        return quad
 
     def do_matcal():
         import keystone
@@ -2896,7 +3035,8 @@ def gui():
         ("Projector (optional)", "Choose the projector screen. Say whether it points straight down, lights "
          "a cutting mat (then press 'Calibrate on the mat' and lay the projected grid on the mat's lines: "
          "Tab picks a corner, the arrow keys move it, Enter saves; no tape measure), or is tilted and "
-         "measured with 5 tape lengths or 4 corners. Check the scale with the yardstick gauge, then show "
+         "measured with 5 tape lengths or 4 corners, plus an optional independent check of the "
+          "calibration sheet's centre. Check the scale with the yardstick gauge, then show "
          "the pieces or the cutting layout. The viewer fills the chosen screen and takes the keyboard: "
          "Space shows the next part of a big piece (slide the fabric as it says, until your chalk sits on "
          "the dashed line), Backspace goes back, the arrows move the pattern 50 mm on the floor (Shift: "
@@ -2961,6 +3101,9 @@ def gui():
     start = pick_start(settings, os.environ.get("SPM_PAGE"), os.environ.get("SPM_TAB"), tuple(pages))
     show(start)
     root.deiconify()
+    if DATA_WARNINGS:
+        messagebox.showwarning(APP_NAME, "\n\n".join(DATA_WARNINGS) +
+                               "\n\nA copy of any unreadable file was kept beside the original.", parent=root)
     if os.environ.get("SPM_TOPMOST"):         # test hook: keep the window above everything
         root.attributes("-topmost", True)
     root.update_idletasks()
@@ -3145,6 +3288,10 @@ def main():
         sys.stderr = open(os.devnull, "w")
     if len(sys.argv) > 1 and sys.argv[1] == "--tool":
         sys.exit(run_tool(sys.argv[2:]))
+    import argparse
+    ap = argparse.ArgumentParser(prog="SewingPatternMaker", description=__doc__)
+    ap.add_argument("--version", action="version", version="%(prog)s " + APP_VERSION)
+    ap.parse_args()
     gui()
 
 

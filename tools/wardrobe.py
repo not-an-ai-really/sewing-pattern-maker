@@ -46,6 +46,8 @@ from PIL import Image, PngImagePlugin
 import rulers as pt          # gauge_canvas / draw_inch_rulers / RULER_BAND
 from drafting import unit, signed_area, offset_outline, plen, cut_lines, hline_inside, MM_PER_IN
 from garments import BUILDERS
+from output_safety import failed_checks, mark_warning, remove_dir, replace_dir
+from version import APP_VERSION
 import fit
 
 DPI = 100.0
@@ -1442,8 +1444,10 @@ def write_index(out_root, garments, m_raw, summaries):
 
 def load_measurements(path):
     """(the person's file, the measurements to draft from: mm, second readings averaged in)."""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         raw = json.load(f)
+    if not isinstance(raw, dict):
+        raise ValueError("%s: a person file must contain a JSON object" % path)
     return raw, fit.numeric(raw)
 
 
@@ -1454,15 +1458,24 @@ def has_womens(names):
 
 
 def parse_width(s):
-    """'45in', '45"', '115cm', '1150' (mm) -> mm, or None."""
+    """'45in', '45"', '115cm', '1150' (mm) -> mm, or None. Raises ValueError with a
+    message a person can act on (the CLI must not show a traceback)."""
     if not s:
         return None
     t = str(s).strip().lower().replace('"', "in").replace(" ", "")
-    for suf, f in (("in", MM_PER_IN), ("cm", 10.0), ("mm", 1.0)):
-        if t.endswith(suf):
-            return float(t[:-len(suf)]) * f
-    v = float(t)
-    return v * MM_PER_IN if v < 80 else v          # a bare 45 or 60 means inches
+    try:
+        for suf, f in (("in", MM_PER_IN), ("cm", 10.0), ("mm", 1.0)):
+            if t.endswith(suf):
+                v = float(t[:-len(suf)]) * f
+                break
+        else:
+            v = float(t)
+            v = v * MM_PER_IN if v < 80 else v      # a bare 45 or 60 means inches
+    except (TypeError, ValueError):
+        raise ValueError("Fabric width: use something like 45in, 115cm or 1500 (mm), not %r" % s)
+    if not math.isfinite(v) or v <= 0:
+        raise ValueError("Fabric width must be a positive number, not %r" % s)
+    return v
 
 
 # ------------------------------------------------------------------ fabric that shrinks (item 26)
@@ -1708,9 +1721,75 @@ def garment_layouts(G, nap=False, width=None, stripes=None, uneven=False):
     return layouts
 
 
+def write_garment(G, gdir, nap=False, width=None, stripes=None, uneven=False, steps=True, log=print):
+    """Write one already-drafted garment into gdir (pieces, layouts, steps, booklet).
+
+    Returns (ok, summary). ok is False when a rendered piece does not match its
+    drafted size; the caller decides whether to promote the directory.
+    """
+    ok = True
+    pdir = os.path.join(gdir, "pieces")
+    os.makedirs(pdir, exist_ok=True)
+    for old in os.listdir(pdir):
+        if old.endswith(".png"):
+            os.remove(os.path.join(pdir, old))
+    piece_files = {}
+    for pc in G.pieces:
+        fn = os.path.join(pdir, "%s.png" % pc.slug)
+        info = render_piece(pc, fn)
+        piece_files[pc.id] = fn
+        w, h, ew, eh, label_px = pixel_check(info, pc)
+        good = abs(w - ew) <= 2.5 and abs(h - eh) <= 2.5 and label_px >= 60
+        ok &= good
+        log("  [%s] %-4s %-22s PNG %6.1f x %6.1f mm vs drafted %6.1f x %6.1f%s" % (
+            "PASS" if good else "FAIL", pc.id, pc.name, w, h, ew, eh,
+            "" if label_px >= 60 else "  (label not visible: %d px)" % label_px))
+    layouts = garment_layouts(G, nap=nap, width=width, stripes=stripes, uneven=uneven)
+    for note in G.layout_notes:
+        log("  NOTE " + note)
+    for L in layouts:
+        fab = L["fabric"]
+        L["png"] = os.path.join(gdir, "layout_%s.png" % fab)
+        draw_layout(L, L["png"], "%s — %s (%s, %.0f mm wide)%s" % (
+            G.title, fab, L["desc"], L["width"], "  —  ONE WAY (nap)" if nap else ""))
+        log("  layout %-11s %.0f mm -> buy %s yd%s" % (
+            fab, L["total"], "%g" % yards(L["total"]),
+            ("  (matching the stripes: +%.0f mm)" % L["extra"]) if L.get("stripes") else ""))
+    steps_png = {}
+    if steps:
+        sdir = os.path.join(gdir, "steps")
+        os.makedirs(sdir, exist_ok=True)
+        for st in G.steps:
+            steps_png[st["n"]] = draw_step(G, st, os.path.join(sdir, "step_%02d.png" % st["n"]))
+    out = write_booklet(G, gdir, layouts, steps_png, piece_files, G.body)
+    log("  booklet %s" % out)
+    summary = "%g" % yards(layouts[0]["total"]) if layouts else "-"
+    return ok, summary
+
+
+def write_staged(G, out_root, **kw):
+    """Write a garment into a temporary folder and swap it into place only when complete."""
+    gdir = os.path.join(out_root, *G.folder.split("/"))
+    staging = gdir + ".building"
+    remove_dir(staging)
+    parent = os.path.dirname(staging)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    try:
+        ok, summary = write_garment(G, staging, **kw)
+        if not ok:
+            remove_dir(staging)
+            return False, summary
+        replace_dir(staging, gdir)
+        return True, summary
+    except Exception:
+        remove_dir(staging)
+        raise
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments to build (default all)")
+    ap.add_argument("--only", nargs="+", choices=list(BUILDERS), help="garments to build (default all)")
     ap.add_argument("--measurements", default=default_measurements())
     ap.add_argument("--out", default=default_out())
     ap.add_argument("--check", action="store_true", help="seam checks only (no files)")
@@ -1728,14 +1807,17 @@ def main(argv=None):
     ap.add_argument("--shrink", help="main fabric not washed before cutting: %% it shrinks along the grain, or "
                                      "along x across ('4' or '4x1'); the pieces are cut that much larger")
     ap.add_argument("--force", action="store_true",
-                    help="build even if a measurement looks impossible (see the ERROR lines)")
+                    help="build even when a check fails; every piece is stamped with the failure")
     args = ap.parse_args(argv)
-    raw, m = load_measurements(args.measurements)
+    try:
+        raw, m = load_measurements(args.measurements)
+    except (OSError, ValueError) as ex:
+        raise SystemExit("Cannot read %s: %s" % (args.measurements, ex))
     names = args.only or list(BUILDERS)
     all_ok = True
-    log = []
-    width = parse_width(args.width)
+    log = ["Sewing Pattern Maker %s" % APP_VERSION]
     try:
+        width = parse_width(args.width)
         stripes = parse_repeat(args.repeat)
         shrink = parse_shrink(args.shrink)
     except ValueError as ex:
@@ -1759,6 +1841,7 @@ def main(argv=None):
         return 2
     for line in fit.report(issues):
         say("  [MEASUREMENTS] " + line)
+    measurement_errors = any(level == "error" for level, _, _ in issues)
 
     garments, summaries = [], []
     for gname in names:
@@ -1775,6 +1858,7 @@ def main(argv=None):
                                                  if G.design["edits"] else [])))
         for note in G.design_notes:
             say("  NOTE " + note)
+        bad = failed_checks(G)
         for label, a, b, tol in G.checks:
             ok = (a >= b) if tol is None else abs(a - b) <= tol
             all_ok &= ok
@@ -1782,47 +1866,41 @@ def main(argv=None):
                                            (">= %.1f" % b) if tol is None else "%.1f (tol %.1f)" % (b, tol)))
         if args.check:
             continue
-        gdir = os.path.join(args.out, *G.folder.split("/"))
-        pdir = os.path.join(gdir, "pieces")
-        os.makedirs(pdir, exist_ok=True)
-        for old in os.listdir(pdir):
-            if old.endswith(".png"):
-                os.remove(os.path.join(pdir, old))
-        piece_files = {}
-        for pc in G.pieces:
-            fn = os.path.join(pdir, "%s.png" % pc.slug)
-            info = render_piece(pc, fn)
-            piece_files[pc.id] = fn
-            w, h, ew, eh, label_px = pixel_check(info, pc)
-            ok = abs(w - ew) <= 2.5 and abs(h - eh) <= 2.5 and label_px >= 60
-            all_ok &= ok
-            say("  [%s] %-4s %-22s PNG %6.1f x %6.1f mm vs drafted %6.1f x %6.1f%s" % (
-                "PASS" if ok else "FAIL", pc.id, pc.name, w, h, ew, eh,
-                "" if label_px >= 60 else "  (label not visible: %d px)" % label_px))
-        layouts = garment_layouts(G, nap=args.nap, width=width, stripes=stripes, uneven=args.uneven)
-        for note in G.layout_notes:
-            say("  NOTE " + note)
-        for L in layouts:
-            fab = L["fabric"]
-            L["png"] = os.path.join(gdir, "layout_%s.png" % fab)
-            draw_layout(L, L["png"], "%s — %s (%s, %.0f mm wide)%s" % (G.title, fab, L["desc"], L["width"],
-                                                                     "  —  ONE WAY (nap)" if args.nap else ""))
-            say("  layout %-11s %.0f mm -> buy %s yd%s" % (fab, L["total"], "%g" % yards(L["total"]),
-                                                         ("  (matching the stripes: +%.0f mm)" % L["extra"])
-                                                         if L.get("stripes") else ""))
-        steps_png = {}
-        if not args.no_steps:
-            sdir = os.path.join(gdir, "steps")
-            os.makedirs(sdir, exist_ok=True)
-            for st in G.steps:
-                steps_png[st["n"]] = draw_step(G, st, os.path.join(sdir, "step_%02d.png" % st["n"]))
-        out = write_booklet(G, gdir, layouts, steps_png, piece_files, m)
-        say("  booklet %s" % out)
+        if bad and not args.force:
+            all_ok = False
+            say("  [OUTPUT] not written: %d seam check(s) failed. Fix them, or use --force "
+                "to write a copy stamped with the failure." % len(bad))
+            continue
+        if bad:
+            mark_warning(G, "SEAM CHECK FAILED")
+        if measurement_errors:
+            mark_warning(G, "MEASUREMENTS FORCED")
+        try:
+            ok, summary = write_staged(G, args.out, nap=args.nap, width=width, stripes=stripes,
+                                       uneven=args.uneven, steps=not args.no_steps, log=say)
+        except Exception as ex:
+            all_ok = False
+            say("  [OUTPUT] %s could not be written: %s" % (G.title, ex))
+            continue
+        if not ok:
+            all_ok = False
+            say("  [OUTPUT] %s was not promoted: a rendered piece failed its size check." % G.title)
+            continue
         garments.append(G)
-        summaries.append("%g" % yards(layouts[0]["total"]) if layouts else "-")
+        summaries.append(summary)
     if not args.check:
-        if not args.only:      # a partial build must not replace the full index
-            write_index(args.out, garments, raw, summaries)
+        os.makedirs(args.out, exist_ok=True)
+        marker = os.path.join(args.out, "BUILD_FAILED.txt")
+        if not args.only:
+            if all_ok and os.path.exists(marker):
+                os.remove(marker)
+            if not all_ok:
+                with open(marker, "w", encoding="utf-8") as f:
+                    f.write("The last full build did not pass. Do not cut from newly written output; "
+                            "read build_log.txt and fix the measurements or design.\n")
+            # a partial or failed build must not replace the full index
+            if all_ok:
+                write_index(args.out, garments, raw, summaries)
         with open(os.path.join(args.out, "build_log.txt"), "w", encoding="utf-8") as f:
             f.write("\n".join(log + ["WARDROBE %s" % ("PASS" if all_ok else "FAIL")]) + "\n")
     print("WARDROBE %s" % ("PASS" if all_ok else "FAIL"))

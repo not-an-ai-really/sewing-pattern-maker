@@ -5,11 +5,13 @@
 
 Covers the failures that used to let a bad or stale pattern through:
     - wardrobe.write_index accepts the documented fit/adjust sections
-    - fit.validate_measurements refuses impossible values
-    - paper.py and export.py use the same measurement gate
+    - fit.validate_measurements refuses impossible values and bad second readings
+    - wardrobe, paper and export share the measurement + seam-check gate
+    - forced output is stamped; failed wardrobe output is not promoted
     - keystone.show expands a folder of JPG frames, not only PNG
     - importing womens before garments no longer hits a circular import
-    - app JSON writes go through a temp file
+    - app JSON writes go through a temp file; corrupt settings are moved aside
+    - app frame swap replaces the old folder; --help/--version exit cleanly
 """
 import contextlib
 import io
@@ -25,6 +27,7 @@ sys.path.insert(0, HERE)
 import export
 import fit
 import keystone
+import output_safety
 import paper
 import wardrobe
 
@@ -106,6 +109,88 @@ def main():
     run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     check("import womens works before import garments", run.returncode == 0,
           (run.stderr or run.stdout).strip())
+
+    # output gate: a failed seam check blocks paper and export, force stamps the output
+    import types
+    from unittest import mock
+    pc = types.SimpleNamespace(stamp="BAD")
+    fake = types.SimpleNamespace(title="Bad shirt", key="bad", checks=[("side", 10.0, 20.0, 0.5)],
+                                 pieces=[pc], stamp="BAD")
+    try:
+        output_safety.require_checks(fake)
+        blocked = False
+    except output_safety.OutputBlocked:
+        blocked = True
+    output_safety.mark_warning(fake, "SEAM CHECK FAILED")
+    check("failed seam checks block output and forced output is stamped",
+          blocked and "SEAM CHECK FAILED" in fake.stamp and pc.stamp == fake.stamp)
+    with tempfile.TemporaryDirectory() as td:
+        valid = os.path.join(HERE, "..", "models", "measurements.json")
+        for mod, label in ((paper, "paper"), (export, "export")):
+            out = os.path.join(td, label)
+            with mock.patch.object(wardrobe, "build_garment", return_value=fake):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = mod.main(["--only", "shirt", "--measurements", valid, "--out", out])
+            check("%s refuses a garment whose seam checks fail" % label,
+                  rc == 2 and not os.path.exists(out), "returned %s" % rc)
+        bad_g = types.SimpleNamespace(
+            title="Bad shirt", key="bad", checks=[("side", 10.0, 20.0, 0.5)], pieces=[], steps=[],
+            design={"options": {}, "edits": []}, design_notes=[], folder="bad", body={})
+        out = os.path.join(td, "wardrobe")
+        with mock.patch.object(wardrobe, "build_garment", return_value=bad_g):
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = wardrobe.main(["--measurements", valid, "--out", out])
+        check("wardrobe does not write or index a garment whose seam checks fail",
+              rc == 1 and not os.path.exists(os.path.join(out, "bad"))
+              and os.path.exists(os.path.join(out, "BUILD_FAILED.txt")), "returned %s" % rc)
+        forced = types.SimpleNamespace(
+            title="Bad shirt", key="bad", checks=[("side", 10.0, 20.0, 0.5)], pieces=[], steps=[],
+            design={"options": {}, "edits": []}, design_notes=[], folder="bad", body={}, stamp="BAD")
+        with mock.patch.object(wardrobe, "build_garment", return_value=forced), \
+                mock.patch.object(wardrobe, "write_staged", return_value=(True, "1")):
+            with contextlib.redirect_stdout(io.StringIO()):
+                wardrobe.main(["--only", "shirt", "--force", "--measurements", valid, "--out", out])
+        check("wardrobe --force writes only through the warning-stamped path",
+              "SEAM CHECK FAILED" in forced.stamp)
+
+    # second readings get the same finite / range checks as the first
+    raw = json.load(open(os.path.join(HERE, "..", "models", "measurements.json"), encoding="utf-8"))
+    raw["_second"] = {"chest": float("inf")}
+    issues = fit.check_measurements(raw)
+    check("a non-finite second reading is an error",
+          any(level == "error" and key == "chest" for level, key, _ in issues))
+
+    # app: corrupt settings are preserved, not silently overwritten; CLI help/version exit
+    import app
+    with tempfile.TemporaryDirectory() as td:
+        bad_settings = os.path.join(td, "settings.json")
+        with open(bad_settings, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        old_data_dir = app.data_dir
+        app.data_dir = lambda: td
+        try:
+            app.load_settings()
+        finally:
+            app.data_dir = old_data_dir
+        kept = [n for n in os.listdir(td) if n.startswith("settings.bad")]
+        check("corrupt app settings are moved aside", len(kept) == 1 and not os.path.exists(bad_settings))
+    for flag in ("--help", "--version"):
+        run = subprocess.run([sys.executable, os.path.join(HERE, "app.py"), flag],
+                             capture_output=True, text=True, timeout=30)
+        check("app %s exits without opening the window" % flag,
+              run.returncode == 0 and "Sewing" in (run.stdout + run.stderr),
+              (run.stderr or run.stdout)[:200])
+
+    # the app's one-build pipeline: one draft feeds pieces, PDF and SVG
+    import pipeline
+    raw, m = wardrobe.load_measurements(os.path.join(HERE, "..", "models", "measurements.json"))
+    with tempfile.TemporaryDirectory() as td:
+        res = pipeline.build_outputs("vest", raw, m, td, name="Pipeline test",
+                                     export_formats=("svg",), log=lambda _s: None)
+        check("the app pipeline writes pieces, PDF and SVG from one draft",
+              res["ok"] and os.path.isdir(os.path.join(td, "vest", "pieces"))
+              and os.path.exists(res["pdf"]["out"]) and len(res["files"]) == 1
+              and os.path.exists(res["files"][0]))
 
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1

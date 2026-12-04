@@ -45,7 +45,7 @@ rm -rf "dist/$NAME" "dist/$NAME.app"
     --hidden-import export --hidden-import compare --hidden-import fit --hidden-import muslin \
     --hidden-import garments --hidden-import coats --hidden-import womens \
     --hidden-import labels --hidden-import design --hidden-import designer --hidden-import preview \
-    --hidden-import make_assets \
+    --hidden-import make_assets --hidden-import pipeline --hidden-import output_safety --hidden-import version \
     --hidden-import drafting --hidden-import rulers --hidden-import sv_ttk --collect-data sv_ttk \
     --hidden-import pdfpattern --hidden-import pypdf --collect-all pypdfium2 --collect-all pypdfium2_raw \
     --add-data "$HERE/assets:assets" \

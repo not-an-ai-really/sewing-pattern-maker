@@ -22,8 +22,13 @@ Usage:
                          reads true against a yardstick, done. "1200x675" = width x
                          height if you measured both.
     --corners "x1,y1 .." mm positions of the 4 numbered corners from a fixed origin
-    --sides "s12 s23 s34 s41 d13"  the 4 sides + the 1->3 diagonal (5 tape lengths);
+    --sides "s12 s23 s34 s41 d13 [d24]"
+                         the 4 sides + the 1->3 diagonal (5 tape lengths); the
+                         optional 6th length d24 (2->4) is an independent check.
                          the last two solve the full keystone for a tilted projector.
+     --check "x,y"       independent check: where the display centre lands on the
+                         fabric (same origin as --corners); the 4 corners alone
+                         fit exactly and cannot reveal a measurement error.
 
   python keystone.py gauge --span 1200 --w 1920 --h 1080 [--out gauge.png]
       Full-frame YARDSTICK GAUGE: inch rulers along all four edges, a 36 in square
@@ -33,7 +38,8 @@ Usage:
   python keystone.py apply (--span .. | --corners .. | --sides ..) \
                            --w 1920 --h 1080 --pattern pattern.png --dpi 100 \
                            [--canvas x0,y0,x1,y1] [--out out.png]
-      --dpi = dpi the pattern PNG was rendered at (default: read from the PNG).
+      --dpi = dpi the pattern PNG was rendered at (default: read from the PNG;
+              required when the PNG has no dpi metadata — no silent 100 dpi guess).
       --canvas = optional explicit surface placement in mm. The pattern is centred
       in the usable part of the light (turned 90 deg if that fits better); if it
       does not fit, the clipped amount is reported -> use tile.
@@ -225,6 +231,22 @@ def reconstruct_quad(s12, s23, s34, s41, d13):
                      "check the 1,2,3,4 order around the projected rectangle")
 
 
+def reconstruct_quad_checked(s12, s23, s34, s41, d13, d24=None):
+    """reconstruct_quad plus an independent check when the second diagonal is measured.
+
+    Five lengths determine a quadrilateral's shape exactly, so a bad tape reading
+    is invisible. The P2-P4 diagonal is a sixth, redundant measurement: its
+    disagreement with the quad is a real error estimate.
+    """
+    quad = reconstruct_quad(s12, s23, s34, s41, d13)
+    info = {}
+    if d24 is not None:
+        predicted = float(np.hypot(*(quad[1] - quad[3])))
+        info = {"d24_mm": predicted, "d24_measured_mm": float(d24),
+                "d24_error_mm": abs(predicted - float(d24))}
+    return quad, info
+
+
 def span_quad(width_mm, w, h, height_mm=None):
     """Fabric quad for a LEVEL projector: the frame lands as a width_mm x height_mm
     rectangle (height from the display aspect unless given). Corners 1..4 = TL TR BR BL
@@ -261,19 +283,28 @@ def is_axis_rect(quad, tol=1e-6):
             abs(q[0, 0] - q[3, 0]) < tol and abs(q[1, 0] - q[2, 0]) < tol)
 
 
-def _parse_sides(s):
-    """Parse 's12 s23 s34 s41 d13' (mm) -> reconstruct_quad(...)"""
+def _parse_sides(s, with_info=False):
+    """Parse 's12 s23 s34 s41 d13 [d24]' (mm) -> reconstruct_quad(...).
+
+    The optional sixth length is the other diagonal, an independent check of the
+    five that determine the quad. with_info=True also returns that check.
+    """
     try:
         vals = [float(t) for t in s.split() if t]
-        if len(vals) != 5 or any(v <= 0 for v in vals):
+        if len(vals) not in (5, 6) or any(v <= 0 for v in vals):
             raise ValueError
-        return reconstruct_quad(*vals)
+        if len(vals) == 6:
+            quad, info = reconstruct_quad_checked(*vals)
+        else:
+            quad, info = reconstruct_quad(*vals), {}
+        return (quad, info) if with_info else quad
     except SystemExit:
         raise
     except Exception:
         raise SystemExit(
             'bad --sides: need 5 positive lengths "s12 s23 s34 s41 d13" in mm '
-            "(4 sides in 1->2->3->4 order, then the 1->3 diagonal)")
+            "(4 sides in 1->2->3->4 order, then the 1->3 diagonal), optionally followed "
+            "by d24 (the 2->4 diagonal) as an independent check")
 
 
 # ----------------------------------------------------------------------------
@@ -477,6 +508,16 @@ def _parse_corners(s):
             'bad --corners: need 4 points "x1,y1 x2,y2 x3,y3 x4,y4" in mm')
 
 
+def _parse_point(s, what="point"):
+    try:
+        p = [float(t) for t in str(s).replace(",", " ").split()]
+        if len(p) != 2 or not all(np.isfinite(p)):
+            raise ValueError
+        return np.asarray(p, float)
+    except Exception:
+        raise SystemExit('bad --check: need the measured centre as "x,y" in mm (%s)' % what)
+
+
 def _canvas_from_corners(corners, margin=40.0):
     x0, x1 = float(corners[:, 0].min()) - margin, float(corners[:, 0].max()) + margin
     y0, y1 = float(corners[:, 1].min()) - margin, float(corners[:, 1].max()) + margin
@@ -539,7 +580,14 @@ def read_calib(path, w=None, h=None):
 
 
 def _fabric_quad(args):
-    """4 fabric corners (mm) from --span (level projector), --corners, --sides or --calib."""
+    """4 fabric corners (mm) from --span (level projector), --corners, --sides or --calib.
+
+    Optional independent checks are collected on args for calibration_report():
+    --check is the measured fabric position of the display centre; a sixth
+    --sides length is the second diagonal.
+    """
+    if getattr(args, "check", None):
+        args.check_point = _parse_point(args.check, "the display centre")
     if getattr(args, "calib", None):
         if any(getattr(args, n, None) for n in ("span", "corners", "sides")):
             raise SystemExit("give only one of --span, --corners, --sides, --calib")
@@ -554,12 +602,46 @@ def _fabric_quad(args):
     if args.span:
         return _parse_span(args.span, args.w, args.h)
     if args.sides:
-        return _parse_sides(args.sides)
+        quad, info = _parse_sides(args.sides, with_info=True)
+        if info:
+            args.d24_check = info
+        return quad
     corners = _parse_corners(args.corners)
     ok, msg = quads_well_ordered(corners, "measured fabric")
     if not ok:
         raise SystemExit(msg)
     return floor_frame(corners)
+
+
+def calibration_report(args, H):
+    """Independent checks of a calibration (empty when none were supplied).
+
+    The four-corner least-squares residual is not an error estimate: four points
+    fit a homography exactly. These checks were not used to solve it.
+    """
+    out = dict(getattr(args, "d24_check", {}) or {})
+    point = getattr(args, "check_point", None)
+    if point is not None:
+        centre = apply_homography(H, [[(args.w - 1) / 2.0, (args.h - 1) / 2.0]])[0]
+        out.update(center_mm=centre.tolist(), center_measured_mm=point.tolist(),
+                   center_error_mm=float(np.hypot(*(centre - point))))
+    return out
+
+
+def print_calibration_report(args, H, prefix="independent check"):
+    """Print the independent checks, loudly when they disagree. Returns the report."""
+    rep = calibration_report(args, H)
+    if "d24_error_mm" in rep:
+        print("%s: second diagonal %.1f mm vs measured %.1f mm (off %.1f mm)" % (
+            prefix, rep["d24_mm"], rep["d24_measured_mm"], rep["d24_error_mm"]))
+    if "center_error_mm" in rep:
+        print("%s: centre lands %.1f mm from where it was measured" % (
+            prefix, rep["center_error_mm"]))
+    worst = max([rep.get("d24_error_mm", 0.0), rep.get("center_error_mm", 0.0)])
+    if worst > 2.0:
+        print("WARNING: the independent check is %.1f mm off (> 2 mm). Re-measure before "
+              "cutting; the four-corner residual alone cannot catch this." % worst)
+    return rep
 
 
 # ----------------------------------------------------------------------------
@@ -575,12 +657,25 @@ def load_pattern(path, dpi=None):
     field, so fitting and tiling skip the empty gauge padding. Plain PNGs use the whole
     image."""
     img = Image.open(path)
-    file_dpi = img.info.get("dpi", (None,))[0]
+    raw_dpi = img.info.get("dpi")
+    file_dpi = raw_dpi[0] if isinstance(raw_dpi, (tuple, list)) else raw_dpi
+    try:
+        file_dpi = float(file_dpi) if file_dpi else None
+        if file_dpi is not None and (not np.isfinite(file_dpi) or file_dpi <= 0):
+            file_dpi = None
+    except (TypeError, ValueError):
+        file_dpi = None
+    if dpi is not None and (not np.isfinite(float(dpi)) or float(dpi) <= 0):
+        raise SystemExit("--dpi must be a positive number")
     text = dict(getattr(img, "text", {}) or {})
-    if file_dpi and dpi and abs(float(file_dpi) - float(dpi)) > 0.5:
+    if file_dpi and dpi and abs(file_dpi - float(dpi)) > 0.5:
         raise SystemExit("%s is %.1f dpi but --dpi %.1f was given — drop --dpi (the "
                          "file's own value is used) or re-render" % (path, file_dpi, dpi))
-    use_dpi = float(dpi or file_dpi or 100.0)
+    if not file_dpi and not dpi:
+        raise SystemExit("%s has no dpi metadata: pass --dpi (the dpi it was rendered at) "
+                         "or re-render it with its true scale. A silent 100 dpi guess could "
+                         "project the wrong size." % path)
+    use_dpi = float(dpi or file_dpi)
     if round(use_dpi, 1) == round(use_dpi):   # pHYs is stored per metre: 99.9998 -> 100
         use_dpi = float(round(use_dpi))
     arr = np.asarray(img.convert("RGB"))
@@ -1011,6 +1106,7 @@ def _expand_patterns(items):
 def cmd_apply(args):
     corners = _fabric_quad(args)
     H, info = solve_homography(display_corners(args.w, args.h), corners)
+    info["independent_check"] = print_calibration_report(args, H)
     if info["max_residual_mm"] > 2.0:
         print("WARNING: corner fit residual %.2f mm — measure corners "
               "closer or check the sheet is flat" % info["max_residual_mm"])
@@ -1757,6 +1853,8 @@ def cmd_live(args):
     """Show pieces (or a cutting layout picture) live: warped as they are shown, moved,
     turned and mirrored on the floor with the keys (Viewer, LiveModel)."""
     quad = _fabric_quad(args)
+    H, _ = solve_homography(display_corners(args.w, args.h), quad)
+    print_calibration_report(args, H)
     mons = list_monitors()
     idx = args.monitor if args.monitor is not None else next((i for i, m in enumerate(mons) if not m[4]), 0)
     if not 0 <= idx < len(mons):
@@ -1787,6 +1885,8 @@ def cmd_tile(args):
     import json
     import tempfile
     corners = _fabric_quad(args)
+    H, _info = solve_homography(display_corners(args.w, args.h), corners)
+    print_calibration_report(args, H)
     os.makedirs(args.out, exist_ok=True)
     ext = args.ext.lower().lstrip(".")
     total = 0
@@ -1824,6 +1924,8 @@ def cmd_tile(args):
 
 def cmd_gauge(args):
     corners = _fabric_quad(args)
+    H, _ = solve_homography(display_corners(args.w, args.h), corners)
+    print_calibration_report(args, H)
     img, info = make_gauge_frame(corners, args.w, args.h, margin=args.margin)
     save_frame(img, args.out)
     W = corners[:, 0].max() - corners[:, 0].min()
@@ -1840,6 +1942,7 @@ def cmd_gauge(args):
 def cmd_verify(args):
     corners = _fabric_quad(args)
     H, info = solve_homography(display_corners(args.w, args.h), corners)
+    print_calibration_report(args, H)
     canvas = _canvas_from_corners(corners, margin=60)
     art = _render_surface_art(canvas, dpi=60, drawfn=draw_verify_art)
     mpp = MM_PER_INCH / 60
@@ -1901,6 +2004,7 @@ def draw_scale_art(ax, size_in):
 def cmd_scale(args):
     corners = _fabric_quad(args)
     H, info = solve_homography(display_corners(args.w, args.h), corners)
+    print_calibration_report(args, H)
     canvas = _canvas_from_corners(corners, margin=60)
     cw = canvas[2] - canvas[0]
     ch = canvas[3] - canvas[1]
@@ -2110,12 +2214,33 @@ def cmd_selftest(args):
                and min(a for a, _ in cover_y) <= 0.5 and max(b for _, b in cover_y) >= 799.5)
     tiled_ok = len(frames) > 1 and tile_err < 8.0 and covered
 
-    # 6) a --dpi that disagrees with the PNG's own dpi must refuse, not rescale
+    # 6) a --dpi that disagrees with the PNG's own dpi must refuse, not rescale;
+    #    a plain PNG with no scale information must not silently become 100 dpi
     try:
         load_pattern(tpath, dpi=150)
         dpi_guard = False
     except SystemExit:
         dpi_guard = True
+    plain = os.path.join(outdir, "selftest_no_dpi.png")
+    Image.new("RGB", (20, 20), "white").save(plain)
+    try:
+        load_pattern(plain)
+        dpi_required = False
+    except SystemExit:
+        dpi_required = True
+
+    # 6b) four corners fit a homography exactly: the residual cannot see a bad
+    #     measurement, but an independent centre / second diagonal can.
+    import types
+    Hgood, _ = solve_homography(display, quad)
+    true_centre = apply_homography(Hgood, [[(W - 1) / 2.0, (H - 1) / 2.0]])[0]
+    bad_quad = quad.copy()
+    bad_quad[2] += [50.0, -30.0]
+    Hbad, bad_info = solve_homography(display, bad_quad)
+    independent = calibration_report(types.SimpleNamespace(w=W, h=H, check_point=true_centre), Hbad)
+    center_check_ok = bad_info["max_residual_mm"] < 1e-6 and independent["center_error_mm"] > 2.0
+    q6, d24_info = reconstruct_quad_checked(dq[0], dq[3], dq[5], dq[2], dq[1], dq[4] + 15.0)
+    d24_check_ok = abs(d24_info["d24_error_mm"] - 15.0) < 1e-6
 
     # 7) --span (level projector, yardstick workflow): the frame is exactly W x H, the
     #    rulers' 0 and 36 in ticks are 914.4 mm apart on the floor, tick pixels are lit
@@ -2174,6 +2299,9 @@ def cmd_selftest(args):
         "tile: %d tiles reproduce their windows (mean err %.2f/255 < 8) and cover the "
         "1000x800 mm piece" % (len(frames), tile_err): tiled_ok,
         "--dpi that disagrees with the PNG is refused": dpi_guard,
+        "a plain PNG with no dpi metadata is refused (no silent 100 dpi)": dpi_required,
+        "a bad corner is invisible in the residual but caught by the independent centre": center_check_ok,
+        "the optional second diagonal d24 catches a bad tape length": d24_check_ok,
         "reconstruct_quad recovers the quad from 5 lengths "
         "(max edge diff %.2e mm)" % max_ddiff: reconstruct_ok,
         "homography recovery maps a 20x20 grid < 0.0001 mm apart (got %.2e mm)"
@@ -2377,7 +2505,12 @@ def main(argv=None):
         p.add_argument("--sides",
                        help='5 tape-measured lengths "s12 s23 s34 s41 d13" in mm '
                             "(the 4 sides in 1->2->3->4 order + the 1->3 "
-                            "diagonal) — solves the keystone of a tilted projector")
+                            "diagonal), optionally a 6th length d24 (the 2->4 diagonal) "
+                            "as an independent check — solves the keystone of a tilted projector")
+        p.add_argument("--check",
+                       help='independent check: the measured fabric position "x,y" in mm '
+                            "of the display centre (the centre marker of the calibration sheet). "
+                            "The four corners alone cannot reveal a measurement error.")
         p.add_argument("--calib", help="a calibration file from matcal (or the app)")
         p.add_argument("--w", type=int, required=True, help="projector width in px")
         p.add_argument("--h", type=int, required=True, help="projector height in px")
@@ -2387,7 +2520,7 @@ def main(argv=None):
     pa.add_argument("--pattern", required=True)
     pa.add_argument("--dpi", type=float, default=None,
                     help="dpi the pattern was rendered at (default: read from the PNG, "
-                         "else 100); an explicit value that disagrees with the PNG errors")
+                         "required when the PNG has no dpi metadata); a value that disagrees with the PNG errors")
     pa.add_argument("--rotate", choices=("auto", "0", "90"), default="auto",
                     help="turn the pattern 90 deg if it fits better (default auto)")
     pa.add_argument("--margin", type=float, default=15.0,

@@ -1,15 +1,16 @@
 @echo off
 rem Builds dist\SewingPatternMaker.exe: one file, no Python needed on the computer it runs on.
-rem Needs (once, on THIS computer):  pip install pyinstaller numpy pillow matplotlib sv-ttk pypdfium2 pypdf
+rem Needs Python 3.12 on THIS computer; the pinned libraries are installed below.
 cd /d "%~dp0"
+python -m pip install -q -r requirements.txt pyinstaller==6.22.3 || goto fail
 python tools\make_assets.py || goto fail
-pyinstaller --noconfirm --clean --onefile --windowed --name SewingPatternMaker ^
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name SewingPatternMaker ^
   --paths tools ^
   --hidden-import wardrobe --hidden-import paper --hidden-import keystone ^
   --hidden-import export --hidden-import compare --hidden-import fit --hidden-import muslin ^
   --hidden-import garments --hidden-import coats --hidden-import womens ^
   --hidden-import labels --hidden-import design --hidden-import designer --hidden-import preview ^
-  --hidden-import make_assets ^
+  --hidden-import make_assets --hidden-import pipeline --hidden-import output_safety --hidden-import version ^
   --hidden-import drafting --hidden-import rulers --hidden-import sv_ttk --collect-data sv_ttk ^
   --hidden-import pdfpattern --hidden-import pypdf --collect-all pypdfium2 --collect-all pypdfium2_raw ^
   --add-data "assets;assets" --icon assets\icon.ico --add-data "models\womens_sample.json;models" --add-data "models\mens_sample.json;models" ^

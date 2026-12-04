@@ -303,12 +303,15 @@ def numeric(raw):
     average of the two."""
     m = {k: float(v) for k, v in (raw or {}).items()
          if not str(k).startswith("_") and not isinstance(v, (dict, list, str, bool)) and v is not None}
-    for k, v in ((raw or {}).get("_second") or {}).items():
-        try:
-            if k in m and float(v) > 0:
-                m[k] = (m[k] + float(v)) / 2
-        except (TypeError, ValueError):
-            pass
+    second = (raw or {}).get("_second") or {}
+    if isinstance(second, dict):
+        for k, v in second.items():
+            try:
+                v2 = float(v)
+                if k in m and math.isfinite(v2) and v2 > 0:
+                    m[k] = (m[k] + v2) / 2
+            except (TypeError, ValueError):
+                pass
     if "bust" in m and "chest" in (raw or {}).get("_second", {}) and "bust" not in (raw or {}).get("_second", {}):
         m["bust"] = m.get("chest", m["bust"])
     return m
@@ -318,10 +321,15 @@ def second_issues(raw, unit="mm"):
     """[(key, message)] for measurements whose two readings disagree (more than SECOND_REL,
     and more than SECOND_ABS mm, apart)."""
     out = []
-    for k, v2 in sorted(((raw or {}).get("_second") or {}).items()):
+    second = (raw or {}).get("_second") or {}
+    if not isinstance(second, dict):
+        return out
+    for k, v2 in sorted(second.items()):
         try:
             a, b = float(raw[k]), float(v2)
         except (KeyError, TypeError, ValueError):
+            continue
+        if not (math.isfinite(a) and math.isfinite(b)):
             continue
         if a <= 0 or b <= 0:
             continue
@@ -392,6 +400,30 @@ def check_measurements(m, unit="mm", women=None):
             out.append(("error", k, "%s: must be a positive number." % LABEL.get(k, k)))
             continue
         vals[k] = f
+    second = raw_.get("_second") if isinstance(raw_, dict) else None
+    if second is not None and not isinstance(second, dict):
+        out.append(("error", "_second", "Second readings must be a set of numbers."))
+    elif isinstance(second, dict):
+        for k, v in second.items():
+            if k not in LABEL and k not in RANGES:
+                continue                     # notes, not measurements
+            try:
+                f2 = float(v)
+            except (TypeError, ValueError):
+                out.append(("error", k, "%s (second reading): '%s' is not a number." % (
+                    LABEL.get(k, k), v)))
+                continue
+            if not math.isfinite(f2) or f2 <= 0:
+                out.append(("error", k, "%s (second reading): must be a positive number." % LABEL.get(k, k)))
+                continue
+            if k in RANGES:
+                hlo, hhi, ulo, uhi = RANGES[k]
+                if not hlo <= f2 <= hhi:
+                    out.append(("error", k, "%s (second reading): %s is not possible for an adult (%s to %s)." % (
+                        LABEL[k], _fmt(f2, unit), _fmt(hlo, unit), _fmt(hhi, unit))))
+                elif not ulo <= f2 <= uhi:
+                    out.append(("warning", k, "%s (second reading): %s is unusual (most adults: %s to %s)." % (
+                        LABEL[k], _fmt(f2, unit), _fmt(ulo, unit), _fmt(uhi, unit))))
     for k in REQUIRED:
         if k not in vals and not any(i[1] == k for i in out):
             out.append(("error", k, "%s is missing." % LABEL[k]))

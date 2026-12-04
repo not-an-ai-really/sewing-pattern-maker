@@ -798,7 +798,11 @@ def make_roll_pdf(G, out_pdf, roll_w, pieces=None):
             sheets.append(placed)
 
     _save_pdf(out_pdf, draw)
-    return dict(pages=heights, placed=sheets, width=roll_w)
+    per_piece = {}
+    for page_no, placed in enumerate(sheets, 1):
+        for pc, _dx, _dy in placed:
+            per_piece.setdefault(pc.id, []).append(str(page_no))
+    return dict(pages=heights, placed=sheets, width=roll_w, per_piece=per_piece)
 
 
 def selftest():
@@ -852,7 +856,12 @@ def selftest():
     print("  [%s] no-trim: pages register edge-on-line (letter + a4), every piece inside the printed grid" %
           ("PASS" if ok4 else "FAIL"))
     # roll: one long page per group, 1:1, no overlaps, every piece inside the paper width
-    rep3 = make_roll_pdf(G, out.replace(".pdf", "_roll36.pdf"), ROLLS["roll36"])
+    roll_path = out.replace(".pdf", "_roll36.pdf")
+    rep3 = make_roll_pdf(G, roll_path, ROLLS["roll36"])
+    write_manifest(G, roll_path, rep3)
+    mark_printed(roll_path)
+    ok9 = read_json(printed_path(roll_path)) is not None
+    print("  [%s] roll PDF has a print manifest, so --printed can mark it" % ("PASS" if ok9 else "FAIL"))
     ov3 = any(a.intersects_path(b, filled=True) for grp in rep3["placed"]
               for i, a in enumerate([MplPath(np.array(pc.cutline) + [dx, dy]) for pc, dx, dy in grp])
               for b in [MplPath(np.array(pc.cutline) + [dx, dy]) for pc, dx, dy in grp][i + 1:])
@@ -948,15 +957,53 @@ def selftest():
     ok8 = b[0] * b[1] < a[0] * a[1]
     print("  [%s] the button-front vest: %d pages instead of %d (pieces may turn on the paper)" % (
         "PASS" if ok8 else "FAIL", b[0] * b[1], a[0] * a[1]))
-    ok = ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8
+    ok = ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8 and ok9
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
 
+def write_garment_pdf(G, out_root, paper_kind="letter", pieces=None, cols=None, blanks=True,
+                      mode="notrim", margin=None, printed=False):
+    """Write one already-drafted garment's PDF (and its print manifest).
+
+    Returns a dict with the PDF path, the layout report, and what changed since
+    the print baseline. Used by paper.main and by the app's one-build pipeline.
+    """
+    out = os.path.join(out_root, *G.folder.split("/"), "print", "%s_%s%s.pdf" % (
+        G.key, paper_kind, ("_" + "_".join(pieces)) if pieces else ""))
+    if printed:
+        return dict(out=out, marked=mark_printed(out), pages=None)
+    if paper_kind in ROLLS:
+        rep = make_roll_pdf(G, out, ROLLS[paper_kind], pieces=pieces)
+        write_manifest(G, out, rep)
+        if read_json(printed_path(out)) is None:
+            mark_printed(out)                 # the first print is the baseline
+        return dict(out=out, rep=rep, roll=True)
+    rep = make_pdf(G, out, paper_kind, pieces=pieces, cols=cols, blanks=blanks,
+                   mode=mode, margin=margin)
+    changed_pdf = os.path.splitext(out)[0] + "_changed.pdf"
+    changed, gone = [], []
+    if not pieces:
+        write_manifest(G, out, rep)
+        baseline = read_json(printed_path(out))
+        if baseline is None:
+            mark_printed(out)                 # the first print is the baseline
+        changed, gone = changes(G, baseline)
+        if changed:
+            crep = make_pdf(G, changed_pdf, paper_kind, pieces=[pc.id for pc in changed],
+                            cols=cols, blanks=blanks, mode=mode, margin=margin,
+                            note=change_note(G, changed, gone, baseline))
+            return dict(out=out, rep=rep, changed=changed, gone=gone,
+                        changed_pdf=changed_pdf, changed_pages=crep["pages"])
+        if os.path.exists(changed_pdf):
+            os.remove(changed_pdf)            # nothing to reprint: no stale partial print
+    return dict(out=out, rep=rep, changed=changed, gone=gone)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments (default all)")
-    ap.add_argument("--pieces", nargs="*", help="piece IDs to include, e.g. H3 H6 (default all)")
+    ap.add_argument("--only", nargs="+", choices=list(BUILDERS), help="garments (default all)")
+    ap.add_argument("--pieces", nargs="+", help="piece IDs to include, e.g. H3 H6 (default all)")
     ap.add_argument("--paper", choices=list(PAPERS) + list(ROLLS), default="letter",
                     help="letter, a4, a0 (tiled pages) or roll36 / roll24 (one long 1:1 sheet)")
     ap.add_argument("--fit", choices=["slim", "regular", "relaxed"], help="fit style (see wardrobe.py)")
@@ -973,7 +1020,7 @@ def main(argv=None):
     ap.add_argument("--margin", type=float, help="printer margin, mm (no-trim default %.0f; raise it "
                     "if your printer cuts off the page edges)" % NOTRIM_MARGIN)
     ap.add_argument("--force", action="store_true",
-                    help="make PDFs even if a measurement looks impossible (see the ERROR lines)")
+                    help="make PDFs even when a check fails; every page and piece is stamped with the failure")
     ap.add_argument("--printed", action="store_true",
                     help="you printed the PDFs as they are now: later builds make a changed-pieces "
                          "PDF against them (the first build counts as printed)")
@@ -987,7 +1034,10 @@ def main(argv=None):
         shrink = W.parse_shrink(args.shrink)
     except ValueError as ex:
         raise SystemExit(str(ex))
-    raw, m = W.load_measurements(args.measurements)
+    try:
+        raw, m = W.load_measurements(args.measurements)
+    except (OSError, ValueError) as ex:
+        raise SystemExit("Cannot read %s: %s" % (args.measurements, ex))
     import fit
     names = args.only or list(BUILDERS)
     try:
@@ -1002,42 +1052,48 @@ def main(argv=None):
     for line in fit.report(issues):
         print("  [MEASUREMENTS] " + line)
     name = args.name or fit.person_name(raw, args.measurements)
+    measurement_errors = any(level == "error" for level, _, _ in issues)
+    built = []
     for gname in names:
         G = W.build_garment(gname, raw, m, args.fit, name)
         if shrink:
             W.add_shrinkage(G, *shrink)
-        out = os.path.join(args.out, *G.folder.split("/"), "print", "%s_%s%s.pdf" % (
-            G.key, args.paper, ("_" + "_".join(args.pieces)) if args.pieces else ""))
-        if args.paper in ROLLS:
-            rep = make_roll_pdf(G, out, ROLLS[args.paper], pieces=args.pieces)
+        bad = W.failed_checks(G)
+        if bad and not args.force:
+            print("%-16s %d seam check(s) failed: %s" % (
+                G.title, len(bad), "; ".join(b[0] for b in bad)))
+            print("No PDF written. Fix the measurements or design, or use --force to stamp the failure.")
+            print("PAPER FAIL")
+            return 2
+        if bad:
+            W.mark_warning(G, "SEAM CHECK FAILED")
+        if measurement_errors:
+            W.mark_warning(G, "MEASUREMENTS FORCED")
+        built.append(G)
+    for G in built:
+        res = write_garment_pdf(G, args.out, paper_kind=args.paper, pieces=args.pieces,
+                                cols=args.cols, blanks=args.blanks,
+                                mode="trim" if args.trim else "notrim", margin=args.margin,
+                                printed=args.printed)
+        out = res["out"]
+        if args.printed:
+            print("%-16s %s" % (G.title, "marked as printed" if res.get("marked") else "no PDF to mark yet"))
+            continue
+        if res.get("roll"):
+            rep = res["rep"]
             print("%-16s %d roll page%s, %.0f mm wide: %s -> %s" % (
                 G.title, len(rep["pages"]), "" if len(rep["pages"]) == 1 else "s", ROLLS[args.paper],
                 " + ".join("%.0f mm" % h for h in rep["pages"]), out))
             continue
-        if args.printed:
-            print("%-16s %s" % (G.title, "marked as printed" if mark_printed(out) else "no PDF to mark yet"))
-            continue
-        rep = make_pdf(G, out, args.paper, pieces=args.pieces, cols=args.cols, blanks=args.blanks,
-                       mode="trim" if args.trim else "notrim", margin=args.margin)
-        changed_pdf = os.path.splitext(out)[0] + "_changed.pdf"
-        if not args.pieces:
-            write_manifest(G, out, rep)
-            baseline = read_json(printed_path(out))
-            if baseline is None:
-                mark_printed(out)                 # the first print is the baseline
-            changed, gone = changes(G, baseline)
-            if changed:
-                crep = make_pdf(G, changed_pdf, args.paper, pieces=[pc.id for pc in changed], cols=args.cols,
-                                blanks=args.blanks, mode="trim" if args.trim else "notrim",
-                                margin=args.margin, note=change_note(G, changed, gone, baseline))
-                print("%-16s changed since your print: %s%s -> %s (%d pages)" % (
-                    G.title, ", ".join(pc.ref for pc in changed), ("; gone: " + ", ".join(gone)) if gone else "",
-                    changed_pdf, crep["pages"]))
-            else:
-                if gone:
-                    print("%-16s no longer in the design: %s (nothing to reprint)" % (G.title, ", ".join(gone)))
-                if os.path.exists(changed_pdf):
-                    os.remove(changed_pdf)        # nothing to reprint: no stale partial print
+        rep = res["rep"]
+        if res.get("changed"):
+            print("%-16s changed since your print: %s%s -> %s (%d pages)" % (
+                G.title, ", ".join(pc.ref for pc in res["changed"]),
+                ("; gone: " + ", ".join(res["gone"])) if res["gone"] else "",
+                res["changed_pdf"], res["changed_pages"]))
+        elif res.get("gone"):
+            print("%-16s no longer in the design: %s (nothing to reprint)" % (
+                G.title, ", ".join(res["gone"])))
         print("%-16s %3d pages (%d x %d grid, sheet %.0f x %.0f mm%s) -> %s" % (
             G.title, rep["pages"], rep["cols"], rep["rows"], rep["sheet"][0], rep["sheet"][1],
             ("; blank, %s: %s" % ("printed" if args.blanks else "left out", " ".join(rep["blank"])))

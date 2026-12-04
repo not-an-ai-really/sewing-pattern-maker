@@ -30,22 +30,22 @@ and `out\wardrobe`).
 
 ### For friends with a Mac
 
-A Mac app has to be built on a Mac, so GitHub builds it: push a tag that starts with `mac-`
-(`git tag mac-2026-11-29 && git push origin mac-2026-11-29`) and the **Mac app** workflow
-(`.github/workflows/mac.yml`) builds two disk images, **`SewingPatternMaker-Mac-AppleSilicon.dmg`**
-(M1 and newer) and **`SewingPatternMaker-Mac-Intel.dmg`**. Each one has run every self-test on a
-Mac and is kept under the run's *Artifacts*. Both need macOS 11 or newer. Send the one for
-their kind of Mac (Apple menu → About This Mac: "Chip" = Apple silicon). They drag the app into
+The Windows app is the main product. The Mac packaging is kept on the separate **`mac-app`**
+branch so the main line stays Windows-only. On that branch, pushing a tag that starts with `mac-`
+(`git tag mac-2026-11-29 && git push origin mac-2026-11-29`) runs the **Mac app** workflow
+(`.github/workflows/mac.yml`) and builds **`SewingPatternMaker-Mac-AppleSilicon.dmg`** (M1 and
+newer) and **`SewingPatternMaker-Mac-Intel.dmg`**. Each one has run every self-test on a Mac and
+is kept under the run's *Artifacts*. Both need macOS 11 or newer. Send the one for their kind
+of Mac (Apple menu → About This Mac: "Chip" = Apple silicon). They drag the app into
 Applications. The app isn't from the App Store, so the first time they open it they have to
 confirm it once (*Read me first.txt* on the disk image explains how). On a Mac, `./build_mac.sh` (with
 Python 3.12 from python.org) builds the same thing locally, and `./run_selftest.sh` runs the
-tests. The app follows the Mac's light/dark setting, opens files in Finder, and lists the
-projector as a screen of its own when the Mac's display settings extend the desktop to it.
+tests.
 
 ## Quick start
 
 ```bat
-pip install numpy pillow matplotlib sv-ttk pypdfium2 pypdf     :: once (the last two: PDF patterns on the projector)
+pip install -r requirements.txt                       :: once (the pinned libraries)
 python tools\wardrobe.py                        :: draft every garment -> out\wardrobe\
 python tools\paper.py                           :: print-at-home PDFs  -> out\wardrobe\<garment>\print\
 start out\wardrobe\index.html                   :: booklets: what to buy, how to cut, how to sew
@@ -357,8 +357,8 @@ inch rulers along its bottom and left edge.
 
 The app's **Projector** page walks through the same steps: choose the projector screen, say
 whether it points straight down, lights a cutting mat (calibrate on the mat, below) or is
-tilted (5 tape lengths or 4 corners), show the yardstick gauge, then show the pieces or the
-cutting layout. The app shows them **live** (`keystone.LiveModel`, also `keystone.py live
+tilted (5 tape lengths or 4 corners, plus an optional independent centre check), show the
+yardstick gauge, then show the pieces or the cutting layout. The app shows them **live** (`keystone.LiveModel`, also `keystone.py live
 --span .. --w .. --h .. <pieces folder>`): each piece is warped through the calibration as it
 is shown, so nothing is rebuilt after recalibrating. A big piece comes in overlapping parts:
 Space shows the next one and the light says which way to slide the fabric, with the last
@@ -404,14 +404,25 @@ between the numbered corner brackets in mm (sides 1→2, 2→3, 3→4, 4→1 and
 1→3) and use `--sides "s12 s23 s34 s41 d13"` instead of `--span ...` in the gauge and
 tile commands. The homography is solved from those lengths, so the rulers on the frames
 come out straight and true on the fabric. `--corners "x1,y1 ..."` (positions from a
-marked origin) does the same and also fixes where the pattern lands. `verify` and
-`scale` are older check sheets; `apply` warps a single PNG; see `keystone.py --help`.
+marked origin) does the same and also fixes where the pattern lands.
+
+**Check the calibration, not just the residual.** Four corners fit a homography exactly, so
+the printed corner residual is near zero even when a measurement is wrong. Add an
+independent check: measure the second diagonal 2→4 and give `--sides "... d13 d24"`, or
+measure where the calibration sheet's centre lands and pass `--check "x,y"` (mm, same
+origin as `--corners`). `gauge`, `tile`, `verify` and `live` print the disagreement and warn
+above 2 mm. A pattern PNG with no dpi metadata is refused; pass `--dpi` rather than letting
+a silent 100 dpi guess rescale it. `verify` and `scale` are older check sheets; `apply`
+warps a single PNG; see `keystone.py --help`.
 
 ## Files
 
 ```
 models/measurements.json   your measurements (the only input); sample man/woman beside it
 tools/app.py               the windowed app (and the .exe's --tool entry point)
+tools/output_safety.py     the shared output gate: failed checks block output, forced output is stamped
+tools/pipeline.py          one draft -> pieces + booklet + PDF + SVG/DXF (used by the app)
+tools/version.py           the app version (app.py --version, build logs)
 tools/drafting.py          body block, sleeves, the piece/garment model, GARMENT_BLOCK (ease per garment)
 tools/garments.py          tee, shirt, trousers (+ shorts), vest, chore jacket, sport coat
 tools/more_garments.py     sweatshirt, hoodie, women's button-up shirt (from the shared parts)
@@ -439,7 +450,8 @@ docs/mac_read_me_first.txt "Read me first.txt" on the Mac disk image: installing
 build_exe.bat              the Windows .exe          build_mac.sh   the Mac app + .dmg (on a Mac)
 run_selftest.bat           every self-test           run_selftest.sh  the same on a Mac
 requirements.txt           the library versions the app is built and tested with
-.github/workflows/mac.yml  GitHub builds and tests the Mac app (Apple silicon + Intel)
+.github/workflows/windows.yml  every push/PR: self-tests, the .exe, and a smoke test
+.github/workflows/mac.yml  Mac app CI, on the separate mac-app branch
 out/                       everything generated (safe to delete and rebuild)
 ```
 
@@ -456,9 +468,12 @@ every rendered piece in its PNG against the drafted cut line (within 2.5 mm) and
 `out\wardrobe\build_log.txt`.
 
 `tools\safe_output_selftest.py` covers the guard rails that keep a bad or stale pattern
-from reaching fabric: the shared measurement gate in `wardrobe.py`, `paper.py` and
-`export.py`; `fit`/`adjust` sections in the index; JPG frame folders; and the app's
-save-before-build, print-only-after-success and atomic writes.
+from reaching fabric: the shared measurement + seam-check gate in `wardrobe.py`, `paper.py`
+and `export.py`; failed builds are not promoted and leave `BUILD_FAILED.txt`; `--force`
+output is stamped; non-finite second readings are refused; corrupt settings are moved aside;
+and the app's save-before-build, print-baseline confirmation, `--help`/`--version` and atomic
+writes. `keystone.py selftest` also checks that a bad corner is caught by an independent
+centre/second-diagonal check, and that a PNG with no dpi metadata is refused.
 `tools\p2_selftest.py` covers the app's headless helpers: every paper/wardrobe/export
 argument, five tape sides and four corners in inches, fit-style and correction merging with
 clamping, inline measurement notes, the finished-measurement and yardage preview, frame
@@ -468,12 +483,22 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
-- **2026-11-29** — a Mac version: `build_mac.sh` makes `Sewing Pattern Maker.app` and a disk
-  image, and a GitHub workflow builds it for Apple silicon and Intel and runs every self-test on
-  a Mac. The app opens files with Finder, uses the Mac's fonts, text size, light/dark setting
-  and Cmd keys, scrolls with a trackpad, draws its own sidebar icons where the Windows icon font
-  is missing, finds a projector screen through CoreGraphics, and shows the projector picture
-  full screen in its own Space, above the menu bar.
+- **2026-12-03** — output safety and Windows CI: a shared gate stops `wardrobe`, `paper` and
+  `export` from writing a garment whose seam checks fail; wardrobe output is staged and only
+  promoted when complete; `--force` leaves a visible failure stamp on every piece; non-finite
+  second readings and dpi-less pattern PNGs are refused; calibration can be checked with the
+  second diagonal or the measured centre; the app builds each garment once for pieces, PDF and
+  SVG/DXF, asks before updating the print baseline, preserves corrupt settings, logs
+  diagnostics, and has `--help` / `--version`. The Mac workflow moved to the `mac-app` branch;
+  the main line has a Windows workflow.
+
+- **2026-11-29** — a Mac version (now on the `mac-app` branch): `build_mac.sh` makes
+  `Sewing Pattern Maker.app` and a disk image, and a GitHub workflow builds it for Apple
+  silicon and Intel and runs every self-test on a Mac. The app opens files with Finder, uses
+  the Mac's fonts, text size, light/dark setting and Cmd keys, scrolls with a trackpad, draws
+  its own sidebar icons where the Windows icon font is missing, finds a projector screen
+  through CoreGraphics, and shows the projector picture full screen in its own Space, above
+  the menu bar.
 
 - **2026-11-28** — steps for the machine you have (item 28): an overlocker, a coverstitch and
   one-step or four-step buttonholes are chosen on the Make page and saved with the person;
