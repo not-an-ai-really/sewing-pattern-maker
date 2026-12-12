@@ -18,6 +18,7 @@ ships inside the .exe and the Mac app and opens from the Help page. After PyInst
 | Module | Item | What it does | Written |
 |---|---|---|---|
 | `tools/aama.py` | 3D-1 | The pattern pieces as an apparel pattern DXF (AAMA / ASTM D6673 layers) | 2026-12-12 |
+| `tools/assemble3d.py` | 3D-2 | Instances: every piece of fabric as cut (whole pieces unfolded from the fold, mirror pairs, layers). Plane geometry only (reflection across a line, the shoelace area, segment crossings); no outside idea beyond textbook geometry and the app's own cut rules. | 2026-12-12 |
 
 ## Papers and books
 

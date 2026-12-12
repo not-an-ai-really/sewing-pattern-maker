@@ -811,7 +811,7 @@ unlined chore jacket with no serger French-seams its side seams; a French seam o
 ## 29. A 3D fit preview
 
 **Planned 2026-12-12; phase 0 done the same day** (3D-0: the sources log and the licences of
-everything bundled; 3D-1: the AAMA / ASTM pattern DXF). The drafted pieces sewn onto a dress form built from the
+everything bundled; 3D-1: the AAMA / ASTM pattern DXF), and 3D-2 (every piece of fabric as cut). The drafted pieces sewn onto a dress form built from the
 person's measurements, draped, and coloured where tight or loose, without copying CLO or any
 other 3D garment program. It is too big for this list: the plan, the clean-room rules and the
 to-do (3D-0 to 3D-16, in phases with stop/go gates) are in `IMPROVEMENTS_3D.md`. The first two

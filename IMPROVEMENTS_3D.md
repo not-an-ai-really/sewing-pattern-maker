@@ -1,6 +1,6 @@
 # 3D fit preview: plan and to-do
 
-Written 2026-12-12. Phase 0 (3D-0, 3D-1) is done; nothing past it is built yet. This is item 29 of `IMPROVEMENTS.md`, kept in
+Written 2026-12-12. Phase 0 (3D-0, 3D-1) and 3D-2 are done; the seam graph (3D-3) is next. This is item 29 of `IMPROVEMENTS.md`, kept in
 its own file because it is bigger than the rest of that list put together. Items are numbered
 3D-0 to 3D-16 and use the same headings as the main list (Missing / Where / Direction / Done
 when). Run `run_selftest.bat` before every commit, as always.
@@ -167,6 +167,18 @@ to what. Building it is phase 1, and it pays off in 2D too: it is a stricter che
 builder.
 
 ## 3D-2. Instances: every piece as it is cut
+
+**Done 2026-12-12** (`tools/assemble3d.py`, `instances(G)`). One change from the plan below:
+"two" is cut like "pair", half the copies mirrored, because the cutting layout lays both out on
+doubled fabric; eight "two" pieces are not symmetric (the slanted lower pockets, the jeans' back
+pockets), so a real left and right come out of it. Roles (outer or under collar) are left to
+the seam graph (3D-3): an instance has a copy number, its fabric's layer, mirrored or not, and
+for a whole piece each edge's half ("a" as drafted, "b" mirrored). The selftest, over every
+garment and the three sample files (1,167 instances): instance counts equal the labels, the 231
+whole pieces have twice the half's area within 0.1% and don't cross themselves, every edge has
+its twin the same length, pairs are half mirrored and keep the drafted turning sense; a half
+that crosses its fold line is refused. Every builder's folds passed (one straight run of the
+stitching line, the half on one side). Not yet in the sweep.
 
 **Missing.** One object per piece of fabric actually cut, knowing its side and its layer.
 
