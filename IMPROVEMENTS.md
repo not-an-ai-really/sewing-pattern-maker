@@ -478,8 +478,11 @@ every edge except hems.
 
 **Done 2026-11-27** (`wardrobe.add_adjust_lines`, added to every build, no builder changed).
 A pair may cross a row of buttons or a zip line (respace / buy longer, as on commercial
-patterns); short sleeves and shorts legs get none (too short to need them). Skirts have
-none yet.
+patterns); short sleeves and shorts legs get none (too short to need them). **Skirts done
+2026-12-12:** a piece whose side seam runs more than 400 mm below the waist (the skirt, and
+the dress's skirt; no top or coat comes near it) gets a second pair between the hip and the
+hem, a third of the way up (`G.adjust_lines_skirt`); the dress's front and back at the same
+height above the hem.
 
 **Missing.** Commercial patterns carry a pair of parallel lines on the bodice, sleeve and
 leg where length is added or taken out on paper. There are none here, so a length change
@@ -557,9 +560,15 @@ drafted less the upper-arm correction, since the fit style does not change sleev
 the sketch's own upper-arm line, `_sleeve`'s "mark"), a seat band on trousers (judged against
 the seat ease the draft is designed with, `G.ease_ref`), and the bands on the booklet's sketch
 with their numbers under it. The chest / waist / hip bands now cross the body only. Thigh: not
-measured, so no band; the seat stands in. The sport coat (three-piece body) still has no chest
-or waist band. Fixed on the way: the women's waist and hip bands measured nothing when notch A
-sat on a vertex of the seam (`hline_inside` misses a crossing exactly at a vertex).
+measured, so no band; the seat stands in. Fixed on the way: the women's waist and hip bands
+measured nothing when notch A sat on a vertex of the seam (`hline_inside` misses a crossing
+exactly at a vertex). **The sport coat done 2026-12-12:** its chest and waist are measured
+across the front, the side panel and the back. That showed the waist bands were off wherever
+the builder's finished waist differs from the outline: the coat's fish dart is drawn inside
+the front (120 mm too roomy on the women's sample), and the women's tops measure the bust below
+the band's chest line (-23 to +44 mm). A band now starts from the builder's own finished value
+at its level when there is one, plus what the outline has changed since; all five tops that
+give a finished waist match it exactly.
 
 **Missing.** Ease (garment minus body) decides how a garment feels, and the app shows it
 only as numbers in the preview. CLO3D colours fit on an avatar; a flat sketch can do the

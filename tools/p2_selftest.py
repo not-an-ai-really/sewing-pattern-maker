@@ -341,7 +341,9 @@ def main():
             dist = {}
             for nm, y in ys.items():
                 pc = P_[nm]
-                main_seam = next((e for e in ("side", "panel seam", "back seam") if e in pc.edges), None)                     if "armhole" in pc.edges or pc.name.endswith(("FACING", "LINING")) and "cap" not in pc.edges else None
+                main_seam = (next((e for e in ("side", "panel seam", "back seam") if e in pc.edges), None)
+                             if "armhole" in pc.edges or pc.name.endswith(("FACING", "LINING"))
+                             and "cap" not in pc.edges else None)
                 if (edge == "inseam" and "inseam" in pc.edges) or (edge != "inseam" and main_seam == edge
                                                                    and "inseam" not in pc.edges):
                     dist[nm] = W._run_y(pc, edge, "max") - y
@@ -349,11 +351,20 @@ def main():
                 n18 += 1
                 if max(dist.values()) - min(dist.values()) > 0.5:
                     bad18.append("%s %s: %s" % (g, edge, dist))
-        for nm, y in ys.items():
+        sk = getattr(Gl, "adjust_lines_skirt", {})
+        if g in ("skirt", "dress") and not sk:
+            bad18.append("%s has no pair between the hip and the hem" % g)
+        dist = {nm: W._run_y(P_[nm], "side", "max") - y for nm, y in sk.items() if "side" in P_[nm].edges}
+        if len(dist) > 1:
+            n18 += 1
+            if max(dist.values()) - min(dist.values()) > 0.5:
+                bad18.append("%s skirt: %s" % (g, dist))
+        for nm, y in list(ys.items()) + list(sk.items()):
             if W._blocked(P_[nm], y):
                 bad18.append("%s %s crosses a placement" % (g, nm))
     check("lengthen / shorten lines: on %d groups of pieces sewn together they are the same distance above "
-          "the hem, and none crosses a pocket or a dart" % n18, n18 > 10 and not bad18, "; ".join(bad18[:4]))
+          "the hem, none crosses a pocket or a dart, and the skirt and the dress have a second pair below "
+          "the hip" % n18, n18 > 10 and not bad18, "; ".join(bad18[:4]))
     # paperless: draw simple pieces with a ruler (IMPROVEMENTS.md, 19)
     worst, n19, worst_c, n19c, n19all, curve_words = 0.0, 0, 0.0, 0, 0, 0
     for g in BUILDERS:

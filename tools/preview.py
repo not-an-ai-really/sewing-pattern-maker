@@ -783,15 +783,23 @@ def ease_bands(G, V=None):
 
 
 def _top_bands(G, block, body, fr, bk, judge):
-    """ease_bands() at the chest, waist and hip of a top (GARMENT_BLOCK ease)."""
-    if not (block and "side" in fr.edges and "side" in bk.edges):
+    """ease_bands() at the chest, waist and hip of a top (GARMENT_BLOCK ease). A body of
+    three pieces (the sport coat: front, side panel, back, drafted at the same heights) is
+    measured across all three: the front and back from their centre lines, the panel whole."""
+    sp = next((pc for pc in G.pieces if pc.name == "SIDE PANEL"), None)
+    three = sp is not None and "panel seam" in fr.edges and "panel seam" in bk.edges
+    if not (block and (three or ("side" in fr.edges and "side" in bk.edges))):
         return
 
     def side_top(pc):
+        if three:                                       # the underarm: the panel's armhole bottom
+            return float(np.array(max(sp.edge_runs("armhole"), key=len))[:, 1].max())
         return float(np.array(max(pc.edge_runs("side"), key=len))[:, 1].min())
 
     def notch_a(pc):
-        return next((float(p[1]) for p, l_, _ in pc.notches if l_ == "A"), None)
+        # the waist notch: A, or H where a three-piece back meets its side panel
+        return next((float(p[1]) for p, l_, _ in pc.notches if l_ == "A"),
+                    next((float(p[1]) for p, l_, _ in pc.notches if l_ == "H"), None) if three else None)
     chest = body.get("bust", body.get("chest")) if G.key in ("blouse", "dress", "muslin_bodice", "womens_shirt") \
         else body.get("chest")
     levels = [("chest", side_top(fr) + 15, side_top(bk) + 15, chest, block.get("ease"))]
@@ -801,19 +809,27 @@ def _top_bands(G, block, body, fr, bk, judge):
         if block.get("hip_ease") and body.get("seat") and body.get("waist_hip"):
             levels.append(("hip", notch_a(fr) + body["waist_hip"], notch_a(bk) + body["waist_hip"],
                            body["seat"], block["hip_ease"]))
-    # the pieces' raw width overstates the garment where a back pleat or a button extension
-    # adds cloth: the builder's finished chest is the truth as drafted, and the geometry
-    # gives what changed since (a pulled seam) and the same offset at the other levels
-    circ_now = lambda yf_, yb_: 2 * (_across(fr.seam, yf_) + _across(bk.seam, yb_))
-    circ_drafted = lambda yf_, yb_: 2 * (_across(getattr(fr, "seam0", fr.seam), yf_) +
-                                         _across(getattr(bk, "seam0", bk.seam), yb_))
+    # the pieces' raw width overstates the garment where a back pleat, a button extension or
+    # a dart drawn inside the piece (the sport coat's) adds cloth: the builder's finished
+    # measurement is the truth as drafted, and the geometry gives what changed since (a
+    # pulled seam). A level the builder gives no finished value for takes the chest's offset.
+    s0 = lambda pc: getattr(pc, "seam0", pc.seam)
+    panel = (lambda seam_of, y: _width_at(seam_of(sp), y)) if three else (lambda seam_of, y: 0.0)
+    circ_now = lambda yf_, yb_: 2 * (_across(fr.seam, yf_) + _across(bk.seam, yb_) + panel(lambda pc: pc.seam, yf_))
+    circ_drafted = lambda yf_, yb_: 2 * (_across(s0(fr), yf_) + _across(s0(bk), yb_) + panel(s0, yf_))
     fin = dict(G.finished)
-    chest_f = next((fin[k] for k in ("chest", "top chest", "bust") if k in fin), None)
-    offset = (chest_f - circ_drafted(levels[0][1], levels[0][2])) if chest_f else 0.0
+    keys = {"chest": ("chest", "top chest", "bust"), "waist": ("waist",), "hip": ("hip",)}
+    if any("inseam" in pc.edges for pc in G.pieces):
+        keys = {"chest": keys["chest"]}                 # a set: its waist and hip are the trousers'
+    given = {what: next((fin[k] for k in ks if k in fin), None) for what, ks in keys.items()}
+    offset = (given["chest"] - circ_drafted(levels[0][1], levels[0][2])) if given.get("chest") else 0.0
     for what, yf, yb, b, ref in levels:
         if not b or not ref or not (_across(fr.seam, yf) > 0 and _across(bk.seam, yb) > 0):
             continue                                    # (a top that ends above the hip)
-        circ = circ_now(yf, yb) + offset
+        if given.get(what):
+            circ = given[what] + circ_now(yf, yb) - circ_drafted(yf, yb)
+        else:
+            circ = circ_now(yf, yb) + offset
         if circ > 0:
             judge(what, yf, circ - b, ref)
 
@@ -1063,6 +1079,32 @@ def selftest():
     bl = {b["what"] for b in ease_bands(W.build_garment("blouse", raw, m))}
     check("waist" in bl and "hip" not in bl,
           "the blouse (ends above the hip on this body) has a waist band and no hip band (%s)" % sorted(bl))
+    # the sport coat's three-piece body (2026-12-12), and a builder's own finished waist: a
+    # dart drawn inside a piece or a bust measured below the band's chest line no longer
+    # throws the waist band off
+    off, n_w = [], 0
+    for g in BUILDERS:
+        G = W.build_garment(g, raw, m)
+        B = {b["what"]: b["ease"] for b in ease_bands(G)}
+        fw = dict(G.finished).get("waist")
+        if "waist" in B and fw and not any("inseam" in pc.edges for pc in G.pieces):
+            n_w += 1
+            if abs(B["waist"] - (fw - m["waist_body"])) > 2:
+                off.append("%s %+.0f vs %+.0f" % (g, B["waist"], fw - m["waist_body"]))
+    check(n_w >= 5 and not off, "the waist band of the %d tops that give a finished waist is that waist less the "
+          "body's, within 2 mm (%s)" % (n_w, off))
+    Gc = W.build_garment("sport_coat", raw, m)
+    a_ = next(p_ for pc in Gc.pieces if pc.name == "FRONT" for p_, l_, _ in pc.notches if l_ == "A")
+    rc = copy.deepcopy(raw)
+    design.store(rc, "sport_coat", {}, [{"piece": "FRONT", "at": [float(a_[0]), float(a_[1])], "d": [30, 0], "r": 150}],
+                 link=False)
+    c0 = {b["what"]: b["ease"] for b in ease_bands(Gc)}
+    c1 = {b["what"]: b["ease"] for b in ease_bands(W.build_garment("sport_coat", rc, m))}
+    check({"chest", "waist"} <= set(c0) and abs(c1.get("waist", 0) - c0.get("waist", 0) - 60) < 3
+          and abs(c1.get("chest", 0) - c0.get("chest", 0)) < 1,
+          "the sport coat (front, side panel, back) has chest and waist bands (%+.0f, %+.0f mm); its panel seam "
+          "pulled 30 mm out at the waist adds %+.0f mm there" % (c0.get("chest", 0), c0.get("waist", 0),
+                                                              c1.get("waist", 0) - c0.get("waist", 0)))
 
     # the sketch everywhere (IMPROVEMENTS.md, 9): the booklet and page 1 of the PDF of an
     # edited vest show the edited silhouette

@@ -893,6 +893,7 @@ def draw_paperless(pc, d, path):
 
 
 ADJUST_GAP = 6.0          # mm between the two lines of a lengthen / shorten pair
+SKIRT_BELOW = 400.0       # a side seam this far below the waist gets a second pair (skirts, dresses)
 
 
 def _run_y(pc, edge, which):
@@ -941,10 +942,12 @@ def _draw_adjust(pc, y):
 
 def add_adjust_lines(G):
     """Lengthen / shorten lines, as on commercial patterns: bodies between the underarm and
-    the waist, sleeves between the bicep and the elbow, legs between the knee and the hem.
-    Pieces sewn together get them at the same distance above the hem (so a change on paper
-    keeps the notches matched); facings and linings get the line of the piece they sit on;
-    a pair slides away from a pocket placement or a dart. Returns {piece name: y}."""
+    the waist, sleeves between the bicep and the elbow, legs between the knee and the hem,
+    skirts (and the skirt of a dress) between the hip and the hem. Pieces sewn together get
+    them at the same distance above the hem (so a change on paper keeps the notches matched);
+    facings and linings get the line of the piece they sit on; a pair slides away from a
+    pocket placement or a dart. Returns {piece name: y} (G.adjust_lines); the skirt pairs
+    are in G.adjust_lines_skirt."""
     names = {pc.name: pc for pc in G.pieces}
     got = {}
 
@@ -981,6 +984,30 @@ def add_adjust_lines(G):
         # two thirds of the way down from the underarm to the waist, below a chest pocket, so
         # switching one on or off does not move the line on the other pieces
         place(group, ref, side_bot - waist, side_bot - side_top, lambda pc: own[pc.name], at=0.35)
+    # skirts, and the skirt of a dress: a second pair between the hip and the hem, a third of
+    # the way up from the hem (only where the side seam runs SKIRT_BELOW mm below the waist:
+    # tops and coats end at the hip, where the body pair is enough)
+    upper = dict(got)
+    got.clear()
+    sk = [pc for pc in G.pieces if "hem" in pc.edges and "side" in pc.edges and "inseam" not in pc.edges
+          and "cap" not in pc.edges]
+    # the waist: notch A on a bodice; a skirt's side seam starts there (a lining without the
+    # notch follows its shell piece below)
+    waist_of = lambda pc: next((p_[1] for p_, l_, _ in pc.notches if l_ == "A"),
+                               None if "armhole" in pc.edges else _run_y(pc, "side", "min"))
+    sk = [pc for pc in sk if waist_of(pc) is not None and _run_y(pc, "side", "max") - waist_of(pc) > SKIRT_BELOW]
+    if sk:
+        L = min(_run_y(pc, "side", "max") - waist_of(pc) for pc in sk)
+        sk += [pc for pc in G.pieces if pc not in sk and "hem" in pc.edges and any(
+            pc.name.startswith(b.name + " ") and pc.name.endswith(("FACING", "LINING")) for b in sk)]
+        base_of = {pc.name: _run_y(pc, "side", "max") for pc in sk if "side" in pc.edges}
+        for pc in sk:
+            if pc.name not in base_of:
+                base_of[pc.name] = base_of[next(b for b in sk if pc.name.startswith(b.name + " ")).name]
+        place(sk, sk[0], 0.2 * L, 0.5 * L, lambda pc: base_of[pc.name])
+    G.adjust_lines_skirt = dict(got)
+    got.clear()
+    got.update(upper)
     # legs: pieces with an inseam; distances from the hem end of the inseam
     legs = [pc for pc in G.pieces if "inseam" in pc.edges]
     if legs:
