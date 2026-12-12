@@ -94,7 +94,12 @@ everything they need, PDFium's bundled libraries and matplotlib's fonts included
 and Tcl/Tk), so the file always matches the versions built; build_exe.bat and build_mac.sh write
 it, bundle it, and check it with `--tool provenance --bundled` (the Windows CI too); the Help
 page has "Show the licences". The selftest also checks that every outside import in `tools/`
-belongs to a bundled library. Not checked yet: a built exe or Mac app (needs a build).
+belongs to a bundled library. After PyInstaller, `provenance.py --check-build` reads the build's
+Analysis-00.toc and stops the build if it took in a library the file doesn't cover: the first
+local build had taken in OpenCV, lxml, cryptography and 28 more optional imports that happened
+to be installed in this PC's Python (106 MB), so build_exe.bat now builds in its own venv
+(`build\win-venv`), as build_mac.sh already did (46 MB). The built exe passes
+`--tool provenance --bundled`. Not checked yet: the Mac app (its build runs the same checks).
 
 **Missing.** A record of where every idea, number and file in the 3D code came from, and the
 licence texts of what the app bundles.

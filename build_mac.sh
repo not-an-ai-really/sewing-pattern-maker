@@ -59,6 +59,9 @@ rm -rf "dist/$NAME" "dist/$NAME.app"
     --exclude-module PySide6 --exclude-module fitz --exclude-module pymupdf \
     "$HERE/tools/app.py"
 
+echo "=== every library the build took in is covered by the licence file"
+"$VPY" tools/provenance.py --check-build "build/mac-pyinstaller/$NAME/Analysis-00.toc"
+
 APP="dist/$NAME.app"
 PL="$APP/Contents/Info.plist"
 VER="$(date +%Y.%m.%d)"

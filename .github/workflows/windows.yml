@@ -15,7 +15,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build the Windows app (installs the pinned requirements)
+      - name: The pinned requirements (for the self-tests; the build makes its own venv)
+        run: python -m pip install -r requirements.txt
+
+      - name: Build the Windows app (in build\win-venv, only the pinned requirements)
         run: cmd /c build_exe.bat
 
       - name: Every self-test

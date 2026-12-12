@@ -1,12 +1,18 @@
 @echo off
 rem Builds dist\SewingPatternMaker.exe: one file, no Python needed on the computer it runs on.
-rem Needs Python 3.12 on THIS computer; the pinned libraries are installed below.
+rem Needs Python 3.12 on THIS computer. The build runs in its own Python environment
+rem (build\win-venv) holding only the pinned libraries, so nothing else installed on this
+rem computer ends up in the .exe, and THIRD_PARTY_LICENSES.txt covers all that does.
 cd /d "%~dp0"
-python -m pip install -q -r requirements.txt pyinstaller==6.22.3 || goto fail
-python tools\make_assets.py || goto fail
+if not exist build\win-venv\Scripts\python.exe (
+  python -m venv build\win-venv || goto fail
+)
+set "VPY=%~dp0build\win-venv\Scripts\python.exe"
+"%VPY%" -m pip install -q --disable-pip-version-check -r requirements.txt pyinstaller==6.22.3 || goto fail
+"%VPY%" tools\make_assets.py || goto fail
 rem the licence texts of everything bundled, from the installed packages (tools\provenance.py)
-python tools\provenance.py --write THIRD_PARTY_LICENSES.txt || goto fail
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name SewingPatternMaker ^
+"%VPY%" tools\provenance.py --write THIRD_PARTY_LICENSES.txt || goto fail
+"%VPY%" -m PyInstaller --noconfirm --clean --onefile --windowed --name SewingPatternMaker ^
   --paths tools ^
   --hidden-import wardrobe --hidden-import paper --hidden-import keystone ^
   --hidden-import export --hidden-import compare --hidden-import fit --hidden-import muslin ^
@@ -20,6 +26,8 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed --name SewingPatt
   --exclude-module scipy --exclude-module pandas --exclude-module IPython --exclude-module PyQt5 ^
   --exclude-module PySide6 --exclude-module fitz --exclude-module pymupdf ^
   tools\app.py || goto fail
+rem every library the build took in must be covered by the licence file
+"%VPY%" tools\provenance.py --check-build build\SewingPatternMaker\Analysis-00.toc || goto fail
 copy /y THIRD_PARTY_LICENSES.txt dist\ >nul || goto fail
 echo.
 echo Built: dist\SewingPatternMaker.exe  (send this one file to your friends;

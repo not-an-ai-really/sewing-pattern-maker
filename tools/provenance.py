@@ -11,6 +11,8 @@
    3D module must be named in it.
 
     python tools/provenance.py --write THIRD_PARTY_LICENSES.txt
+    python tools/provenance.py --check-build build/SewingPatternMaker/Analysis-00.toc
+                                    (after PyInstaller: the file covers every library it bundled)
     python tools/provenance.py --selftest
     SewingPatternMaker.exe --tool provenance --bundled      (the built app carries the file)
 """
@@ -173,6 +175,43 @@ def write(path):
     return entries
 
 
+def bundled_distributions(toc):
+    """{distribution key: [top-level names]} of the installed libraries a PyInstaller build
+    took in, from its Analysis-00.toc (a Python literal: (name, path, kind) entries)."""
+    import importlib.metadata as md
+    with open(toc, encoding="utf-8") as f:
+        data = ast.literal_eval(f.read())
+    tops = set()
+
+    def walk(x):
+        if isinstance(x, (list, tuple)):
+            if len(x) == 3 and all(isinstance(v, str) for v in x) and x[2] in (
+                    "PYMODULE", "EXTENSION", "BINARY", "DATA", "PYSOURCE"):
+                name = x[0].replace("\\", "/")
+                top = name.split("/")[0] if "/" in name else name.split(".")[0]
+                tops.add(top[:-5] if top.endswith(".libs") else top)
+                return
+            for v in x:
+                walk(v)
+    walk(data)
+    owners = md.packages_distributions()
+    out = {}
+    for t in sorted(tops):
+        for d in owners.get(t, []):
+            out.setdefault(_key(d), []).append(t)
+    return out
+
+
+def check_build(toc):
+    """Problems: libraries a build bundles that THIRD_PARTY_LICENSES.txt does not cover (an
+    optional import of a package that happens to be installed on the building computer, such
+    as OpenCV for pypdfium2's own command line). [] if every one is covered."""
+    covered = set(closure(requirements())) | {_key(n) for n in OPTIONAL}
+    return ["the build bundles %s (as %s), which requirements.txt does not bring in: exclude it in the build "
+            "script (--exclude-module %s) or add it to requirements.txt" % (d, ", ".join(t), t[0])
+            for d, t in bundled_distributions(toc).items() if d not in covered]
+
+
 def check_bundled(folder):
     """Problems with the licence file a built app carries in folder (sys._MEIPASS): [] if fine."""
     p = os.path.join(folder, LICENCE_FILE)
@@ -276,6 +315,17 @@ def selftest():
                   LICENCE_FILE, len(entries), size / 1024))
         os.remove(out)
         check(check_bundled(tmp) == ["%s is not in the app" % LICENCE_FILE], "--bundled notices a missing file")
+        # a build that took in a library the licence file does not cover is caught
+        toc = os.path.join(tmp, "Analysis-00.toc")
+        with open(toc, "w") as f:
+            f.write(repr([("numpy", "x", "PYMODULE"), ("numpy.libs\\x.dll", "x", "BINARY"),
+                          ("matplotlib.pyplot", "x", "PYMODULE"), ("json", "x", "PYMODULE")]))
+        clean = check_build(toc)
+        with open(toc, "w") as f:
+            f.write(repr([("numpy", "x", "PYMODULE"), ("pip._internal", "x", "PYMODULE")]))
+        dirty = check_build(toc)
+        check(not clean and len(dirty) == 1 and "pip" in dirty[0],
+              "--check-build passes a build of bundled libraries and catches one that took in another (pip)")
         # the 3D log: a module importing a library the log does not list is caught
         libs = log_libraries()
         check({"numpy", "matplotlib"} <= libs, "the 3D sources log lists its libraries (%s)" % ", ".join(sorted(libs)))
@@ -301,6 +351,8 @@ def main(argv=None):
     ap.add_argument("--write", metavar="FILE", help="write the licence texts of everything the app bundles")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--bundled", action="store_true", help="(inside the built app) check it carries the licences")
+    ap.add_argument("--check-build", metavar="TOC", help="a PyInstaller Analysis-00.toc: fail if it bundles a "
+                                                         "library the licence file does not cover")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
@@ -308,6 +360,11 @@ def main(argv=None):
         folder = getattr(sys, "_MEIPASS", PROJECT)
         probs = check_bundled(folder)
         print("\n".join(probs) or "the app carries %s" % LICENCE_FILE)
+        return 1 if probs else 0
+    if a.check_build:
+        probs = check_build(a.check_build)
+        print("\n".join(probs) or "the licence file covers every library the build bundled (%s)"
+              % ", ".join(bundled_distributions(a.check_build)))
         return 1 if probs else 0
     if a.write:
         entries = write(a.write)

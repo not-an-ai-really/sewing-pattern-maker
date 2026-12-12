@@ -10,7 +10,8 @@ commit.
 not named below, or imports a library that has no line in the Libraries table. The licence texts
 of everything the app bundles are collected from the installed packages by
 `tools/provenance.py --write THIRD_PARTY_LICENSES.txt`, which the build scripts run; the file
-ships inside the .exe and the Mac app and opens from the Help page.
+ships inside the .exe and the Mac app and opens from the Help page. After PyInstaller,
+`provenance.py --check-build` stops the build if it took in any library the file doesn't cover.
 
 ## Modules this log covers
 
