@@ -16,3 +16,9 @@ out/test_*/
 
 # everything under out/ is generated (README): never tracked
 out/
+
+# things to hand to friends (installers, guides): never tracked
+for anika/
+
+# written by the build from the installed packages (tools/provenance.py)
+THIRD_PARTY_LICENSES.txt

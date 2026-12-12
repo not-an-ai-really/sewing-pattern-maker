@@ -14,6 +14,10 @@ Output, per garment, in out\\wardrobe\\<garment>\\export\\:
                            GRAIN, TEXT. Units mm. Opens in Inkscape, LibreCAD, QCAD, AutoCAD and
                            laser / plotter / cutting-machine software.
     pieces\\<piece>.svg     one piece per file (for a cutting machine, or to edit one piece)
+    <garment>_aama.dxf     (--format aama) the apparel pattern DXF that pattern CAD and 3D garment
+                           programs import: cut and sew lines, notches, grain, folds as mirror
+                           lines and each piece's name and quantity on the AAMA / ASTM layers
+                           (aama.py)
 
 Use them to edit a piece in Inkscape, send it to a plotter, laser or vinyl cutter, or bring it
 into CAD. Everything is drawn from the same geometry as the PNGs and PDFs.
@@ -278,7 +282,7 @@ def export_garment(G, outdir, formats=("svg", "dxf")):
     os.makedirs(os.path.join(outdir, "pieces"), exist_ok=True)
     # a design can remove pieces: do not leave their old SVGs beside the new ones
     for fn in os.listdir(outdir):
-        if fn in (G.key + ".svg", G.key + ".dxf"):
+        if fn in (G.key + ".svg", G.key + ".dxf", G.key + "_aama.dxf"):
             os.remove(os.path.join(outdir, fn))
     pdir = os.path.join(outdir, "pieces")
     for fn in os.listdir(pdir):
@@ -294,6 +298,11 @@ def export_garment(G, outdir, formats=("svg", "dxf")):
     if "dxf" in formats:
         p = os.path.join(outdir, G.key + ".dxf")
         write_dxf(G, p)
+        files.append(p)
+    if "aama" in formats:
+        import aama
+        p = os.path.join(outdir, G.key + "_aama.dxf")
+        aama.write(G, p)
         files.append(p)
     return files
 
@@ -406,7 +415,8 @@ def main(argv=None):
     import fit
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", nargs="+", choices=list(BUILDERS), help="garments (default all)")
-    ap.add_argument("--format", nargs="+", choices=["svg", "dxf"], default=["svg", "dxf"])
+    ap.add_argument("--format", nargs="+", choices=["svg", "dxf", "aama"], default=["svg", "dxf"],
+                    help="aama: the apparel pattern DXF for pattern CAD and 3D programs (aama.py)")
     ap.add_argument("--measurements", default=W.default_measurements())
     ap.add_argument("--out", default=W.default_out())
     ap.add_argument("--fit", choices=fit.FIT_ORDER)

@@ -325,6 +325,11 @@ step; the print and instructions buttons appear only after a successful build.
 `python tools\export.py --only shirt` writes the pieces as SVG and DXF (1 unit = 1 mm,
 one layer or block per piece) for editing, a plotter, a laser or a cutting machine;
 `--format svg` writes only one, and the app's export checkbox does it during Make.
+`--format aama` (also written by the app's checkbox) is the apparel pattern DXF that pattern
+CAD and 3D garment programs import: each piece a block with its cut line, sew line, notches,
+grain, fold (mirror) lines, internal lines and its name and quantity, on the numbered layers of
+the AAMA / ASTM D6673 layout (`tools/aama.py`; where the format details came from is in
+`docs/3d_sources.md`).
 
 ## Projecting onto fabric
 
@@ -437,6 +442,8 @@ tools/design.py            design options per garment + outline edits ("design" 
 tools/designer.py          the design window: switch details, drag outline points
 tools/preview.py           flat front / back sketch of the garment, built from the pieces
 tools/export.py            SVG + DXF vector pieces
+tools/aama.py              the apparel pattern DXF (AAMA / ASTM layers) for pattern CAD and 3D programs
+tools/provenance.py        THIRD_PARTY_LICENSES.txt from the installed libraries; checks the 3D sources log
 tools/compare.py           compare a drafted pattern with a garment you own
 tools/keystone.py          projector: gauge, tile, show, calibrate, apply, verify
 tools/pdfpattern.py        a bought PDF pattern on the projector: its pages at true size, its layers
@@ -446,6 +453,7 @@ tools/ui_selftest.py       drives the app window through its SPM_UITEST hook
 tools/sweep.py             every garment for many made-up bodies (selftest)
 tools/p2_selftest.py       app helper checks: options, fit merge, preview, geometry
 docs/brief.md              the original design brief
+docs/3d_sources.md         where each idea, number and file of the 3D work came from (IMPROVEMENTS_3D.md)
 docs/mac_read_me_first.txt "Read me first.txt" on the Mac disk image: installing, first open
 build_exe.bat              the Windows .exe          build_mac.sh   the Mac app + .dmg (on a Mac)
 run_selftest.bat           every self-test           run_selftest.sh  the same on a Mac
@@ -482,6 +490,14 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-12-12** — lengthen / shorten lines on skirts and the dress's skirt (item 18); the sport
+  coat's chest and waist ease bands, and every waist band now matches the builder's finished
+  waist (item 21); an AAMA / ASTM pattern DXF for pattern CAD and 3D programs (3D-1); the
+  licences of everything the app bundles in `THIRD_PARTY_LICENSES.txt`, inside the app and on
+  its Help page, and a provenance log for the 3D work (3D-0). Fixed: the projector viewer's
+  room-light key (L) froze the app for 10 s on a 4K screen (and the app window test crashed
+  there about one run in three on this PC); it now takes under 1 s with the same picture.
 
 - **2026-12-03** — output safety and Windows CI: a shared gate stops `wardrobe`, `paper` and
   `export` from writing a garment whose seam checks fail; wardrobe output is staged and only

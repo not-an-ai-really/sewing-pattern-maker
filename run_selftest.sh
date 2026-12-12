@@ -23,6 +23,8 @@ step "measurement checks: models/mens_sample.json" "$PY" tools/fit.py models/men
 step "measurement checks: models/womens_sample.json" "$PY" tools/fit.py models/womens_sample.json
 step "paper selftest" "$PY" tools/paper.py --selftest
 step "export selftest: SVG + DXF read back" "$PY" tools/export.py --selftest
+step "AAMA / ASTM pattern DXF read back" "$PY" tools/aama.py --selftest
+step "provenance: licences of everything bundled, the 3D sources log" "$PY" tools/provenance.py --selftest
 step "safe output: index fit/adjust, measurement gate, JPG frames, import order" "$PY" tools/safe_output_selftest.py
 step "app helpers: output options, fit merge, preview, projector geometry, start page" "$PY" tools/p2_selftest.py
 step "design options + outline edits" "$PY" tools/design.py

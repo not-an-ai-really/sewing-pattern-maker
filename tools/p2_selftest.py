@@ -163,8 +163,9 @@ def main():
     check("start page falls back to measurements",
           app.pick_start({"page": "gone"}, None, "9", valid) == "measure")
 
-    check("the exe can run every command-line tool (pdfpattern: its selftest checks the PDF libraries are in it)",
-          set(app.TOOL_MODULES) == {"wardrobe", "paper", "keystone", "export", "compare", "pdfpattern"},
+    check("the exe can run every command-line tool (pdfpattern: its selftest checks the PDF libraries are in it; "
+          "provenance --bundled: the licence texts are)",
+          set(app.TOOL_MODULES) == {"wardrobe", "paper", "keystone", "export", "compare", "pdfpattern", "provenance"},
           str(app.TOOL_MODULES))
 
     # guard the measurements (IMPROVEMENTS.md, 11)

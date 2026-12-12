@@ -35,6 +35,9 @@ PYV="$("$VPY" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
 "$VPY" -m pip install -q --no-index --find-links build/mac-wheels -r requirements.txt
 "$VPY" -m pip install -q "pyinstaller==6.22.3"
 
+echo "=== the licence texts of everything bundled (tools/provenance.py)"
+"$VPY" tools/provenance.py --write THIRD_PARTY_LICENSES.txt
+
 echo "=== the app"
 rm -rf "dist/$NAME" "dist/$NAME.app"
 "$VPY" -m PyInstaller --noconfirm --clean --windowed --name "$NAME" \
@@ -48,6 +51,7 @@ rm -rf "dist/$NAME" "dist/$NAME.app"
     --hidden-import make_assets --hidden-import pipeline --hidden-import output_safety --hidden-import version \
     --hidden-import drafting --hidden-import rulers --hidden-import sv_ttk --collect-data sv_ttk \
     --hidden-import pdfpattern --hidden-import pypdf --collect-all pypdfium2 --collect-all pypdfium2_raw \
+    --hidden-import aama --hidden-import provenance --add-data "$HERE/THIRD_PARTY_LICENSES.txt:." \
     --add-data "$HERE/assets:assets" \
     --add-data "$HERE/models/womens_sample.json:models" --add-data "$HERE/models/mens_sample.json:models" \
     --icon "$HERE/assets/icon.png" \
@@ -71,6 +75,8 @@ codesign --verify --deep --strict "$APP"
 
 echo "=== the PDF libraries made it into the app"
 "$APP/Contents/MacOS/$NAME" --tool pdfpattern --selftest
+echo "=== the licences made it into the app"
+"$APP/Contents/MacOS/$NAME" --tool provenance --bundled
 
 echo "=== the disk image"
 DMG="dist/SewingPatternMaker-Mac-$KIND.dmg"

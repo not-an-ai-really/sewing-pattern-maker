@@ -1,0 +1,501 @@
+# 3D fit preview: plan and to-do
+
+Written 2026-12-12. Phase 0 (3D-0, 3D-1) is done; nothing past it is built yet. This is item 29 of `IMPROVEMENTS.md`, kept in
+its own file because it is bigger than the rest of that list put together. Items are numbered
+3D-0 to 3D-16 and use the same headings as the main list (Missing / Where / Direction / Done
+when). Run `run_selftest.bat` before every commit, as always.
+
+**What it is.** A 3D view of a garment this app drafted: its pieces sewn together on a dress
+form built from the person's own measurements, draped by a simple cloth solver and coloured
+where it is tight or loose. **What it is not.** A copy of CLO, Marvelous Designer, Browzwear,
+Style3D or anything like them: no animation studio, no catalogue rendering, no pattern editing
+in 3D. The 2D drafts stay the source of truth. 3D only reads what the builders draft.
+
+**The rule that outranks the plan.** A drape on a computer body does not prove fit. Sewn
+muslins (`muslin_top`, `muslin_bodice`, `muslin_pants`, and the vest already sewn) are the
+judge. The 3D view earns trust one garment at a time against sewn muslins (3D-16), and the
+app says plainly when it hasn't.
+
+**Order and gates.** Each phase builds on the one before and ends with a gate: a question that
+decides whether the next phase is worth doing. Stopping at any gate still leaves something
+useful (the DXF hand-off, the seam graph, the dress form, a static wrap).
+
+| Phase | What you get | Rough size | Gate at the end |
+|---|---|---|---|
+| 0 | Clean-room rules and provenance log; AAMA/ASTM DXF export (hand-off to CLO or any pattern CAD) | 2-4 days | Does the DXF import cleanly? (worth having either way) |
+| 1 | Exact seam graph between cut pieces; an open `garment3d.json` | 1-2 weeks | **A:** every edge of every garment accounted for |
+| 2 | Dress form from the measurements, viewable on its own | 1-2 weeks | Girths match the tape; it looks like the person |
+| 3 | Pieces meshed and wrapped round the form (no physics); 3D viewer | 1-2 weeks | **B:** does this show anything the flat sketch doesn't? |
+| 4 | Cloth simulation: skirt and tee drape, settle, stay stable | 1-3 months | **C:** stable and fast enough on this PC and the Mac? |
+| 5 | Fit maps, "Drape" in the designer, checks against muslins | 3-6 weeks + sewing | **D:** do the maps agree with sewn muslins? |
+| 6 | Later: layers, collars, trousers, jackets, poses, body scans | open | - |
+
+Sizes are focused working days with AI help, at least 2x either way. Phase 4 is the one that
+runs long (stability bugs). Very roughly 5-12M tokens to the end of phase 3, 25-60M to the end
+of phase 5.
+
+## Clean-room ground rules (read before writing any 3D code)
+
+Copyright protects code, art and text. It does not protect ideas, physics, or the general idea
+of sewing flat pieces onto a body in a computer. But patents can protect methods, and licences
+can restrict libraries and assets. So:
+
+**Never use**, from CLO or any other 3D garment program:
+- its code or binaries: no decompiling, no disassembling, no reading its memory, nothing
+  copied from its plug-in SDK;
+- its file formats worked out by reverse engineering (`.zprj`, `.zpac`, `.avt`, `.zfab` ...).
+  Exchange data only through open formats (below);
+- its avatars, body shapes, poses, fabric library and the physical values in it, textures,
+  trims, icons;
+- its manuals, tutorials or on-screen text copied as a spec or as help text; its screen layout;
+- its name in a feature or product name. A factual "exports AAMA/ASTM DXF, which CLO and other
+  CAD programs import" is fine.
+
+Don't keep CLO open as a reference while writing the 3D code. Read its licence agreement before
+using it to compare results: such agreements usually forbid reverse engineering and sometimes
+benchmarking. It isn't needed anyway: sewn muslins are the reference.
+
+**Free to use**, with a line in the provenance log (3D-0) for each:
+- published papers and textbooks (the methods in 3D-11 are taught everywhere);
+- open standards: glTF 2.0 and OBJ for meshes, DXF R12, and the AAMA/ASTM pattern DXF (buy
+  and read the standard; don't use another program's output as the spec);
+- libraries with permissive licences (MIT, BSD, Apache-2.0, ISC, zlib): numpy and matplotlib
+  (already in), scipy, three.js, trimesh, pyglet, moderngl ...;
+- our own measurements, photos, swatches and tests.
+
+**Licence traps.** Check before adding any dependency. These are the usual mistakes:
+- *Triangle* (Shewchuk's mesher, and the `triangle` Python package that wraps it) may not be
+  used in commercial products without a licence. Write our own mesher or use
+  `scipy.spatial.Delaunay`.
+- *SMPL, SMPL-X, STAR* and similar learned body models are licensed for non-commercial research
+  only. Keep them out of this app.
+- *CGAL*: GPL, or a paid licence.
+- *MakeHuman*: the code is AGPL. The assets are CC0 from version 1.1, but check the licence
+  file of the exact version before taking anything. v1 doesn't need it (3D-5 builds its own form).
+- *Blender* is free to run as a separate program, but an add-on that uses its Python API must
+  be GPL. Keep any Blender script separate from the app, with a matching licence.
+- *Body-scan datasets* (CAESAR, Size UK ...) are licensed and paid. Published summary tables
+  (for example the US Army's publicly released ANSUR II) are fine for proportions; cite them.
+- Autodesk's *FBX SDK* has a proprietary licence. Use glTF.
+
+**Patents.** Stick to published methods (3D-11). Before anything is sold rather than given
+away, search for patents on the distinctive parts (automatic arrangement of pieces round a
+body, fit maps), and ask an IP lawyer before a commercial release. Nothing here is legal
+advice. "Clean room" is a process, not a label: the provenance log is the evidence of it.
+
+## 3D-0. Provenance log and licences (phase 0)
+
+**Done 2026-12-12.** `docs/3d_sources.md` is the log (modules, papers, standards and formats,
+libraries, data, assets, decisions). `tools/provenance.py --selftest` reads the imports of every
+3D module that exists (with `ast`) and fails if a module isn't named in the log or imports a
+library the Libraries table doesn't list. `provenance.py --write THIRD_PARTY_LICENSES.txt`
+collects the licence texts from the installed packages themselves (requirements.txt and
+everything they need, PDFium's bundled libraries and matplotlib's fonts included, plus Python
+and Tcl/Tk), so the file always matches the versions built; build_exe.bat and build_mac.sh write
+it, bundle it, and check it with `--tool provenance --bundled` (the Windows CI too); the Help
+page has "Show the licences". The selftest also checks that every outside import in `tools/`
+belongs to a bundled library. Not checked yet: a built exe or Mac app (needs a build).
+
+**Missing.** A record of where every idea, number and file in the 3D code came from, and the
+licence texts of what the app bundles.
+
+**Where.** New `docs/3d_sources.md`. New `THIRD_PARTY_LICENSES.txt` next to the exe and inside
+the Mac app (`build_exe.bat`, `build_mac.sh`, `SewingPatternMaker.spec`, `SPMConsole.spec`).
+
+**Direction.** One table per kind:
+- papers: citation, what was taken, which function uses it;
+- libraries: name, version, licence, URL, why;
+- data: anthropometric tables, fabric numbers (who measured what, when, how);
+- assets: who made them, with what.
+
+Every 3D commit that brings in an outside idea adds its line. The licence file collects the
+licence texts of every bundled package (already owed for pypdfium2, sv-ttk and the rest).
+
+**Done when.** A selftest reads the imports of every 3D module (with `ast`) and fails if one
+isn't listed in the log. The built exe and Mac app contain the licence file.
+
+## 3D-1. AAMA/ASTM DXF export, the hand-off to CLO and pattern CAD (phase 0)
+
+**Done 2026-12-12**, except the hand test in a 3D program. `tools/aama.py`, `export.py --format
+aama`, and the app's export checkbox: a block per piece with the cut line (layer 1), turn and
+curve points (2, 3), notches (4), fold edges as mirror lines (6), grain (7), internal lines (8),
+buttons as drill holes (13), the sew line (14), notch letters and words (15), and the piece and
+style text (name, the person as the size, quantity and material from `pc.cuts`, further fabrics
+as Annotation lines, Units: METRIC). The standard itself was not bought: the layer table came
+from a public summary of it, and the text fields from general knowledge of the format; the log
+says which is which and that the fields want checking against the standard before any
+commercial use. DXF R12, like `export.py`'s. `aama.py --selftest` reads back the skirt, shirt and
+sport coat: cut and sew lines exact, every notch and point on the cut line, grain true,
+quantities from the cuts, a mirror line per fold. ezdxf 1.4.5 (a separate, independent reader)
+opened all three with no errors and the layers intact. Still to do by hand: open the file in
+LibreCAD (not installed here), and import the skirt into a 3D program to see that its notches
+and grain arrive.
+
+**Missing.** `export.py` writes plain DXF R12 (a BLOCK per piece). 3D and pattern-CAD programs
+read the apparel kind of DXF better: cut line, sew line, notches, grain, internal lines,
+mirror (fold) lines and piece information on the standard's layers and text fields.
+
+**Where.** `tools/export.py` (the DXF writer, and the geometry both formats share from
+export.py:43). `Piece.cutline`, `.seam`, `.notches`, `.grain`, `.fold`, `.lines`, `.cuts`.
+
+**Direction.** Add `--format aama` beside `svg` and `dxf`: one block per piece with the layers
+and text fields from the standard (piece name, the person as the size, quantity from
+`pc.cuts`), the stitching line as well as the cut line, and fold edges as mirror lines. Write
+it from the standard document, not from another program's export.
+
+This is also the cheapest test of the whole 3D idea. Import the skirt and tee into CLO's trial
+as an ordinary user, sew them there, and decide whether 3D tells you anything you care about
+before building the rest.
+
+**Done when.** The export selftest reads the file back: sizes true, notches and grain on their
+layers, piece counts from the cuts. It opens in LibreCAD with its layers intact. By hand, the
+skirt imports into at least one 3D program with notches and grain.
+
+## Phase 1: the garment as something a computer can sew
+
+Today a garment is a set of half pieces plus sewing steps written for a person. A step's `sew`
+groups say which edges meet but not which cut copy meets which. A group with one edge means
+"sew this edge to the same edge of another copy": the skirt's side seam is `[(A1, side)]`, and
+`design.seam_pairs` finds nothing at all for the skirt. `seam_pairs` is for "edges that move
+together" in the designer and is deliberately loose. 3D needs the exact graph of what is sewn
+to what. Building it is phase 1, and it pays off in 2D too: it is a stricter check of every
+builder.
+
+## 3D-2. Instances: every piece as it is cut
+
+**Missing.** One object per piece of fabric actually cut, knowing its side and its layer.
+
+**Where.** New `tools/assemble3d.py`. `Piece.cuts` as `[(fabric, count, how)]` with how in
+pair / two / fold / single / bias; `Piece.fold`, `.seam`, `.edges`; `HOW_TEXT` in drafting.py.
+
+**Direction.** Expand each piece:
+- `fold`: one whole piece, mirrored across the fold line, its edges split into left and right
+  (the tee front becomes one piece with a left and a right shoulder);
+- `pair`: a left copy and a right copy;
+- `two`, or counts above 2: copies named by role (outer and under collar, outer and inner cuff,
+  yoke and yoke lining). The step text and the interfacing cuts say which is which;
+- fabric other than self: a layer (lining, interfacing, pocketing).
+
+Each instance carries its stitching line (3D sews stitching lines, not cut lines), edge names
+per segment, notches, grain direction, layer, fabric and side.
+
+**Done when.** For every garment and the three sample files: the number of instances of each
+piece equals the cut count on its printed label; a mirrored instance's area is twice the half
+piece's within 0.1%; every left edge has its right twin.
+
+## 3D-3. The seam graph
+
+**Missing.** An exact list of seams between instances.
+
+**Where.** `assemble3d.py`. `G.steps[*]["sew"]`; as hints, `design.seam_pairs`,
+`design.attached_seams`, `design.lining_twins` and `design.facing_twins`; `G.checks` (the
+seam-length checks).
+
+**Direction.** A seam is (instance A, edge run, direction) to (instance B, edge run,
+direction), plus match points: the ends, the notches on both sides, and for an attached seam
+(a sleeve cap into the front and back armhole, a collar onto both necklines) which stretch of
+the long edge meets which short one.
+1. Derive it from the steps. A two-edge group pairs directly. A one-edge group pairs an
+   instance's edge with the same edge of the matching copy (skirt: front side to back side, on
+   the left and on the right). Groups of three or more use `attached_seams`.
+2. Give every edge run one role: sewn, fold, free (hem, opening), overlap (a buttoned front),
+   dart (its legs sewn to each other), or sewn onto a placement line (patch pockets, flaps).
+3. Where the steps can't say it, the builder says it with one call, for example
+   `G.seam3d(front, "cf", front, "cf", overlap=...)`. No per-garment tables copied by hand.
+4. Seam direction comes from the ends and notches, so a seam can't be sewn twisted.
+
+**Done when.** For all 23 garments with the three sample files, and in the sweep: every edge run
+of every instance has a role; sewn pairs agree in length with the garment's own seam checks; no
+seam is twisted (match points in the same order along both edges); the shell instances form one
+connected garment. A selftest lists the edges left "free" for each garment, so a new builder
+can't quietly add an unsewn edge.
+
+## 3D-4. `garment3d.json`: an open description of the sewn garment
+
+**Missing.** A file that another program can read to sew the garment: our phase 3 and 4 code, or
+a Blender script someone writes.
+
+**Where.** New `docs/garment3d_format.md`; the writer in `assemble3d.py`;
+`export.py --format g3d`; the Make page in the app next to SVG and DXF.
+
+**Direction.** Our own schema in plain JSON, versioned, in mm, and documented. It holds the
+instances (stitching outline, edge names, notches, grain, layer, fabric); the seams with their
+match points; placement hints (3D-8); the person's measurements and figure choices; fabric
+numbers (3D-12); and a hash of the build (as in item 10's manifests), so a stale drape can be
+detected. There's no third-party format to copy.
+
+**Done when.** It is written and read back for every garment. The reader rebuilds the same seam
+graph. The format doc is enough on its own: test that by writing a short reader from the doc
+alone.
+
+**Gate A.** If some garments' steps can't express their seams, fix those builders first. That is
+worth doing for 2D anyway.
+
+## Phase 2: the dress form
+
+## 3D-5. A dress form from the person's measurements
+
+**Missing.** A body to sew onto. Version 1 is a dress form, not a human: smooth torso, neck
+stump, arms and legs as shaped tubes, mitten hands, no face. It is what a fitting needs, it is
+entirely ours, and it avoids every body-model licence.
+
+**Where.** New `tools/body3d.py`. The measurements (height, chest, bust, waist_body, seat, neck,
+shoulder, nape_waist, sleeve, bicep, wrist, pant_waist, inseam, rise, and the women's extra
+readings). `drafting.body_block` (drafting.py:583) for underarm depth, neck width and shoulder
+point. `fit.FIGURES` and `figure_adjust` for shoulder slope, upper back, tummy, seat and arms.
+`fit.standard_body` and the estimated-value handling for anything not measured.
+
+**Direction.**
+1. *Landmarks from the same formulas as the drafts.* Move the body numbers `body_block` computes
+   (high shoulder point, shoulder point, underarm depth, waist and hip levels, crotch from rise)
+   into one function that both the drafts and the form use, so the two can't disagree. Heights
+   come from `height`, `nape_waist`, `rise` and `inseam`.
+2. *Cross-sections.* At each landmark level, a closed curve (a superellipse with separate front
+   and back halves) whose tape length is the measurement: neck, chest or bust, waist, high hip,
+   seat, thigh, knee and ankle; bicep, elbow and wrist on the arm. Width-to-depth ratios and the
+   front/back split come from published anthropometric summaries (ANSUR II), or from optional
+   extra readings (chest depth and seat depth, with a ruler against a wall). Girths that aren't
+   measured (thigh, knee) are estimated and labelled as estimates, the way `fit` does now.
+3. *Shape choices.* Each `FIGURES` choice moves the matching sections: sloping or square
+   shoulders, rounded upper back (with the nape forward), round tummy, full seat (`seat_shape`),
+   full upper arms.
+4. *Pose.* Arms about 40 degrees out (an A-pose) and legs slightly apart, so cloth can fall
+   between them. More poses are a later item.
+5. *Mesh.* Loft the sections into one watertight mesh (10-20k triangles), plus a signed-distance
+   grid for collisions (3D-11). Cache both per person, keyed by a hash of the measurements.
+
+**Done when.** On the three sample files and every sweep body:
+- the tape (the convex-hull perimeter of the mesh sliced at the landmark level) matches every
+  measured girth within 1% or 5 mm;
+- nape-to-waist, sleeve and inseam, measured along the surface, are within 5 mm;
+- shoulder width, point to point, is within 5 mm;
+- the mesh is watertight, with no self-intersections;
+- the drafted high shoulder, shoulder and underarm points (step 1) lie on the surface within 3 mm.
+
+## 3D-6. See the form
+
+**Missing.** A way to look at the form, and to correct it by eye.
+
+**Where.** `tools/view3d.py` (3D-9 picks the viewer); the Measure page in `app.py`.
+
+**Direction.** A "Show my dress form" button on the Measure page: front, side and back views,
+plus rotate. Optional: put the person's own front and side photos behind the form (scaled by
+height) and adjust the depth ratios by eye. The adjustments are saved with the person, like the
+figure choices.
+
+**Done when.** The form opens from the app for each sample person, a changed measurement shows
+the next time it opens, and the UI selftest (`SPM_UITEST`) opens and closes it headless.
+
+## Phase 3: sewn, without physics
+
+## 3D-7. Mesh the pieces
+
+**Missing.** Triangle meshes of the instances that a solver can move.
+
+**Where.** `assemble3d.py`. Use our own code or `scipy.spatial.Delaunay` (BSD), not Triangle
+(see the licence traps).
+
+**Direction.** Resample both sides of every seam with the same number of points between the
+same match points. Spread ease evenly between notches, so a sleeve cap with 10 mm of ease gets
+proportionally spaced points. Then fill each instance with a near-equilateral grid at 10-15 mm
+(finer at curves and darts), triangulate it and clip it to the outline. Store each triangle's
+grain frame (warp and weft) for the stretch model.
+
+**Done when.** Mesh area is within 0.5% of the outline area; the smallest angle is above 20
+degrees; every seam has the same number of vertices on both sides; every garment meshes in under
+2 s.
+
+## 3D-8. Put the pieces round the form
+
+**Missing.** A starting position for every instance.
+
+**Direction.** Give each instance a body region and side (torso front or back, arm, leg, neck,
+waist, head) from its edge names (`cf`, `cb`, `cap`, `inseam`, `neck`, `waist` ...), with a
+builder override where the names don't say it. Bend each piece onto a cylinder round its region,
+a little outside the form: front pieces in front, matching notches roughly facing each other.
+Then "wrap": pull the matched seam points together, with stiff cloth and no gravity. That gives
+a crude static assembly.
+
+**Done when.** For the skirt, tee, shirt, pants and vest: after the wrap no seam gap exceeds
+5 mm, no cloth is inside the form, and the left and right halves mirror each other within 2 mm.
+
+## 3D-9. The 3D view
+
+**Decide first** with a one-day spike, recorded in the log: how much each option adds to the
+exe, whether it works in the Windows and Mac CI builds, and the frame rate with 50k triangles
+on this machine.
+- *A. glTF plus the browser (recommended to start).* Write a `.glb` (an open standard that opens
+  in Windows 3D Viewer, Blender and any glTF viewer) and an offline HTML page using three.js
+  (MIT; its files and licence bundled in `assets/`). The app opens the page in the default
+  browser. No new Python dependency, and it works the same on Windows and Mac.
+- *B. Our own window.* pyglet and moderngl (BSD and MIT) in a separate process, like the
+  projector's `keystone.Viewer`. Better for live progress during a drape; more packaging work.
+- *C. matplotlib's mplot3d.* Already bundled. Good for tests and thumbnails, too slow to rotate
+  smoothly beyond a few thousand triangles.
+
+**Done when.** The wrapped tee opens from the app in the Windows exe and the Mac build, and the
+`.glb` reads back correctly in a Python test.
+
+**Gate B.** Look at five garments wrapped on your own form, next to the flat sketch. If 3D shows
+nothing that the sketch and its ease bands don't, stop here. Keep 3D-1 (DXF for CLO) and the
+`.glb` export.
+
+## Phase 4: cloth simulation
+
+## 3D-10. Run it outside the app's process
+
+**Missing.** A way to run a long simulation without freezing or crashing the app.
+
+**Direction.** Add `--tool drape` (like `--tool pdfpattern`) that runs in a child process. It
+reads `garment3d.json` and the form, writes its progress as JSON lines, and writes the result as
+a `.glb` plus strain data. The app shows the progress and can cancel. A crash or a simulation
+that blows up can't take the window with it. Results are cached by the build hash.
+
+**Done when.** Cancel works within 1 s; the app stays responsive during a drape;
+`SewingPatternMaker.exe --tool drape --selftest` passes inside the exe.
+
+## 3D-11. The solver
+
+**Missing.** The cloth physics.
+
+**Where.** New `tools/drape.py`. Start with numpy. Add numba (BSD) only if profiling says so and
+the exe and Mac builds stay green.
+
+**Direction.** Position-based dynamics with compliance (XPBD), written from the published
+papers (log each one):
+- Provot, "Deformation constraints in a mass-spring model to describe rigid cloth behavior",
+  1995; Baraff and Witkin, "Large steps in cloth simulation", 1998;
+- Müller, Heidelberger, Hennix and Ratcliff, "Position based dynamics", 2007; Macklin, Müller
+  and Chentanez, "XPBD", 2016;
+- Bergou et al., "A quadratic bending model for inextensible surfaces", 2006; Bridson, Marino
+  and Fedkiw, "Simulation of clothing with folds and wrinkles", 2003;
+- for self-collision later: Bridson, Fedkiw and Anderson, "Robust treatment of collisions,
+  contact and friction for cloth animation", 2002.
+
+What the solver does:
+- *Stretch.* Edge constraints with different stiffness along the warp, the weft and the bias
+  (from each triangle's grain frame, 3D-7), so a bias-cut piece drapes differently.
+- *Bending.* Dihedral or isometric bending across each pair of triangles.
+- *Sewing.* Zero-length constraints between matched seam vertices, ramped from their starting
+  distance to zero over the first second, like stitching the seam closed.
+- *Body.* Collisions with the form's distance grid, with friction; gravity; damping.
+- *Settling.* A fixed time step with substeps, stopping once kinetic energy stays below a
+  threshold. The same input always gives the same result, so tests can compare runs.
+- *Not in version 1.* Self-collision (needed for layers, collars and deep folds), buttons as
+  point constraints, pre-stretched elastic.
+
+**Done when.** Toy cases with known answers pass: a strip with known stretch stiffness extends
+under its own weight by the predicted amount within 5%; a square dropped on a sphere drapes
+without passing through it; energy only falls once the sewing ramp ends. A NaN anywhere stops
+the run and reports it.
+
+## 3D-12. Fabric numbers we measure ourselves
+
+**Missing.** Physical numbers for the cloth, from a source that is ours.
+
+**Where.** Item 26's saved fabrics (`app.fabric_save`, `FABRIC_FIELDS`); item 12's stretch
+option.
+
+**Direction.** Add three things to a saved fabric:
+- weight in g/m², from a 10 x 10 cm square on a kitchen scale;
+- stretch in each direction, as a % at a fixed pull (item 12's stretch test);
+- bending stiffness from the cantilever test: slide a 25 mm strip over a table edge until its
+  tip touches a 41.5 degree line. This is Peirce's 1930 method, the one behind ASTM D1388. The
+  app turns the overhang length into stiffness.
+
+Ship six presets measured from real swatches (calico or muslin, shirting, denim, jersey, rib,
+fleece), with who measured what in the log. Never type in another program's fabric values.
+
+**Done when.** Each preset reproduces its measured cantilever overhang in the solver within 10%,
+and changing a saved fabric changes the next drape.
+
+## 3D-13. Garments in order of difficulty
+
+1. Skirt: one piece cut for both front and back; the elastic casing is a waist band of fixed
+   length.
+2. Tee: the sleeve cap into the armhole (the first attached seam); the neckband at 85% of the
+   neckline needs stretch.
+3. Sweatshirt: rib bands under stretch.
+4. Pants and jeans: the crotch and inseam are the hardest collisions on a standing form.
+5. Shirt: the collar on a stand and the buttoned overlap (3D-3's overlap seam); cuffs.
+6. Vest: shell plus lining, which needs collisions between layers.
+7. Jackets and coats last: lapel roll, interfacing as a stiffer layer, two-piece sleeves.
+
+**Done when (gate C, after the skirt and the tee).** On the three sample people and on your own
+measurements: each drape settles in under 60 s on this PC (and finishes on the Mac CI); none
+blows up; no cloth is more than 2 mm inside the form; every seam closes within 1 mm; a tee
+drafted 100 mm smaller round the chest shows clearly more strain than the normal one. If it
+isn't stable and fast enough after a time-boxed effort, stop at phase 3 and hand
+`garment3d.json` to an outside simulator.
+
+## Phase 5: fit, and whether to believe it
+
+## 3D-14. Fit maps
+
+**Missing.** Colours on the draped garment that say where it is tight or loose.
+
+**Direction.** Three maps: strain (stretch % per triangle against its flat shape), gap (the
+distance from cloth to body) and contact (where it presses). Use the same blue / green / red as
+the ease bands on the sketch (item 21, `preview.ease_bands`) and the same "normal for this
+garment" from `GARMENT_BLOCK`, so 2D and 3D tell the same story.
+
+**Done when.** At the chest, waist and hip lines, the 3D gap falls in the same colour class as
+the 2D ease band on every garment that has bands, and pulling in a side seam moves both the band
+and the map the same way.
+
+## 3D-15. Drape from the designer
+
+**Missing.** A way to see a design change in 3D.
+
+**Where.** `designer.py` (`Model`, `open_designer`).
+
+**Direction.** Add a "Drape" button. It rebuilds with the current edits, re-drapes starting
+from the last result (much faster than from flat) and shows the map. The result is saved with
+the design version (item 8) and marked stale when the design changes.
+
+**Done when.** The UI selftest pulls the tee's side seam in by 20 mm, drapes, and finds more
+strain at the waist than before.
+
+## 3D-16. Check it against sewn muslins
+
+**Missing.** Evidence that the maps mean something.
+
+**Where.** New `docs/3d_validation.md`; the muslin garments (`muslin_top`, `muslin_bodice`,
+`muslin_pants`).
+
+**Direction.** For each garment that reaches phase 4:
+1. Sew the muslin.
+2. Photograph it on the person from the front, side and back.
+3. Note where it pulls, gapes or wrinkles, and by how much (pinch it and measure in mm).
+4. Compare with the drape's strain and gap at the same places, and record agree or disagree for
+   each spot.
+
+Then label each garment in the app: "3D checked against N muslins", or "3D is a preview of
+appearance only".
+
+**Done when.** At least the skirt, the tee and the muslin top have a record, and each garment's
+label in the app matches its record.
+
+## Phase 6: later, only if phase 5 earns it
+
+- Self-collision and layers: linings, facings, interfacing as a stiffer layer, pockets.
+- Collars and lapels that roll; buttons and buttonholes as point constraints; zips.
+- Poses: sitting (tests the seat and rise of trousers), arms raised (tests armhole and sleeve).
+- The person's own body scan (OBJ or PLY from a phone scanning app they use), with our landmarks
+  fitted to it, instead of the measured form.
+- Fabric prints from your own photo of the fabric; a rendered picture for the booklet cover.
+- Motion such as walking, only if it answers a real question.
+
+## For every phase
+
+- **Tests.** Add `body3d.py --selftest`, `assemble3d.py --selftest` and `drape.py --selftest`
+  to `run_selftest.bat` and `run_selftest.sh`. Keep them headless and small: the whole 3D
+  addition should add under 60 s to the suite. The sweep gets a 3D-3 pass (seam graph complete
+  for every body).
+- **Nothing in 2D changes.** 3D only reads builds. Prove it with the hash check used for items
+  15 and 26: hash every build's seams, notches and lines for every garment and sample file
+  before and after, and compare.
+- **Packaging.** Every new dependency must build with `build_exe.bat`, `build_mac.sh` and both
+  GitHub workflows. Keep the exe's growth under about 25 MB, or make 3D an optional download.
+- **Words in the app.** One short text on what the 3D view does and doesn't tell you, shown the
+  first time it opens and in the README.

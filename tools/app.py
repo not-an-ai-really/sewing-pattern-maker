@@ -53,13 +53,14 @@ MM_PER_IN = 25.4
 
 TOOL_MODULES = {
     "wardrobe": "wardrobe", "paper": "paper", "keystone": "keystone",
-    "export": "export", "compare": "compare", "pdfpattern": "pdfpattern",
+    "export": "export", "compare": "compare", "pdfpattern": "pdfpattern", "provenance": "provenance",
 }
 
 
 def run_tool(argv):
-    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern> args... : a command-line tool,
-    in-process (pdfpattern --selftest checks the PDF libraries made it into the .exe)."""
+    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|provenance> args... : a
+    command-line tool, in-process (pdfpattern --selftest checks the PDF libraries made it into
+    the .exe, provenance --bundled the licence texts)."""
     if not argv or argv[0] not in TOOL_MODULES:
         raise SystemExit("use --tool <%s> ..." % "|".join(TOOL_MODULES))
     name, rest = argv[0], argv[1:]
@@ -1625,7 +1626,7 @@ def gui():
         colour=C["sub"]).pack(side="left", padx=(S(8), 0))
     r3 = tk.Frame(copt, bg=C["card"])
     r3.pack(fill="x", pady=(S(6), 0))
-    ttk.Checkbutton(r3, text="Also export SVG + DXF (editing, plotter or cutting machine)",
+    ttk.Checkbutton(r3, text="Also export SVG + DXF (editing, plotter, cutting machine, pattern CAD or 3D)",
                     variable=export_vec).pack(side="left")
 
     def paint_adv(*_):
@@ -2053,7 +2054,7 @@ def gui():
                     repeat=opts["repeat"], uneven=opts["uneven"], shrink=opts["shrink"],
                     paper_kind=paper_kind, trim=trim_flag, margin=opts["margin"],
                     blanks=opts["blanks"], cols=opts["cols"],
-                    export_formats=("svg", "dxf") if opts["export"] else (),
+                    export_formats=("svg", "dxf", "aama") if opts["export"] else (),
                     log=lambda s: print(s))
                 if not res["ok"]:
                     if res["failures"]:
@@ -3004,7 +3005,8 @@ def gui():
         ("3   Make the patterns", "On 'Make patterns', tab to a garment card and press Space (or click "
          "it), then press 'Make my patterns'. Each garment gets a print PDF and sewing instructions with "
          "pictures, which open in your web browser. The Output card chooses Letter/A4/A0/roll paper, "
-         "printer margins, blank pages, fabric width, nap layout and SVG/DXF export. 'Preview fit + "
+         "printer margins, blank pages, fabric width, nap layout and SVG/DXF export (with an AAMA / "
+         "ASTM pattern DXF for pattern CAD and 3D garment programs). 'Preview fit + "
          "fabric' shows finished measurements and yardage before anything is written. Long builds show "
          "one garment at a time and a Cancel button. Say what your machine can do beside the fabric "
          "fields (overlocker, coverstitch, one-step or four-step buttonholes) and the steps name one "
@@ -3052,6 +3054,29 @@ def gui():
         o.pack(fill="x", pady=(0, S(12)), padx=(0, S(12)))
         lab(c, t, 15, "bold", display=True).pack(anchor="w")
         lab(c, d, 12, colour=C["sub"], wraplength=S(780), justify="left").pack(anchor="w", pady=(S(4), 0))
+    o, c = card(sch.inner)
+    o.pack(fill="x", pady=(0, S(12)), padx=(0, S(12)))
+    lab(c, "Licences", 15, "bold", display=True).pack(anchor="w")
+    lab(c, "%s %s is made with Python, Tcl/Tk, numpy, matplotlib, Pillow, sv-ttk, pypdfium2 (PDFium) and "
+        "pypdf. Each keeps its own licence; the button shows them all." % (APP_NAME, APP_VERSION), 12,
+        colour=C["sub"], wraplength=S(780), justify="left").pack(anchor="w", pady=(S(4), S(8)))
+    ttk.Button(c, text="Show the licences", command=lambda: show_licences()).pack(anchor="w")
+
+    def show_licences():
+        """THIRD_PARTY_LICENSES.txt: the copy inside the app (build_exe.bat / build_mac.sh put
+        it there), or written now from the installed libraries when run from the source."""
+        import provenance
+        dest = os.path.join(data_dir(), provenance.LICENCE_FILE)
+        try:
+            src = os.path.join(HERE if FROZEN else os.path.join(HERE, ".."), provenance.LICENCE_FILE)
+            if os.path.isfile(src):
+                shutil.copyfile(src, dest)
+            else:
+                provenance.write(dest)
+            open_path(dest)
+        except Exception as ex:
+            log_exception("licences", ex)
+            messagebox.showerror(APP_NAME, "Cannot show the licences:\n%s" % ex)
 
     # ================================================================ wiring
     def on_person(*_):

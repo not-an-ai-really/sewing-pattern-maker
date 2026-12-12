@@ -1,0 +1,70 @@
+# 3D work: where each idea, number and file came from
+
+This is the provenance log for the 3D fit preview (`IMPROVEMENTS_3D.md`, item 3D-0). The
+clean-room rules are in that file; this log is the evidence that they were followed. Every 3D
+commit that brings in an outside idea, library, number or file adds its line here, in the same
+commit.
+
+`python tools/provenance.py --selftest` (part of `run_selftest.bat`) reads the imports of every
+3D module that exists (`aama`, `assemble3d`, `body3d`, `view3d`, `drape`) and fails if one is
+not named below, or imports a library that has no line in the Libraries table. The licence texts
+of everything the app bundles are collected from the installed packages by
+`tools/provenance.py --write THIRD_PARTY_LICENSES.txt`, which the build scripts run; the file
+ships inside the .exe and the Mac app and opens from the Help page.
+
+## Modules this log covers
+
+| Module | Item | What it does | Written |
+|---|---|---|---|
+| `tools/aama.py` | 3D-1 | The pattern pieces as an apparel pattern DXF (AAMA / ASTM D6673 layers) | 2026-12-12 |
+
+## Papers and books
+
+| Citation | What was taken | Used in |
+|---|---|---|
+| (none yet: the solver papers listed in IMPROVEMENTS_3D.md, 3D-11, get their lines when the solver is written) | | |
+
+## Standards and formats
+
+| Standard | What was taken | Where it was read | Used in |
+|---|---|---|---|
+| ASTM D6673-10, *Standard Practice for Sewn Products Pattern Data Interchange - Data Format* (withdrawn 2019; the format is still what pattern CAD and 3D programs import as "AAMA" or "ASTM" DXF) | The layer numbers and what each holds: 1 piece boundary, 2 turn points, 3 curve points, 4 notches, 6 mirror line, 7 grain line, 8 internal lines, 13 drill holes, 14 sew line, 15 annotation text; layers are numbered, not named; one DXF block per piece. | The layer table as summarised in the documentation of the Patro project, https://fabricesalvaire.github.io/Patro/resources/file-format/dxf-astm.html (read 2026-12-12; documentation only, no code). The standard itself was not bought. Copies of the standard found on the web were not used: they were not ASTM's. | `aama.py` |
+| Same | The piece text fields (`Piece Name:`, `Size:`, `Quantity:`, `Material:`, `Annotation:`) and style text fields (`Style Name:`, `Creation Date:`, `Author:`, `Sample Size:`, `Grading Rule Table:`, `Units:`) as TEXT on layer 1. | General knowledge of the format; the page above does not list them. **To check against the standard before anyone relies on them commercially.** | `aama.py` |
+| AutoCAD DXF R12 (AC1009) | The file structure (HEADER, TABLES, BLOCKS, ENTITIES; POLYLINE / VERTEX / POINT / LINE / TEXT / INSERT). | Autodesk's published DXF reference; the same writer as `export.py`'s DXF, which predates the 3D work. | `aama.py` via `export._Dxf` |
+| Not done: the 2010 revision's quality-validation layers 84-87 | - | - | the file says so in `aama.py`'s docstring |
+
+Checked independently on 2026-12-12: ezdxf 1.4.5 (MIT, installed in a throwaway environment, not
+bundled) opened the skirt, shirt and sport coat files with no errors and no fixes, every layer
+and block intact.
+
+## Libraries
+
+The first column is the name a 3D module imports. A library that 3D code imports must be here
+before the commit that imports it.
+
+| Import | Package | Licence | Why |
+|---|---|---|---|
+| `numpy` | numpy | BSD-3-Clause | Arrays and geometry; already used by the whole app |
+| `matplotlib` | matplotlib | Matplotlib licence (PSF-style, BSD-compatible) | Paths and pictures; already used by the whole app |
+
+## Data
+
+Anthropometric tables, fabric numbers and anything else measured. Who measured what, when and how.
+
+| What | Source | Licence or permission | Used in |
+|---|---|---|---|
+| (none yet) | | | |
+
+## Assets
+
+| What | Made by | With |
+|---|---|---|
+| (none yet for 3D. The app's existing pictures in `assets/` are drawn by `tools/make_assets.py` from this app's own drafts.) | | |
+
+## Decisions
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-12 | No Triangle (Shewchuk's mesher), SMPL / SMPL-X / STAR, CGAL, MakeHuman code or FBX SDK | Their licences: non-commercial, GPL / AGPL, or proprietary (IMPROVEMENTS_3D.md, licence traps) |
+| 2026-12-12 | The AAMA export is DXF R12 like `export.py`, not R13 | One writer for both DXF files, and R12 is what LibreCAD and the older pattern programs read. Revisit if a 3D program refuses it. |
+| 2026-12-12 | Each piece's size is the person's name and there is no grading | Every pattern here is made for one person |

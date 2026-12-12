@@ -7,7 +7,9 @@ rem   3. wardrobe: seam-length checks for every garment (no files written)
 rem   4. sweep: every garment for ~50 made-up bodies (sizes, shapes, fit styles); lengths follow height
 rem   5. fit: the sample measurement files pass the measurement checks
 rem   6. paper: page scale 1:1, nesting without overlaps, a 2-piece PDF, a 36 in roll
-rem   7. export: SVG + DXF of the shirt read back: sizes true, same layout in both
+rem   7. export: SVG + DXF of the shirt read back: sizes true, same layout in both;
+rem      the AAMA / ASTM pattern DXF of three garments read back: layers, notches, quantities
+rem   7b. provenance: every bundled library's licence text, the 3D sources log
 rem   8. safe output: index fit/adjust, shared measurement gate, JPG frames, import order
 rem   9. app helpers: output options, fit merge/clamp, preview, projector geometry, start page
 rem  10. design: every option combination of every garment drafts, outline edits, linked seams,
@@ -34,6 +36,10 @@ echo === paper selftest ===
 python tools\paper.py --selftest || goto fail
 echo === export selftest: SVG + DXF read back ===
 python tools\export.py --selftest || goto fail
+echo === AAMA / ASTM pattern DXF read back: layers, notches, grain, folds, quantities ===
+python tools\aama.py --selftest || goto fail
+echo === provenance: licences of everything bundled, the 3D sources log ===
+python tools\provenance.py --selftest || goto fail
 echo === safe output: index fit/adjust, measurement gate, JPG frames, import order ===
 python tools\safe_output_selftest.py || goto fail
 echo === app helpers: output options, fit merge, preview, projector geometry, start page ===

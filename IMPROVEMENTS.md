@@ -12,7 +12,8 @@ Fashion / Lekala (custom-fit patterns to order), Seamly2D / Valentina (parametri
 CAD), CLO3D (3D fit) and Tailornova (designs from a library of parts). The same review
 found that garment lengths did not follow height; that is fixed (commit 753fc93).
 Items 25-28 were added 2026-11-28 (PDF patterns on the projector, shrinkage and saved
-fabrics, four more garments, steps for the machine you have).
+fabrics, four more garments, steps for the machine you have). Item 29 (a 3D fit preview,
+2026-12-12) has its own file, `IMPROVEMENTS_3D.md`.
 
 A note that applies to all of them: **the vest has been sewn and worked (2026-11-28); the rest
 of the wardrobe has not been sewn yet.** Whatever the next garment teaches (ease, step order,
@@ -806,3 +807,13 @@ and jeans side seams), and the allowance they need is checked (a French seam wan
 **Done when.** No step says "or a serger" once the person has said what they have; the
 unlined chore jacket with no serger French-seams its side seams; a French seam on less than
 10 mm of allowance is flagged.
+
+## 29. A 3D fit preview
+
+**Planned 2026-12-12; phase 0 done the same day** (3D-0: the sources log and the licences of
+everything bundled; 3D-1: the AAMA / ASTM pattern DXF). The drafted pieces sewn onto a dress form built from the
+person's measurements, draped, and coloured where tight or loose, without copying CLO or any
+other 3D garment program. It is too big for this list: the plan, the clean-room rules and the
+to-do (3D-0 to 3D-16, in phases with stop/go gates) are in `IMPROVEMENTS_3D.md`. The first two
+items (a provenance log, and an AAMA/ASTM DXF export for CLO and pattern CAD) are worth doing
+even if the rest never is.

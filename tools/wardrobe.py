@@ -1663,7 +1663,8 @@ def build_garment(gname, raw, m, style=None, name=None):
     # date the shirt, and two versions of the vest get different codes and their own folder
     G.version = D["version"]
     G.folder = design.folder(raw, gname)
-    G.stamp = fit.stamp(design.stamp_cfg(raw, gname), name or fit.person_name(raw), st)
+    G.person = name or fit.person_name(raw)            # (the size of an AAMA export, aama.py)
+    G.stamp = fit.stamp(design.stamp_cfg(raw, gname), G.person, st)
     # how far to trust it: what has been checked, and two readings that disagree (item 11)
     G.checked = fit.verification(raw)
     G.measure_warnings = [msg for _, msg in fit.second_issues(raw)]
