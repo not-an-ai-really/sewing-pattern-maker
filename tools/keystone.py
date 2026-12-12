@@ -80,6 +80,7 @@ import glob
 import math
 import os
 import sys
+import time
 
 import numpy as np
 import matplotlib
@@ -1047,6 +1048,25 @@ STYLES = {
 }
 
 
+def _square(mask, k, grow):
+    """A True / False picture grown (grow: any True within the k x k square around a pixel)
+    or shrunk (all True in it), the picture's edge pixels repeated outward: exactly what PIL's
+    MaxFilter(k) / MinFilter(k) give on a black-and-white image. Done along the rows, then
+    the columns, with running counts, so it takes the same time for any k (PIL's rank filters
+    took 4 s for k = 27 on a 4K frame, and the viewer stopped answering meanwhile)."""
+    r = k // 2
+    m = mask if grow else ~mask
+    for axis in (1, 0):
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (r + 1, r)
+        c = np.cumsum(np.pad(m, pad, mode="edge"), axis=axis, dtype=np.int32)
+        n = m.shape[axis]
+        hi = np.take(c, np.arange(k, k + n), axis=axis)
+        lo = np.take(c, np.arange(0, n), axis=axis)
+        m = (hi - lo) > 0
+    return m if grow else ~m
+
+
 def restyle(frame, style, ppm, edge_mm=2.0):
     """Recolour a finished display frame for the room. classic: unchanged. bright /
     worklight: the white piece fill becomes background, everything drawn on the piece (stitch
@@ -1059,15 +1079,14 @@ def restyle(frame, style, ppm, edge_mm=2.0):
         return frame
     _, bg, fg = STYLES[style]
     v = np.asarray(frame, np.float32).mean(axis=2)
-    img = Image.fromarray((v > 128).astype(np.uint8) * 255)
+    white = v > 128
     k = max(3, int(round(3 * ppm)) | 1)               # close thin dark marks inside the pieces
-    filled = img.filter(ImageFilter.MaxFilter(k)).filter(ImageFilter.MinFilter(k))
+    filled = _square(_square(white, k, True), k, False)
     # pieces are large blobs: open away the white rulers/caption strokes outside them
     ko = max(3, int(round(10 * ppm)) | 1)
-    piece = np.asarray(filled.filter(ImageFilter.MinFilter(ko)).filter(ImageFilter.MaxFilter(ko))) > 0
+    piece = _square(_square(filled, ko, False), ko, True)
     ke = max(3, int(round(edge_mm * ppm)) | 1)
-    pm = Image.fromarray(piece.astype(np.uint8) * 255)
-    edge = (np.asarray(pm.filter(ImageFilter.MaxFilter(ke))) > 0) & ~(np.asarray(pm.filter(ImageFilter.MinFilter(ke))) > 0)
+    edge = _square(piece, ke, True) & ~_square(piece, ke, False)
     t = v / 255.0
     t[piece] = 1.0 - t[piece]                         # marks on the piece -> bright, fill -> dark
     t[edge] = 1.0
@@ -2368,6 +2387,26 @@ def cmd_selftest(args):
     plain = np.asarray(v.frame(0))
     checks["the viewer's L key: a classic frame shown in the bright-room style (yellow lines on black)"] = \
         bool(plain[50, 80].sum() > 600 and bright[50, 80].sum() < 60 and bright[60, 80][0] > 200 and bright[60, 80][2] < 60)
+    # the room light's shape-finding (_square) is PIL's Max/MinFilter exactly, in time that does
+    # not grow with the filter size: PIL's took 10 s on a 4K frame and the app stopped answering
+    rng_ = np.random.default_rng(7)
+    same_ = True
+    for k_ in (3, 5, 9, 27):
+        for dens_ in (0.05, 0.5, 0.95):
+            m_ = rng_.random((61, 83)) < dens_
+            im_ = Image.fromarray(m_.astype(np.uint8) * 255)
+            for grow_, F_ in ((True, ImageFilter.MaxFilter), (False, ImageFilter.MinFilter)):
+                same_ &= bool(np.array_equal(np.asarray(im_.filter(F_(k_))) > 0, _square(m_, k_, grow_)))
+    big_ = rng_.random((2160, 3840)) < 0.5
+    t0_ = time.time()
+    _square(big_, 3, True)
+    t3_ = time.time() - t0_
+    t0_ = time.time()
+    _square(big_, 31, True)
+    t31_ = time.time() - t0_
+    checks["the room light's grow / shrink equals PIL's Max/MinFilter pixel for pixel, and a 31 px square on "
+           "a 4K frame takes about as long as a 3 px one (%.2f s, %.2f s)" % (t31_, t3_)] = \
+        same_ and t31_ < 3 * t3_ + 0.2
     # tile --mirror: a mirrored copy of every piece, and frames.json for the viewer
     pat = os.path.join(tmpd, "piece.png")
     pim = Image.new("RGB", (400, 300), "black")

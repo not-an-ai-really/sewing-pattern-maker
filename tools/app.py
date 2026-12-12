@@ -3117,7 +3117,13 @@ def gui():
         the bust-dart block shows and hides the women's fields; the options fold and the
         advanced switch work. Prints UITEST PASS / FAIL and closes."""
         res_ = []
+
+        def step_(what):
+            # stderr stays line-buffered when piped: a crash still shows the last step reached
+            sys.stderr.write("UITEST step: %s\n" % what)
+            sys.stderr.flush()
         try:
+            step_("form")
             d0 = dict(current["data"])
             d1, _ = read_form()
             keys_ = [k for k, _, _ in FIELDS if d0.get(k) is not None]
@@ -3148,6 +3154,7 @@ def gui():
             adv.set(False)
             paint_adv()
             res_.append(("the advanced switch shows the expert options", shown_adv and radv.winfo_manager() != "pack"))
+            step_("your shape")
             # your shape as pictures (IMPROVEMENTS.md 15): a tile per choice, a click chooses it
             pics = all(len(figure_tiles.get(k_, {})) == len(opts_) and
                        all(t_[1][0].cget("image") for t_ in figure_tiles[k_].values())
@@ -3159,6 +3166,7 @@ def gui():
             figure_vars["back"].set(was_back)
             res_.append(("your shape: every choice is a picture tile (%d rows), a click on one chooses it"
                          % len(figure_tiles), pics and clicked))
+            step_("design window: finished chest")
             # a finished measurement typed in the design window (IMPROVEMENTS.md 16)
             import designer as dz_
             dw = dz_.open_designer(root, person_path(person.get()), key="shirt", save=lambda p_, d_: None)
@@ -3174,6 +3182,7 @@ def gui():
             res_.append(("the design window: the shirt's finished chest typed 30 mm larger (%.0f -> %.0f mm)"
                          % (c_, c2_), e_ is not None and abs(c2_ - (c_ + 30)) <= 2 and dw.model.dirty))
             dw.destroy()
+            step_("design window: compare")
             # one option across its values in the design window (IMPROVEMENTS.md 20)
             dw = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda p_, d_: None)
             cw_ = dw.open_compare()
@@ -3185,6 +3194,7 @@ def gui():
                          len(cw_.winfo_children()) >= 3))
             cw_.destroy()
             dw.destroy()
+            step_("shrinkage and saved fabrics")
             # shrinkage and saved fabrics on the Make page (IMPROVEMENTS.md 26)
             sq_ = square_test()
             sq_.vals["along"].set("240")
@@ -3207,6 +3217,7 @@ def gui():
             width.set("")
             nap.set(False)
             shrink.set("")
+            step_("mat calibration")
             # the projector page (IMPROVEMENTS.md 13): calibrate on a mat, then the live view
             import keystone as ks_
             aim.set("mat")
@@ -3233,6 +3244,7 @@ def gui():
             res_.append(("mat calibration in the app: refused before it is done, then saved and used (%s)"
                          % os.path.basename(p_), refused and got_q.get("q") is not None and g_[0] == "--calib"
                          and ks_.signed_area(q_) < 0))
+            step_("live viewer")
             items_ = layout_items("vest", person.get(), dict(width="", nap=False, repeat="", uneven=False))
             model = ks_.LiveModel(items_, q_, w_, h_)
             said = []
@@ -3247,6 +3259,7 @@ def gui():
             aim.set("straight")
             res_.append(("the live viewer shows the vest's cutting layout in the app: next part, turn, mirror, "
                          "move, line weight, room light (%d layouts)" % len(items_), ok_live))
+            step_("PDF pattern")
             # a bought PDF pattern (IMPROVEMENTS.md 25): its layers in the dialog, one size shown live
             import tempfile
             import pdfpattern
@@ -3274,6 +3287,7 @@ def gui():
             print("  [%s] %s" % ("PASS" if ok_ else "FAIL", name_))
         print("UITEST %s" % ("PASS" if all(ok_ for _, ok_ in res_) else "FAIL"))
         sys.stdout.flush()
+        step_("closing")
         root.destroy()
     if os.environ.get("SPM_UITEST"):
         root.after(1500, ui_test)
