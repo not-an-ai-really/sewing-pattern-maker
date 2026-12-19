@@ -360,6 +360,10 @@ def make_muslin_pants(m):
            show=[fr, bk])
     _write_fitting(G, FIT_PANTS, "Check the crotch depth first (it moves everything else), then the seat, "
                    "the waist, and the length.")
+    # 3D seam-graph hints: the back is a few mm shorter at the inseam; one leg's front rise
+    # joins the other leg's back rise
+    G.seam3d(fr, "inseam", bk, "inseam", mode="stretch")
+    G.seam3d(fr, "crotch", bk, "seat seam", mode="cross_stretch")
     return G
 
 

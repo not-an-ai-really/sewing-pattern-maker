@@ -406,6 +406,11 @@ def make_winter_coat(m):
             "Close the lining gap, press.%s" % (" Set 6 snaps through the storm flap and the right front "
             "(sockets on the front, studs on the flap)." if has_sf else "")],
            sew=[[(fr, "hem"), (bk, "hem"), (lfr, "hem"), (lbk, "hem")], [(sl, "hem"), (lsl, "hem")]])
+    # 3D seam-graph hints (IMPROVEMENTS_3D.md, 3D-3)
+    if has_sf:
+        G.seam3d(sf, "zip edge", fr, "cf", mode="partial_end", keep="start", rev="a")
+    G.seam3d(lbk, "shoulder", lfr, "shoulder", mode="partial_end",
+             keep={"a": "start", "b": "end"}, rev="b")
     return G
 
 
@@ -673,6 +678,11 @@ def make_work_coat(m, hood=False):
             _sentence(["set the 6 storm-flap snaps (sockets on the right front, studs on the flap)"] * has_sf +
                       ["set the pocket-flap snaps"] * has_cf + ["thread the hood cord"] * hood)],
            sew=[[(fr, "hem"), (bk, "hem")], [(sl, "hem")]])
+    # 3D seam-graph hints (IMPROVEMENTS_3D.md, 3D-3)
+    if has_sf:
+        G.seam3d(sf, "zip edge", fr, "cf", mode="partial_end", keep="start", rev="a")
+    if hood:
+        G.seam3d(neck, "face", role="free")       # casing turned under, not a seam
     return G
 
 
@@ -765,6 +775,8 @@ def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRON
     pb.notch(point_at(inseamb, 200.0), "J")
     pb.grain = (P(xcb, ycl + 300), P(xcb, yhem - 200))
     pb.label_at = P(xcb - 20, ycl + 420)
+    # 3D seam-graph hint: the front centre seam is the straight CF edge above the crotch curve
+    G.seam3d(pf, "cf", mode="self_seam")
 
     return pf, pb, dict(S=S, E=E, Hf=Hf, Hb=Hb, Hmf=Hmf, Hmb=Hmb, PHEM=PHEM)
 
@@ -909,6 +921,10 @@ def make_pajamas(m):
             "through the holes beside the elastic.",
             "Press the hems up 30 mm, turn under 10, stitch."],
            sew=[[(pf, "waist"), (pb, "waist")], [(pf, "hem"), (pb, "hem")]])
+    # 3D seam-graph hints (IMPROVEMENTS_3D.md, 3D-3): the back neck facing continues the collar
+    # round the back neck; the grown-on front facings are edgestitched, not sewn to it
+    G.seam3d(nf, "neck", bk, "neck", mode="sew")
+    G.seam3d(fr, "neck", nf, "neck", mode="skip")
     return G
 
 

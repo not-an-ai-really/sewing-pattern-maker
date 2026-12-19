@@ -18,6 +18,8 @@ very short, plus every fit style and the extreme fit corrections. For each draft
   * every piece must fit its fabric folded lengthwise (the cutting layout needs that)
   * every pocket placement is at least PLACE_MIN inside its piece, buttons are on it, and
     no two placements overlap (design.marks)
+  * the 3D seam graph is complete and sound (assemble3d.seam_graph_problems: every edge run
+    has a role, no seam is twisted or length-disagreeing, the shell is one connected piece)
   * the made-up measurements must pass fit.check_measurements without an ERROR (so the
     checker does not reject real people of these sizes)
 
@@ -39,6 +41,7 @@ sys.path.insert(0, HERE)
 
 import numpy as np
 
+import assemble3d
 import design
 import fit
 from drafting import PLACE_MIN
@@ -186,6 +189,7 @@ def options_problems(names, cases):
                          if not ((a >= b) if tol is None else abs(a - b) <= tol)]
                 for pc in G.pieces:
                     probs += piece_problems(G, pc)
+                probs += assemble3d.seam_graph_problems(G)
             except Exception as ex:                      # noqa: BLE001 — report every crash
                 probs = ["CRASH %s: %s" % (type(ex).__name__, ex)]
             fails += [("all details", lab + ", all details on", gname, p_) for p_ in probs]
@@ -361,6 +365,7 @@ def run(cases, names, verbose=True):
                             label, a, (">= %.1f" % b) if tol is None else "%.1f (tol %.1f)" % (b, tol)))
                 for pc in G.pieces:
                     probs += piece_problems(G, pc)
+                probs += assemble3d.seam_graph_problems(G)
             except Exception as ex:                      # noqa: BLE001 — report every crash
                 probs.append("CRASH %s: %s" % (type(ex).__name__, ex))
             cell = table.setdefault((gname, grp), [0, 0])

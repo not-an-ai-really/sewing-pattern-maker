@@ -136,6 +136,7 @@ def sleeve_with_end(G, T, b, m, kind, arm, widths, short_len, B, cap_ease, SA, H
         for y in (10, 20, 30):
             pl.lines.append(([P(0, y), P(280, y)], "fold"))
         pl.label_at = P(140, 22)
+        G.seam3d(pl, "top", place=sl)
         G.check("%s cuff = sleeve hem - pleats + underlap" % G.key.replace("_", " "), cw,
                 Wc - CUFF_PLEATS + CUFF_UNDER, 0.5)
         return sl, s, dict(kind=kind, sl=sl, cuff=cuff, pl=pl, cuff_c=cuff_c, SL=SL, length=SL + CUFF_H)
@@ -160,6 +161,10 @@ def sleeve_with_end(G, T, b, m, kind, arm, widths, short_len, B, cap_ease, SA, H
                                     ("; stretch runs along the band" if knit else "")]))
         bd.notch(P(band / 2, 0), "U")
         bd.notch(P(band / 2, 2 * BAND_H), "U")
+        G.seam3d(bd, "end", mode="within_runs")
+        G.seam3d(bd, "sleeve edge", sl, "hem", mode="stretch")
+        G.seam3d(bd, "sleeve edge", mode="closed")
+        G.seam3d(sl, "hem", mode="closed")
         G.check_min("%s sleeve band slips over the hand (mm)" % G.key.replace("_", " "),
                     band * (1.0 + float(knit or 0.0)), hand - 0.5)
         return sl, s, dict(kind=kind, sl=sl, band=bd, band_len=band, knit=knit, SL=SL, length=SL + BAND_H)
@@ -282,6 +287,9 @@ def knit_neckband(G, T, b, fr, bk, stretch, fabric="self", name="NECKBAND"):
 
 def neckband_steps(G, nb, fr, bk, garment="shirt"):
     """The two steps of a knit_neckband()."""
+    G.seam3d(nb, "long edge", mode="closed")
+    G.seam3d(fr, "neck", mode="closed")
+    G.seam3d(bk, "neck", mode="closed")
     G.step("Make the neckband",
            ["Fold %s right sides together, short ends matching, and sew the CB end at 10 mm "
             "to make a ring. Finger-press open." % nb.ref,
@@ -596,6 +604,8 @@ def make_shirt(m):
             "seams on the inside, pin, and edgestitch from the outside through all layers."],
            sew=[[(yk, "shoulder"), (fr, "shoulder")]])
     shirt_collar_steps(G, st, co, has_collar, fr, yk)
+    G.seam3d(yk, "yoke seam", bk, "yoke seam", mode="all_copies")
+    G.seam3d(yk, "yoke seam", bk, "yoke seam", mode="stretch")
     sleeve_end_steps(G, end, "before")
     G.step("Set in the sleeves (flat)",
            ["Pin %s to the armhole right sides together: D to the shoulder seam, single B to "
@@ -691,6 +701,8 @@ def shirt_collar(G, T, b, NSA, ext, has_collar=True):
 
 
 def shirt_collar_steps(G, st, co, has_collar, fr, back):
+    if has_collar:
+        G.seam3d(co, "neck", st, "top", mode="stretch")
     """The steps of a shirt_collar(): the collar into the stand (or the band alone), then the
     stand onto the neckline (back: the piece with the back neckline, the yoke or the back)."""
     if has_collar:
@@ -2357,6 +2369,19 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
                HEM, "turn under 10 mm and topstitch" if short else "blind-stitch by hand or machine")]
            + ([] if short else ["Press the creases (front and back CREASE lines) with a press cloth."]),
            sew=[[(fr, "hem"), (bk, "hem")]])
+    # 3D seam-graph hints (IMPROVEMENTS_3D.md, 3D-3): where the steps cannot say it
+    G.seam3d(ffc, "cf", fr, "cf", mode="stretch")
+    G.seam3d(fr, "pocket opening", pbf, "pocket opening", mode="stretch")
+    G.seam3d(fr, "inseam", bk, "inseam", mode="stretch")
+    for wb_ in (wbl, wbr):
+        G.seam3d(wb_, "front end", role="free")
+        G.seam3d(wb_, "inside edge", role="free")
+    if has_loops:
+        G.seam3d(loops, "top", place=fr)
+    if jeans:
+        G.seam3d(yoke, "yoke seam", bk, "yoke seam", mode="sew")
+        G.seam3d(yoke, "seat seam", mode="self_copies")
+        G.seam3d(bk, "seat seam", mode="self_copies")
     return G
 
 

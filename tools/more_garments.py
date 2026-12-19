@@ -127,6 +127,8 @@ def make_sweatshirt(m, hood=False):
         place = [P(0, y0), P(a, y0), P(c, ys), P(c, hem_y(c))] + bottom[1:]
         fr.lines.append((place, "place"))
         fr.texts.append((P(14, y0 + 26), "KANGAROO POCKET", 11, 0))
+        for e_ in ("opening", "top", "side", "bottom"):
+            G.seam3d(kp, e_, place=fr)
 
     # ---- the hem band: two halves in rib, seams at the sides, stretch along the band
     hem_c = 2 * (sxb + sxf)
@@ -137,6 +139,11 @@ def make_sweatshirt(m, hood=False):
     hb.label_rot = 0
     hb.notch(P(Lband / 2, 0), "Z")
     hb.notch(P(Lband / 2, 2 * HEM_BAND), "Z")
+    G.seam3d(hb, "long edge", mode="closed")
+    G.seam3d(fr, "hem", mode="closed")
+    G.seam3d(bk, "hem", mode="closed")
+    if hd is not None:
+        G.seam3d(hd, "face", mode="slot_copies")
 
     G.check("%s shoulder back vs front" % key, bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
     G.check("%s side seam back vs front" % key, bk.edge_len("side"), fr.edge_len("side"), 2)

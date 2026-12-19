@@ -19,6 +19,7 @@ ships inside the .exe and the Mac app and opens from the Help page. After PyInst
 |---|---|---|---|
 | `tools/aama.py` | 3D-1 | The pattern pieces as an apparel pattern DXF (AAMA / ASTM D6673 layers) | 2026-12-12 |
 | `tools/assemble3d.py` | 3D-2 | Instances: every piece of fabric as cut (whole pieces unfolded from the fold, mirror pairs, layers). Plane geometry only (reflection across a line, the shoelace area, segment crossings); no outside idea beyond textbook geometry and the app's own cut rules. | 2026-12-12 |
+| `tools/assemble3d.py` | 3D-3 | The seam graph: edge runs (merged across a fold), roles, seams as stretches of two runs with ordered match points (ends, shared notch letters, run joins), attached chains, closed loops aligned by notches and piece joins, partial stretches and placement records. Built from the garment's sewing steps and builder hints (`G.seam3d`). Only the app's own step/edge data and textbook arc-length geometry; no outside code, format or garment program. | 2026-12-19 |
 
 ## Papers and books
 
@@ -70,3 +71,5 @@ Anthropometric tables, fabric numbers and anything else measured. Who measured w
 | 2026-12-12 | No Triangle (Shewchuk's mesher), SMPL / SMPL-X / STAR, CGAL, MakeHuman code or FBX SDK | Their licences: non-commercial, GPL / AGPL, or proprietary (IMPROVEMENTS_3D.md, licence traps) |
 | 2026-12-12 | The AAMA export is DXF R12 like `export.py`, not R13 | One writer for both DXF files, and R12 is what LibreCAD and the older pattern programs read. Revisit if a 3D program refuses it. |
 | 2026-12-12 | Each piece's size is the person's name and there is no grading | Every pattern here is made for one person |
+| 2026-12-19 | Seam graph hints are `G.seam3d(...)` calls in the builders, read only by `assemble3d` | The steps alone cannot say left/right layer, a closed band loop, a partial seam or a placement; the builder is where that knowledge belongs, and the 2D draft is untouched |
+| 2026-12-19 | Interfacing runs have the extra role `bonded` (not `sewn` or `free`), and placements are part of shell connectivity | Interfacing is fused to its shell piece, and a patch pocket, flap, welt, belt loop or placket binding is held to its host by placement, not a stitched seam |

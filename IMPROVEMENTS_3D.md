@@ -1,6 +1,6 @@
 # 3D fit preview: plan and to-do
 
-Written 2026-12-12. Phase 0 (3D-0, 3D-1) and 3D-2 are done; the seam graph (3D-3) is next. This is item 29 of `IMPROVEMENTS.md`, kept in
+Written 2026-12-12. Phase 0 (3D-0, 3D-1), 3D-2 and the seam graph (3D-3) are done; `garment3d.json` (3D-4) is next. This is item 29 of `IMPROVEMENTS.md`, kept in
 its own file because it is bigger than the rest of that list put together. Items are numbered
 3D-0 to 3D-16 and use the same headings as the main list (Missing / Where / Direction / Done
 when). Run `run_selftest.bat` before every commit, as always.
@@ -201,6 +201,47 @@ piece equals the cut count on its printed label; a mirrored instance's area is t
 piece's within 0.1%; every left edge has its right twin.
 
 ## 3D-3. The seam graph
+
+**Done 2026-12-19** (`tools/assemble3d.py`, `SeamGraph`, `seam_graph(G)`). The seam graph is
+built from the sewing steps, with `G.seam3d(...)` hints (`drafting.Garment.seam3d`) where the
+steps cannot say it: `mode="stretch"`, `"closed"`, `"partial_end"`, `"within_runs"`,
+`"slot_copies"`, `"self_copies"`, `"self_seam"`, `"cross_stretch"`, `"skip"`, `"all_copies"`,
+`"sew"`, plus role and placement hints (`role=...`, `place=host`). Hints live in the builders
+(`garments.py`, `coats.py`, `more_garments.py`, `muslin.py`), never in a per-garment table in
+`assemble3d.py`, and do not change the 2D draft. Every outline run is merged across a fold when
+its name runs on through it (a neckline from shoulder to shoulder, a band's long edge), and a
+whole piece also has its fold crease as a `fold` run.
+
+A seam is two stretches of edge runs (`SeamSide(run, a, b)`, either direction) joined by
+ordered match points (`(u, v)` from end to end: the ends, every matched notch letter, and the
+joins between runs). Direct steps pair two edges by slot and copy (drafted with drafted,
+mirrored with mirrored, halves of a whole piece a with a, b with b); one-edge steps sew a
+piece's own copies or halves (crotch, seat, CB, sleeve-band ends, dart mouths); three-or-more
+steps are chains (a sleeve cap into front/yoke/back armhole, a collar or band onto a neckline
+or hem, two-layer necklines, closed loops). Closed loops align by shared notches and by their
+piece joins (the hem band's side seams to the body's, the neckband's CB quarter marks), sleeve
+caps split at the notches; a stretch seam carries ease or a knit ratio (sleeve cap ease, 80-85%
+neck/hem bands) and a partial seam covers one known stretch of a longer edge (a fly facing to
+the CF to the Z notch, a storm flap 35 mm short of the hem, the lining shoulder under the
+facings). A seam whose sides disagree in length without `stretch` is refused.
+
+Roles: `sewn`, `fold` (a whole piece's crease), `free` (hems, openings, facing edges), `overlap`
+(a buttoned or zipped front edge), `dart` (a dart mouth), `placement` (a patch pocket, flap,
+welt, placket binding, belt loop, fly shield, and the upper pocket bag basted behind the pocket
+side piece) and `bonded` (interfacing, which follows the shell instance of its piece). A placed
+piece is a placement record with its host piece; both sewn seams and placements count as
+connections.
+
+The selftest over all 23 garments and the three sample files (1,167 instances, 1,621 seams):
+every outline and fold run has a valid role; every seam's match points span both edges and
+never cross (no twist); every matched notch letter on both sides is a match point; every
+non-stretch seam agrees in length (within max(3.5 mm, 4.5%)) and every stretch seam has a
+reason; 354 of 393 garment seam-length checks are carried as a run or seam length (the other 39
+are dart-leg, composite or difference checks); the shell instances form one connected piece
+(the pyjama set two: top and trousers); and the free edges of every garment are listed. Option
+variants (all 173 combinations of every garment's options) and the sweep (every made-up body,
+with `assemble3d.seam_graph_problems` as a per-build check, in both the regular run and the
+all-details-on pass) pass too. Not yet: 3D-4 (`garment3d.json`).
 
 **Missing.** An exact list of seams between instances.
 

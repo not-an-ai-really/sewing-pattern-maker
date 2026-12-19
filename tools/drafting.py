@@ -473,6 +473,7 @@ class Garment:
         self.notes = {}
         self.prep = []                  # garment-specific "before you sew" lines
         self.ease_ref = {}              # ease a draft is designed with, for the sketch's bands (preview.ease_bands)
+        self.seam_hints = []            # 3D-3: seams, edge roles and placements the steps cannot say (assemble3d)
 
     def add(self, pc):
         pc.id = "%s%d" % (self.prefix, len(self.pieces) + 1)
@@ -486,6 +487,23 @@ class Garment:
         """Passes when value >= minimum (stored with tol None)."""
         self.checks.append((label, float(value), float(minimum), None))
 
+    def seam3d(self, a, ea, b=None, eb=None, **kw):
+        """Record one seam-graph hint for the 3D preview (assemble3d.py, 3D-3). `a`, `b` are
+        Pieces; `ea`, `eb` their edge names. With b omitted it assigns a role to the edge
+        (`role=...`), or declares a placement (`place=host_piece`). With b given it declares a
+        seam the steps do not state (or states in a way the draft cannot read). Kw:
+        mode: 'sew', 'stretch' (ease or knit ratio on a pair), 'partial_end' (one known
+        stretch of the longer edge: keep='start'/'end' or {'a':..., 'b':...}, rev='a'/'b'),
+        'closed' (an edge run closes into a loop), 'within_runs' (a band's own ends),
+        'slot_copies' (copies in one slot, e.g. outer hood to lining), 'self_copies' (mirror
+        copies along an edge), 'self_seam' (one edge of each copy to its mirror), 'all_copies'
+        (every layer copy to the same partner), 'cross_stretch' (slot a to b, stretched),
+        'skip' (ignore that step group), 'ratio'/'ease'/'attached'; with b omitted:
+        role=..., place=host_piece, or mode='closed'/'within_runs'/'self_seam'. Hints are
+        read only by assemble3d and never change the 2D draft."""
+        self.seam_hints.append(dict(a=a, ea=ea, b=b, eb=eb, kw=dict(kw)))
+        return self
+
     @contextlib.contextmanager
     def feature(self, on=True):
         """An optional detail of the design (a pocket, a collar, cuffs ...). Draft it inside
@@ -497,11 +515,12 @@ class Garment:
             yield
             return
         np_, ns, nc = len(self.pieces), len(self.steps), len(self.checks)
+        nh = len(self.seam_hints)
         snap = [(pc, list(pc.lines), list(pc.texts), list(pc.buttons), list(pc.holes),
                  list(pc.notches), list(pc.info), {e: list(v) for e, v in pc.joins.items()})
                 for pc in self.pieces]
         yield
-        del self.pieces[np_:], self.steps[ns:], self.checks[nc:]
+        del self.pieces[np_:], self.steps[ns:], self.checks[nc:], self.seam_hints[nh:]
         for pc, lines, texts, buttons, holes, notches, info, joins in snap:
             pc.lines, pc.texts, pc.buttons, pc.holes = lines, texts, buttons, holes
             pc.notches, pc.info, pc.joins = notches, info, joins
