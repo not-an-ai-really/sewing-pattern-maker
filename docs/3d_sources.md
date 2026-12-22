@@ -21,11 +21,22 @@ ships inside the .exe and the Mac app and opens from the Help page. After PyInst
 | `tools/assemble3d.py` | 3D-2 | Instances: every piece of fabric as cut (whole pieces unfolded from the fold, mirror pairs, layers). Plane geometry only (reflection across a line, the shoelace area, segment crossings); no outside idea beyond textbook geometry and the app's own cut rules. | 2026-12-12 |
 | `tools/assemble3d.py` | 3D-3 | The seam graph: edge runs (merged across a fold), roles, seams as stretches of two runs with ordered match points (ends, shared notch letters, run joins), attached chains, closed loops aligned by notches and piece joins, partial stretches and placement records. Built from the garment's sewing steps and builder hints (`G.seam3d`). Only the app's own step/edge data and textbook arc-length geometry; no outside code, format or garment program. | 2026-12-19 |
 
+| `tools/assemble3d.py` | 3D-3 | Corrections found by draping: seams sewn end for end, loops that crossed over, bands joined at the wrong corners. Our own geometry. | 2026-12-22 |
+| `tools/body3d.py` | 3D-5 | The dress form: superellipse sections sized to the measured girths, blended; a first-order distance grid; a surface-nets mesh. Written from scratch. | 2026-12-22 |
+| `tools/drape.py` | 3D-7, 3D-8, 3D-11 | Meshing, placing, sewing and hanging (compliant position based dynamics). Written from scratch from the published method; no other program's code was read. | 2026-12-22 |
+| `tools/view3d.py` | 3D-9 | One offline HTML page drawing with the browser's own WebGL 2. No 3D library. | 2026-12-22 |
+
 ## Papers and books
 
 | Citation | What was taken | Used in |
 |---|---|---|
-| (none yet: the solver papers listed in IMPROVEMENTS_3D.md, 3D-11, get their lines when the solver is written) | | |
+| Müller, Heidelberger, Hennix, Ratcliff, "Position based dynamics", 2007 | Moving points straight to where a constraint holds, velocity from the change in position; distance constraints between the two points opposite an edge as simple bending | `drape.py` |
+| Macklin, Müller, Chentanez, "XPBD", 2016 | Compliance divided by the time step squared, so stiffness is in N/m and does not depend on the step | `drape.py` |
+| Macklin et al., "Small steps in physics simulation", 2019 | One pass per small step instead of many passes per large one | `drape.py` |
+| Fritsch and Carlson, "Monotone piecewise cubic interpolation", 1980 | Interpolating between body sections without overshoot | `body3d.py` |
+| Gibson, "Constrained elastic surface nets", 1998 | A vertex per cell the surface passes through | `body3d.py` |
+
+These are cited from general knowledge of the methods; the papers were not opened while writing.
 
 ## Standards and formats
 
@@ -50,13 +61,16 @@ before the commit that imports it.
 | `numpy` | numpy | BSD-3-Clause | Arrays and geometry; already used by the whole app |
 | `matplotlib` | matplotlib | Matplotlib licence (PSF-style, BSD-compatible) | Paths and pictures; already used by the whole app |
 
+| `contourpy` | contourpy (comes with matplotlib) | BSD-3-Clause | The outline of a slice through the form, to measure it like a tape |
+
 ## Data
 
 Anthropometric tables, fabric numbers and anything else measured. Who measured what, when and how.
 
 | What | Source | Licence or permission | Used in |
 |---|---|---|---|
-| (none yet) | | | |
+| Body proportions the tape does not give (depth for girth, back curve, nape height, thigh, knee, calf, ankle, elbow) | Round-number estimates chosen by eye while writing `body3d.py`; not taken from any dataset. **To replace with published summary figures or the person's own depth readings.** | ours | `body3d.py` |
+| Fabric weight, stretch and bending (`drape.FABRICS`) | Round-number guesses; no swatch has been measured and no other program's values were used. **To replace by 3D-12.** | ours | `drape.py` |
 
 ## Assets
 

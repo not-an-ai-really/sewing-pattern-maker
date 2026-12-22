@@ -42,6 +42,9 @@ echo === provenance: licences of everything bundled, the 3D sources log ===
 python tools\provenance.py --selftest || goto fail
 echo === 3D: every piece of fabric as cut, and the seam graph between them ===
 python tools\assemble3d.py --selftest || goto fail
+echo === 3D: the dress form, and a T-shirt sewn and hung on it ===
+python tools\body3d.py --selftest || goto fail
+python tools\drape.py --selftest || goto fail
 echo === safe output: index fit/adjust, measurement gate, JPG frames, import order ===
 python tools\safe_output_selftest.py || goto fail
 echo === app helpers: output options, fit merge, preview, projector geometry, start page ===

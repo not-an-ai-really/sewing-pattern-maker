@@ -1,6 +1,7 @@
 # 3D fit preview: plan and to-do
 
-Written 2026-12-12. Phase 0 (3D-0, 3D-1), 3D-2 and the seam graph (3D-3) are done; `garment3d.json` (3D-4) is next. This is item 29 of `IMPROVEMENTS.md`, kept in
+Written 2026-12-12. Phase 0 (3D-0, 3D-1), 3D-2 and the seam graph (3D-3) are done, and since 2026-12-22 a first
+working slice runs all the way through (see below). This is item 29 of `IMPROVEMENTS.md`, kept in
 its own file because it is bigger than the rest of that list put together. Items are numbered
 3D-0 to 3D-16 and use the same headings as the main list (Missing / Where / Direction / Done
 when). Run `run_selftest.bat` before every commit, as always.
@@ -33,6 +34,36 @@ useful (the DXF hand-off, the seam graph, the dress form, a static wrap).
 Sizes are focused working days with AI help, at least 2x either way. Phase 4 is the one that
 runs long (stability bugs). Very roughly 5-12M tokens to the end of phase 3, 25-60M to the end
 of phase 5.
+
+## Where it stands (2026-12-22): a first drape, end to end
+
+The user wanted to see whether 3D would work before more groundwork, so a thin slice of phases
+2 to 4 was built ahead of `garment3d.json`:
+
+    python tools\drape.py tee sweatshirt muslin_top muslin_pants skirt@models\womens_sample.json
+
+writes `out\3d\preview.html` (any browser, offline): the pieces sewn on the person's form, with
+colours for the pieces, the room to the body and the stretch. Five garments have a recipe
+(`drape.RECIPES`); each takes 10-20 s. Seams close within 4 mm, cloth stays within 4 mm of the skin
+at worst (the trousers' crotch).
+
+*Evidence that it means something:* a T-shirt drafted too small has to stretch by an amount known
+in advance; draped, it does within 2 points (needed 2.5 / 7.9 / 13.8 %, found 0.8 / 6.1 / 12.1 %),
+and one that fits does not stretch. The 200 mm case is in the selftest. This checks the sums, not
+the fit of a real garment: 3D-16 still stands.
+
+*What draping found in the seam graph (3D-3), all fixed and now checked for every garment:* 70 of
+547 seams were sewn end for end (sleeve underarms, crotch seams, band ends); neckbands covered the
+front neckline and only part of the back, which also ran the wrong way; the trouser muslin's crotch
+joined front to back. Printed patterns were never affected.
+
+*Known limits:* cloth does not collide with cloth; pockets, facings, collars, cuffs with plackets,
+linings and the back dart of the trouser muslin are left out; a waist edge is held at its height, so
+slipping down cannot show; the form's depths and all fabric numbers are estimates; it is a command,
+not yet a button in the app. Still suspect in the seam graph: the jacket's facing on the front neck
+(164 mm sewn to 104), the winter coat's back lining shoulder (127 of 167 mm sewn).
+
+*Next:* sew `muslin_top` and compare (3D-16); a "3D" button in the app; then collars and cuffs.
 
 ## Clean-room ground rules (read before writing any 3D code)
 

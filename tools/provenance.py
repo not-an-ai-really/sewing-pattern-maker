@@ -329,9 +329,9 @@ def selftest():
         # the 3D log: a module importing a library the log does not list is caught
         libs = log_libraries()
         check({"numpy", "matplotlib"} <= libs, "the 3D sources log lists its libraries (%s)" % ", ".join(sorted(libs)))
-        with open(os.path.join(tmp, "drape.py"), "w") as f:
+        with open(os.path.join(tmp, "unlogged3d.py"), "w") as f:
             f.write("import numpy\nimport scipy.sparse\nfrom . import x\nimport json\n")
-        got = check_log(["drape"], folder=tmp)
+        got = check_log(["unlogged3d"], folder=tmp)
         check(any("scipy" in p for p in got) and not any("numpy" in p or "json" in p for p in got)
               and any("not named" in p for p in got),
               "a 3D module that imports an unlisted library, or is not named in the log, is caught (%d problems)"

@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""
+body3d.py - a dress form built from the person's measurements (IMPROVEMENTS_3D.md, 3D-5).
+
+A shape made of our own cross-sections, not a body model: a torso, two legs and two arms, each a
+stack of superellipses whose tape length is the measured girth, blended together. What the tape
+does not say (how deep a chest is for its girth, the thigh and the knee, where the back curves)
+is an estimate, listed in `Form.estimated`.
+
+World coordinates, mm: x across the body, y up from the floor, z to the front.
+
+    form = Form(m)                 m: measurements in mm (wardrobe.load_measurements)
+    form.distance(points)          signed distance to the skin (+ outside) and its direction
+    form.mesh()                    vertices, triangles, normals for the 3D view
+    form.tape("chest")             the girth measured on the finished shape
+
+    python tools\\body3d.py --selftest
+"""
+import argparse
+import math
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT = os.path.abspath(os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
+
+import numpy as np
+
+CELL = 8.0                      # mm, the distance grid
+ARM_ANGLE = math.radians(35.0)  # from straight down
+_T = np.linspace(0.0, 2 * math.pi, 721)
+
+
+def _pchip(x, y, xq):
+    """Monotone cubic interpolation (Fritsch and Carlson's limiter): no overshoot between
+    stations, flat beyond the ends."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    h, d = np.diff(x), np.diff(y) / np.diff(x)
+    m = np.zeros(len(x))
+    for i in range(1, len(x) - 1):
+        if d[i - 1] * d[i] > 0:
+            w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
+            m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+    q = np.clip(xq, x[0], x[-1])
+    i = np.clip(np.searchsorted(x, q, side="right") - 1, 0, len(x) - 2)
+    t = (q - x[i]) / h[i]
+    return ((1 + 2 * t) * (1 - t) ** 2 * y[i] + t * (1 - t) ** 2 * h[i] * m[i]
+            + t * t * (3 - 2 * t) * y[i + 1] + t * t * (t - 1) * h[i] * m[i + 1])
+
+
+def _loop(a, d, n):
+    """Points round a superellipse with half axes a, d."""
+    c, s = np.cos(_T), np.sin(_T)
+    return np.c_[a * np.sign(c) * np.abs(c) ** (2 / n), d * np.sign(s) * np.abs(s) ** (2 / n)]
+
+
+def half_axes(girth, ratio, n):
+    """Half width and half depth of the superellipse, width / depth = ratio, that a tape
+    measures as girth."""
+    L = np.hypot(*np.diff(_loop(ratio, 1.0, n), axis=0).T).sum()
+    return girth * ratio / L, girth / L
+
+
+def _hull_length(P):
+    """Perimeter of the convex hull: a tape bridges hollows."""
+    P = P[np.lexsort((P[:, 1], P[:, 0]))]
+
+    def half(pts):
+        out = []
+        for p in pts:
+            while len(out) > 1 and (out[-1][0] - out[-2][0]) * (p[1] - out[-2][1]) <= \
+                    (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0]):
+                out.pop()
+            out.append(p)
+        return out
+    H = np.array(half(P)[:-1] + half(P[::-1])[:-1])
+    return float(np.hypot(*(H - np.roll(H, -1, axis=0)).T).sum())
+
+
+def _smooth_min(a, b, k):
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.minimum(a, b) - h * h * k * 0.25
+
+
+class Tube:
+    """Superellipse sections along an axis: stations (t, half width, half depth, middle x,
+    middle z), n the superellipse's exponent."""
+
+    def __init__(self, stations, n):
+        self.s, self.n = np.array(sorted(stations), float), n
+
+    def at(self, t):
+        return [_pchip(self.s[:, 0], self.s[:, k], np.asarray(t, float)) for k in range(1, 5)]
+
+
+class Form:
+    def __init__(self, m):
+        self.m = m = {k: float(v) for k, v in m.items() if isinstance(v, (int, float))}
+        self.notes, self.estimated = [], ["how deep the body is for its girth", "the curve of the back",
+                                          "height of the nape", "thigh, knee, calf and ankle", "elbow"]
+        H = m["height"]
+        self.H, k = H, H / 1750.0
+        self.nape = 0.865 * H
+        self.hps = self.nape + 20.0                       # the drafts' y = 0
+        self.shoulder = self.hps - 55.0
+        self.waist = self.nape - 0.985 * m["nape_waist"]
+        self.crotch = m["inseam"]
+        self.seat = self.crotch + 0.045 * H
+        self.trouser_waist = self.crotch + m["rise"] - 30.0
+        chest = max(m["chest"], m.get("bust", 0.0))
+        self.chest = min(self.hps - (m["chest"] / 8 + 125.0) - 10.0, self.shoulder - 150.0)
+        self.girths = {"chest": chest, "waist": m["waist_body"], "seat": m["seat"]}
+        self.levels = {"chest": self.chest, "waist": self.waist, "seat": self.seat}
+
+        # ---- torso: (level, girth, width / depth, how far the back is behind the middle)
+        big = max(0.0, m["waist_body"] / chest - 0.85)     # a belly makes the waist deeper
+        rows = [(self.seat, m["seat"], 1.36, 122 * k), (self.waist, m["waist_body"], max(1.05, 1.36 - 0.8 * big), 88 * k),
+                (self.chest, chest, 1.24 if m.get("bust") and m.get("cup") else 1.32, 112 * k)]
+        st = []
+        for y, g, r, back in rows:
+            a, d = half_axes(g, r, 2.3)
+            st.append((y, a, d, 0.0, d - back))
+        seat, chest_ = st[0], st[2]
+        st.append((self.crotch - 40.0, seat[1] * 0.96, seat[2] * 0.80, 0.0, seat[4] - 0.10 * seat[2]))
+        neck_a, neck_d = half_axes(m["neck"], 0.98, 2.0)
+        sh = m["shoulder"] / 2
+        st += [(self.shoulder - 60, max(sh - 32, chest_[1] * 0.92), chest_[2] * 0.80, 0.0, chest_[4] - 10 * k),
+               (self.shoulder - 8, sh - 22, 60 * k, 0.0, -30 * k),
+               (self.shoulder + 22, 0.5 * (sh + neck_a), 58 * k, 0.0, -28 * k),
+               (self.hps, neck_a + 7, neck_d + 6, 0.0, -14 * k), (self.hps + 30, neck_a, neck_d, 0.0, -4 * k),
+               (self.hps + 90, neck_a * 0.95, neck_d * 0.95, 0.0, 10 * k)]
+        self.torso = Tube(st, 2.3)
+        self.neck_top = self.hps + 85.0
+
+        # ---- legs
+        g = {"thigh": 0.58 * m["seat"], "knee": 0.365 * m["seat"], "calf": 0.36 * m["seat"], "ankle": 0.225 * m["seat"]}
+        a, d = half_axes(g["thigh"], 0.92, 2.1)
+        x0 = a + 4.0
+        cz = seat[4] - 4 * k
+        lg = [(self.crotch + 60, a * 0.98, d, x0, cz), (self.crotch - 25, a, d, x0, cz)]
+        for name, y, x in (("knee", 0.275 * H, 0.98), ("calf", 0.195 * H, 0.98), ("ankle", 0.045 * H, 0.95)):
+            a_, d_ = half_axes(g[name], 0.93, 2.0)
+            lg.append((y, a_, d_, x0 * x, cz - (6 * k if name == "knee" else 22 * k)))
+        self.leg = Tube(lg, 2.1)
+
+        # ---- arms: along the arm from the shoulder joint
+        L, w = m["sleeve"], m["wrist"]
+        r = m["bicep"] / (2 * math.pi)
+        self.joint = np.array([sh - 0.62 * r, self.shoulder - 0.92 * r, -26 * k])
+        self.axis = np.array([math.sin(ARM_ANGLE), -math.cos(ARM_ANGLE), 0.0])
+        self.out = np.array([math.cos(ARM_ANGLE), math.sin(ARM_ANGLE), 0.0])
+        self.arm_len = L - 0.6 * r
+        aw, dw = half_axes(w, 0.75, 2.0)
+        am = [(0.0, 0.97 * r, 0.97 * r, 0, 0), (0.33 * L, r, r, 0, 0), (0.56 * L, 0.80 * r, 0.80 * r, 0, 0),
+              (0.68 * L, 0.80 * r, 0.80 * r, 0, 0), (self.arm_len, aw, dw, 0, 0), (self.arm_len + 70, aw * 1.05, dw * 1.35, 0, 0),
+              (self.arm_len + 150, aw * 0.6, dw * 0.8, 0, 0)]
+        self.arm = Tube(am, 2.0)
+        self._grid()
+
+    # ------------------------------------------------------------ the distance grid
+    @staticmethod
+    def _tube_distance(tube, t, u, v, lo, hi):
+        """Distance to a tube, first order: f / |grad f| on the grid, cut off beyond lo and hi."""
+        T = np.unique(t)
+        if len(T) < 4000:
+            tab = [np.interp(t, T, c).astype(np.float32) for c in tube.at(T)]
+        else:
+            fine = np.linspace(T[0], T[-1], 4000)
+            tab = [np.interp(t, fine, c).astype(np.float32) for c in tube.at(fine)]
+        a, d, cu, cv = tab
+        n = tube.n
+        f = ((np.abs(u - cu) / a) ** n + (np.abs(v - cv) / d) ** n) ** (1 / n) - 1.0
+        g = np.gradient(f, CELL)
+        slope = np.sqrt(g[0] ** 2 + g[1] ** 2 + g[2] ** 2)
+        dist = f / np.maximum(slope, 1e-4)
+        over = np.maximum(lo - t, t - hi)
+        return np.where(over > 0, np.hypot(np.maximum(dist, 0), over), np.maximum(dist, over)).astype(np.float32)
+
+    def _grid(self):
+        reach = self.joint + self.axis * (self.arm_len + 160)
+        hi = np.array([reach[0] + 90, self.neck_top + 60, 330.0])
+        lo = np.array([-hi[0], -60.0, -330.0])
+        self.origin = lo
+        n = np.ceil((hi - lo) / CELL).astype(int) + 1
+        n[0] |= 1                                        # a column on the centre line
+        lo[0] = -(n[0] // 2) * CELL
+        half = n[0] // 2
+        ax = [np.arange(half - 3, n[0]) * CELL + lo[0]] + [np.arange(n[i]) * CELL + lo[i] for i in (1, 2)]
+        X, Y, Z = np.meshgrid(*[a.astype(np.float32) for a in ax], indexing="ij")
+        torso = self._tube_distance(self.torso, Y, X, Z, self.crotch - 12, self.neck_top)
+        leg = self._tube_distance(self.leg, Y, X, Z, 0.0, self.crotch + 60)
+        qx, qy = X - self.joint[0], Y - self.joint[1]
+        t = qx * self.axis[0] + qy * self.axis[1]
+        u = qx * self.out[0] + qy * self.out[1]
+        arm = self._tube_distance(self.arm, t, u, Z - self.joint[2], 0.0, self.arm_len + 150)
+        r0 = float(self.arm.at(0.0)[0])
+        ball = np.sqrt(qx ** 2 + qy ** 2 + (Z - self.joint[2]) ** 2) - r0
+        whole = _smooth_min(_smooth_min(torso, np.minimum(arm, ball), 35.0), leg, 25.0)
+        mirror = lambda F: np.concatenate([F[:3:-1], F[3:]], axis=0)
+        self.field, self.torso_field = mirror(whole), mirror(torso)
+        assert self.field.shape == tuple(n), (self.field.shape, n)
+        g = np.gradient(self.field, CELL)
+        self.packed = np.stack([self.field] + [np.asarray(c, np.float32) for c in g], axis=-1).reshape(-1, 4)
+        self.n = n
+
+    def _sample(self, P):
+        q = (np.asarray(P, float) - self.origin) / CELL
+        q = np.clip(q, 0.0, self.n - 1.001)
+        i = q.astype(np.int64)
+        f = q - i
+        nx, ny, nz = self.n
+        base = (i[:, 0] * ny + i[:, 1]) * nz + i[:, 2]
+        out = 0.0
+        for dx in (0, 1):
+            wx = f[:, 0] if dx else 1 - f[:, 0]
+            for dy in (0, 1):
+                wy = f[:, 1] if dy else 1 - f[:, 1]
+                for dz in (0, 1):
+                    w = wx * wy * (f[:, 2] if dz else 1 - f[:, 2])
+                    out = out + w[:, None] * self.packed[base + (dx * ny + dy) * nz + dz]
+        return out
+
+    def distance(self, P):
+        """(signed distance in mm, unit direction away from the body) at points P (N x 3)."""
+        s = self._sample(P)
+        g = s[:, 1:]
+        L = np.linalg.norm(g, axis=1)
+        return s[:, 0] / np.maximum(L, 0.35), g / np.maximum(L, 1e-6)[:, None]
+
+    # ------------------------------------------------------------ measuring and drawing
+    def tape(self, name):
+        """The girth of the finished torso at a landmark, as a tape reads it."""
+        import matplotlib
+        matplotlib.use("Agg")
+        from contourpy import contour_generator
+        y = (self.levels[name] - self.origin[1]) / CELL
+        j = int(y)
+        sl = self.torso_field[:, j] * (1 - (y - j)) + self.torso_field[:, j + 1] * (y - j)
+        lines = contour_generator(z=sl.T).lines(0.0)
+        P = max(lines, key=len) * CELL
+        return _hull_length(P)
+
+    def mesh(self, step=2):
+        """(vertices, triangles, normals): one closed surface through the grid's zero level
+        (surface nets: a vertex per cell the skin passes through, a quad per crossed grid edge)."""
+        F = self.field[::step, ::step, ::step]
+        inside = F < 0
+        cell = CELL * step
+        corners = np.stack([inside[a:F.shape[0] - 1 + a, b:F.shape[1] - 1 + b, c:F.shape[2] - 1 + c]
+                            for a in (0, 1) for b in (0, 1) for c in (0, 1)])
+        cnt = corners.sum(0)
+        act = (cnt > 0) & (cnt < 8)
+        idx = np.full(act.shape, -1)
+        C = np.argwhere(act)
+        idx[act] = np.arange(len(C))
+        tot, num = np.zeros((len(C), 3)), np.zeros(len(C))
+        off = np.array([(a, b, c) for a in (0, 1) for b in (0, 1) for c in (0, 1)])
+        for i in range(8):
+            for j in range(i + 1, 8):
+                if np.abs(off[i] - off[j]).sum() != 1:
+                    continue
+                fa, fb = F[tuple((C + off[i]).T)], F[tuple((C + off[j]).T)]
+                cross = (fa < 0) != (fb < 0)
+                t = np.where(cross, fa / np.where(cross, fa - fb, 1.0), 0.0)
+                tot += np.where(cross[:, None], C + off[i] + t[:, None] * (off[j] - off[i]), 0.0)
+                num += cross
+        V = self.origin + tot / num[:, None] * cell
+        tris = []
+        for ax in range(3):
+            b, c = [(1, 2), (2, 0), (0, 1)][ax]
+            s0 = [slice(None)] * 3
+            s1 = [slice(None)] * 3
+            s0[ax], s1[ax] = slice(None, -1), slice(1, None)
+            A, B = inside[tuple(s0)], inside[tuple(s1)]
+            E = np.argwhere(A != B)
+            E = E[(E[:, b] > 0) & (E[:, c] > 0) & (E[:, b] < F.shape[b] - 1) & (E[:, c] < F.shape[c] - 1)]
+            eb, ec = np.eye(3, dtype=int)[b], np.eye(3, dtype=int)[c]
+            q = [idx[tuple((E - x).T)] for x in (eb + ec, ec, 0 * eb, eb)]
+            flip = ~A[tuple(E.T)]
+            Q = np.stack(q, 1)
+            Q[flip] = Q[flip][:, ::-1]
+            tris += [Q[:, [0, 1, 2]], Q[:, [0, 2, 3]]]
+        T = np.concatenate(tris)
+        for _ in range(3):
+            d, g = self.distance(V)
+            V = V - 0.8 * d[:, None] * g
+        return V, T, self.distance(V)[1]
+
+
+# ------------------------------------------------------------------ selftest
+
+def selftest():
+    import wardrobe as W
+    fails = []
+
+    def check(ok, what):
+        print("  [%s] %s" % ("PASS" if ok else "FAIL", what))
+        if not ok:
+            fails.append(what)
+    for f in ("measurements", "womens_sample", "mens_sample"):
+        _, m = W.load_measurements(os.path.join(PROJECT, "models", f + ".json"))
+        F = Form(m)
+        got = {k: (round(F.tape(k)), round(g)) for k, g in F.girths.items()}
+        check(all(abs(a - b) <= max(5.0, 0.01 * b) for a, b in got.values()),
+              "%s: the tape on the form reads the measured girths %s" % (f, got))
+        V, T, N = F.mesh()
+        e = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+        _, c = np.unique(e, axis=0, return_counts=True)
+        d = np.abs(F.distance(V)[0])
+        nrm = np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]])
+        out = float(np.mean((nrm * N[T[:, 0]]).sum(1) > 0))
+        check((c % 2 == 0).all() and np.percentile(d, 99) < 2.0 and out > 0.98,
+              "%s: closed surface, %d triangles, on the skin within %.1f mm, facing out (%.1f%%)" % (
+                  f, len(T), np.percentile(d, 99), 100 * out))
+        check(abs(np.sort(V[:, 0])[0] + np.sort(V[:, 0])[-1]) < 1.0, "%s: left and right alike" % f)
+    print("HEADLESS %s" % ("FAIL" if fails else "PASS"))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--selftest", action="store_true")
+    ap.parse_args()
+    sys.exit(selftest())

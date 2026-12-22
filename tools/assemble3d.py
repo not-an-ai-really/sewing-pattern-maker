@@ -29,6 +29,7 @@ selftest and the sweep.
     python tools\\assemble3d.py --only skirt          (list the skirt's instances)
 """
 import argparse
+import math
 import os
 import sys
 
@@ -355,6 +356,7 @@ class _Chain:
     def __init__(self, segs, closed=False):
         self.segs = list(segs)
         self.closed = bool(closed)
+        self.joined = False       # each seg starts where the one before it was sewn to it
         self.lens = [s.length for s in self.segs]
         self.cum = np.concatenate([[0.0], np.cumsum(self.lens)])
         self.length = float(self.cum[-1])
@@ -707,9 +709,9 @@ def match_chains(chainA, chainB, step=None, mode="sew", stretch=None, label="", 
     best = None
     nA, nB = len(chainA.segs), len(chainB.segs)
     # cap the brute force; chains in garments are short
-    candA = (chainA, chainA.reversed()) if not chainA.closed else [chainA.with_revs(b) for b in range(2 ** nA)]
-    candA = [chainA.with_revs(b) for b in range(2 ** nA)]
-    Bbases = [chainB.with_revs(b) for b in range(2 ** nB)]
+    # (a loop whose pieces are already joined end to end only turns as a whole)
+    turns = lambda c, n: [c, c.reversed()] if c.joined else [c.with_revs(b) for b in range(2 ** n)]
+    candA, Bbases = turns(chainA, nA), turns(chainB, nB)
     for ca in candA:
         for cb in Bbases:
             res = _score_pair(ca, cb)
@@ -1048,7 +1050,6 @@ class SeamGraph:
         self.all_copies_pairs = set()
         self.partial_pairs = {}
         self.skip_pairs = set()
-        self.cross_pairs = set()
         for h in hints:
             kw = h["kw"]
             mode = kw.get("mode")
@@ -1080,10 +1081,6 @@ class SeamGraph:
             if mode == "skip":
                 if h["b"] is not None:
                     self.skip_pairs.add(tuple(sorted(((id(h["a"]), h["ea"]), (id(h["b"]), h["eb"])))))
-                continue
-            if mode == "cross_stretch":
-                if h["b"] is not None:
-                    self.cross_pairs.add((id(h["a"]), h["ea"], id(h["b"]), h["eb"]))
                 continue
             if mode == "all_copies":
                 if h["b"] is not None:
@@ -1129,6 +1126,7 @@ class SeamGraph:
         # single-edge groups: self seams, darts, free openings
         for st, (pc, e) in single_groups:
             self._process_single(st, pc, e)
+        self._uncross()
         self._connect_shown_helpers()
         # leftovers
         for r in self.runs:
@@ -1149,7 +1147,7 @@ class SeamGraph:
             mode = kw.get("mode", "sew")
             a, ea, b, eb = h["a"], h["ea"], h["b"], h["eb"]
             if mode in ("role", "closed", "within_runs", "slot_copies", "self_copies", "self_seam",
-                        "stretch", "partial_end", "all_copies", "skip", "cross_stretch", "free",
+                        "stretch", "partial_end", "all_copies", "skip", "free",
                         "overlap", "placement", "dart", "bonded"):
                 continue
             if a is b and ea == eb:
@@ -1249,17 +1247,6 @@ class SeamGraph:
                     got += list(one(ua, ex) or [])
             return got
 
-        # explicit cross-copy pairing (the two legs' crotch seam of a fitting muslin)
-        if (id(A), ea, id(B), eb) in getattr(self, "cross_pairs", set()):
-            old_stretch, old_mode = stretch, mode
-            stretch, mode = True, "ease"
-            for s1, s2 in (("a", "b"), ("b", "a")):
-                for ua in uA.get(s1, [])[:1]:
-                    for ub in uB.get(s2, [])[:1]:
-                        made += pair_with_extras(ua, ub)
-            stretch, mode = old_stretch, old_mode
-            if made:
-                return made
         # assembly pairing: one piece has two copies per side (two cuffs), the other has one
         # unit in slot a and one in slot b (two sleeves): slot a takes copy 1, slot b copy 2
         done_asm = False
@@ -1567,6 +1554,110 @@ class SeamGraph:
             return None
         return [([(c[0], c[1], c[2]) for c in best[1]], [(c[0], c[1], c[2]) for c in best[2]])]
 
+    def sewn_at(self, ra, sa, rb, sb, tol=1.0):
+        """True when the point at arc sa of run ra and the one at sb of rb end up together: the
+        same corner of one piece, or the two sides of the same end of a seam."""
+        pa, pb = ra.point_at(sa), rb.point_at(sb)
+        if ra.inst is rb.inst and np.hypot(*(pa - pb)) < tol:
+            return True
+        for s in self.seams:
+            for x, y in (s.sides, s.sides[::-1]):
+                if x.run.inst is ra.inst and y.run.inst is rb.inst:
+                    for u, v in ((x.a, y.a), (x.b, y.b)):
+                        if np.hypot(*(x.run.point_at(u) - pa)) < tol and np.hypot(*(y.run.point_at(v) - pb)) < tol:
+                            return True
+        return False
+
+    def _join_loop(self, chain):
+        """A closed loop of several pieces (front and back neckline) with each piece turned so it
+        starts where the one before it ends, by the seams already sewn (the shoulders)."""
+        if not chain.closed or len(chain.segs) < 2:
+            return chain
+        end = lambda sg: (sg.run, sg.arc(sg.length))
+        start = lambda sg: (sg.run, sg.arc(0.0))
+        segs = [chain.segs[0]]
+        for sg in chain.segs[1:]:
+            for t in (sg, sg.flipped()):
+                if self.sewn_at(*end(segs[-1]), *start(t)):
+                    segs.append(t)
+                    break
+            else:
+                return chain                      # not sewn to each other yet: nothing to go by
+        if not self.sewn_at(*end(segs[-1]), *start(segs[0])):
+            return chain
+        out = _Chain(segs, True)
+        out.joined = True
+        return out
+
+    def crossed(self):
+        """Pairs of band seams that cannot both lie flat: two band pieces joined to each other at
+        their ends (a hem band's side seams), sewn to a front and a back that are joined at
+        theirs, but with one of them turned end for end."""
+        out = []
+        ring = [s for s in self.seams if s.mode == "ratio"]
+        for k, s in enumerate(ring):
+            for t in ring[k + 1:]:
+                (a, b), (c, d) = s.sides, t.sides
+                if a.run.inst is c.run.inst or b.run.inst is d.run.inst:
+                    continue
+                on = lambda p, q, x, y: self.sewn_at(p.run, x, q.run, y)
+                same = on(a, c, a.a, c.a) and on(a, c, a.b, c.b), on(b, d, b.a, d.a) and on(b, d, b.b, d.b)
+                turn = on(a, c, a.a, c.b) and on(a, c, a.b, c.a), on(b, d, b.a, d.b) and on(b, d, b.b, d.a)
+                if (same[0] or turn[0]) and (same[1] or turn[1]) and same != (True, True) and turn != (True, True):
+                    out.append((s, t))
+        return out
+
+    @staticmethod
+    def backwards(s):
+        """True for a seam sewn end for end. Two edges of one piece that close it into a tube (a
+        sleeve's underarm, a band's ends) run opposite ways round its outline; two copies of
+        one edge (the legs' crotch, two skirt halves) meet at the same drafted points."""
+        a, b = s.sides
+        if a.run.inst.piece is not b.run.inst.piece:
+            return False
+        if a.run.inst is b.run.inst:
+            return a.run is not b.run and a.sign == b.sign
+        if a.run.name != b.run.name:
+            return False
+
+        def drafted(sd):
+            P = np.array([sd.run.point_at(sd.a), sd.run.point_at(sd.b)])
+            x = sd.run.inst.outline[:, 0]
+            if sd.run.inst.mirrored:
+                P[:, 0] = x.min() + x.max() - P[:, 0]
+            if sd.run.inst.whole:                     # either half: they are each other's mirror
+                P[:, 0] = np.abs(P[:, 0] - (x.min() + x.max()) / 2)
+            return P
+        P, Q = drafted(a), drafted(b)
+        straight = np.hypot(*(P - Q).T).sum()
+        return straight > np.hypot(*(P - Q[::-1]).T).sum() + 5.0
+
+    def _turn(self, s):
+        sd = s.sides[1]
+        s.sides[1] = SeamSide(sd.run, sd.b, sd.a)
+        L = s.sides[0].length, sd.length
+        rev = sorted((u, L[1] - v) for u, v in s.points)
+        even = all(abs(v / L[1] - u / L[0]) < 0.02 for u, v in rev)
+        s.points = rev if even else [(0.0, 0.0), L]
+        # its shared notches are match points again
+        a, b = s.sides
+        at = lambda sd: {(l, d): abs(arc - sd.a) for arc, l, d in sd.run.notches
+                         if l is not None and min(sd.a, sd.b) < arc < max(sd.a, sd.b)}
+        na, nb = at(a), at(b)
+        both = sorted((na[k], nb[k]) for k in na if k in nb)
+        if both and all(q[1] > p[1] for p, q in zip(both, both[1:])):
+            s.points = [(0.0, 0.0)] + both + [L]
+
+    def _uncross(self):
+        for s in self.seams:
+            if self.backwards(s):
+                self._turn(s)
+        for _ in range(8):
+            bad = self.crossed()
+            if not bad:
+                return
+            self._turn(bad[0][1])
+
     def _attach_slot(self, st, mem, slot_units, slot):
         step = st["n"]
         ins = self.instances
@@ -1602,6 +1693,7 @@ class SeamGraph:
                 chA.closed = True
             if clB:
                 chB.closed = True
+            chA, chB = self._join_loop(chA), self._join_loop(chB)
             if clA and not clB:
                 chA, chB = chB, chA
             elif clB and not clA:
@@ -2129,98 +2221,30 @@ def _emit_closed(chainA, chainB, pairs, off, step, mode, stretch, label):
     for i in range(1, len(pp)):
         while pp[i][1] < pp[i - 1][1] - 1e-7:
             pp[i] = (pp[i][0], pp[i][1] + nb)
-    def locate(chain, s, isB):
-        if isB:
-            s2 = (s - off) % nb
-            if s > off + nb - 1e-7:
-                return len(chain.segs) - 1, chain.segs[-1].length
-            return chain.loc(s2)
-        return chain.loc(s)
+    def piece_at(chain, s0, s1):
+        """(segment, u0, u1): every chain join is in pp, so [s0, s1] lies on one segment, the
+        one under its midpoint (s runs past the end of B when the loop wraps)."""
+        turn = math.floor((s0 + s1) / 2 / chain.length) * chain.length
+        i, _ = chain.loc((s0 + s1) / 2 - turn)
+        u = [max(0.0, min(chain.segs[i].length, s - turn - float(chain.cum[i]))) for s in (s0, s1)]
+        return chain.segs[i], u[0], u[1]
     seams = []
-    for k in range(len(pp) - 1):
-        (a0, b0), (a1, b1) = pp[k], pp[k + 1]
-        if a1 - a0 < 1e-7 or b1 - b0 < 1e-7:
+    for (a0, b0), (a1, b1) in zip(pp, pp[1:]):
+        if a1 - a0 < 1e-5 or b1 - b0 < 1e-5:
             continue
-        iA, uA0 = locate(chainA, a0, False)
-        iA2, uA1 = locate(chainA, min(a1, na - 1e-12), False)
-        if abs(a1 - na) < 1e-9:
-            iA2, uA1 = len(chainA.segs) - 1, chainA.segs[-1].length
-        iB, uB0 = locate(chainB, b0, True)
-        iB2, uB1 = locate(chainB, min(b1, off + nb - 1e-12), True)
-        if abs(b1 - (off + nb)) < 1e-6:
-            iB2, uB1 = len(chainB.segs) - 1, chainB.segs[-1].length
-        if iA != iA2 or iB != iB2:
-            # split at the nearest boundary and recurse once
-            midA = chainA.cum[iA + 1] if iA != iA2 else None
-            midB_un = None
-            if iB != iB2:
-                nxt = (off + ((chainB.cum[iB + 1] - off) % nb)) if iB + 1 < len(chainB.segs) else off + nb
-                if b0 < nxt < b1:
-                    midB_un = nxt
-            extra = []
-            if midA is not None and a0 < midA < a1:
-                extra.append((midA, b0 + (midA - a0) * (b1 - b0) / (a1 - a0)))
-            if midB_un is not None:
-                extra.append((a0 + (midB_un - b0) * (a1 - a0) / (b1 - b0), midB_un))
-            if extra:
-                return _emit_closed_pts(chainA, chainB, pp[:k + 1] + sorted(extra) + pp[k + 1:], off, step, mode, stretch, label)
-            uA1 = chainA.segs[iA].length if iA != iA2 else uA1
-            uB1 = chainB.segs[iB].length if iB != iB2 else uB1
-        sA, sB = chainA.segs[iA], chainB.segs[iB]
+        sA, uA0, uA1 = piece_at(chainA, a0, a1)
+        sB, uB0, uB1 = piece_at(chainB, b0, b1)
         sideA = SeamSide(sA.run, sA.arc(uA0), sA.arc(uA1))
         sideB = SeamSide(sB.run, sB.arc(uB0), sB.arc(uB1))
-        seam = Seam([sideA, sideB], [(0.0, 0.0), (sideA.length, sideB.length)], step, mode, stretch, label)
-        if seams and seams[-1].sides[0].run is sideA.run and seams[-1].sides[1].run is sideB.run \
-                and abs(seams[-1].sides[0].b - sideA.a) < 1e-6 and abs(seams[-1].sides[1].b - sideB.a) < 1e-6:
-            prev = seams[-1]
+        prev = seams[-1] if seams else None
+        if prev and prev.sides[0].run is sideA.run and prev.sides[1].run is sideB.run \
+                and abs(prev.sides[0].b - sideA.a) < 1e-6 and abs(prev.sides[1].b - sideB.a) < 1e-6:
             prev.sides[0] = SeamSide(prev.sides[0].run, prev.sides[0].a, sideA.b)
             prev.sides[1] = SeamSide(prev.sides[1].run, prev.sides[1].a, sideB.b)
             prev.points.append((prev.sides[0].length, prev.sides[1].length))
         else:
-            seams.append(seam)
-    return seams
-
-
-def _emit_closed_pts(chainA, chainB, pp, off, step, mode, stretch, label):
-    na, nb = chainA.length, chainB.length
-
-    def locate(chain, s, isB):
-        if isB:
-            if s > off + nb - 1e-7:
-                return len(chain.segs) - 1, chain.segs[-1].length
-            return chain.loc((s - off) % nb)
-        return chain.loc(s)
-    seams = []
-    for k in range(len(pp) - 1):
-        (a0, b0), (a1, b1) = pp[k], pp[k + 1]
-        if a1 - a0 < 1e-7 or b1 - b0 < 1e-7:
-            continue
-        iA, uA0 = locate(chainA, a0, False)
-        iA2, uA1 = locate(chainA, min(a1, na - 1e-12), False)
-        if abs(a1 - na) < 1e-9:
-            iA2, uA1 = len(chainA.segs) - 1, chainA.segs[-1].length
-        iB, uB0 = locate(chainB, b0, True)
-        iB2, uB1 = locate(chainB, min(b1, off + nb - 1e-12), True)
-        if abs(b1 - (off + nb)) < 1e-6:
-            iB2, uB1 = len(chainB.segs) - 1, chainB.segs[-1].length
-        if iA != iA2:
-            uA1 = chainA.segs[iA].length
-        if iB != iB2:
-            uB1 = chainB.segs[iB].length
-        sA, sB = chainA.segs[iA], chainB.segs[iB]
-        sideA = SeamSide(sA.run, sA.arc(uA0), sA.arc(uA1))
-        sideB = SeamSide(sB.run, sB.arc(uB0), sB.arc(uB1))
-        if sideA.length < 1e-5 or sideB.length < 1e-5:
-            continue
-        seam = Seam([sideA, sideB], [(0.0, 0.0), (sideA.length, sideB.length)], step, mode, stretch, label)
-        if seams and seams[-1].sides[0].run is sideA.run and seams[-1].sides[1].run is sideB.run \
-                and abs(seams[-1].sides[0].b - sideA.a) < 1e-6 and abs(seams[-1].sides[1].b - sideB.a) < 1e-6:
-            prev = seams[-1]
-            prev.sides[0] = SeamSide(prev.sides[0].run, prev.sides[0].a, sideA.b)
-            prev.sides[1] = SeamSide(prev.sides[1].run, prev.sides[1].a, sideB.b)
-            prev.points.append((prev.sides[0].length, prev.sides[1].length))
-        else:
-            seams.append(seam)
+            seams.append(Seam([sideA, sideB], [(0.0, 0.0), (sideA.length, sideB.length)], step, mode, stretch,
+                              label))
     return seams
 
 
@@ -2302,6 +2326,32 @@ def seam_graph_problems(G, g=None):
                     break
         if not s.stretch and abs(la - lb) > max(3.5, 0.045 * max(la, lb)):
             probs_.append("seam %d lengths disagree: %s %.1f vs %.1f mm" % (k, tag, la, lb))
+    for k, s in enumerate(g.seams):
+        if g.backwards(s):
+            probs_.append("seam %d (%s.%s) is sewn end for end" % (k, s.sides[0].run.inst.id, s.sides[0].run.name))
+    for s, t in g.crossed():
+        probs_.append("%s.%s and %s.%s are joined at the wrong ends" % (
+            s.sides[0].run.inst.id, s.sides[0].run.name, t.sides[0].run.inst.id, t.sides[0].run.name))
+    # a band sewn round a closed neckline or hem covers all of it, evenly stretched
+    for r in g.runs:
+        ratio = [s for s in g.seams if s.mode == "ratio" and any(sd.run is r for sd in s.sides)]
+        if ratio and r.closed and not _fully_sewn(r, 0.5):
+            probs_.append("%s.%s: only part of the loop is sewn" % (r.inst.id, r.name))
+    # ... and passes from one piece to the next only where those two are sewn together
+    for r in g.runs:
+        on = sorted(((min(sd.a, sd.b), max(sd.a, sd.b), sd, s.sides[1 - i]) for s in g.seams if s.mode == "ratio"
+                     for i, sd in enumerate(s.sides) if sd.run is r), key=lambda t: t[:2])
+        for (_, hi, p, p2), (lo, _, q, q2) in zip(on, on[1:]):
+            if abs(hi - lo) < 0.5 and p2.run.inst is not q2.run.inst and p2.run.closed:
+                e1 = p2.b if p.b > p.a else p2.a
+                e2 = q2.a if q.b > q.a else q2.b
+                if not g.sewn_at(p2.run, e1, q2.run, e2):
+                    probs_.append("%s.%s crosses over between %s and %s" % (
+                        r.inst.id, r.name, p2.run.inst.id, q2.run.inst.id))
+    for k, s in enumerate(g.seams):
+        slopes = [(q[1] - p[1]) / (q[0] - p[0]) for p, q in zip(s.points, s.points[1:]) if q[0] - p[0] > 15.0]
+        if s.mode == "ratio" and s.sides[1].run.closed and slopes and max(slopes) > 1.25 * min(slopes):
+            probs_.append("seam %d (%s.%s) is stretched unevenly" % (k, s.sides[1].run.inst.id, s.sides[1].run.name))
     comps = _shell_components(g)
     expected = 2 if G.key == "pajamas" else 1
     if len(comps) != expected:

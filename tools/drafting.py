@@ -497,7 +497,7 @@ class Garment:
         'closed' (an edge run closes into a loop), 'within_runs' (a band's own ends),
         'slot_copies' (copies in one slot, e.g. outer hood to lining), 'self_copies' (mirror
         copies along an edge), 'self_seam' (one edge of each copy to its mirror), 'all_copies'
-        (every layer copy to the same partner), 'cross_stretch' (slot a to b, stretched),
+        (every layer copy to the same partner),
         'skip' (ignore that step group), 'ratio'/'ease'/'attached'; with b omitted:
         role=..., place=host_piece, or mode='closed'/'within_runs'/'self_seam'. Hints are
         read only by assemble3d and never change the 2D draft."""
