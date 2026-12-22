@@ -54,11 +54,12 @@ MM_PER_IN = 25.4
 TOOL_MODULES = {
     "wardrobe": "wardrobe", "paper": "paper", "keystone": "keystone",
     "export": "export", "compare": "compare", "pdfpattern": "pdfpattern", "provenance": "provenance",
+    "drape": "drape",
 }
 
 
 def run_tool(argv):
-    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|provenance> args... : a
+    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|provenance|drape> args... : a
     command-line tool, in-process (pdfpattern --selftest checks the PDF libraries made it into
     the .exe, provenance --bundled the licence texts)."""
     if not argv or argv[0] not in TOOL_MODULES:
@@ -68,6 +69,19 @@ def run_tool(argv):
     matplotlib.use("Agg")
     mod = __import__(TOOL_MODULES[name])
     return mod.main(rest) or 0
+
+
+def start_tool(args):
+    """A command-line tool in a process of its own (a long job that must not freeze or take down
+    the window): this program again, with --tool."""
+    import subprocess
+    cmd = [sys.executable] + ([] if FROZEN else [os.path.join(HERE, "app.py")]) + ["--tool"] + list(args)
+    env = dict(os.environ)
+    if FROZEN:
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"     # a full start, not a helper of this one
+    return subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 MAC = sys.platform == "darwin"
@@ -1387,6 +1401,8 @@ def gui():
     go.pack(side="right")
     preview_btn = ttk.Button(bottom, text="Preview fit + fabric")
     preview_btn.pack(side="right", padx=S(8))
+    see3d_btn = ttk.Button(bottom, text="See in 3D")
+    see3d_btn.pack(side="right")
     design_btn = ttk.Button(bottom, text="Design a garment...")
     design_btn.pack(side="left")
     cancel_btn = ttk.Button(bottom, text="Cancel")
@@ -2070,6 +2086,7 @@ def gui():
             cancel_btn.pack_forget()
             go.state(["!disabled"])
             preview_btn.state(["!disabled"])
+            see3d_btn.state(["!disabled"])
             status.configure(text="")
             busy["cancel"] = None
             cancelled = cancel_ev.is_set()
@@ -2136,12 +2153,132 @@ def gui():
         if work(job, done):
             go.state(["disabled"])
             preview_btn.state(["disabled"])
+            see3d_btn.state(["disabled"])
             prog.configure(mode="determinate", maximum=len(keys), value=0)
             status.configure(text="Starting...")
             prog.pack(side="right", padx=S(4))
             cancel_btn.pack(side="right", padx=S(4))
         else:
             busy["cancel"] = None
+
+    def do_3d():
+        """The selected garments sewn on a dress form of this person (drape.py), in a process
+        of its own, then shown in the web browser."""
+        import drape
+        if busy["on"]:
+            messagebox.showinfo(APP_NAME, "Still working on the last job - please wait a moment.")
+            return
+        picked = selected()
+        keys = [k for k in picked if k in drape.RECIPES]
+        if not keys:
+            messagebox.showinfo(APP_NAME, "3D can show these so far: %s.\n\nClick one of them first." % ", ".join(
+                GLABEL[k] for k in drape.RECIPES if k in GLABEL))
+            return
+        who = person.get()
+        if not os.path.exists(person_path(who)):
+            messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
+            return
+        if not do_save(quiet=True):
+            return
+        page = os.path.join(out_dir(who), "3D preview.html")
+        for w_ in results.winfo_children():
+            w_.destroy()
+        del logbuf[:]
+        say("3D view of %s for %s...\n\n" % (", ".join(GLABEL[k] for k in keys), who))
+        cancel_ev = threading.Event()
+        busy["cancel"] = cancel_ev
+        res = {}
+
+        def job():
+            import tempfile
+            import time
+            import fit as fit_mod
+            import wardrobe as W
+            raw, _ = W.load_measurements(person_path(who))
+            try:
+                fit_mod.validate_measurements(raw, "mm", women=W.has_womens(keys) or None, path=person_path(who))
+            except fit_mod.MeasurementError as ex:
+                res["errors"] = {}
+                for line in fit_mod.report(ex.issues):
+                    print("  [MEASUREMENTS] " + line)
+                return False
+            os.makedirs(out_dir(who), exist_ok=True)
+            talk = tempfile.mkdtemp(prefix="spm3d_")
+            try:
+                p = start_tool(["drape"] + keys + ["--measurements", person_path(who), "--name", who,
+                                                   "--out", page, "--talk", talk])
+
+                def read():
+                    try:
+                        with open(os.path.join(talk, "status.json"), encoding="utf-8") as f:
+                            return json.load(f)
+                    except (OSError, ValueError):
+                        return {}
+                seen, asked = 0, None
+                while p.poll() is None:
+                    if cancel_ev.is_set() and asked is None:
+                        with open(os.path.join(talk, "stop"), "w"):
+                            pass
+                        asked = time.time()
+                    if asked and time.time() - asked > 15:
+                        p.kill()
+                    n = read().get("done", 0)
+                    if n > seen:
+                        seen = n
+                        q.put(("progress", (n, len(keys), "Sewing in 3D (%d of %d done)" % (n, len(keys)))))
+                    time.sleep(0.15)
+                res.update(read())
+            finally:
+                shutil.rmtree(talk, ignore_errors=True)
+            for line in res.get("lines", []):
+                print(line)
+            if p.returncode and not cancel_ev.is_set() and not res.get("lines"):
+                print("The 3D view stopped by itself (code %s)." % p.returncode)
+            return p.returncode == 0 and not cancel_ev.is_set()
+
+        def done(ok):
+            prog.pack_forget()
+            cancel_btn.pack_forget()
+            for b_ in (go, preview_btn, see3d_btn):
+                b_.state(["!disabled"])
+            status.configure(text="")
+            busy["cancel"] = None
+            cancelled = cancel_ev.is_set()
+            outer, body = card(results, pad=16)
+            outer.pack(fill="x", pady=(S(8), 0))
+            top = tk.Frame(body, bg=C["card"])
+            top.pack(fill="x")
+            lab(top, "3D view cancelled" if cancelled else "✓  The 3D view is open in your web browser" if ok else
+                "No 3D view this time", 14, "bold", colour=C["accent"] if ok else "#d93025",
+                display=True).pack(side="left")
+            ttk.Button(top, text="Details", command=show_log).pack(side="right")
+            notes = ["%s: %s." % (GLABEL.get(k, k), e) for k, e in (res.get("errors") or {}).items()]
+            left = [GLABEL[k] for k in picked if k not in keys]
+            if left:
+                notes.append("Not in 3D yet: %s." % ", ".join(left))
+            if ok:
+                ttk.Button(top, text="Show it again", command=lambda: open_path(page)).pack(side="right", padx=S(8))
+                notes.append("An early preview: the form's depth and the fabric's stretch are estimates. A sewn "
+                             "muslin still decides the fit.")
+                open_path(page)
+            elif not cancelled and not notes:
+                notes.append("Open Details to see why.")
+            if notes:
+                lab(body, " ".join(notes), 11, colour=C["sub"], wraplength=S(840), justify="left").pack(
+                    anchor="w", pady=(S(8), 0))
+            see3d["last"] = (ok, cancelled, res)
+
+        if work(job, done):
+            for b_ in (go, preview_btn, see3d_btn):
+                b_.state(["disabled"])
+            prog.configure(mode="determinate", maximum=len(keys), value=0)
+            status.configure(text="Sewing in 3D (about half a minute)...")
+            prog.pack(side="right", padx=S(4))
+            cancel_btn.pack(side="right", padx=S(4))
+        else:
+            busy["cancel"] = None
+
+    see3d = {"last": None}
 
     def do_cancel():
         ev = busy.get("cancel")
@@ -2152,6 +2289,7 @@ def gui():
     cancel_btn.configure(command=do_cancel)
     go.configure(command=do_make)
     preview_btn.configure(command=open_preview)
+    see3d_btn.configure(command=do_3d)
 
     def printed_manifest(key, pdata):
         """The manifest of the print this person has of a garment's selected version
@@ -3007,7 +3145,10 @@ def gui():
          "pictures, which open in your web browser. The Output card chooses Letter/A4/A0/roll paper, "
          "printer margins, blank pages, fabric width, nap layout and SVG/DXF export (with an AAMA / "
          "ASTM pattern DXF for pattern CAD and 3D garment programs). 'Preview fit + "
-         "fabric' shows finished measurements and yardage before anything is written. Long builds show "
+         "fabric' shows finished measurements and yardage before anything is written. 'See in 3D' sews the "
+         "T-shirt, sweatshirt, A-line skirt or a fitting muslin on a dress form with your measurements and "
+         "opens it in your web browser, to turn round and to see where it is loose or stretched (an early "
+         "preview: a sewn muslin still decides). Long builds show "
          "one garment at a time and a Cancel button. Say what your machine can do beside the fabric "
          "fields (overlocker, coverstitch, one-step or four-step buttonholes) and the steps name one "
          "method instead of 'zigzag or a serger'."),
@@ -3306,6 +3447,42 @@ def gui():
             v_.close()
             res_.append(("a PDF pattern in the app: its two layers listed, one size chosen, shown live (%s)"
                          % (items_[0][3] if items_ else "nothing"), ok_pdf))
+            step_("3D view")
+            # a T-shirt sewn on this person's form in its own process, the page opened; then Cancel
+            import time
+            opened, real_open = [], globals()["open_path"]
+            globals()["open_path"] = opened.append
+            picked_ = dict(chosen)
+
+            def until(limit):
+                t0_ = time.time()
+                while busy["on"] and time.time() - t0_ < limit:
+                    root.update()
+                    time.sleep(0.03)
+                return time.time() - t0_
+            try:
+                show("make")
+                for k_ in chosen:
+                    chosen[k_] = k_ in ("tee", "vest")
+                root.update()
+                fits_ = sum(w__.winfo_reqwidth() for w__ in (go, preview_btn, see3d_btn, design_btn)) < S(1000) - S(210)
+                do_3d()
+                until(120)
+                ok_, _, got3 = see3d["last"] or (False, None, None)
+                page_ = os.path.join(out_dir(), "3D preview.html")
+                res_.append(("See in 3D: the T-shirt sewn and shown, the vest named as not in 3D yet, the buttons fit "
+                             "(%s)" % ((got3 or {}).get("lines") or (got3, "".join(logbuf)[-400:])),
+                             ok_ and got3.get("shown") == ["tee"] and opened == [page_] and os.path.exists(page_)
+                             and fits_))
+                do_3d()
+                until(2.5)
+                do_cancel()
+                t_ = until(20)
+                res_.append(("... and Cancel ends it (%.1f s), nothing opened" % t_,
+                             bool(see3d["last"][1]) and t_ < 6 and len(opened) == 1))
+            finally:
+                globals()["open_path"] = real_open
+                chosen.update(picked_)
         except Exception as ex:
             res_.append(("no error: %r" % ex, False))
         for name_, ok_ in res_:

@@ -59,11 +59,13 @@ joined front to back. Printed patterns were never affected.
 
 *Known limits:* cloth does not collide with cloth; pockets, facings, collars, cuffs with plackets,
 linings and the back dart of the trouser muslin are left out; a waist edge is held at its height, so
-slipping down cannot show; the form's depths and all fabric numbers are estimates; it is a command,
-not yet a button in the app. Still suspect in the seam graph: the jacket's facing on the front neck
+slipping down cannot show; the form's depths and all fabric numbers are estimates. Still suspect in the seam graph: the jacket's facing on the front neck
 (164 mm sewn to 104), the winter coat's back lining shoulder (127 of 167 mm sewn).
 
-*Next:* sew `muslin_top` and compare (3D-16); a "3D" button in the app; then collars and cuffs.
+*In the app:* **See in 3D** on the Make page runs `--tool drape` in a process of its own (3D-10) and
+opens `3D preview.html` in the person's folder; the UI test drapes a T-shirt and cancels one.
+
+*Next:* sew `muslin_top` and compare (3D-16); then collars and cuffs.
 
 ## Clean-room ground rules (read before writing any 3D code)
 

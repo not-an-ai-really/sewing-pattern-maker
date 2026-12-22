@@ -20,7 +20,9 @@ Not modelled yet: cloth against cloth, pockets, facings, collars, linings, inter
 """
 import argparse
 import concurrent.futures
+import json
 import math
+import multiprocessing
 import os
 import sys
 import time
@@ -28,6 +30,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.abspath(os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
+# the sample people: beside the tools in the .exe, one folder up in the source
+MODELS = next((d for d in (os.path.join(HERE, "models"), os.path.join(PROJECT, "models")) if os.path.isdir(d)), HERE)
 
 import numpy as np
 
@@ -655,19 +659,45 @@ def drape_garment(job):
                 belt=D.belted and D.belted[2:], levels=form.levels)
 
 
-def drape_all(jobs, workers=None):
+def _try(job):
+    """drape_garment, or why it could not be done: one garment's trouble leaves the others."""
+    if sys.stdout is None:                                 # a windowed .exe has no console
+        sys.stdout = open(os.devnull, "w")
+    try:
+        return drape_garment(job)
+    except (DrapeError, ValueError) as ex:
+        return dict(key=job[0].partition(":")[0], who=job[2], error=str(ex))
+    except Exception as ex:                                # noqa: BLE001 - reported, not hidden
+        return dict(key=job[0].partition(":")[0], who=job[2], error="%s: %s" % (type(ex).__name__, ex))
+
+
+def drape_all(jobs, workers=None, progress=None, stopped=None):
+    """Every job, in processes of their own. progress(done, total) after each; stopped() True
+    ends the work within half a second and returns None."""
     n = min(len(jobs), workers or max(1, (os.cpu_count() or 2) // 3))
-    if n == 1:
-        return [drape_garment(j) for j in jobs]
-    with concurrent.futures.ProcessPoolExecutor(n) as ex:
-        return list(ex.map(drape_garment, jobs))
+    out = {}
+    with multiprocessing.Pool(n) as pool:                  # (leaving the block ends its processes)
+        wait = {k: pool.apply_async(_try, (job,)) for k, job in enumerate(jobs)}
+        while wait:
+            if stopped and stopped():
+                return None
+            for k in [k for k, r in wait.items() if r.ready()]:
+                out[k] = wait.pop(k).get()
+                if progress:
+                    progress(len(out), len(jobs))
+            time.sleep(0.1)
+    return [out[k] for k in range(len(jobs))]
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("garments", nargs="*", help="garment[:correction=mm][@file.json], e.g. tee:chest_ease=-80; any of: " + ", ".join(RECIPES))
+    ap.add_argument("garments", nargs="*", help="garment[:correction=mm][@file.json], e.g. tee:chest_ease=-80; any "
+                    "of: " + ", ".join(RECIPES))
     ap.add_argument("--measurements", default=os.path.join(PROJECT, "models", "measurements.json"))
+    ap.add_argument("--name", help="whose measurements they are (shown in the view)")
     ap.add_argument("--out", default=os.path.join(PROJECT, "out", "3d", "preview.html"))
+    ap.add_argument("--talk", metavar="FOLDER", help="(for the app) write status.json there after each garment; "
+                    "stop when a file called stop appears in it")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
@@ -676,15 +706,42 @@ def main(argv=None):
     for g in a.garments or ["tee"]:
         key, _, f = g.partition("@")
         path = f or a.measurements
-        jobs.append((key, path, os.path.splitext(os.path.basename(path))[0].replace("_", " ")))
-    res = drape_all(jobs)
+        jobs.append((key, path, a.name or os.path.splitext(os.path.basename(path))[0].replace("_", " ")))
+
+    def tell(**kw):
+        if a.talk:
+            tmp = os.path.join(a.talk, "status.tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(kw, f)
+            for _ in range(20):                            # the app may be reading it just now
+                try:
+                    os.replace(tmp, os.path.join(a.talk, "status.json"))
+                    return
+                except PermissionError:
+                    time.sleep(0.05)
+    stop = os.path.join(a.talk, "stop") if a.talk else None
+    res = drape_all(jobs, progress=lambda n, of: tell(done=n, total=of),
+                    stopped=(lambda: os.path.exists(stop)) if stop else None)
+    if res is None:
+        print("stopped")
+        return 2
+    lines = []
     for r in res:
-        print("%-13s %-15s %5d points, %4.0f s, widest seam gap when closed %.1f mm, deepest %.1f mm, stretch 95%% of "
-              "cloth under %.1f%%  %s" % (r["key"], r["who"], len(r["pos"]), r["seconds"], r["open"], r["gap"].min(),
-                                          100 * np.percentile(r["stretch"], 95), "; ".join(r["problems"]) or "ok"))
-    import view3d
-    print(view3d.write(a.out, res))
-    return 0
+        if r.get("error"):
+            lines.append("%s: %s" % (r["key"], r["error"]))
+        else:
+            lines.append("%-13s %-15s %5d points, %4.0f s, widest seam gap when closed %.1f mm, deepest %.1f mm, stretch "
+                         "95%% of cloth under %.1f%%  %s" % (
+                             r["key"], r["who"], len(r["pos"]), r["seconds"], r["open"], r["gap"].min(),
+                             100 * np.percentile(r["stretch"], 95), "; ".join(r["problems"]) or "ok"))
+    print("\n".join(lines))
+    good = [r for r in res if not r.get("error")]
+    if good:
+        import view3d
+        print(view3d.write(a.out, good))
+    tell(done=len(jobs), total=len(jobs), lines=lines, shown=[r["key"] for r in good],
+         errors={r["key"]: r["error"] for r in res if r.get("error")})
+    return 0 if good else 1
 
 
 # ------------------------------------------------------------------ selftest
@@ -715,7 +772,7 @@ def selftest():
     got = -X[-1, 1] - 0.02 * n
     check(abs(got / want - 1) < 0.05, "a strip hung by one end stretches %.1f mm under its own weight (by hand: %.1f)" % (
         1000 * got, 1000 * want))
-    raw, m_ = W.load_measurements(os.path.join(PROJECT, "models", "measurements.json"))
+    raw, m_ = W.load_measurements(os.path.join(MODELS, "mens_sample.json"))
     form = Form(m_)
     bad = []
     for key in RECIPES:
@@ -746,7 +803,7 @@ def selftest():
 def _too_small(cut):
     """(needed, found) stretch %% round the chest of a T-shirt drafted `cut` mm too small."""
     import wardrobe as W
-    raw, m = W.load_measurements(os.path.join(PROJECT, "models", "mens_sample.json"))
+    raw, m = W.load_measurements(os.path.join(MODELS, "mens_sample.json"))
     form = Form(m)
     less = {k: m[k] - cut for k in ("chest", "bust", "waist_body")}
     G = W.build_garment("tee", dict(raw, **less), dict(m, **less))

@@ -51,7 +51,7 @@ rm -rf "dist/$NAME" "dist/$NAME.app"
     --hidden-import make_assets --hidden-import pipeline --hidden-import output_safety --hidden-import version \
     --hidden-import drafting --hidden-import rulers --hidden-import sv_ttk --collect-data sv_ttk \
     --hidden-import pdfpattern --hidden-import pypdf --collect-all pypdfium2 --collect-all pypdfium2_raw \
-    --hidden-import aama --hidden-import provenance --add-data "$HERE/THIRD_PARTY_LICENSES.txt:." \
+    --hidden-import aama --hidden-import provenance --hidden-import assemble3d --hidden-import body3d --hidden-import drape --hidden-import view3d --add-data "$HERE/THIRD_PARTY_LICENSES.txt:." \
     --add-data "$HERE/assets:assets" \
     --add-data "$HERE/models/womens_sample.json:models" --add-data "$HERE/models/mens_sample.json:models" \
     --icon "$HERE/assets/icon.png" \
@@ -80,6 +80,9 @@ echo "=== the PDF libraries made it into the app"
 "$APP/Contents/MacOS/$NAME" --tool pdfpattern --selftest
 echo "=== the licences made it into the app"
 "$APP/Contents/MacOS/$NAME" --tool provenance --bundled
+
+echo "=== the 3D view works in the app"
+"$APP/Contents/MacOS/$NAME" --tool drape --selftest
 
 echo "=== the disk image"
 DMG="dist/SewingPatternMaker-Mac-$KIND.dmg"

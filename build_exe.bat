@@ -21,7 +21,7 @@ rem the licence texts of everything bundled, from the installed packages (tools\
   --hidden-import make_assets --hidden-import pipeline --hidden-import output_safety --hidden-import version ^
   --hidden-import drafting --hidden-import rulers --hidden-import sv_ttk --collect-data sv_ttk ^
   --hidden-import pdfpattern --hidden-import pypdf --collect-all pypdfium2 --collect-all pypdfium2_raw ^
-  --hidden-import aama --hidden-import provenance --add-data "THIRD_PARTY_LICENSES.txt;." ^
+  --hidden-import aama --hidden-import provenance --hidden-import assemble3d --hidden-import body3d --hidden-import drape --hidden-import view3d --add-data "THIRD_PARTY_LICENSES.txt;." ^
   --add-data "assets;assets" --icon assets\icon.ico --add-data "models\womens_sample.json;models" --add-data "models\mens_sample.json;models" ^
   --exclude-module scipy --exclude-module pandas --exclude-module IPython --exclude-module PyQt5 ^
   --exclude-module PySide6 --exclude-module fitz --exclude-module pymupdf ^

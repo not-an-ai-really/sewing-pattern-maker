@@ -97,6 +97,11 @@ class Tube:
 class Form:
     def __init__(self, m):
         self.m = m = {k: float(v) for k, v in m.items() if isinstance(v, (int, float))}
+        need = ("height", "chest", "waist_body", "seat", "neck", "shoulder", "nape_waist", "sleeve", "bicep", "wrist",
+                "inseam", "rise")
+        missing = [k.replace("_", " ") for k in need if not m.get(k)]
+        if missing:
+            raise ValueError("the dress form needs these measurements too: %s" % ", ".join(missing))
         self.notes, self.estimated = [], ["how deep the body is for its girth", "the curve of the back",
                                           "height of the nape", "thigh, knee, calf and ankle", "elbow"]
         H = m["height"]

@@ -164,8 +164,9 @@ def main():
           app.pick_start({"page": "gone"}, None, "9", valid) == "measure")
 
     check("the exe can run every command-line tool (pdfpattern: its selftest checks the PDF libraries are in it; "
-          "provenance --bundled: the licence texts are)",
-          set(app.TOOL_MODULES) == {"wardrobe", "paper", "keystone", "export", "compare", "pdfpattern", "provenance"},
+          "provenance --bundled: the licence texts are; drape --selftest: the 3D view works in it)",
+          set(app.TOOL_MODULES) == {"wardrobe", "paper", "keystone", "export", "compare", "pdfpattern", "provenance",
+                                   "drape"},
           str(app.TOOL_MODULES))
 
     # guard the measurements (IMPROVEMENTS.md, 11)
