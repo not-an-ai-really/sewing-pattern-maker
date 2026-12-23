@@ -184,6 +184,7 @@ def main(argv=None):
     if not fav:
         raise SystemExit("give at least one measurement of your garment (--chest, --length, ...)")
     raw, m = W.load_measurements(args.measurements)
+    print("Measurements: %s" % args.measurements)
     res = compare(args.garment, raw, m, fav)
     u = lambda mm: ("%.1f in" % (mm / MM_PER_IN)) if args.unit == "in" else (
         "%.1f cm" % (mm / 10) if args.unit == "cm" else "%.0f mm" % mm)

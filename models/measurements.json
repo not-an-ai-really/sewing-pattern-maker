@@ -1,5 +1,5 @@
 {
-  "_note": "All values in mm. Edit any value and re-run python tools\\wardrobe.py. Every value is a real measurement (2026-10-17); no estimates left.",
+  "_note": "All values in mm. The self-tests' reference body: the app and the tools draft from the person open in the app, and use this file only with --measurements or where the app has never been used.",
   "height": 1880,
   "chest": 1067,
   "_chest": "GIVEN 42 in (2026-10-17)",

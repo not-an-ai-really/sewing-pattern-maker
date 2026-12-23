@@ -2557,16 +2557,17 @@ def selftest():
 
 
 def main(argv=None):
+    import wardrobe as W
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--only", nargs="+", help="garments to list")
-    ap.add_argument("--measurements", default=os.path.join(PROJECT, "models", "measurements.json"))
+    ap.add_argument("--measurements", default=W.default_measurements())
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
-    import wardrobe as W
     from garments import BUILDERS
     raw, m = W.load_measurements(a.measurements)
+    print("Measurements: %s" % a.measurements)
     for g in a.only or list(BUILDERS):
         G = W.build_garment(g, raw, m)
         ins = instances(G)

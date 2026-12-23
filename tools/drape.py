@@ -690,10 +690,11 @@ def drape_all(jobs, workers=None, progress=None, stopped=None):
 
 
 def main(argv=None):
+    import wardrobe as W
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("garments", nargs="*", help="garment[:correction=mm][@file.json], e.g. tee:chest_ease=-80; any "
                     "of: " + ", ".join(RECIPES))
-    ap.add_argument("--measurements", default=os.path.join(PROJECT, "models", "measurements.json"))
+    ap.add_argument("--measurements", default=W.default_measurements())
     ap.add_argument("--name", help="whose measurements they are (shown in the view)")
     ap.add_argument("--out", default=os.path.join(PROJECT, "out", "3d", "preview.html"))
     ap.add_argument("--talk", metavar="FOLDER", help="(for the app) write status.json there after each garment; "
@@ -702,6 +703,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+    print("Measurements: %s" % a.measurements)
     jobs = []
     for g in a.garments or ["tee"]:
         key, _, f = g.partition("@")

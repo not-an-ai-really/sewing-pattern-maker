@@ -7,7 +7,7 @@ layouts, and an illustrated cutting + sewing booklet per garment.
     python tools\\wardrobe.py --only shirt pants       # some garments
     python tools\\wardrobe.py --check                  # seam checks only, no files
 
-Measurements: models\\measurements.json (mm). Output: out\\wardrobe\\ —
+Measurements: the person open in the app (default_measurements). Output: out\\wardrobe\\ —
     index.html                       start here: garments, measurements, how to project
     <garment>\\<garment>.html         the booklet: materials, cut table, cutting layouts,
                                      numbered steps with diagrams
@@ -56,7 +56,10 @@ DPI = 100.0
 def app_data_home():
     """(folder, last person) of the app's own data, when this is the .exe (or the app has
     been used on this computer): Documents\\Sewing Patterns. None when neither is true."""
-    base = os.path.join(os.path.expanduser("~"), "Documents", "Sewing Patterns")
+    docs = os.path.join(os.path.expanduser("~"), "Documents")
+    if not os.path.isdir(docs):                              # as app.data_dir does
+        docs = os.path.expanduser("~")
+    base = os.path.join(docs, "Sewing Patterns")
     if not (getattr(sys, "frozen", False) or os.path.isdir(base)):
         return None, None
     who = None
@@ -69,15 +72,16 @@ def app_data_home():
 
 
 def default_measurements():
-    """The file a command-line tool drafts from when --measurements is not given: the person
-    the app last used (in the .exe), else the repository's models/measurements.json."""
-    if not getattr(sys, "frozen", False):
-        return os.path.join(PROJECT, "models", "measurements.json")
+    """The file a tool drafts from when --measurements is not given: what is typed in the app,
+    for the person it has open, else its Sample woman or Sample man (the app's own order).
+    models/measurements.json only where the app has never been used. Self-tests must name
+    their file: this one changes whenever somebody edits a measurement."""
     base, who = app_data_home()
-    if base and who:
-        p = os.path.join(base, "people", "%s.json" % who)
-        if os.path.exists(p):
-            return p
+    if base:
+        for name in (who, "Sample woman", "Sample man"):
+            p = os.path.join(base, "people", "%s.json" % name)
+            if name and os.path.exists(p):
+                return p
     return os.path.join(PROJECT, "models", "measurements.json")
 
 
@@ -1374,7 +1378,7 @@ def write_index(out_root, garments, m_raw, summaries):
              "<b>chore jacket</b>, <b>work coat</b> &rarr; <b>winter coat</b> (lined) &rarr; <b>sport coat</b> "
              "(make a muslin first).</p>")
     h.append("<h2>Measurements used</h2><div class='note'>Values marked ESTIMATE were derived from height, "
-             "weight, pant size and shirt size. Measure them and edit <code>models/measurements.json</code>, then "
+             "weight, pant size and shirt size. Measure them, type them in on the app's Measurements page, then "
              "run <code>python tools\\wardrobe.py</code> again: every piece, layout and booklet is regenerated.</div>"
              "<table><tr><th>Measurement</th><th>Value</th><th>Source</th></tr>")
     for k, v in m_raw.items():
@@ -1843,7 +1847,8 @@ def main(argv=None):
         raise SystemExit("Cannot read %s: %s" % (args.measurements, ex))
     names = args.only or list(BUILDERS)
     all_ok = True
-    log = ["Sewing Pattern Maker %s" % APP_VERSION]
+    log = ["Sewing Pattern Maker %s" % APP_VERSION, "Measurements: %s" % args.measurements]
+    print(log[-1])
     try:
         width = parse_width(args.width)
         stripes = parse_repeat(args.repeat)

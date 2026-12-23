@@ -3,7 +3,7 @@
 Made-to-measure sewing patterns, drafted by code from a dozen body measurements, and
 three ways to get them onto fabric: **project** them 1:1 onto fabric on the floor,
 **print** them on Letter/A4 pages and tape them together, or trace the 1:1 PNGs any
-other way. Everything is generated from `models/measurements.json`; change a number,
+other way. Everything is generated from the measurements typed in the app; change a number,
 rebuild, and every piece, layout, booklet, PDF and projector frame follows.
 
 ## For friends: the app (no Python needed)
@@ -29,9 +29,10 @@ units, paper, garment selection and projector settings. The pictures and icon ar
 `tools\make_assets.py` (build_exe.bat runs it). Everything goes to
 `Documents\Sewing Patterns\`. The exe also runs the command-line tools:
 `SewingPatternMaker.exe --tool wardrobe|paper|keystone|export|compare|pdfpattern|provenance|drape ...` (with no
-`--measurements` or `--out` it uses the person the app last had open, and their folder under
-`Documents\Sewing Patterns`; from a source checkout the defaults stay `models\measurements.json`
-and `out\wardrobe`).
+`--measurements` it uses the person the app last had open, else the app's Sample woman or Sample
+man, as they are typed in now; the tools in a source checkout do the same, and use
+`models\measurements.json` only where the app has never been used. With no `--out` the exe writes
+to that person's folder under `Documents\Sewing Patterns`, a source checkout to `out\wardrobe`).
 
 ### For friends with a Mac
 
@@ -62,9 +63,9 @@ start out\wardrobe\index.html                   :: booklets: what to buy, how to
 
 | You want to | Edit | Run | You get |
 |---|---|---|---|
-| Patterns for your measurements | `models\measurements.json` (mm; inches × 25.4) | `python tools\wardrobe.py` | `out\wardrobe\<garment>\pieces\*.png` (1:1 pieces), `layout_*.png` (cutting layouts + yardage), `<garment>.html` (booklet), `index.html` |
+| Patterns for your measurements | the app's Measurements page (Sample man, Sample woman or a person you add) | `python tools\wardrobe.py` | `out\wardrobe\<garment>\pieces\*.png` (1:1 pieces), `layout_*.png` (cutting layouts + yardage), `<garment>.html` (booklet), `index.html` |
 | Only some garments | — | `python tools\wardrobe.py --only shirt shorts` | the same, for those garments (the index is only rewritten by a full build) |
-| A wardrobe for another person | copy the json, edit it | `python tools\wardrobe.py --measurements models\maria.json --out out\maria` | a separate output folder |
+| A wardrobe for another person | **New person** in the app, or a json in mm | `python tools\wardrobe.py --measurements models\maria.json --out out\maria` | a separate output folder |
 | Paper patterns to tape together | — | `python tools\paper.py [--only ...] [--paper a4] [--pieces H3 H6] [--no-blanks]` | `out\wardrobe\<garment>\print\<garment>_letter.pdf` |
 | Project onto fabric (level projector) | — | `python tools\keystone.py gauge --span 1200 --w 1920 --h 1080 --out out\gauge.png` then `python tools\keystone.py tile --span 1200 --w 1920 --h 1080 --out out\wardrobe\shirt\frames out\wardrobe\shirt\pieces` | a yardstick gauge sheet, then full-screen frames with inch rulers; show with `python tools\keystone.py show <folder>` |
 | Project with a tilted projector | — | the same with `--sides "s12 s23 s34 s41 d13"` after `keystone.py calibrate W H` | frames corrected for the keystone |
@@ -220,7 +221,7 @@ build of a garment the app offers the compare-with-a-garment-you-own dialog (ski
 a deliberate click, asked once per garment), and the booklet and page 1 say what has been
 checked: measured twice, compared with a garment you own, a fitting muslin.
 
-Thirteen numbers in `models/measurements.json`, all in mm: height, chest, natural waist,
+Thirteen numbers in a person's file (`Documents\Sewing Patterns\people\<name>.json`), all in mm: height, chest, natural waist,
 seat, neck, shoulder (across the back), nape to waist, sleeve (shoulder bone to wrist
 bone), bicep, wrist, pant waist (where the trousers sit), inseam, rise (sitting, side
 waist to the chair). The `_name` entries beside them are notes for you; the tools
@@ -428,7 +429,7 @@ warps a single PNG; see `keystone.py --help`.
 ## Files
 
 ```
-models/measurements.json   your measurements (the only input); sample man/woman beside it
+models/measurements.json   the self-tests' reference body; the stock sample man/woman beside it
 tools/app.py               the windowed app (and the .exe's --tool entry point)
 tools/output_safety.py     the shared output gate: failed checks block output, forced output is stamped
 tools/pipeline.py          one draft -> pieces + booklet + PDF + SVG/DXF (used by the app)

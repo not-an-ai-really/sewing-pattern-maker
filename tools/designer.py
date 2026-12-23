@@ -2,7 +2,7 @@
 """
 designer.py — see a garment's pattern pieces and change the design with the mouse.
 
-    python tools\\designer.py                          # the vest, models\\measurements.json
+    python tools\\designer.py                          # the vest, for the person open in the app
     python tools\\designer.py --garment jacket --measurements "C:\\...\\people\\Jeff.json"
     python tools\\designer.py --selftest               # the editing model, no window
 
@@ -1593,9 +1593,10 @@ def selftest():
 
 
 def main(argv=None):
+    import wardrobe as W
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--garment", default="vest")
-    ap.add_argument("--measurements", default=os.path.join(HERE, "..", "models", "measurements.json"))
+    ap.add_argument("--measurements", default=W.default_measurements())
     ap.add_argument("--dark", action="store_true")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--shot", help=argparse.SUPPRESS)        # test hook: save a screenshot and quit

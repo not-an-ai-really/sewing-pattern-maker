@@ -22,7 +22,7 @@ python tools\pdfpattern.py --selftest || goto fail
 echo === pattern_tool selftest ===
 python tools\pattern_tool.py selftest || goto fail
 echo === wardrobe seam checks ===
-python tools\wardrobe.py --check || goto fail
+python tools\wardrobe.py --check --measurements models\measurements.json || goto fail
 echo === wardrobe seam checks, sample woman + sample man ===
 python tools\wardrobe.py --check --measurements models\womens_sample.json || goto fail
 python tools\wardrobe.py --check --measurements models\mens_sample.json || goto fail

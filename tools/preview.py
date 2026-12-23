@@ -1153,7 +1153,7 @@ if __name__ == "__main__":
     import wardrobe as W
     key = sys.argv[1] if len(sys.argv) > 1 else "vest"
     out = sys.argv[2] if len(sys.argv) > 2 else "preview_%s.png" % key
-    mfile = sys.argv[3] if len(sys.argv) > 3 else os.path.join(HERE, "..", "models", "measurements.json")
+    mfile = sys.argv[3] if len(sys.argv) > 3 else W.default_measurements()
     raw, m = W.load_measurements(mfile)
     render_png(W.build_garment(key, raw, m), out)
     print(out)

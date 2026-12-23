@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import tempfile
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.abspath(os.path.join(HERE, ".."))
@@ -130,6 +131,43 @@ def main():
     check("with an overlocker the steps say overlock, and the one-step foot",
           "overlock" in with_serger.lower() and "one-step buttonhole" in with_serger,
           with_serger[:200])
+
+    # what is typed in the app is the default everywhere
+    with tempfile.TemporaryDirectory() as home:
+        base = os.path.join(home, "Documents", "Sewing Patterns")
+        os.makedirs(os.path.dirname(base))
+        repo = os.path.join(PROJECT, "models", "measurements.json")
+        with mock.patch.dict(os.environ, USERPROFILE=home, HOME=home):
+            never = wardrobe.default_measurements()
+            app.seed_people()
+            first = wardrobe.default_measurements()
+            typed = dict(app.load_person("Sample man"), chest=1104.9, adjust={"sleeve_length": 5},
+                         design={"vest": {}}, _checks={"compared": ["vest"]})
+            app.save_person("Sample man", typed)
+            app.save_settings({"person": "Sample man"})
+            used = wardrobe.default_measurements()
+            copied = app.sample_person(False)[1]
+            app.save_settings({"person": "Somebody deleted"})
+            gone = wardrobe.default_measurements()
+            os.remove(app.person_path("Sample man"))
+            stock = app.sample_person(False)[1]
+            same = [wardrobe.app_data_home()[0] == app.data_dir()]
+        bare = os.path.join(home, "bare")                    # a home without a Documents folder
+        os.makedirs(bare)
+        with mock.patch.dict(os.environ, USERPROFILE=bare, HOME=bare):
+            app.seed_people()
+            same.append(wardrobe.app_data_home()[0] == app.data_dir() == os.path.join(bare, "Sewing Patterns"))
+        people = os.path.join(base, "people")
+        check("the tools draft from the person open in the app, else its sample woman / man",
+              os.path.samefile(os.path.dirname(never), os.path.dirname(repo))
+              and used == os.path.join(people, "Sample man.json")
+              and first == gone == os.path.join(people, "Sample woman.json"), str([never, first, used, gone]))
+        check("the tools look for the app's people where the app keeps them", all(same), str(same))
+        check("a new person from the sample starts from what was typed there, without its corrections, "
+              "designs and checks; from the stock sample when that one was deleted",
+              copied["chest"] == 1104.9 and not {"adjust", "design", "_checks"} & set(copied)
+              and stock["chest"] == json.load(open(os.path.join(PROJECT, "models", "mens_sample.json")))["chest"],
+              str(copied))
 
     issues = app.inline_issues({"chest": 500})
     check("inline check omits missing fields but keeps range errors",

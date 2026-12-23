@@ -14,7 +14,7 @@ step() {
 step "keystone selftest" "$PY" tools/keystone.py selftest
 step "a PDF pattern on the projector: layers, true size through a tilted projector" "$PY" tools/pdfpattern.py --selftest
 step "pattern_tool selftest" "$PY" tools/pattern_tool.py selftest
-step "wardrobe seam checks" "$PY" tools/wardrobe.py --check
+step "wardrobe seam checks" "$PY" tools/wardrobe.py --check --measurements models/measurements.json
 step "wardrobe seam checks, sample woman" "$PY" tools/wardrobe.py --check --measurements models/womens_sample.json
 step "wardrobe seam checks, sample man" "$PY" tools/wardrobe.py --check --measurements models/mens_sample.json
 step "size sweep: ~50 made-up bodies x every garment x fit styles" "$PY" tools/sweep.py

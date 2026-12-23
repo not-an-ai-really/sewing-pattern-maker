@@ -549,6 +549,23 @@ def seed_people():
                 shutil.copy(p, os.path.join(pdir, name + ".json"))
 
 
+def sample_person(women):
+    """-> (name, data): the app's Sample woman / Sample man as typed in now, to start a new person
+    from; the stock sample when that person was deleted or can't be read. Only the measurements
+    and shape: fit corrections, designs and what has been checked belong to the one they were
+    made for."""
+    name = "Sample woman" if women else "Sample man"
+    try:
+        data = load_person(name)
+    except (OSError, ValueError):
+        with open(os.path.join(BUNDLED_MODELS, "womens_sample.json" if women else "mens_sample.json"),
+                  encoding="utf-8") as f:
+            data = json.load(f)
+    for k in ("fit", "adjust", "adjust_garment", "design", "_checks", "_person", "_name"):
+        data.pop(k, None)
+    return name, data
+
+
 def list_people():
     pdir = os.path.join(data_dir(), "people")
     return sorted(os.path.splitext(f)[0] for f in os.listdir(pdir) if f.endswith(".json"))
@@ -1347,8 +1364,9 @@ def gui():
         def create(sample=False):
             if sample:
                 women = kind.get() == "women"
-                shutil.copy(os.path.join(BUNDLED_MODELS, "womens_sample.json" if women else "mens_sample.json"),
-                            person_path(name))
+                if person.get() == ("Sample woman" if women else "Sample man") and not do_save(quiet=True):
+                    return                           # what is typed in the form counts, saved or not
+                save_person(name, sample_person(women)[1])
             else:
                 try:
                     h_mm = float(hgt.get().replace(",", ".")) * (MM_PER_IN if unit.get() == "in" else 10.0)

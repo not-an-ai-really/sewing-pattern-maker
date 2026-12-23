@@ -437,6 +437,7 @@ def main(argv=None):
         raw, m = W.load_measurements(args.measurements)
     except (OSError, ValueError) as ex:
         raise SystemExit("Cannot read %s: %s" % (args.measurements, ex))
+    print("Measurements: %s" % args.measurements)
     names = args.only or list(BUILDERS)
     try:
         issues = fit.validate_measurements(raw, "mm", women=W.has_womens(names) or None,
