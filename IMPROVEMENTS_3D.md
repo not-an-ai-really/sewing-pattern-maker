@@ -45,8 +45,9 @@ of phase 5.
 
 ## Where it stands (2026-12-25)
 
-**Does every garment show in 3D? Not yet: 5 of 23 do, in the app.** Ten more only need their recipe
-(tried on 2026-12-25, not in the app yet), eight need some placing work first: see 3D-13.
+**Does every garment show in 3D? Yes, all 23, in simple form** (since the night of 2026-12-25): body, sleeves,
+legs, bands and cuffs, with their darts sewn and open fronts closed at the centre. What a view leaves
+out (collars, hoods, waistbands, pockets, facings, linings) is named beside it: see 3D-13.
 
 **The two suspect seams.** Both were real, and neither was a mistake in the shape of a pattern piece:
 - *The jacket's facing on the front neck* (164 mm sewn to 104). The step listed the front, the front
@@ -64,7 +65,7 @@ over the button extension beyond the centre front. All in the 3D graph only, all
 fault was in a pattern: the **jeans' pocket facing** was cut straight across where the front has a
 scoop (153 mm sewn to 165). It follows the scoop now.
 
-*Next:* 3D-13, every garment in simple form; then item 30.
+*Next:* item 30, the garment on the body in the design screen.
 
 ## The first drape, end to end (2026-12-22)
 
@@ -566,9 +567,17 @@ and changing a saved fabric changes the next drape.
 **First in simple form** (what covers the body: body, sleeves, legs), so that every garment has a place in
 the design screen; then the details. The view always lists what is left out.
 
+**a, b and c are done (2026-12-25).** `drape.py` cuts the pieces along lines the drafts already have (`Shape.cut`): an
+open front or a back vent at its centre line, a jacket's front also at the roll line, a casing or a band at
+its fold, a dart to its tip, the pocket side piece to the corner it fills. So a recipe is only a cloth and
+where each piece goes, and options (sleeves, collars, buttons or zip) need none of their own: all 297
+combinations of garment, option and sample person mesh and are placed. Drapes of all 23 take 7-27 s, seams
+close within 3 mm (5 for the pajamas' trousers under their top), and the largest and smallest bodies of the
+sweep drape too. New: a layer worn over another (`Over`, the pajama top over its trousers).
+
 | | Garments | What it takes |
 |---|---|---|
-| In the app | T-shirt, sweatshirt, top muslin, trouser muslin, skirt | - |
+| In the app before | T-shirt, sweatshirt, top muslin, trouser muslin, skirt | - |
 | **a.** A recipe is enough | vest, summer jacket, work coat, hooded work coat, winter coat, hoodie, blouse, pull-on pants, trousers, shorts | A line each in `drape.RECIPES`. Tried 2026-12-25: all ten sew shut (under 3 mm), settle in 10-23 s (twelve running at once) and are never more than 2 mm inside the body. The trousers and shorts show a hole at the slant pocket. |
 | **b.** Placing first | jacket, shirt, women's shirt, pajamas | A button front laps: cut each front off at the centre front and pin the two together there. The shirt's yoke is placed by what it is sewn to. |
 | | dress, bodice muslin | The back is two halves joined at the centre back: placed like the two halves of a front. |
@@ -576,7 +585,7 @@ the design screen; then the details. The view always lists what is left out.
 | | sport coat | The side panel between front and back; the two-piece sleeve round the arm; the vent held shut. |
 
 **Then the details**, each for every garment that has it:
-- **c.** *Darts*: a dart's two legs become edges of the mesh, the cloth between them goes, and they are sewn
+- **c.** *Darts* (done): a dart's two legs become edges of the mesh, the cloth between them goes, and they are sewn
   (the fronts of the blouse, dress, women's shirt and bodice muslin; the backs of the trousers, shorts and
   trouser muslin; the jeans' yoke).
 - **d.** *Waists*: the waistband on front + pocket side piece + back with the dart closed (3D-3's open point), which

@@ -28,7 +28,7 @@ In this order. Each step ends with something to use, and each can be stopped aft
 
 | | Step | Item | Size |
 |---|---|---|---|
-| 1 | Every garment in 3D in simple form (body, sleeves, legs) | 3D-13, `IMPROVEMENTS_3D.md` | small for ten garments, medium for the other eight |
+| 1 | Every garment in 3D in simple form (body, sleeves, legs): **done 2026-12-25** | 3D-13, `IMPROVEMENTS_3D.md` | small for ten garments, medium for the other eight |
 | 2 | The design screen shows the flat pieces and the garment on the body, and the cloth follows an edit | 30 | large |
 | 3 | Move a seam on either one | 31 | medium |
 | 4 | Pockets, then buttons, then zips by drag and drop, on either one | 32 | large |

@@ -23,6 +23,7 @@ def _b64(a, kind):
 def _scene(r):
     V, T, N = r["body"]
     return dict(title=r["title"], who=r["who"], pieces=r["pieces"], knit=bool(r["knit"]), belt=bool(r["belt"]), problems=r["problems"],
+                left=", ".join(r.get("left_out") or []),
                 pos=_b64(r["pos"], "<f4"), nor=_b64(r["normal"], "<f4"), flat=_b64(r["flat"], "<f4"),
                 piece=_b64(r["piece"], "<f4"), stretch=_b64(100 * r["stretch"], "<f4"), gap=_b64(r["gap"], "<f4"),
                 tri=_b64(r["tri"], "<u4"), seams=_b64(r["seams"], "<u4"),
@@ -58,7 +59,7 @@ button:focus-visible{outline:2px solid #2d4a6d;outline-offset:2px}
 <div id="legend"><div id="bar"></div><div id="ends"><span id="lo"></span><span id="mid"></span><span id="hi"></span></div></div>
 <h2>View</h2><div class="row" id="views"></div>
 <h2>Show</h2><div class="row" id="shows"></div>
-<p id="warn"></p><p id="belt">The waist edge is held in place, so this can't show it slipping down.</p>
+<p id="warn"></p><p id="left"></p><p id="belt">The waist edge is held in place, so this can't show it slipping down.</p>
 <p>Drag to turn, wheel to zoom, right-drag to move. An early preview: the form's depth and the
 fabric's stretch are estimates, and it has not been checked against a sewn garment.</p></div>
 <script>
@@ -115,7 +116,7 @@ for(const k in views)btn("views",k,false,()=>{[yaw,pitch]=views[k]});
 for(const[k,l]of[["body","Body"],["garment","Garment"],["seams","Seams"],["grid","50 mm grid"]])btn("shows",l,show[k],()=>show[k]=!show[k]);
 $("legend").style.display=mode=="fabric"?"none":"block";const c=mode=="gap"?"#ede0c2,#73b3b8 40%,#244580":"#c73329,#edcc6b 33%,#6ba86b 60%,#3d73b8";
 $("bar").style.background="linear-gradient(to right,"+c+")";const L=mode=="gap"?["touching","25 mm","60 mm away"]:s.knit?["20% stretched","","relaxed"]:["3% stretched","","relaxed"];
-$("lo").textContent=L[0];$("mid").textContent=L[1];$("hi").textContent=L[2];$("belt").style.display=s.belt?"block":"none";$("warn").textContent=s.problems.length?"Check: "+s.problems.join("; ")+".":"";draw()}
+$("lo").textContent=L[0];$("mid").textContent=L[1];$("hi").textContent=L[2];$("belt").style.display=s.belt?"block":"none";$("left").textContent=s.left?"Not shown: "+s.left+".":"";$("warn").textContent=s.problems.length?"Check: "+s.problems.join("; ")+".":"";draw()}
 let drag=null;cv.onpointerdown=e=>{drag=[e.clientX,e.clientY,e.button||e.shiftKey];cv.setPointerCapture(e.pointerId)};cv.onpointerup=()=>drag=null;cv.oncontextmenu=e=>e.preventDefault();
 cv.onpointermove=e=>{if(!drag)return;const x=e.clientX-drag[0],y=e.clientY-drag[1];if(drag[2]){const k=dist/(1.3*cv.clientHeight);pan[0]-=x*k;pan[1]+=y*k}else{yaw-=x*.008;pitch=Math.max(-1.5,Math.min(1.5,pitch+y*.008))}drag[0]=e.clientX;drag[1]=e.clientY;draw()};
 cv.addEventListener("wheel",e=>{e.preventDefault();dist=Math.max(400,Math.min(7000,dist*Math.exp(e.deltaY*.001)));draw()},{passive:false});

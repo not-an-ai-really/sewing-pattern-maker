@@ -184,8 +184,10 @@ class Form:
 
     def _grid(self):
         reach = self.joint + self.axis * (self.arm_len + 160)
-        hi = np.array([reach[0] + 90, self.neck_top + 60, 330.0])
-        lo = np.array([-hi[0], -60.0, -330.0])
+        deep = max(float(np.max(np.abs(t.s[:, 4]) + t.s[:, 2])) for t in (self.torso, self.leg))      # a big belly is deeper than most
+        deep = CELL * math.ceil(max(330.0, deep + 90.0) / CELL)
+        hi = np.array([reach[0] + 90, self.neck_top + 60, deep])
+        lo = np.array([-hi[0], -60.0, -deep])
         self.origin = lo
         n = np.ceil((hi - lo) / CELL).astype(int) + 1
         n[0] |= 1                                        # a column on the centre line

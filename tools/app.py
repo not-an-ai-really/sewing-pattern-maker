@@ -3164,9 +3164,10 @@ def gui():
          "printer margins, blank pages, fabric width, nap layout and SVG/DXF export (with an AAMA / "
          "ASTM pattern DXF for pattern CAD and 3D garment programs). 'Preview fit + "
          "fabric' shows finished measurements and yardage before anything is written. 'See in 3D' sews the "
-         "T-shirt, sweatshirt, A-line skirt or a fitting muslin on a dress form with your measurements and "
-         "opens it in your web browser, to turn round and to see where it is loose or stretched (an early "
-         "preview: a sewn muslin still decides). Long builds show "
+         "chosen garments on a dress form with your measurements and "
+         "opens them in your web browser, to turn round and to see where they are loose or stretched (an early "
+         "preview: it names what it leaves out, such as collars and pockets, and a sewn muslin still decides). "
+         "Long builds show "
          "one garment at a time and a Cancel button. Say what your machine can do beside the fabric "
          "fields (overlocker, coverstitch, one-step or four-step buttonholes) and the steps name one "
          "method instead of 'zigzag or a serger'."),
@@ -3488,9 +3489,9 @@ def gui():
                 until(120)
                 ok_, _, got3 = see3d["last"] or (False, None, None)
                 page_ = os.path.join(out_dir(), "3D preview.html")
-                res_.append(("See in 3D: the T-shirt sewn and shown, the vest named as not in 3D yet, the buttons fit "
+                res_.append(("See in 3D: the T-shirt and the vest sewn and shown, the buttons fit "
                              "(%s)" % ((got3 or {}).get("lines") or (got3, "".join(logbuf)[-400:])),
-                             ok_ and got3.get("shown") == ["tee"] and opened == [page_] and os.path.exists(page_)
+                             ok_ and got3.get("shown") == ["tee", "vest"] and opened == [page_] and os.path.exists(page_)
                              and fits_))
                 do_3d()
                 until(2.5)

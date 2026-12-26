@@ -25,6 +25,7 @@ ships inside the .exe and the Mac app and opens from the Help page. After PyInst
 | `tools/assemble3d.py` | 3D-3 | Chains of pieces ordered by the seams already sewn; collars between their notches; three more checks, found by comparing every seam's two lengths and neighbours. Our own geometry and the app's own notch rules. | 2026-12-25 |
 | `tools/body3d.py` | 3D-5 | The dress form: superellipse sections sized to the measured girths, blended; a first-order distance grid; a surface-nets mesh. Written from scratch. | 2026-12-22 |
 | `tools/drape.py` | 3D-7, 3D-8, 3D-11 | Meshing, placing, sewing and hanging (compliant position based dynamics). Written from scratch from the published method; no other program's code was read. | 2026-12-22 |
+| `tools/drape.py` | 3D-13 | Every garment: cutting a piece along its own drafted lines, side panels, two-piece sleeves, a layer over another (each outer point kept outside the nearest inner one, found over a grid of cells). Our own geometry. | 2026-12-25 |
 | `tools/view3d.py` | 3D-9 | One offline HTML page drawing with the browser's own WebGL 2. No 3D library. | 2026-12-22 |
 
 ## Papers and books

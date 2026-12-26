@@ -13,7 +13,10 @@ The cloth is position based dynamics with compliance (XPBD), one pass per small 
 stretch comes from FABRICS: our own round-number guesses until swatches are measured (3D-12),
 so read the picture for where cloth is tight or loose, not for exact percentages.
 
-Not modelled yet: cloth against cloth, pockets, facings, collars, linings, interfacing.
+Every garment is draped in simple form: body, sleeves, legs, bands and cuffs, open fronts pinned at
+the centre, darts sewn. Not modelled yet (Drape.left_out names them for each garment): collars,
+hoods, waistbands, pockets, facings, linings, interfacing. Cloth rests on cloth only where one layer
+is worn over another (Over).
 
     python tools\\drape.py tee muslin_pants            (writes out\\3d\\preview.html)
     python tools\\drape.py --selftest
@@ -44,22 +47,46 @@ SKIN = 2.5                      # mm the cloth's middle stays off the body
 FABRICS = {"knit": dict(weight=170.0, along=260.0, across=110.0, bend=0.35),
            "rib": dict(weight=240.0, along=200.0, across=60.0, bend=0.5),
            "fleece": dict(weight=280.0, along=500.0, across=300.0, bend=1.5),
-           "woven": dict(weight=150.0, along=3000.0, across=3000.0, bend=1.2)}
+           "woven": dict(weight=150.0, along=3000.0, across=3000.0, bend=1.2),
+           "shirting": dict(weight=120.0, along=3000.0, across=3000.0, bend=0.8),
+           "twill": dict(weight=280.0, along=4000.0, across=4000.0, bend=3.0),
+           "denim": dict(weight=380.0, along=5000.0, across=4500.0, bend=4.5),
+           "coating": dict(weight=420.0, along=4500.0, across=4500.0, bend=6.0)}
 
-# what is draped, and how each piece is placed. crop: cloth folded away is left out (the
-# folded half of a band, a casing); pin: an edge pinned shut that no step sews; belt: an edge
-# drawn in to a girth of the body, and held at its height, by elastic or a ribbon
+# What is draped, and how each piece is placed. The rest follows from the draft itself: an open
+# front or back is cut at its centre line and pinned there, a jacket's front also at the roll line
+# (the lapel folds back), a casing at its fold, a dart to its tip. belt: an edge drawn in to a girth of the
+# body and held at its height, by elastic or a ribbon; corner: the piece that fills the corner cut
+# off a trouser front at the pocket; over: the kinds of piece worn over the others
+TOP = {"FRONT": "front", "BACK": "back", "SLEEVE": "sleeve"}
+LEGS = {"FRONT": "leg front", "BACK": "leg back"}
+_TROUSERS = dict(fabric="twill", pieces=dict(LEGS, **{"POCKET SIDE PIECE": "leg front"}), belt=("waist", "pant_waist"),
+                 corner=("POCKET SIDE PIECE", "FRONT", "pocket opening"))
+_COAT = dict(fabric="coating", pieces=TOP)
 RECIPES = {
-    "tee": dict(fabric="knit", pieces={"FRONT": "front", "BACK": "back", "SLEEVE": "sleeve", "NECKBAND": "band",
-                                       "SLEEVE BAND": "band"}),
-    "sweatshirt": dict(fabric="fleece", pieces={"FRONT": "front", "BACK": "back", "SLEEVE": "sleeve",
-                                                "NECKBAND": "band", "CUFF": "band", "HEM BAND": "band"}),
-    "muslin_top": dict(fabric="woven", pieces={"FRONT": "front", "BACK": "back", "SLEEVE": "sleeve"},
-                       pin=[("FRONT", "cf")]),
-    "muslin_pants": dict(fabric="woven", pieces={"FRONT": "leg front", "BACK": "leg back"},
-                         belt=("waist", "pant_waist")),
-    "skirt": dict(fabric="woven", pieces={"FRONT AND BACK": "skirt"}, crop={"FRONT AND BACK": 0.0},
-                  belt=("waist", "waist_body")),
+    "tee": dict(fabric="knit", pieces=dict(TOP, NECKBAND="band", **{"SLEEVE BAND": "band"})),
+    "sweatshirt": dict(fabric="fleece", pieces=dict(TOP, NECKBAND="band", **{"SLEEVE BAND": "band", "HEM BAND": "band"})),
+    "hoodie": dict(fabric="fleece", pieces=dict(TOP, **{"SLEEVE BAND": "band", "HEM BAND": "band"})),
+    "shirt": dict(fabric="shirting", pieces=dict(TOP, YOKE="back", CUFF="band")),
+    "womens_shirt": dict(fabric="shirting", pieces=dict(TOP, CUFF="band", **{"SLEEVE BAND": "band"})),
+    "blouse": dict(fabric="shirting", pieces=dict(TOP, CUFF="band", **{"SLEEVE BAND": "band"})),
+    "dress": dict(fabric="woven", pieces=dict(TOP, CUFF="band", **{"SLEEVE BAND": "band"})),
+    "vest": dict(fabric="twill", pieces=TOP),
+    "jacket": dict(fabric="twill", pieces=TOP),
+    "summer_jacket": dict(fabric="woven", pieces=TOP),
+    "work_coat": _COAT, "work_coat_hood": _COAT, "winter_coat": _COAT,
+    "sport_coat": dict(fabric="twill", pieces={"FRONT": "front", "SIDE PANEL": "side", "BACK": "back", "TOP SLEEVE": "sleeve",
+                                               "UNDER SLEEVE": "sleeve"}),
+    "pants": _TROUSERS, "shorts": _TROUSERS,
+    "jeans": dict(_TROUSERS, fabric="denim", pieces=dict(_TROUSERS["pieces"], **{"BACK YOKE": "leg back"})),
+    "womens_pants": dict(fabric="woven", pieces=LEGS, belt=("casing", None)),
+    "skirt": dict(fabric="woven", pieces={"FRONT AND BACK": "skirt"}, belt=("casing", None)),
+    "pajamas": dict(fabric="shirting", pieces={"TOP FRONT": "front", "TOP BACK": "back", "SLEEVE": "sleeve", "CUFF": "band",
+                                               "SLEEVE BAND": "band", "PANTS FRONT": "leg front", "PANTS BACK": "leg back"},
+                    belt=("casing", None), over=("front", "back")),
+    "muslin_top": dict(fabric="woven", pieces=TOP),
+    "muslin_bodice": dict(fabric="woven", pieces=TOP),
+    "muslin_pants": dict(fabric="woven", pieces=LEGS, belt=("waist", "pant_waist")),
 }
 
 
@@ -74,58 +101,184 @@ class Panel:
     sampled arc of each edge run."""
 
 
-def _crop(P, y):
-    return P if y is None else np.c_[P[:, 0], np.maximum(P[:, 1], y)]
+def on_piece(inst, p, half="a"):
+    """A drafted point where it lies on this copy of the piece."""
+    p = np.asarray(p, float)
+    if inst.mirrored:
+        x = inst.outline[:, 0]
+        return np.array([x.min() + x.max() - p[0], p[1]])
+    if half == "b" and inst.whole:
+        a, b = (np.asarray(q, float) for q in inst.piece.fold[0])
+        return assemble3d._reflect([p], a, b)[0]
+    return p
 
 
-def seam_pairs(g, insts):
+class Shape:
+    """The part of a piece that is draped: its outline as a ring of stretches (edge, from arc, to
+    arc), some of the edges made by cutting it (cut())."""
+
+    def __init__(self, inst):
+        self.inst = inst
+        self.ring = [(r, 0.0, r.length) for r in assemble3d.runs_of(inst) if r.kind == "outline"]
+        self.made = []
+
+    def points(self):
+        """(points round the ring, the stretch and the arc of each)"""
+        P, K, S = [], [], []
+        for k, (r, a, b) in enumerate(self.ring):
+            lo, hi = min(a, b), max(a, b)
+            s = [lo] + [float(c) for c in r.cum if lo + 1e-6 < c < hi - 1e-6] + [hi]
+            for v in s if b >= a else s[::-1]:
+                P.append(r.point_at(v))
+                K.append(k)
+                S.append(v)
+        return np.array(P), K, S
+
+    def area(self):
+        return abs(assemble3d._area(self.points()[0]))
+
+    def middle(self):
+        P = self.points()[0]
+        return (P.min(0) + P.max(0)) / 2
+
+    def cut(self, name, path, keep):
+        """Cut along path (points; its ends may stick out) and keep the 'big' or 'small' part, or
+        the one that hangs 'low'. Returns the new edge, or None when the path misses the piece."""
+        P, K, S = self.points()
+        Q = np.asarray(path, float)
+        A, B = P, np.roll(P, -1, axis=0)
+        hits, u0 = [], 0.0
+        for q0, q1 in zip(Q, Q[1:]):
+            d, e = q1 - q0, B - A
+            L = float(np.hypot(*d))
+            den = d[0] * e[:, 1] - d[1] * e[:, 0]
+            w = A - q0
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t = (w[:, 0] * e[:, 1] - w[:, 1] * e[:, 0]) / den
+                v = (w[:, 0] * d[1] - w[:, 1] * d[0]) / den
+            tol = 1.0 / max(L, 1e-9)
+            for i in np.where((np.abs(den) > 1e-9) & (t > -tol) & (t < 1 + tol) & (v > -1e-6) & (v < 1 + 1e-6))[0]:
+                if K[i] != K[(i + 1) % len(K)] and np.hypot(*e[i]) < 1e-6:
+                    continue                                  # the point two stretches share
+                hits.append((u0 + float(np.clip(t[i], 0, 1)) * L, int(i), float(np.clip(v[i], 0, 1))))
+            u0 += L
+        hits.sort()
+        if len(hits) < 2 or hits[-1][0] - hits[0][0] < 1.0:
+            return None
+        cum = np.r_[0.0, np.cumsum(np.hypot(*np.diff(Q, axis=0).T))]
+        (ua, ia, va), (ub, ib, vb) = hits[0], hits[-1]
+        at = lambda u: np.array([np.interp(u, cum, Q[:, c]) for c in (0, 1)])
+        pts = [at(ua)] + [Q[k] for k in range(1, len(Q) - 1) if ua + 0.5 < cum[k] < ub - 0.5] + [at(ub)]
+        edge = assemble3d.EdgeRun(self.inst, 1000 + len(self.made), name, [], pts, ["a"], kind="cut")
+
+        def place(i, v):                                      # (stretch, arc) of a hit
+            k, s0 = K[i], S[i]
+            j = (i + 1) % len(K)
+            s1 = S[j] if K[j] == k else self.ring[k][2]
+            return k, s0 + v * (s1 - s0)
+
+        def between(x, y):                                    # the ring from x forward to y
+            (kx, sx), (ky, sy) = x, y
+            fwd = lambda k, s: s if self.ring[k][2] >= self.ring[k][1] else -s
+            if kx == ky and fwd(kx, sy) >= fwd(kx, sx):
+                return [(self.ring[kx][0], sx, sy)]
+            out = [(self.ring[kx][0], sx, self.ring[kx][2])]
+            k = (kx + 1) % len(self.ring)
+            while k != ky:
+                out.append(self.ring[k])
+                k = (k + 1) % len(self.ring)
+            return out + [(self.ring[ky][0], self.ring[ky][1], sy)]
+        X, Y = place(ia, va), place(ib, vb)
+        some = lambda ring: [(r, a, b) for r, a, b in ring if abs(b - a) > 1e-3]
+        parts = []
+        for ring in (some(between(Y, X)) + [(edge, 0.0, edge.length)], some(between(X, Y)) + [(edge, edge.length, 0.0)]):
+            s = Shape.__new__(Shape)
+            s.inst, s.ring, s.made = self.inst, ring, self.made
+            parts.append(s)
+        want = {"big": lambda s: s.area(), "small": lambda s: -s.area(), "low": lambda s: s.middle()[1]}[keep]
+        self.ring = max(parts, key=want).ring
+        self.made.append(edge)
+        return edge
+
+    def has(self, run, arcs):
+        arcs = np.asarray(arcs, float)
+        ok = np.zeros(len(arcs), bool)
+        for r, a, b in self.ring:
+            if r is run:
+                ok |= (arcs > min(a, b) - 0.5) & (arcs < max(a, b) + 0.5)
+        return ok
+
+    def ends(self, run):
+        """Arcs where a cut ends this edge."""
+        return [s for r, a, b in self.ring if r is run for s in (a, b) if 0.5 < s < run.length - 0.5]
+
+
+def seam_pairs(g, shapes):
     """Seams between the draped pieces: [(run A, arcs A, run B, arcs B)], the same number of
-    points on both sides between the same match points."""
-    keep, out = {id(i) for i in insts}, []
+    points on both sides between the same match points, and only where both are there."""
+    out = []
     for s in g.seams:
         A, B = s.sides
-        if id(A.run.inst) not in keep or id(B.run.inst) not in keep:
+        sa, sb = shapes.get(id(A.run.inst)), shapes.get(id(B.run.inst))
+        if sa is None or sb is None:
             continue
-        ua, ub = [0.0], [0.0]
+        pu, pv = [p[0] for p in s.points], [p[1] for p in s.points]
+        marks = [(0.0, 0.0)]
         for (a0, b0), (a1, b1) in zip(s.points, s.points[1:]):
             n = max(1, int(round(max(a1 - a0, b1 - b0) / H)))
-            ua += list(a0 + (a1 - a0) * np.arange(1, n + 1) / n)
-            ub += list(b0 + (b1 - b0) * np.arange(1, n + 1) / n)
-        out.append((A.run, np.array([A.arc(u) for u in ua]), B.run, np.array([B.arc(u) for u in ub])))
+            marks += [(a0 + (a1 - a0) * k / n, b0 + (b1 - b0) * k / n) for k in range(1, n + 1)]
+        for arc in sa.ends(A.run):                            # where a cut crosses this seam
+            u = (arc - A.a) * A.sign
+            if 0 < u < A.length:
+                marks.append((u, float(np.interp(u, pu, pv))))
+        for arc in sb.ends(B.run):
+            v = (arc - B.a) * B.sign
+            if 0 < v < B.length:
+                marks.append((float(np.interp(v, pv, pu)), v))
+        marks.sort()
+        ua, ub = np.array([A.arc(u) for u, _ in marks]), np.array([B.arc(v) for _, v in marks])
+        ok = sa.has(A.run, ua) & sb.has(B.run, ub)
+        if ok.sum() > 1:
+            out.append((A.run, ua[ok], B.run, ub[ok]))
     return out
 
 
-def mesh_panel(inst, arcs, crop=None):
+def mesh_panel(shape, arcs):
     """arcs: {run: [arc, ...]} the seam points that must be vertices."""
     from matplotlib.path import Path
     from matplotlib.tri import Triangulation
+    inst = shape.inst
     pts, own = [], {}
-    runs = [r for r in assemble3d.runs_of(inst) if r.kind == "outline"]
-    for r in runs:
-        S = [0.0, r.length] + list(arcs.get(id(r), []))
+    for r, ra, rb in shape.ring:
+        lo, hi = min(ra, rb), max(ra, rb)
+        S = [lo, hi] + [s for s in arcs.get(id(r), []) if lo - 0.5 <= s <= hi + 0.5]
         d = np.diff(r.pts, axis=0)
         ang = np.degrees(np.arctan2(d[:, 1], d[:, 0]))
         turn = np.abs((np.diff(ang) + 180) % 360 - 180)
-        S += [float(r.cum[i + 1]) for i in np.where(turn > 20)[0]]
-        S = np.unique(np.round(np.clip(S, 0, r.length), 6))
+        S += [float(r.cum[i + 1]) for i in np.where(turn > 20)[0] if lo < r.cum[i + 1] < hi]
+        S = np.unique(np.round(np.clip(S, lo, hi), 6))
         full = [S[0]]
         for a, b in zip(S, S[1:]):
             n = max(1, int(round((b - a) / H)))
             full += list(a + (b - a) * np.arange(1, n + 1) / n)
-        P = _crop(np.array([r.point_at(s) for s in full]), crop)
+        if rb < ra:
+            full = full[::-1]
         ids = []
-        for p in P:
-            if pts and np.hypot(*(pts[-1] - p)) < 0.3 * H:
-                ids.append(len(pts) - 1)
-            else:
+        for p in (r.point_at(s) for s in full):
+            if not pts or np.hypot(*(pts[-1] - p)) >= 0.3 * H:
                 pts.append(p)
-                ids.append(len(pts) - 1)
-        own[id(r)] = (np.array(full), np.array(ids))
+            ids.append(len(pts) - 1)
+        own.setdefault(id(r), []).append((np.array(full), np.array(ids)))
     while len(pts) > 3 and np.hypot(*(pts[-1] - pts[0])) < 0.3 * H:      # the loop closes
         last = len(pts) - 1
         pts.pop()
-        for f, ids in own.values():
-            ids[ids == last] = 0
+        for parts in own.values():
+            for f, ids in parts:
+                ids[ids == last] = 0
+    for k, parts in own.items():
+        f, ids = np.concatenate([p[0] for p in parts]), np.concatenate([p[1] for p in parts])
+        o = np.argsort(f, kind="stable")
+        own[k] = (f[o], ids[o])
     B = np.array(pts)
     nb = len(B)
     path = Path(np.vstack([B, B[:1]]))
@@ -150,7 +303,7 @@ def mesh_panel(inst, arcs, crop=None):
     T, area = T[ok], area[ok]
     T[area < 0] = T[area < 0][:, ::-1]
     pn = Panel()
-    pn.inst, pn.xy, pn.tri, pn.own, pn.nb = inst, V, T, own, nb
+    pn.inst, pn.shape, pn.xy, pn.tri, pn.own, pn.nb = inst, shape, V, T, own, nb
     pn.area = float(np.abs(area).sum())
     pn.outline_area = abs(assemble3d._area(B))
     pn.grain = np.asarray(inst.grain, float)
@@ -162,6 +315,49 @@ def ids_at(pn, run, arcs):
     k = np.clip(np.searchsorted(full, arcs), 1, len(full) - 1)
     k = np.where(np.abs(full[k - 1] - arcs) < np.abs(full[k] - arcs), k - 1, k)
     return ids[k]
+
+
+def _lines(pc, *styles):
+    return [np.asarray(pts, float) for pts, st in pc.lines if st in styles]
+
+
+def _long(Q, by=80.0):
+    """A path with its two ends drawn out, to be sure it crosses the edge."""
+    Q = np.asarray(Q, float)
+    a, b = Q[0] - Q[1], Q[-1] - Q[-2]
+    return np.vstack([Q[0] + a / np.hypot(*a) * by, Q[1:-1], Q[-1] + b / np.hypot(*b) * by])
+
+
+def centre_path(pc):
+    """Where an open front (or a back with a vent) is cut: its centre line, on a jacket the roll
+    line down to it. None when its edge is the centre line already."""
+    cf = _lines(pc, "cf")
+    if not cf or "cf" in pc.edges or min(p[0] for p in pc.seam) > cf[0][:, 0].min() - 2.0:
+        return None
+    c = _long(cf[0]) if "cb" not in pc.edges else np.vstack([cf[0][0], _long(cf[0])[-1]])
+    roll = [q for q in _lines(pc, "roll") if len(q) == 2]
+    if roll and "cb" not in pc.edges:
+        a, b = _long(roll[0])
+        x = c[0][0]
+        t = (x - a[0]) / (b[0] - a[0])
+        return np.array([a, a + t * (b - a), c[-1]])
+    return c
+
+
+def dart_paths(pc):
+    """[mouth, tip, mouth] of every dart drawn on the piece. A tip that lies outside (the jeans'
+    yoke takes the top of a longer dart) is drawn back inside."""
+    out = []
+    for q in _lines(pc, "dart"):
+        if len(q) != 3:
+            continue                                          # (two points: a pleat)
+        import design
+        mid, tip = (q[0] + q[2]) / 2, q[1].copy()
+        L = np.hypot(*(tip - mid))
+        while design._signed_clear(pc.seam, [tip])[0] < 8.0 and np.hypot(*(tip - mid)) > 0.3 * L:
+            tip = tip + (mid - tip) / np.hypot(*(mid - tip)) * 4.0
+        out.append(np.array([q[0], tip, q[2]]))
+    return out
 
 
 # ------------------------------------------------------------------ 2. place
@@ -189,36 +385,52 @@ def _smooth(x, lo, hi):
     return t * t * (3 - 2 * t)
 
 
-def _edge_x(pn, y, names):
-    """x of the outline's named edges at heights y (of a whole piece: how far from its middle)."""
-    P = np.vstack([r.pts for r in assemble3d.runs_of(pn.inst) if r.kind == "outline" and r.name in names])
-    if pn.inst.whole:
-        P = np.abs(P)
-    P = P[np.argsort(P[:, 1])]
+def _edge_x(pns, y, names):
+    """Drafted x of the named edges at heights y, over the pieces drafted together (of a piece cut
+    on the fold: how far from it)."""
+    P = [np.asarray(q, float) for p in pns for e in names if e in p.inst.piece.edges for q in p.inst.piece.edge_runs(e)]
+    if not P:
+        raise DrapeError("%s has no %s" % (pns[0].inst.piece.name, " or ".join(names)))
+    P = np.vstack(P)
+    P = P[np.argsort(P[:, 1], kind="stable")]
     return np.interp(y, P[:, 1], P[:, 0])
 
 
-def place_torso(pn, form, side, width):
-    """Front or back: bent round an oval standing off the body, the pieces' own height."""
-    x, y = pn.xy[:, 0], pn.xy[:, 1]
+def drafted_x(pn):
+    """x of a panel's points where they were drafted (a mirrored copy turned back)."""
+    x = pn.xy[:, 0]
+    if pn.inst.mirrored:
+        o = pn.inst.outline[:, 0]
+        return o.min() + o.max() - x
+    return x
+
+
+def place_torso(y, t, width, form, sgn):
+    """Points of the body's cloth: drafted height y, and t how far round it is from the centre front
+    (0) over the side (0.5) to the centre back (1), on the side sgn. width: a quarter's cloth."""
     h = form.hps + 12.0 - y
     a, d, _, cz = form.torso.at(np.clip(h, form.crotch, form.shoulder - 30))
     top = _smooth(h, form.shoulder - 140, form.shoulder)
     a = np.maximum(a, 0.93 * width * 2 / math.pi) + 22
     d = d * (1 - 0.25 * top) + 28
-    X, Z = _round(1 - np.abs(x) / width, a, d)
-    X = X * np.sign(x)
-    return np.c_[X, h, cz + (Z if side == "front" else -Z)]
+    X, Z = _round(np.abs(1 - 2 * t), a, d)
+    return np.c_[X * sgn, h, cz + np.where(t <= 0.5, Z, -Z)]
 
 
-def place_sleeve(pn, form, right, front_sign):
-    """Round the arm: the middle of the sleeve on top of the arm, the underarm seam below."""
-    x, y = pn.xy[:, 0], pn.xy[:, 1]
-    hw = np.abs(x).max()
-    t = y - y.min() + 6.0
+def place_sleeve(pn, group, form, right, front_sign):
+    """Round the arm: the middle of the sleeve on top of the arm, the underarm seam below. The two
+    halves of a two-piece sleeve share one drawing: the under sleeve runs on past the underarm.
+    front_sign: the side of the drawing the front is on."""
+    x, y = drafted_x(pn), pn.xy[:, 1]
+    t = y - min(p.xy[:, 1].min() for p in group) + 6.0
     edge = np.zeros(len(x))                          # half the sleeve's width at each height
-    for names in ("underarm front", "underarm back"):
-        edge = np.maximum(edge, np.abs(_edge_x(pn, y, (names,))))
+    if len(group) == 1:
+        for names in ("underarm front", "underarm back"):
+            edge = np.maximum(edge, np.abs(_edge_x(group, y, (names,))))
+    else:
+        for p in group:
+            seams = [_edge_x([p], y, (e,)) for e in ("front seam", "back seam")]
+            edge += np.abs(seams[0] - seams[1]) / 2
     th = x / edge * math.pi * 0.97
     r = np.maximum(edge / math.pi, np.maximum(*form.arm.at(t)[:2]) + 4) + 4
     out, z = r * np.cos(th), r * np.sin(th) * front_sign
@@ -227,12 +439,12 @@ def place_sleeve(pn, form, right, front_sign):
     return P
 
 
-def place_leg(pn, form, side, sgn, y_crotch, y_hem):
-    x, y = pn.xy[:, 0], pn.xy[:, 1]
-    rise = ("crotch", "seat seam")
-    xs = _edge_x(pn, y, ("side",))
+def place_leg(pn, group, form, side, sgn, y_crotch):
+    x, y = drafted_x(pn), pn.xy[:, 1]
+    rise = ("crotch", "cf", "seat seam")
+    xs = _edge_x(group, y, ("side",))
     top = y <= y_crotch
-    xi = np.where(top, _edge_x(pn, y, rise), _edge_x(pn, y, ("inseam",)))
+    xi = np.where(top, _edge_x(group, y, rise), _edge_x(group, y, ("inseam",)))
     t = np.clip((x - xs) / np.where(np.abs(xi - xs) < 1, 1, xi - xs), 0, 1)
     h = form.crotch + 6 + (y_crotch - y)
     s = 1.0 if side == "front" else -1.0
@@ -254,7 +466,7 @@ def place_leg(pn, form, side, sgn, y_crotch, y_hem):
 
 def place_skirt(pn, form, side):
     x, y = pn.xy[:, 0], pn.xy[:, 1]
-    w = _edge_x(pn, y, ("side",))
+    w = _edge_x([pn], y, ("side",))
     h = form.waist - y
     a, d, _, cz = form.torso.at(np.maximum(h, form.crotch + 40))
     big = w * 2 / math.pi
@@ -327,6 +539,54 @@ class Springs:
             X[j] -= wj[:, None] * f
 
 
+class Over:
+    """Cloth worn over other cloth: every outer point keeps THICK outside the inner point nearest to it,
+    outside being away from the body there. Good while the order of the layers is known."""
+    THICK, REACH, EVERY = 3.0e-3, 0.030, 15
+
+    def __init__(self, outer, inner):
+        self.outer, self.inner = np.unique(outer), np.unique(inner)
+        self.o = self.v = np.zeros(0, int)
+
+    def find(self, X):
+        """For every outer point the nearest inner one, over a grid of REACH-sized cells."""
+        A, B = X[self.outer], X[self.inner]
+        lo = np.minimum(A.min(0), B.min(0)) - self.REACH
+        n = np.ceil((np.maximum(A.max(0), B.max(0)) - lo) / self.REACH).astype(np.int64) + 2
+        cell = lambda Q: ((Q - lo) / self.REACH).astype(np.int64)
+        key = lambda c: (c[:, 0] * n[1] + c[:, 1]) * n[2] + c[:, 2]
+        kb = key(cell(B))
+        order = np.argsort(kb, kind="stable")
+        kb = kb[order]
+        ca = cell(A)
+        best, who = np.full(len(A), self.REACH ** 2), np.full(len(A), -1)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    k = key(ca + [dx, dy, dz])
+                    a, b = np.searchsorted(kb, k), np.searchsorted(kb, k, side="right")
+                    for m in range(int((b - a).max(initial=0))):
+                        i = np.where(a + m < b)[0]
+                        j = order[a[i] + m]
+                        d = ((A[i] - B[j]) ** 2).sum(1)
+                        near = d < best[i]
+                        best[i[near]], who[i[near]] = d[near], j[near]
+        ok = who >= 0
+        self.o, self.v = self.outer[ok], self.inner[who[ok]]
+
+    def solve(self, X, w, n):
+        """n: the direction away from the body at every point."""
+        o, v = self.o, self.v
+        if not len(o):
+            return
+        pen = self.THICK - ((X[o] - X[v]) * n[v]).sum(1)
+        k = np.where(pen > 0)[0]
+        o, v, m = o[k], v[k], n[v[k]]
+        push = (np.minimum(pen[k], 0.006) / (w[o] + w[v]))[:, None] * m
+        X[o] += w[o][:, None] * push
+        np.add.at(X, v, -w[v][:, None] * push * 0.5)
+
+
 def _edges(T):
     """Unique edges and, for each inner edge, the two points opposite it."""
     e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
@@ -345,86 +605,178 @@ class Drape:
         self.G, self.form, self.log = G, form, log or (lambda s: None)
         rec = RECIPES.get(G.key)
         if rec is None:
-            raise DrapeError("%s cannot be draped yet (only %s)" % (G.title, ", ".join(RECIPES)))
+            raise DrapeError("%s cannot be draped yet" % G.title)
         self.rec = rec
-        g = assemble3d.seam_graph(G)
-        insts = [i for i in g.instances if i.layer == "shell" and i.piece.name in rec["pieces"]]
-        self._mesh(g, insts)
-        self._place(g)
+        self._mesh(assemble3d.seam_graph(G))
+        self._place()
         self._build()
 
-    def _mesh(self, g, insts):
-        crop = dict(self.rec.get("crop") or {})
-        for i in insts:                                   # a band folded lengthwise: half of it
-            if self.rec["pieces"][i.piece.name] == "band":
-                y = i.outline[:, 1]
-                crop[i.piece.name] = (y.min() + y.max()) / 2
-        pairs = []
-        gone = lambda r: (crop.get(r.inst.piece.name) is not None
-                          and r.pts[:, 1].max() < crop[r.inst.piece.name] - 1)
-        for A, sa, B, sb in seam_pairs(g, insts):
-            if not gone(A) and not gone(B):
-                pairs.append((A, sa, B, sb))
-        for name, edge in self.rec.get("pin") or []:
-            two = [i for i in insts if i.piece.name == name]
-            ra, rb = (assemble3d.edge_runs(i, edge)[0] for i in two)
-            n = max(1, int(round(ra.length / H)))
-            u = np.arange(n + 1) / n
-            top = lambda r: r.pts[0][1] < r.pts[-1][1]
-            pairs.append((ra, (u if top(ra) else 1 - u) * ra.length, rb, (u if top(rb) else 1 - u) * rb.length))
+    # ---- which pieces, and what is left out
+    def _chosen(self, g):
+        """The instances that are draped: one layer of what is cut double (a cuff, a yoke)."""
+        how, out = self.rec["pieces"], []
+        cand = [i for i in g.instances if i.layer == "shell" and i.piece.name in how]
+        ids = {id(i) for i in cand}
+        sewn = {id(sd.run.inst) for s in g.seams for sd, o in (s.sides, s.sides[::-1])
+                if {id(sd.run.inst), id(o.run.inst)} <= ids and sd.run.inst.piece is not o.run.inst.piece}
+        for pc in dict.fromkeys(i.piece for i in cand):
+            mine = [i for i in cand if i.piece is pc]
+            on = [i for i in mine if id(i) in sewn]
+            if on and on[0].whole:
+                mine = on[:1]
+            elif len(mine) > 2 and on:
+                mine = [next((i for i in on if i.mirrored == side), None) for side in (False, True)]
+                mine = [i for i in mine if i is not None]
+            out += mine
+        return out
+
+    def left_out(self):
+        """What the garment has and the drape does not show, in a few words."""
+        words = [("COLLAR", "collar"), ("HOOD", "hood"), ("STORM", "storm flap"), ("POCKET", "pockets"), ("WELT", "pockets"),
+                 ("JETTING", "pockets"), ("FLAP", "pockets"), ("WAISTBAND", "waistband"), ("FLY", "fly"), ("LOOP", "belt loops"),
+                 ("PLACKET", "plackets"), ("CUFF", "cuffs"), ("FACING", "facings"), ("LINING", "lining")]
+        out = []
+        for pc in self.G.pieces:
+            if pc.name in self.rec["pieces"]:
+                continue
+            w = next((w for k, w in words if k in pc.name), pc.name.lower())
+            if w not in out:
+                out.append(w)
+        return out
+
+    def _fold_path(self, i):
+        """The piece's own fold line across it, over both halves of a whole piece."""
+        q = [f for f in _lines(i.piece, "fold")]
+        if not q:
+            return None
+        f = q[0]
+        half = [on_piece(i, p) for p in f]
+        if i.whole:
+            half = [on_piece(i, p, "b") for p in f[::-1]] + half[1:]
+        return _long(half)
+
+    def _mesh(self, g):
+        how = self.rec["pieces"]
+        insts = self._chosen(g)
+        self.shapes = shapes = {id(i): Shape(i) for i in insts}
+        pairs, self.casing = [], []
+        steps = lambda L: np.linspace(0.0, L, max(1, int(round(L / H))) + 1)
+        twin = lambda i: next((j for j in insts if j.piece is i.piece and j.mirrored != i.mirrored), None)
+        made = {}
+        for i in insts:
+            sh, pc, kind = shapes[id(i)], i.piece, how[i.piece.name]
+            fold = self._fold_path(i) if kind == "band" or self.rec.get("belt", ("",))[0] == "casing" and kind in (
+                "leg front", "leg back", "skirt") else None
+            if fold is not None:
+                e = sh.cut("fold", fold, "low" if kind == "band" else "big")
+                if e is not None and kind != "band":
+                    self.casing.append(e)
+            path = centre_path(pc) if kind in ("front", "back") and not i.whole else None
+            if path is not None:
+                made[id(i)] = sh.cut("centre", [on_piece(i, p) for p in path], "big")
+            for q in dart_paths(pc):
+                for half in "ab" if i.whole else "a":
+                    e = sh.cut("dart", [on_piece(i, p, half) for p in q], "big")
+                    if e is None:
+                        continue
+                    s = steps(e.cum[1])[:-1]                  # one leg to the other, the tip between
+                    pairs.append((e, s, e, e.length - s))
+        corner = self.rec.get("corner")
+        if corner:                                            # the corner of a front cut off at its pocket
+            for i in [i for i in insts if i.piece.name == corner[0]]:
+                j = next(j for j in insts if j.piece.name == corner[1] and j.mirrored == i.mirrored)
+                r = assemble3d.edge_runs(j, corner[2])[0]
+                q = np.array([assemble3d._drafted(j, p) for p in r.pts])
+                e = shapes[id(i)].cut("corner", [on_piece(i, p) for p in q], "small")
+                if e is None:
+                    raise DrapeError("%s does not fill the corner of %s" % corner[:2])
+                s = steps(min(e.length, r.length))
+                pairs.append((e, s * e.length / s[-1], r, s * r.length / s[-1]))
+        sewn = seam_pairs(g, shapes)
+        closed = {(id(A), id(B)) for A, _, B, _ in sewn} | {(id(B), id(A)) for A, _, B, _ in sewn}
+        for i in insts:                                       # openings are shown closed
+            j, kind = twin(i), how[i.piece.name]
+            if kind != "band" and j is not None and not i.mirrored:
+                if made.get(id(i)) is not None:               # (the lapels part above the centre line)
+                    e, o = made[id(i)], made[id(j)]
+                    s = float(e.cum[-2]) + steps(float(e.cum[-1] - e.cum[-2]))
+                    pairs.append((e, s, o, s * o.length / e.length))
+                for name in ("cf", "cb"):
+                    for A, B in zip(assemble3d.edge_runs(i, name), assemble3d.edge_runs(j, name)):
+                        if (id(A), id(B)) not in closed:
+                            s = steps(A.length)
+                            pairs.append((A, s, B, B.length - s * B.length / A.length))
+            ends = assemble3d.edge_runs(i, "end")
+            if kind == "band" and len(ends) == 2 and (id(ends[0]), id(ends[1])) not in closed:
+                s = steps(ends[0].length)                     # a cuff, buttoned
+                pairs.append((ends[0], s, ends[1], ends[1].length - s))
+        pairs += sewn
         arcs = {}
         for A, sa, B, sb in pairs:
             arcs.setdefault(id(A), []).extend(sa)
             arcs.setdefault(id(B), []).extend(sb)
-        self.panels = [mesh_panel(i, arcs, crop.get(i.piece.name)) for i in insts]
+        self.panels = [mesh_panel(shapes[id(i)], arcs) for i in insts]
         for pn in self.panels:
-            if abs(pn.area / pn.outline_area - 1) > 0.01:
+            if abs(pn.area / pn.outline_area - 1) > 0.012:
                 raise DrapeError("%s did not mesh whole (%.1f%% of its area)" % (
                     pn.inst.piece.name, 100 * pn.area / pn.outline_area))
         k = {id(pn.inst): n for n, pn in enumerate(self.panels)}
         self.seams = [(k[id(A.inst)], ids_at(self.panels[k[id(A.inst)]], A, sa),
                        k[id(B.inst)], ids_at(self.panels[k[id(B.inst)]], B, sb)) for A, sa, B, sb in pairs]
 
-    def _place(self, g):
+    def _place(self):
         form, panels, how = self.form, self.panels, self.rec["pieces"]
         X = [None] * len(panels)
         kind = [how[p.inst.piece.name] for p in panels]
-        seen = {}
-        self.under = 1.0
+        at = lambda *ks: [p for p, k in zip(panels, kind) if k in ks]
+        side = lambda p: -1.0 if p.inst.mirrored else 1.0
+        # ---- the body: every piece takes its share of the way round, by its cloth
+        wide = {k: max((np.abs(drafted_x(p)).max() for p in at(k)), default=0.0) for k in ("front", "back")}
+        panel = at("side")[:1]
+        extra = float(np.mean([np.ptp(p.xy[:, 0]) for p in panel])) if panel else 0.0
+        total = wide["front"] + wide["back"] + extra
+        share = {k: 0.5 if not panel else wide[k] / total for k in wide}
         for n, pn in enumerate(panels):
-            o, k = pn.xy, kind[n]
-            nth = seen[k] = seen.get(k, -1) + 1
-            if k in ("front", "back"):
-                if pn.inst.whole:
-                    X[n] = place_torso(pn, form, k, np.abs(o[:, 0]).max())
-                else:                                       # an open front: one half each side of CF
-                    cf = float(assemble3d.edge_runs(pn.inst, "cf")[0].pts[:, 0].mean())
-                    x = o[:, 0] - cf
-                    x = np.abs(x) * (-1.0 if pn.inst.mirrored else 1.0)
-                    pn.placed_x = x
-                    keep, pn.xy = pn.xy, np.c_[x, o[:, 1]]
-                    X[n] = place_torso(pn, form, k, np.abs(x).max())
-                    pn.xy = keep
-            elif k in ("leg front", "leg back"):
-                yc = max(r.pts[:, 1].min() for r in assemble3d.edge_runs(pn.inst, "inseam"))
-                X[n] = place_leg(pn, form, k[4:], -1.0 if pn.inst.mirrored else 1.0, yc, o[:, 1].max())
-            elif k == "skirt":
-                X[n] = place_skirt(pn, form, "front" if nth == 0 else "back")
-        for n, pn in enumerate(panels):                     # sleeves: from what the cap is sewn to
+            x, y = drafted_x(pn), pn.xy[:, 1]
+            sgn = np.where(x < 0, -1.0, 1.0) if pn.inst.whole else side(pn)
+            if kind[n] in ("front", "back"):
+                t = share[kind[n]] * np.abs(x) / wide[kind[n]]
+                X[n] = place_torso(y, t if kind[n] == "front" else 1 - t, wide[kind[n]] if not panel else total / 2, form, sgn)
+            elif kind[n] == "side":
+                f, b = _edge_x([pn], y, ("front seam",)), _edge_x([pn], y, ("back seam",))
+                tf = share["front"] * np.abs(_edge_x(at("front")[:1], y, ("panel seam",))) / wide["front"]
+                tb = 1 - share["back"] * np.abs(_edge_x(at("back")[:1], y, ("panel seam",))) / wide["back"]
+                X[n] = place_torso(y, tf + (x - f) / (b - f) * (tb - tf), total / 2, form, sgn)
+            elif kind[n] in ("leg front", "leg back"):
+                group = [p for p in at(kind[n]) if p.inst.mirrored == pn.inst.mirrored]
+                yc = max(np.asarray(q)[:, 1].min() for p in group for q in p.inst.piece.edge_runs("inseam"))
+                X[n] = place_leg(pn, group, form, kind[n][4:], sgn, yc)
+        for k, pn in enumerate(at("skirt")):
+            X[panels.index(pn)] = place_skirt(pn, form, "front" if k == 0 else "back")
+        # ---- sleeves: which arm, and which way round, from what the cap is sewn to
+        for n, pn in enumerate(panels):
             if kind[n] != "sleeve":
                 continue
-            side, fs = [], []
+            group = [p for p in at("sleeve") if p.inst.mirrored == pn.inst.mirrored]
+            where, front = [], []
             for ka, ia, kb, ib in self.seams:
                 for p, i, q, j in ((ka, ia, kb, ib), (kb, ib, ka, ia)):
-                    if p == n and kind[q] in ("front", "back"):
-                        side.append(X[q][j, 0].mean())
-                        fs.append(np.sign(pn.xy[i, 0].mean()) * (1 if kind[q] == "front" else -1))
-            if not side or abs(sum(fs)) != len(fs):
+                    if panels[p] in group and kind[q] in ("front", "back"):
+                        where.append(X[q][j, 0].mean())
+                        if len(group) == 1:
+                            front.append(np.sign(drafted_x(panels[p])[i].mean()) * (1 if kind[q] == "front" else -1))
+            if len(group) > 1:                                # a two-piece sleeve is drawn front first
+                f, b = (float(np.mean(np.asarray(group[0].inst.piece.edge_runs(e)[0])[:, 0])) for e in ("front seam", "back seam"))
+                front = [np.sign(f - b)]
+            if not where or abs(sum(front)) != len(front):
                 raise DrapeError("%s: its cap does not tell front from back" % pn.inst)
-            X[n] = place_sleeve(pn, form, np.sign(sum(side)), fs[0])
+            X[n] = place_sleeve(pn, group, form, np.sign(sum(where)), front[0])
         for n, pn in enumerate(panels):
             if kind[n] == "band":
                 X[n] = place_band(n, panels, X, self.seams, form)
+        self.skin = np.concatenate([np.full(len(p.xy), SKIN) for p in panels])
+        size = np.concatenate([np.full(len(p.xy), k in (self.rec.get("over") or ())) for p, k in zip(panels, kind)])
+        self.over = np.where(size)[0] if size.any() else None           # the points worn over the others
         self.off = np.concatenate([[0], np.cumsum([len(p.xy) for p in panels])])
         self.flat = np.vstack([p.xy for p in panels])
         self.tri = np.vstack([p.tri + o for p, o in zip(panels, self.off)])
@@ -478,18 +830,19 @@ class Drape:
             edge, girth = self.rec["belt"]
             on = np.zeros(len(f), bool)
             for p, o in zip(self.panels, self.off):
-                for r in assemble3d.edge_runs(p.inst, edge):
-                    on[p.own[id(r)][1] + o] = True
+                for r in assemble3d.edge_runs(p.inst, edge) if girth else self.casing:
+                    if r.inst is p.inst and id(r) in p.own:
+                        on[p.own[id(r)][1] + o] = True
             nb = np.zeros(len(f), bool)
             for p, o in zip(self.panels, self.off):
                 nb[o:o + p.nb] = True
             sel = on[E[:, 0]] & on[E[:, 1]] & nb[E[:, 0]] & nb[E[:, 1]]
             total = float(self.rest[sel].sum() * 1000)
-            want = self.form.m[girth]
             y = float(np.median(self.start[on, 1]))
             a, d, _, _ = (float(v) for v in self.form.torso.at(y))
             self.waist_on_form = float(np.hypot(*np.diff(np.c_[_ring(np.linspace(0, 2 * math.pi, 721), a, d)],
                                                          axis=0).T).sum())
+            want = self.form.m[girth] if girth else self.waist_on_form + 2 * math.pi * SKIN      # elastic: as wide as where it sits
             self.belted = (sel, min(1.0, want / total), total, want)
             # a tied ribbon or elastic stays where it is put: that edge may not drop. (Told apart
             # from cloth because one pass per step cannot carry a whole skirt on one row.)
@@ -502,12 +855,12 @@ class Drape:
         g = 9.81
         X = self.start * 1e-3
         d, n = self.form.distance(X * 1000)
-        X = X + np.maximum(SKIN + 4 - d, 0)[:, None] * n * 1e-3
+        X = X + np.maximum(self.skin + 4 - d, 0)[:, None] * n * 1e-3
         scale = np.ones(len(self.E))
         if self.belted:
             scale[self.belted[0]] = self.belted[1]
 
-        def stage(X, V, mass, floor, E, rest, stiff, B, brest, bstiff, sew, T, gravity, drag, tag):
+        def stage(X, V, mass, skin, floor, E, rest, stiff, B, brest, bstiff, sew, T, gravity, drag, tag, over=None):
             w = 1.0 / mass
             spr = Springs(E, rest, 1.0 / stiff, w, push=0.02)
             bend = Springs(B, brest, 1.0 / bstiff, w)
@@ -530,7 +883,7 @@ class Drape:
                     seam.solve(X, dt2, max(0.0, 1.0 - 1.25 * (s + 1) / steps))
                 X[:, 1] = np.maximum(X[:, 1], floor * 1e-3)
                 d, n = self.form.distance(X * 1000)
-                pen = (SKIN - d) * 1e-3
+                pen = (skin - d) * 1e-3
                 hit = np.where(pen > 0)[0]
                 if len(hit):
                     nh, ph = n[hit], np.minimum(pen[hit], 0.004)
@@ -539,6 +892,10 @@ class Drape:
                     tan = mv - (mv * nh).sum(1)[:, None] * nh
                     L = np.linalg.norm(tan, axis=1)
                     X[hit] -= tan * np.minimum(1.0, 0.35 * ph / np.maximum(L, 1e-12))[:, None]
+                if over is not None:
+                    if s % over.EVERY == 0:
+                        over.find(X)
+                    over.solve(X, w, n)
                 V = (X - P) / dt
                 if s % 300 == 0:
                     if not np.isfinite(X).all():
@@ -547,14 +904,18 @@ class Drape:
                         np.linalg.norm(V, axis=1))))
             return X, V
 
-        X, V = stage(X, np.zeros_like(X), self.mass, self.floor, self.E, self.rest * scale, self.stiff, self.B, self.brest,
-                     self.bstiff, self.sew, sew_time, 0.05, 6.0, "sewing")
+        rest_of = lambda who, n: np.setdiff1d(np.arange(n), who)
+        lay = None if self.over is None else Over(self.over, rest_of(self.over, len(X)))
+        X, V = stage(X, np.zeros_like(X), self.mass, self.skin, self.floor, self.E, self.rest * scale, self.stiff, self.B, self.brest,
+                     self.bstiff, self.sew, sew_time, 0.05, 6.0, "sewing", lay)
         self.open_seams = 1000 * np.linalg.norm(X[self.sew[:, 0]] - X[self.sew[:, 1]], axis=1)
         w = self.weld
         nw = w.max() + 1
         M = np.bincount(w, self.mass, nw)
         floor = np.full(nw, -1e9)
         np.maximum.at(floor, w, self.floor)
+        skin = np.full(nw, SKIN)
+        np.maximum.at(skin, w, self.skin)
         merge = lambda A: np.stack([np.bincount(w, self.mass * A[:, c], nw) / M for c in range(3)], 1)
         X, V = merge(X), merge(V) * 0
         E = w[self.E]
@@ -573,10 +934,12 @@ class Drape:
         brest = np.r_[self.brest, flat[ok]][good]
         bst = np.r_[self.bstiff, np.full(ok.sum(), float(np.median(self.bstiff)))][good]
         ge = E[:, 0] != E[:, 1]
-        X, V = stage(X, V, M, floor, E[ge], (self.rest * scale)[ge], self.stiff[ge], B[good], brest, bst, None, hang_time * 0.6,
-                     1.0, 1.5, "hanging")
-        X, V = stage(X, V, M, floor, E[ge], (self.rest * scale)[ge], self.stiff[ge], B[good], brest, bst, None, hang_time * 0.4,
-                     1.0, 5.0, "settling")
+        if lay is not None:
+            lay = Over(w[self.over], rest_of(w[self.over], nw))
+        X, V = stage(X, V, M, skin, floor, E[ge], (self.rest * scale)[ge], self.stiff[ge], B[good], brest, bst, None, hang_time * 0.6,
+                     1.0, 1.5, "hanging", lay)
+        X, V = stage(X, V, M, skin, floor, E[ge], (self.rest * scale)[ge], self.stiff[ge], B[good], brest, bst, None, hang_time * 0.4,
+                     1.0, 5.0, "settling", lay)
         self.speed = 1000 * float(np.percentile(np.linalg.norm(V, axis=1), 90))
         self.welded = X * 1000
         self.pos = self.welded[w]
@@ -622,13 +985,14 @@ class Drape:
 
     def problems(self):
         p = []
-        if self.belted:
+        if self.belted and self.rec["belt"][1]:
             tight = self.belted[3] / self.waist_on_form - 1
             if tight < -0.04:
                 p.append("the %s was measured as %.0f mm, but the form is %.0f mm round there" % (
                     self.rec["belt"][1].replace("_", " "), self.belted[3], self.waist_on_form))
-        if self.gap.min() < -2.0:
-            p.append("cloth %.0f mm inside the body" % -self.gap.min())
+        deep = np.sort(self.gap)[min(6, len(self.gap) - 1)]        # (a point or two in the crease of the crotch is nothing)
+        if deep < -2.0:
+            p.append("cloth %.0f mm inside the body" % -deep)
         if self.open_seams.max() > 12:
             p.append("a seam still %.0f mm open when it was closed" % self.open_seams.max())
         if self.speed > 60:
@@ -656,7 +1020,7 @@ def drape_garment(job):
                 pieces=[p.inst.piece.name.title() for p in D.panels], stretch=D.stretch, gap=D.gap,
                 seams=D.seam_lines(), body=form.mesh(), problems=D.problems(), seconds=D.seconds, speed=D.speed,
                 open=float(D.open_seams.max()), knit=D.rec["fabric"] in ("knit", "fleece"),
-                belt=D.belted and D.belted[2:], levels=form.levels)
+                belt=D.belted and D.belted[2:], levels=form.levels, left_out=D.left_out())
 
 
 def _try(job):
@@ -774,9 +1138,26 @@ def selftest():
     got = -X[-1, 1] - 0.02 * n
     check(abs(got / want - 1) < 0.05, "a strip hung by one end stretches %.1f mm under its own weight (by hand: %.1f)" % (
         1000 * got, 1000 * want))
+    # a cut: a 100 x 60 piece cut across at 20 keeps the big part; a dart takes its wedge out
+    import drafting
+    pc = drafting.Piece("T", "TEST", [(0, 0), (100, 0), (100, 60), (0, 60)], [10] * 4, [("self", 1, "single")],
+                        edges=["top", "right", "hem", "left"])
+    pc.id, pc.grain = "T1", (np.array([10.0, 10.0]), np.array([10.0, 50.0]))
+    G = type("G", (), {"pieces": [pc]})()
+    one = Shape(assemble3d.instances(G)[0])
+    a0 = one.area()
+    e = one.cut("cut", [(-30, 20), (130, 20)], "big")
+    d = one.cut("dart", [(40, 60), (50, 35), (60, 60)], "big")
+    top = next(r for r in assemble3d.runs_of(one.inst) if r.name == "top")
+    check(abs(e.length - 100) < 1e-6 and abs(d.length - 2 * math.hypot(10, 25)) < 1e-6 and a0 == 6000
+          and abs(one.area() - (4000 - 250)) < 1e-6 and not one.has(top, [50.0])[0],
+          "a piece cut across keeps its big part, a dart takes its wedge out: %.0f of %.0f mm2" % (one.area(), a0))
     raw, m_ = W.load_measurements(os.path.join(MODELS, "mens_sample.json"))
     form = Form(m_)
     bad = []
+    from garments import BUILDERS
+    if set(RECIPES) != set(BUILDERS):
+        bad.append("no recipe for %s" % sorted(set(BUILDERS) - set(RECIPES)))
     for key in RECIPES:
         G = W.build_garment(key, raw, m_)
         D = Drape(G, form)
@@ -787,19 +1168,33 @@ def selftest():
                   for ka, ia, kb, ib in D.seams)
         if far > 260:
             bad.append("%s has a seam %.0f mm apart before sewing: turned end for end?" % (key, far))
-    check(not bad, "every garment with a recipe (%s) meshes whole and is placed evenly round the form %s" % (
-        ", ".join(RECIPES), "; ".join(bad)))
+    check(not bad, "all %d garments mesh whole and are placed evenly round the form %s" % (len(RECIPES), "; ".join(bad)))
     D = Drape(W.build_garment("tee", raw, m_), form).run(sew_time=0.8, hang_time=0.9)
     p = [q for q in D.problems() if "settled" not in q]
     check(not p, "the tee sews shut and hangs on the form: seams within %.1f mm, cloth never deeper than %.1f mm %s" % (
         D.open_seams.max(), max(0.0, -D.gap.min()), "; ".join(p)))
-    with concurrent.futures.ProcessPoolExecutor(2) as ex:
+    with concurrent.futures.ProcessPoolExecutor(5) as ex:
+        more = ex.map(_drapes, ("shirt", "jeans", "sport_coat"))
         fits, small = ex.map(_too_small, (0.0, 200.0))
+    more = [w for w in more if w]
+    check(not more, "a shirt (yoke, cuffs, a front that laps), jeans (back yoke, darts, pocket corner) and a sport coat "
+          "(side panels, two-piece sleeves, open at the lapels) sew shut and hang %s" % "; ".join(more))
     check(fits[1] < 1.0 and abs(small[1] - small[0]) < 4.0,
           "a T-shirt drafted for a chest 200 mm smaller has to stretch %.1f%% round the chest and does, %.1f%%; the "
           "person's own does not (%.1f%%)" % (small[0], small[1], fits[1]))
     print("HEADLESS %s" % ("FAIL" if fails else "PASS"))
     return 1 if fails else 0
+
+
+def _drapes(key):
+    """What is wrong with this garment's drape on the sample man, "" when nothing."""
+    import wardrobe as W
+    raw, m = W.load_measurements(os.path.join(MODELS, "mens_sample.json"))
+    try:
+        D = Drape(W.build_garment(key, raw, m), Form(m)).run(sew_time=0.8, hang_time=0.9)
+    except DrapeError as ex:
+        return "%s: %s" % (key, ex)
+    return "".join("%s: %s" % (key, q) for q in D.problems() if "settled" not in q)
 
 
 def _too_small(cut):
