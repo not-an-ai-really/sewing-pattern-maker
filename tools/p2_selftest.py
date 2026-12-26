@@ -331,6 +331,63 @@ def main():
     fs_ = copy.deepcopy(raw)
     fs_["figure"] = {"seat": "full"}
     seat_ok = {}
+    # the jeans' pockets and the trousers' left waistband (corrected 2026-12-26, seen in 3D)
+    import trim3d as trim_
+    off_ = []
+    for f_ in ("measurements", "mens_sample", "womens_sample"):
+        rj_, mj_ = W.load_measurements(os.path.join(HERE, "..", "models", f_ + ".json"))
+        Gj_ = W.build_garment("jeans", rj_, mj_)
+        pj_ = {p_.name: p_ for p_ in Gj_.pieces}
+        box_ = lambda q_: (np.asarray(q_, float).min(0), np.asarray(q_, float).max(0))
+        at_ = lambda n_, y_: float(np.interp(y_, *(np.asarray(pj_["BACK"].edge_runs(n_)[0], float)[::s_, c_] for s_ in (
+            [1] if pj_["BACK"].edge_runs(n_)[0][0][1] < pj_["BACK"].edge_runs(n_)[0][-1][1] else [-1]) for c_ in (1, 0))))
+        lo_, hi_ = box_(next(q_ for q_, st_ in pj_["BACK"].lines if st_ == "place"))
+        yoke_, low_ = pj_["BACK"].edge_runs("yoke seam")[0][0][1], max(q_[1] for q_ in pj_["BACK"].edge_runs("seat seam")[0])
+        a_, b_ = lo_[0] - at_("side", lo_[1]), at_("seat seam", lo_[1]) - hi_[0]
+        if not (24 < lo_[1] - yoke_ < 41 and abs(hi_[1] - low_) < 6 and abs(a_ - b_) < 3 and min(a_, b_) > 40):
+            off_.append("%s: back pocket %.0f below the yoke, %.0f past the crotch, %.0f / %.0f from side and seat seam" % (f_, lo_[1] - yoke_, hi_[1] - low_, a_, b_))
+        clo_, chi_ = box_(next(q_ for q_, st_ in pj_["POCKET SIDE PIECE"].lines if st_ == "place"))
+        cs_ = box_(pj_["COIN POCKET"].seam)
+        if any(st_ == "place" for _, st_ in pj_["FRONT"].lines) or np.abs((chi_ - clo_) - (cs_[1] - cs_[0] - [0, 12])).max() > 0.5:
+            off_.append("%s: the coin pocket's placement" % f_)
+        shown_ = [s_ for s_ in trim_.shapes(Gj_) if s_.piece == "POCKET SIDE PIECE"]
+        if [s_.worn for s_ in shown_] != ["right"] or not 30 < np.ptp(shown_[0].pts[:, 0]) < 61:
+            off_.append("%s: the coin pocket does not show in the right scoop %s" % (f_, shown_))
+        steps_ = [s_["title"] for s_ in Gj_.steps]
+        if steps_.index("Coin pocket") > steps_.index("Scoop front pockets"):
+            off_.append("the coin pocket is sewn on after its place is closed")
+        for g_ in ("pants", "jeans", "shorts"):
+            pw_ = {p_.name: p_ for p_ in W.build_garment(g_, rj_, mj_).pieces}
+            L_, R_ = pw_["WAISTBAND LEFT"], pw_["WAISTBAND RIGHT"]
+            wide_ = max(q_[0] for q_ in L_.seam)
+            nl_, nr_ = ({l_: q_ for q_, l_, _ in p_.notches} for p_ in (L_, R_))
+            if any(abs(wide_ - nl_[l_][0] - nr_[l_][0]) > 0.1 or abs(nl_[l_][1] - nr_[l_][1]) > 0.1 for l_ in "WN") or \
+                    np.mean(L_.edge_runs("cb end")[0], axis=0)[0] < wide_ - 1 or np.mean(R_.edge_runs("cb end")[0], axis=0)[0] > 1:
+                off_.append("%s %s: the left waistband is not the mirror image of the right one" % (f_, g_))
+    check("jeans: back pockets on the seat, level with the crotch; the coin pocket in the right scoop, sewn on in time; the left "
+          "waistband of all trousers mirrors the right", not off_, "; ".join(off_[:4]))
+    rj_ = dict(rj_)
+    design.store(rj_, "jeans", {"coin_pocket": False}, [])
+    check("jeans without a coin pocket have none", not any("COIN" in p_.name for p_ in W.build_garment("jeans", rj_, mj_).pieces))
+    import matplotlib.pyplot as plt_
+    out_ = []
+    for g_ in ("jeans", "pants"):
+        for p_ in W.build_garment(g_, rj_, mj_).pieces:
+            if not p_.info or p_.label_rot == 0:
+                continue
+            x0_, x1_, y0_, y1_ = p_.bbox
+            fig_ = plt_.figure(figsize=((x1_ - x0_) / 25.4 + 1, (y1_ - y0_) / 25.4 + 1), dpi=40)
+            ax_ = fig_.add_axes([0, 0, 1, 1])
+            ax_.set_xlim(x0_ - 12.7, x1_ + 12.7)
+            ax_.set_ylim(y1_ + 12.7, y0_ - 12.7)
+            W.draw_piece(ax_, p_, 0, 0)
+            fig_.canvas.draw()
+            t_ = next(t_ for t_ in ax_.texts if t_.get_text() == "\n".join(p_.info))
+            q_ = ax_.transData.inverted().transform(t_.get_window_extent())
+            if min(q_[:, 0]) < x0_ - 2 or max(q_[:, 0]) > x1_ + 2 or min(q_[:, 1]) < y0_ - 2 or max(q_[:, 1]) > y1_ + 2:
+                out_.append("%s %s" % (g_, p_.name))
+            plt_.close(fig_)
+    check("the note on a narrow piece stays on the piece", not out_, ", ".join(out_))
     for g, bname in (("pants", "BACK"), ("shorts", "BACK"), ("muslin_pants", "BACK"), ("womens_pants", "BACK"),
                      ("pajamas", "PANTS BACK")):
         Ga, Gb = W.build_garment(g, raw, m), W.build_garment(g, fs_, m)

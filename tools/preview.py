@@ -221,7 +221,7 @@ class _Half:
         """(shapes on both sides, on the wearer's left only, on the right only, dots): the marked details,
         a flap or a welt filled in on the pocket mouth it belongs to."""
         pc = self.pc
-        only = [np.asarray(p) for p, txt, _, _ in pc.texts if "ONLY" in txt or "(LEFT)" in txt]
+        only = [(np.asarray(p), "right" if "RIGHT" in txt else "left") for p, txt, _, _ in pc.texts if "ONLY" in txt or "(LEFT)" in txt]
         extra = _pocket_parts(pc.lines, flaps, welts, pc.seam)
         sides = {i: g["part"]["side"] for g in getattr(pc, "part_marks", ()) for i in g["lines"]}      # (parts.py)
         both, left, right = [], [], []
@@ -239,8 +239,8 @@ class _Half:
                 continue
             a = np.array(pts)
             lo, hi = a.min(axis=0) - 40, a.max(axis=0) + 40
-            one = any(lo[0] <= t[0] <= hi[0] and lo[1] <= t[1] <= hi[1] for t in only)
-            out = {"both": both, "left": left, "right": right}[sides.get(i, "left" if one else "both")]
+            one = next((s for t, s in only if lo[0] <= t[0] <= hi[0] and lo[1] <= t[1] <= hi[1]), "both")
+            out = {"both": both, "left": left, "right": right}[sides.get(i, one)]
             out.append(("line" if st in ("pocket", "slit", "dart") else "dash", q, "ink"))
             for kind, poly, style in extra.get(i, ()):
                 out.append((kind, [self.T(p) for p in poly], style))

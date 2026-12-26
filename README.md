@@ -533,6 +533,14 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-26** — pattern corrections, trousers. Reprint these pieces if you printed them before. **Jeans**: the back pockets
+  sit on the seat, 25-40 mm below the yoke seam, in the middle, their bottom level with the crotch, 110-150 mm wide (they were
+  marked at the crotch, on the inner thigh): BACK, BACK POCKET. The coin pocket is marked on the right pocket side piece, inside
+  the scoop, in its finished size, and sewn on before the front pocket is made; its switch works: POCKET SIDE PIECE, COIN
+  POCKET, FRONT (a mark less). **Trousers, jeans, shorts**: the left waistband is the mirror image of the right one, so its
+  notches are on the edge that is sewn: WAISTBAND LEFT. A note that did not fit on a narrow piece no longer
+  runs off it as a white strip.
+
 - **2026-12-26** — 3D details. Trousers, jeans and shorts show their waistband, and the pocket corner behind the front is
   filled; elastic waists gather and lie on the body. The body is pressed in where a waistband sits, to the measured
   pants waist. Women's garments: the form's bust is at the measured bust depth (it was up to 80 mm too low), so the

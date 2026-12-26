@@ -45,18 +45,11 @@ with its drape (3D-16). It is still the only real test of the block and of the 3
 nothing is built or tested there meanwhile. **Put off as before:** calibrating the projector
 from a photo (13.6) and splitting `app.gui()` (23).
 
-## Faults in the patterns, seen in 3D (2026-12-26): to decide
+## Faults in the patterns, seen in 3D: corrected 2026-12-26
 
-Not corrected yet, because each changes printed pieces. All three are older than the 3D view.
-
-- **Jeans, back pockets**: marked at crotch level on the inner thigh (sample man: 224 mm below the waist, 144 mm below the yoke
-  seam). `garments.make_trousers` takes `xr` from the side seam as if that lay at the larger x; it lies at x = 0. Usual: about
-  40 mm below the yoke seam, in the middle between side seam and seat seam, 130-150 mm wide.
-- **Jeans, coin pocket**: marked on the FRONT, 45 mm toward the centre from the scoop's top; its own words say inside the right
-  front pocket, so it belongs on the POCKET SIDE PIECE, inside the scoop.
-- **Trousers, jeans, shorts, WAISTBAND LEFT**: drawn like the right half, but it goes round the other leg. Cut print side
-  up, its notches (side, centre front) are on the edge that is folded in, not on the one that is sewn on. It should be the
-  mirror image, as the FLY FACING is.
+The jeans' back pockets (marked at the crotch), the jeans' coin pocket (marked outside the pocket opening, sewn on too late, its
+switch without effect) and the left waistband of all trousers (not mirrored). The change log in `README.md` names the
+pieces to reprint; `p2_selftest.py` checks all three on three bodies.
 
 ## Review follow-up, 2026-12-03
 

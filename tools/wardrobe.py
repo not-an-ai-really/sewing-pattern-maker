@@ -322,6 +322,13 @@ def draw_piece(ax, pc, ox, oy, paper=False, texts=True):
             ifs = _fit_fs(17 * k, pc.info, max(0.0, along - lid - 28), across, bold=False)
             ilen = 0.21 * ifs * max(len(s) for s in pc.info)
             off = np.array([0, lid / 2 + 14 + ilen / 2])
+            if lid / 2 + 14 + ilen > along / 2:
+                # no room further along: beside the ID block, on the side away from the stamp. (Off the piece its
+                # white box would look like fabric to cut.)
+                n_ = max(len(s) for s in pc.info)
+                ifs = max(6.0, min(ifs, 0.92 * along / (0.21 * n_)))
+                th = math.radians(pc.label_rot)
+                off = np.array([math.sin(th), math.cos(th)]) * (block / 2 + 2 + 0.6 * 0.353 * ifs * len(pc.info))
         ax.text(*T(lab + off), "\n".join(pc.info), color="black", fontsize=ifs, ha="center",
                 va="top" if horiz else "center", rotation=pc.label_rot, zorder=6,
                 linespacing=1.15, bbox=box)

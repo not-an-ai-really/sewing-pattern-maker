@@ -40,9 +40,27 @@ class Shape:
         return "<%s on %s%s>" % (self.kind, self.piece, " (%s)" % self.worn if self.worn else "")
 
 
-def _left_only(pc):
-    """Boxes round the words that say a mark is for the wearer's left only."""
-    return [np.asarray(p, float) for p, txt, _, _ in pc.texts if "ONLY" in str(txt) or "(LEFT)" in str(txt)]
+def _one_side(pc):
+    """[(place, "left" or "right")] of the words that say a mark is for one side only, as worn."""
+    return [(np.asarray(p, float), "right" if "RIGHT" in str(txt) else "left") for p, txt, _, _ in pc.texts
+            if "ONLY" in str(txt) or "(LEFT)" in str(txt)]
+
+
+def _in_the_opening(pc, poly):
+    """What shows of a patch on the pocket side piece: the part inside the front pocket's opening."""
+    from matplotlib.path import Path
+    import pane3d
+    op = next((np.asarray(p, float) for p, st in pc.lines if st == "pocket"), None)
+    if op is None:
+        return poly
+    side = np.vstack([np.asarray(r, float) for r in pc.edge_runs("side")])
+    side = side[np.argsort(-side[:, 1])]
+    op = op if op[0][1] < op[-1][1] else op[::-1]             # from the waist to the side seam, then up the side seam
+    seen = Path(np.vstack([op, side[side[:, 1] < op[-1][1]], op[:1]]))
+    q, edge = pane3d.dense(poly, 4.0, closed=True), pane3d.dense(op, 2.0)
+    hidden = ~seen.contains_points(q)
+    q[hidden] = edge[np.hypot(*(q[hidden][:, None] - edge[None]).transpose(2, 0, 1)).argmin(1)]
+    return q
 
 
 def _added(pc, g):
@@ -75,11 +93,11 @@ def shapes(G):
     welts = [p for p in G.pieces if "WELT" in p.name and "top" in p.edges and any(st == "fold" for _, st in p.lines)]
     zipped = any("separating zip" in n for n in G.notions)
     seen = {"FRONT", "BACK", "YOKE", "TOP FRONT", "TOP BACK", "SLEEVE", "TOP SLEEVE", "UNDER SLEEVE", "CUFF", "SIDE PANEL", "PANTS FRONT",
-            "PANTS BACK", "FRONT AND BACK", "BACK YOKE"}
+            "PANTS BACK", "FRONT AND BACK", "BACK YOKE", "POCKET SIDE PIECE"}
     for pc in G.pieces:
         if pc.name not in seen:
             continue
-        only = _left_only(pc)
+        only = _one_side(pc)
         added = getattr(pc, "part_marks", ())                 # put on by hand (parts.py)
         theirs = {i for g in added for i in g["lines"]}
         for g in added:
@@ -92,8 +110,12 @@ def shapes(G):
             q = np.asarray(pts, float)
             near = 70 if len(q) > 3 and st == "pocket" else 40        # (the fly's words stand further off)
             lo, hi = q.min(0) - near, q.max(0) + near
-            worn = "left" if any((lo <= t).all() and (t <= hi).all() for t in only) else None
+            worn = next((s for t, s in only if (lo <= t).all() and (t <= hi).all()), None)
             mark = owner.get(i)
+            if pc.name == "POCKET SIDE PIECE":                # (its other lines are the front's own edge)
+                if st == "place" and len(q) > 3:
+                    out.append(Shape(pc.name, "patch", _in_the_opening(pc, q[:-1]), worn, mark))
+                continue
             for kind, poly, style in parts.get(i, ()):
                 if kind == "fill":
                     out.append(Shape(pc.name, "flap" if style == "body" else "welt", poly, worn, mark))

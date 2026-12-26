@@ -2109,17 +2109,20 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     pw2 = ph2 = 0.0
     if jeans:
         if has_back:
-            # a patch back pocket, placed between the seat seam and the side seam
-            ytop = yh + 55
-            xl = xcb_ + 32.0
-            xr = x_at_y(sideb, ytop + 40, last=False) - 32.0
-            pw2, ph2 = min(140.0, max(90.0, xr - xl)), 150.0
+            # a patch back pocket: 25-40 mm below the yoke seam, its bottom level with the crotch (a short rise
+            # has a shorter pocket), in the middle between the side seam (at the smaller x) and the seat seam
+            to5 = lambda v, lo, hi: 5.0 * round(min(hi, max(lo, v)) / 5.0)
+            room = max(q[1] for q in seat) - y_yoke
+            ph2 = to5(room - 40.0, 135.0, 150.0)
+            ytop = y_yoke + min(40.0, max(25.0, room - ph2))
+            xs, xe = x_at_y(sideb, ytop, last=False), x_at_y(seat, ytop, last=False)
+            pw2 = to5(0.53 * (xe - xs), 110.0, ph2 + 5.0)
+            xl = (xs + xe - pw2) / 2
 
             def _bp(q):
                 return [P(q["x"], q["y"]) + P(dx, dy) for dx, dy in rounded_rect_bottom(q["w"], q["h"], 18.0)]
             q, _c = fit_inside(bk.seam, _bp, dict(x=xl, y=ytop, w=pw2, h=ph2),
-                               [("x", xl + 55.0), ("y", ytop - 45.0), ("w", 0.55 * pw2),
-                                ("h", 0.55 * ph2)])
+                               [("y", ytop - 15.0), ("h", 110.0), ("w", 95.0)])
             xl, ytop, pw2, ph2 = q["x"], q["y"], q["w"], q["h"]
             place = _bp(q)
             bk.lines.append((place + [place[0]], "place"))
@@ -2150,16 +2153,21 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     wbs = []
     for nm, L, note in (("WAISTBAND LEFT", half, "wearer's left: ends at the fly front edge"),
                         ("WAISTBAND RIGHT", half + 40, "wearer's right: 40 mm extension under the fly")):
+        # as it is worn, seen from outside: the CB is on the left of the right half and on the right of the
+        # left half, so the two are mirror images (each is cut once, print side up)
+        left = nm.endswith("LEFT")
+        at = lambda x: L - x if left else x                        # x from the CB
         pc = G.add(rect_piece(T, nm, L, 2 * band, [("self", 1, "single"), ("interfacing", 1, "single")],
-                              edges=("inside edge", "front end", "waist seam", "cb end"), vertical=False,
+                              edges=("inside edge", "cb end", "waist seam", "front end") if left else
+                              ("inside edge", "front end", "waist seam", "cb end"), vertical=False,
                               info=["finished 40 mm; " + note]))
         pc.lines.append(([P(0, band), P(L, band)], "fold"))
         pc.texts.append((P(8, band - 6), "FOLD LINE", 10, 0))
-        pc.notch(P(bk_waist, 2 * band), "W")
-        pc.notch(P(half, 2 * band), "N")
-        pc.texts.append((P(bk_waist - 30, 2 * band - 8), "SIDE", 11, 0))
-        pc.texts.append((P(half - 22, 2 * band - 8), "CF", 11, 0))
-        pc.label_at = P(L * 0.45, band * 1.45)
+        pc.notch(P(at(bk_waist), 2 * band), "W")
+        pc.notch(P(at(half), 2 * band), "N")
+        pc.texts.append((P(at(bk_waist) + (4 if left else -30), 2 * band - 8), "SIDE", 11, 0))
+        pc.texts.append((P(at(half) + (4 if left else -22), 2 * band - 8), "CF", 11, 0))
+        pc.label_at = P(at(bk_waist * 0.5), band * 1.45)            # (clear of the W notch)
         wbs.append(pc)
     wbl, wbr = wbs
 
@@ -2190,7 +2198,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     psp.lines.append((list(opening), "pocket"))
     psp.notch(op_bot, "P")
     psp.grain = (P(xr - 20, 30), P(xr - 20, 200))
-    psp.label_at = P((side_w[0] + xr) / 2 + 10, 110)
+    psp.label_at = P((side_w[0] + xr) / 2 + 10, 150 if jeans else 110)      # (below the scoop)
     psp.label_rot = -90
 
     bag_side = [q for q in side if q[1] <= 300] + [P(x_at_y(side, 300, last=False), 300)]
@@ -2220,24 +2228,28 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     pbf.label_rot = -90
 
     cpk = bpk = None
-    if jeans:
-        # a coin pocket: a small patch inside the right front pocket, its bottom caught in the side seam
-        x0, y0 = op_top[0] + 45.0, 16.0
+    if has_coin:
+        # a coin pocket: a small patch on the right pocket side piece, its top edge showing in the scoop, the rest
+        # behind the front. 12 mm above its fold line are turned to the inside.
+        y0 = 20.0
+        x0 = x_at_y(side, y0, last=False) + 18.0
 
         def _cp(q):
-            return [P(q["x"], q["y"]) + P(dx, dy) for dx, dy in rounded_rect_bottom(q["w"], q["h"], 8.0)]
-        q, c_place = fit_inside(fr.seam, _cp, dict(x=x0, y=y0, w=58.0, h=50.0),
-                                [("x", x0 + 90.0), ("y", y0 + 45.0), ("w", 0.42 * 58.0), ("h", 0.42 * 50.0)])
+            return [P(q["x"], q["y"]) + p for p in rect(0, 0, q["w"], q["h"])]
+        q, c_place = fit_inside(psp.seam, _cp, dict(x=x0, y=y0, w=58.0, h=50.0),
+                                [("x", x0 + 20.0), ("w", 45.0), ("h", 40.0)])
         if c_place >= PLACE_MIN:
             x0, y0 = q["x"], q["y"]
-            cpk = G.add(rect_piece(T, "COIN POCKET", q["w"], q["h"], [("self", 1, "single")], sa=8.0,
-                                   info=["right front, inside the pocket opening"]))
+            G.check_min("coin pocket inside the pocket side piece (mm)", c_place, PLACE_MIN)
+            cpk = G.add(rect_piece(T, "COIN POCKET", q["w"], q["h"] + 12.0, [("self", 1, "single")], sa=8.0,
+                                   info=["right front pocket only"]))
             cpk.lines.append(([P(0, 12), P(q["w"], 12)], "fold"))
             cpk.texts.append((P(4, 10), "FOLD LINE", 7, 0))
             cpk.label_at = P(q["w"] / 2, q["h"] * 0.7)
             place = _cp(q)
-            fr.lines.append((place + [place[0]], "place"))
-            fr.texts.append((P(x0 + 3, y0 + 14), "COIN", 8, 0))
+            psp.lines.append((place + [place[0]], "place"))
+            psp.texts.append((P(x0 + 4, y0 + 16), "COIN POCKET", 7, 0))
+            psp.texts.append((P(x0 + 4, y0 + 28), "RIGHT ONLY", 7, 0))
     if jeans:
         if has_back:
             bpk = G.add(patch_pocket(T, "BACK POCKET", pw2, ph2, 18, 25, [("self", 2, "two")],
@@ -2276,7 +2288,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     G.prep = ["Seam allowances: 15 mm seams, 25 mm on the back seat seam (room to let out), "
               "10 mm waist and pocket edges, 50 mm hems.",
               "The FRONT pattern as printed is the wearer's RIGHT front; its mirror is the left."]
-    if jeans and cpk is None:
+    if has_coin and cpk is None:
         G.prep.append("The coin pocket is left out: this front is too small for it.")
 
     if jeans:
@@ -2318,6 +2330,14 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
                 "the end triangles. Fold the bag up, sew its free end to the welt allowance, sew "
                 "the sides, and topstitch or bar-tack the welt ends."],
                show=[bk, bw_, bpf, bpb])
+    if cpk is not None:
+        G.step("Coin pocket",
+               ["Fold the top of %s down 12 mm to the inside and topstitch; press the 8 mm allowances of its sides and "
+                "bottom under." % cpk.ref,
+                "Pin it on the COIN POCKET placement of the RIGHT %s (the one that lies like the printed piece, right side "
+                "up) and edgestitch its sides and bottom; the top stays open. Do it now: once the front pocket is made "
+                "this place cannot be reached." % psp.ref],
+               sew=[[(cpk, "top")]], show=[psp, cpk])
     G.step("Scoop front pockets" if jeans else "Slant front pockets",
            ["Lay %s right side up on %s, side and waist edges matching, and edgestitch its "
             "finished bottom and inner edges to the bag." % (psp.ref, pbu.ref),
@@ -2329,12 +2349,6 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
             "bar-tack the top and bottom (P) of the opening."],
            sew=[[(fr, "pocket opening"), (pbf, "pocket opening")], [(pbf, "bottom"), (pbu, "bottom")]],
            show=[psp])
-    if jeans and cpk is not None:
-        G.step("Coin pocket",
-               ["Fold the top of %s down 12 mm and topstitch. Pin it on the COIN placement of %s, "
-                "inside the pocket opening, raw side edges matching; edgestitch round the sides "
-                "and bottom." % (cpk.ref, fr.ref)],
-               sew=[[(cpk, "top")]], show=[fr, cpk])
     G.step("Fly facing (left front)",
            ["Sew %s to the LEFT front's CF edge right sides together, from the waist to the Z "
             "notch, 15 mm. Understitch and fold it to the inside." % ffc.ref],

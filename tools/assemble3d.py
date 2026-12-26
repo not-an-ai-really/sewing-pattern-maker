@@ -2106,7 +2106,7 @@ class SeamGraph:
                 continue
             if not any(h is q for q in self.G.pieces):
                 continue
-            if any(k in h.name.upper() for k in acc):
+            if any(k in h.name.upper() for k in acc) and h.name.upper() != "POCKET SIDE PIECE":      # (it carries a coin pocket)
                 continue
             return h
         return None
