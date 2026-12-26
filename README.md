@@ -123,8 +123,8 @@ on the person's body.
   sewn the first time; after that it follows every change within about half a second and settles in
   the background. Drag beside the garment to turn it, wheel to zoom, right-drag to move; *Room*
   shows how far the cloth is from the body, *Stretch* where it is tight, *Arms* takes the arms and
-  sleeves away so the side seams can be reached. What is not shown (collars, hoods, linings ...) is
-  named. The mouse on one side is marked on the other. An early preview: the form's depth and the
+  sleeves away so the side seams can be reached. Collars, lapels, cuffs, waistbands and hoods
+  (worn up) are shown; what is not (facings, linings ...) is named. The mouse on one side is marked on the other. An early preview: the form's depth and the
   cloth's stretch are estimates, and a sewn muslin decides.
 - **Move a seam on the body**: pull it along the cloth and the seam moves, one piece giving what the
   other takes, so the garment's size stays (the side seam forward, the yoke lower, the armhole
@@ -532,6 +532,11 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-12-26** — collars and hoods in 3D. Stand collars, shirt collars on their stand, fold-over collars and the sport coat's
+  notched collar with its lapel folded back; hoods worn up, on a head sized from the height. The form's neck was corrected:
+  its base measures as the tape does (it was up to a quarter too big) and leans forward, so every garment sits 8-15 mm
+  lower and closer to where it was drafted. No pattern changed.
 
 - **2026-12-26** — pattern corrections, trousers. Reprint these pieces if you printed them before. **Jeans**: the back pockets
   sit on the seat, 25-40 mm below the yoke seam, in the middle, their bottom level with the crotch, 110-150 mm wide (they were

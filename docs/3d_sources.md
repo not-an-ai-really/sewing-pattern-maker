@@ -36,6 +36,9 @@ Our own geometry, added 2026-12-26: a firm band pressing the form in and leaning
 solved from the measured bust depth, a waistband's way round the trousers (`assemble3d`), gathering a casing by
 shortening both its stretch and its bending springs (`drape.Drape._gathers`).
 
+Our own as well (2026-12-26): collars, lapels and hoods placed from the drafts' own lines (`drape.place_collar`, `Lapel`, `place_hood`),
+the neck as a tube of its own (`body3d.Form._torso`), a head sized from the height with round-number proportions of our own.
+
 ## Papers and books
 
 | Citation | What was taken | Used in |

@@ -165,6 +165,17 @@ class Form:
         z = cz + d * np.maximum(0.0, 1 - np.minimum(1.0, x / a) ** torso.n) ** (1 / torso.n)
         return float(np.sqrt(np.diff(h) ** 2 + np.diff(x) ** 2 + np.diff(z) ** 2).sum())
 
+    def neck_tape(self, pit=70.0):
+        """A tape round the base of the neck: from the nape over the shoulder points down to the pit of the neck (pit:
+        how far that is below them), mm."""
+        w = float(self.neck.at(self.hps)[0])
+        u = np.linspace(-math.pi / 2, math.pi / 2, 121)        # nape, shoulder point, pit
+        s, x = np.sin(u), w * np.cos(u) * 0.995
+        h = self.hps - np.where(s < 0, self.hps - self.nape, pit) * s ** 2
+        a, d, _, cz = (np.asarray(v, float) for v in self.neck.at(h))
+        z = cz + np.sign(s) * d * np.maximum(0.0, 1 - np.minimum(1.0, x / a) ** self.neck.n) ** (1 / self.neck.n)
+        return 2 * float(np.linalg.norm(np.diff(np.c_[x, h, z], axis=0), axis=1).sum())
+
     def _torso(self, k, chest):
         """The trunk as a tube, from the crotch to the neck."""
         m = self.m
@@ -178,13 +189,16 @@ class Form:
             st.append((y, a, d, 0.0, d - back))
         seat, chest_ = st[0], st[2]
         st.append((self.crotch - 40.0, seat[1] * 0.96, seat[2] * 0.80, 0.0, seat[4] - 0.10 * seat[2]))
-        neck_a, neck_d = half_axes(m["neck"], 0.98, 2.0)
+        # the tape goes round the base of the neck at a slant, high behind and low in front: level it is shorter
+        neck_a, neck_d = half_axes(0.94 * m["neck"], 0.98, 2.0)
         sh = m["shoulder"] / 2
         st += [(self.shoulder - 60, max(sh - 32, chest_[1] * 0.92), chest_[2] * 0.80, 0.0, chest_[4] - 10 * k),
                (self.shoulder - 8, sh - 22, 60 * k, 0.0, -30 * k),
-               (self.shoulder + 22, 0.5 * (sh + neck_a), 58 * k, 0.0, -28 * k),
-               (self.hps, neck_a + 7, neck_d + 6, 0.0, -14 * k), (self.hps + 30, neck_a, neck_d, 0.0, -4 * k),
-               (self.hps + 90, neck_a * 0.95, neck_d * 0.95, 0.0, 10 * k)]
+               (self.shoulder + 22, 0.5 * (sh + neck_a), 36 * k, 0.0, -20 * k), (self.hps - 3, neck_a + 7, 16 * k, 0.0, -8 * k)]
+        # the neck stands on that slope and leans forward: the nape is about 45 mm behind the shoulder points, the pit of
+        # the neck about 55 before them
+        self.neck = Tube([(self.hps - 95, neck_a * 0.92, neck_d * 0.90, 0.0, -2 * k), (self.hps - 20, neck_a, neck_d * 0.94, 0.0, 4 * k),
+                          (self.hps + 30, neck_a, neck_d * 0.96, 0.0, 12 * k), (self.hps + 90, neck_a * 0.96, neck_d * 0.96, 0.0, 24 * k)], 2.0)
         return Tube(st, 2.3)
 
     PRESS = 0.12                                         # a firm band takes a body in by this share at most
@@ -242,11 +256,23 @@ class Form:
         over = np.maximum(lo - t, t - hi)
         return np.where(over > 0, np.hypot(np.maximum(dist, 0), over), np.maximum(dist, over)).astype(np.float32)
 
+    def with_head(self):
+        """This form with a head on it, for a hood to be worn on. Nobody measures it: its size follows the height."""
+        if getattr(self, "_headed", None) is None:
+            f, k = copy.copy(self), self.H / 1750.0
+            a, d = half_axes(575.0 * math.sqrt(k), 0.78, 2.0)
+            f.head = (np.array([0.0, self.H - 112.0 * k, 34.0 * k]), np.array([a, 116.0 * k, d]))
+            f.drawn, f._with_band, f.estimated = None, {}, self.estimated + ["the head"]
+            f._grid()
+            self._headed = f
+        return self._headed
+
     def _grid(self):
         reach = self.joint + self.axis * (self.arm_len + 160)
         deep = max(float(np.max(np.abs(t.s[:, 4]) + t.s[:, 2])) for t in (self.torso, self.leg))      # a big belly is deeper than most
         deep = CELL * math.ceil(max(330.0, deep + 90.0) / CELL)
-        hi = np.array([reach[0] + 90, self.neck_top + 60, deep])
+        head = getattr(self, "head", None)
+        hi = np.array([reach[0] + 90, self.neck_top + 60 if head is None else head[0][1] + head[1][1] + 60, deep])
         lo = np.array([-hi[0], -60.0, -deep])
         self.origin = lo
         n = np.ceil((hi - lo) / CELL).astype(int) + 1
@@ -255,7 +281,8 @@ class Form:
         half = n[0] // 2
         ax = [np.arange(half - 3, n[0]) * CELL + lo[0]] + [np.arange(n[i]) * CELL + lo[i] for i in (1, 2)]
         X, Y, Z = np.meshgrid(*[a.astype(np.float32) for a in ax], indexing="ij")
-        torso = self._tube_distance(self.torso, Y, X, Z, self.crotch - 12, self.neck_top)
+        torso = self._tube_distance(self.torso, Y, X, Z, self.crotch - 12, self.hps - 3)
+        torso = _smooth_min(torso, self._tube_distance(self.neck, Y, X, Z, self.hps - 80, self.neck_top), 22.0)
         leg = self._tube_distance(self.leg, Y, X, Z, 0.0, self.crotch + 60)
         qx, qy = X - self.joint[0], Y - self.joint[1]
         t = qx * self.axis[0] + qy * self.axis[1]
@@ -264,6 +291,12 @@ class Form:
         r0 = float(self.arm.at(0.0)[0])
         ball = np.sqrt(qx ** 2 + qy ** 2 + (Z - self.joint[2]) ** 2) - r0
         whole = _smooth_min(_smooth_min(torso, np.minimum(arm, ball), 35.0), leg, 25.0)
+        if head is not None:
+            q = [(c - m) / s for c, m, s in zip((X, Y, Z), *head)]
+            f = np.sqrt(q[0] ** 2 + q[1] ** 2 + q[2] ** 2)
+            slope = np.sqrt(sum((v / s) ** 2 for v, s in zip(q, head[1]))) / np.maximum(f, 1e-6)
+            skull = ((f - 1) / np.maximum(slope, 1e-4)).astype(np.float32)
+            whole, torso = _smooth_min(whole, skull, 30.0), _smooth_min(torso, skull, 30.0)
         mirror = lambda F: np.concatenate([F[:3:-1], F[3:]], axis=0)
         self.field, self.torso_field = mirror(whole), mirror(torso)
         self.bare_field = mirror(_smooth_min(torso, leg, 25.0))         # the same body without arms
@@ -386,6 +419,14 @@ def selftest():
           and Q.distance([[0.0, h + 30, 400.0]])[0][0] > F.distance([[0.0, h + 30, 400.0]])[0][0] + 5,
           "a waistband of 930 mm presses a waist of %.0f in to %s (worn 35 mm higher behind) and leaves the rest as it was; a looser one does nothing" % (
               F.girth_at(h + 30), "/".join("%.0f" % g for g in in_)))
+    for f in ("measurements", "womens_sample", "mens_sample"):
+        _, m = W.load_measurements(os.path.join(PROJECT, "models", f + ".json"))
+        F = Form(m)
+        T = F.with_head()
+        check(abs(F.neck_tape() / m["neck"] - 1) < 0.08 and T.field.shape[1] > F.field.shape[1] and T.with_head is not None
+              and abs(float(T.mesh()[0][:, 1].max()) - F.H) < 12 and float(F.mesh()[0][:, 1].max()) < F.H - 60,
+              "%s: a tape round the base of the neck reads %.0f (measured %.0f); with its head the form is as tall as the person" % (
+                  f, F.neck_tape(), m["neck"]))
     for f in ("measurements", "womens_sample", "mens_sample"):
         _, m = W.load_measurements(os.path.join(PROJECT, "models", f + ".json"))
         F = Form(m)

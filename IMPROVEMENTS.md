@@ -32,7 +32,7 @@ In this order. Each step ends with something to use, and each can be stopped aft
 | 2 | The design screen shows the flat pieces and the garment on the body, and the cloth follows an edit: **done 2026-12-25** | 30 | large |
 | 3 | Move a seam on either one: **done 2026-12-25** | 31 | medium |
 | 4 | Pockets, then buttons, then zips by drag and drop, on either one: **done 2026-12-26**, but for a few leftovers named there | 32 | large |
-| 5 | The details in 3D: **darts and waistbands done 2026-12-26**; then collars, hoods, cuffs | 3D-13 | large, in parts |
+| 5 | The details in 3D: **darts, waistbands, collars, lapels, hoods and cuffs done 2026-12-26**; facings, linings and pockets as cloth are left | 3D-13 | large, in parts |
 
 Small is about the size of the seam corrections of 2026-12-25, medium of item 25 (PDF patterns on
 the projector), large of item 13 (the projector viewer).

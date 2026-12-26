@@ -599,10 +599,15 @@ sweep drape too. New: a layer worn over another (`Over`, the pajama top over its
   band presses the form in to the measured trouser waist, by 12% at most (`Form.pressed`), leaning as the band is worn;
   a larger difference is named. Left: the seam of the band is 5 mm open before it is closed (3 mm elsewhere),
   the fly and the belt loops are not shown, a cuff's and a shirt back's pleats are gathers.
-- **e.** *Collars, stands, hoods, cuffs*: stiffer where interfaced, folded on the roll line, held off the cloth below. This
-  needs cloth to collide with cloth at least there.
+- **e.** *Collars, stands, hoods, cuffs* (**done 2026-12-26**): two layers and interfacing, folded on the drafted roll line with
+  a row of mesh points along it, the fall held off the cloth below (`Over`, now for any pair of layers, outside being
+  the lower cloth's own direction). A collar is held down while it is sewn and stays down by itself. The sport coat's lapel
+  is folded back over its roll line and the collar lies beside it at the gorge (from **g**). A hood is worn up on a head
+  estimated from the height, its edge kept at the hairline: cut for a hat too, it would slide over the eyes. Closed
+  collars showed the form's neck to be wrong: the tape round its base read 477 for a neck of 380. The neck is a tube of
+  its own now, on a thin shoulder slope, and reads within 7%. Left: the band of a shirt's front is not lapped.
 - **f.** *Pockets, flaps, buttons, zips* drawn on the cloth (item 32.7).
-- **g.** *Layers* last: facings, linings, a coat's interfacing, pockets as cloth, lapels that roll.
+- **g.** *Layers* last: facings, linings, a coat's interfacing, pockets as cloth.
 
 **Done when.** *a and b:* all 23 garments drape for the three sample people in under 30 s each, seams within
 3 mm, nothing more than 2 mm inside the form; the drape selftest places and meshes every one and
