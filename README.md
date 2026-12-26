@@ -497,6 +497,16 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-25** — pattern corrections. Jeans: the pocket bag that faces the scoop opening is cut to the
+  scoop (it was cut straight across, 12 mm short of the edge it is sewn to), and the opening drawn on
+  the side piece and the under bag follows it; a new check compares the two edges on every trouser.
+  Winter coat: the lining step says to stitch the back neck facing down on the back lining and sew the
+  shoulders in one go. Chore jacket, summer jacket, work coats, pajamas: the "STEP n to ..." labels on the
+  neck edges of the facings name the piece they are sewn to. No other piece changed. 3D: the seam graph
+  joins collars, hoods, facings and two-piece sleeves the right way round in every garment
+  (`IMPROVEMENTS_3D.md`, 3D-3). Planned: the garment on the body beside the flat pieces in the design
+  window, moving seams on either, pockets, buttons and zips by drag and drop (items 30-32).
+
 - **2026-12-12** — lengthen / shorten lines on skirts and the dress's skirt (item 18); the sport
   coat's chest and waist ease bands, and every waist band now matches the builder's finished
   waist (item 21); an AAMA / ASTM pattern DXF for pattern CAD and 3D programs (3D-1); the

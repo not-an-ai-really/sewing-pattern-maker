@@ -1,7 +1,9 @@
 # 3D fit preview: plan and to-do
 
 Written 2026-12-12. Phase 0 (3D-0, 3D-1), 3D-2 and the seam graph (3D-3) are done, and since 2026-12-22 a first
-working slice runs all the way through (see below). This is item 29 of `IMPROVEMENTS.md`, kept in
+working slice runs all the way through (see below). On 2026-12-25 the seam graph was corrected, and 3D
+was given a place in the design screen (items 30-32 of `IMPROVEMENTS.md`), which sets the order of
+what is left here. This is item 29 of `IMPROVEMENTS.md`, kept in
 its own file because it is bigger than the rest of that list put together. Items are numbered
 3D-0 to 3D-16 and use the same headings as the main list (Missing / Where / Direction / Done
 when). Run `run_selftest.bat` before every commit, as always.
@@ -31,11 +33,40 @@ useful (the DXF hand-off, the seam graph, the dress form, a static wrap).
 | 5 | Fit maps, "Drape" in the designer, checks against muslins | 3-6 weeks + sewing | **D:** do the maps agree with sewn muslins? |
 | 6 | Later: layers, collars, trousers, jackets, poses, body scans | open | - |
 
+**The gates so far (2026-12-25).** A: passed for the shell, except the trouser waistbands (3D-3). B:
+answered by the user, who wants to see and move the garment on the body in the design screen. C: on
+this PC, yes: 15 garments settle in 10-23 s, and an edit shows within half a second (measured on two);
+the Mac is not measured (on hold). D: open, and the one that matters: nothing has been compared with a sewn
+muslin yet.
+
 Sizes are focused working days with AI help, at least 2x either way. Phase 4 is the one that
 runs long (stability bugs). Very roughly 5-12M tokens to the end of phase 3, 25-60M to the end
 of phase 5.
 
-## Where it stands (2026-12-22): a first drape, end to end
+## Where it stands (2026-12-25)
+
+**Does every garment show in 3D? Not yet: 5 of 23 do, in the app.** Ten more only need their recipe
+(tried on 2026-12-25, not in the app yet), eight need some placing work first: see 3D-13.
+
+**The two suspect seams.** Both were real, and neither was a mistake in the shape of a pattern piece:
+- *The jacket's facing on the front neck* (164 mm sewn to 104). The step listed the front, the front
+  facing and the back neck facing, but not the back, so the graph spread both facings over the
+  front. The step now says what is sewn to what: front to front facing, back to back neck facing. The
+  same step was wrong in the summer jacket, both work coats and the pajamas, and it also prints "STEP n to
+  ..." on the pieces, so those labels were wrong there and are right now.
+- *The winter coat's back lining shoulder* (127 of 167 mm sewn). The other 40 mm lie under the back neck
+  facing, and the instructions never said how to join them. They do now: stitch the facing down on the
+  back lining first, then sew the shoulder in one go from neck to armhole.
+
+**What they led to.** Looking for the same fault elsewhere, with three new checks, found collars, hoods,
+sleeves, facings or side seams joined wrongly in 13 of the 23 garments: turned end for end, or spread
+over the button extension beyond the centre front. All in the 3D graph only, all corrected (3D-3). One
+fault was in a pattern: the **jeans' pocket facing** was cut straight across where the front has a
+scoop (153 mm sewn to 165). It follows the scoop now.
+
+*Next:* 3D-13, every garment in simple form; then item 30.
+
+## The first drape, end to end (2026-12-22)
 
 The user wanted to see whether 3D would work before more groundwork, so a thin slice of phases
 2 to 4 was built ahead of `garment3d.json`:
@@ -59,13 +90,10 @@ joined front to back. Printed patterns were never affected.
 
 *Known limits:* cloth does not collide with cloth; pockets, facings, collars, cuffs with plackets,
 linings and the back dart of the trouser muslin are left out; a waist edge is held at its height, so
-slipping down cannot show; the form's depths and all fabric numbers are estimates. Still suspect in the seam graph: the jacket's facing on the front neck
-(164 mm sewn to 104), the winter coat's back lining shoulder (127 of 167 mm sewn).
+slipping down cannot show; the form's depths and all fabric numbers are estimates.
 
 *In the app:* **See in 3D** on the Make page runs `--tool drape` in a process of its own (3D-10) and
 opens `3D preview.html` in the person's folder; the UI test drapes a T-shirt and cancels one.
-
-*Next:* sew `muslin_top` and compare (3D-16); then collars and cuffs.
 
 ## Clean-room ground rules (read before writing any 3D code)
 
@@ -276,6 +304,32 @@ variants (all 173 combinations of every garment's options) and the sweep (every 
 with `assemble3d.seam_graph_problems` as a per-build check, in both the regular run and the
 all-details-on pass) pass too. Not yet: 3D-4 (`garment3d.json`).
 
+**Corrected 2026-12-25.** What the first drapes could not show, because collars, facings, hoods
+and most garments were not draped:
+- A chain of pieces (front and back neckline, the pieces of an armhole) is put in order by the seams
+  already sewn (`SeamGraph._join`) and only turns as a whole. Before, each piece could be turned
+  on its own and a tie was settled by chance.
+- A collar stops at its notches: between the N notches of a neckline or the M notches of a stand,
+  with the button extension beyond them left free.
+- Two short edges with no notch (a facing's 40 mm shoulder) go together as they lie on the draft.
+  The same decides when a notch halfway along fits both ways round (the sport coat's sleeve seam, on
+  some bodies).
+- The two felt halves of an under collar are a left and a right. The sport coat's two-piece sleeve goes
+  into a closed armhole, its top on the shoulder seam to within a millimetre.
+- A lining's hem is sewn to the shell's; hems that are only finished in one step are not sewn.
+
+New checks, run for every garment, option and body of the sweep: what is side by side on a collar, cap
+or facing is side by side on the other edge too; a sleeve's top (D) and a collar's shoulder notch (E) sit
+on the shoulder seam; no edge is sewn to a much longer or shorter one unless it is a knit band, declared
+gathers or a lining's pleat. The selftest sews a jacket wrongly in three ways and expects each to be
+reported.
+
+*Still not right*, and marked as such in the code (`NOT_YET`): the waistbands of the trousers, jeans and shorts are
+spread over front + back; the pocket side piece beside the front, the closed back dart and the 40 mm
+extension are not in the chain. The fly facing is on the drafted front instead of the wearer's left, and
+stretched. The shirt's back pleat is spread over the whole yoke seam instead of sitting at the centre. None of
+these change a printed pattern.
+
 **Missing.** An exact list of seams between instances.
 
 **Where.** `assemble3d.py`. `G.steps[*]["sew"]`; as hints, `design.seam_pairs`,
@@ -302,6 +356,9 @@ connected garment. A selftest lists the edges left "free" for each garment, so a
 can't quietly add an unsewn edge.
 
 ## 3D-4. `garment3d.json`: an open description of the sewn garment
+
+**Later, if anyone asks for it (2026-12-25).** The drape reads the garment directly, so nothing waits for
+this file any more.
 
 **Missing.** A file that another program can read to sew the garment: our phase 3 and 4 code, or
 a Blender script someone writes.
@@ -412,6 +469,10 @@ a crude static assembly.
 
 ## 3D-9. The 3D view
 
+**Decided.** A is done (`view3d.py`, 2026-12-22, with no 3D library at all) and stays for "See in 3D". The design
+screen gets B in another form (tested 2026-12-25): moderngl draws off screen and the picture goes into the
+Tk window, 100-170 frames a second here, also from an .exe, 0.4 MB, with a numpy fallback. See item 30.
+
 **Decide first** with a one-day spike, recorded in the log: how much each option adds to the
 exe, whether it works in the Windows and Mac CI builds, and the frame rate with 50k triangles
 on this machine.
@@ -500,24 +561,39 @@ fleece), with who measured what in the log. Never type in another program's fabr
 **Done when.** Each preset reproduces its measured cantilever overhang in the solver within 10%,
 and changing a saved fabric changes the next drape.
 
-## 3D-13. Garments in order of difficulty
+## 3D-13. Every garment in 3D
 
-1. Skirt: one piece cut for both front and back; the elastic casing is a waist band of fixed
-   length.
-2. Tee: the sleeve cap into the armhole (the first attached seam); the neckband at 85% of the
-   neckline needs stretch.
-3. Sweatshirt: rib bands under stretch.
-4. Pants and jeans: the crotch and inseam are the hardest collisions on a standing form.
-5. Shirt: the collar on a stand and the buttoned overlap (3D-3's overlap seam); cuffs.
-6. Vest: shell plus lining, which needs collisions between layers.
-7. Jackets and coats last: lapel roll, interfacing as a stiffer layer, two-piece sleeves.
+**First in simple form** (what covers the body: body, sleeves, legs), so that every garment has a place in
+the design screen; then the details. The view always lists what is left out.
 
-**Done when (gate C, after the skirt and the tee).** On the three sample people and on your own
-measurements: each drape settles in under 60 s on this PC (and finishes on the Mac CI); none
-blows up; no cloth is more than 2 mm inside the form; every seam closes within 1 mm; a tee
-drafted 100 mm smaller round the chest shows clearly more strain than the normal one. If it
-isn't stable and fast enough after a time-boxed effort, stop at phase 3 and hand
-`garment3d.json` to an outside simulator.
+| | Garments | What it takes |
+|---|---|---|
+| In the app | T-shirt, sweatshirt, top muslin, trouser muslin, skirt | - |
+| **a.** A recipe is enough | vest, summer jacket, work coat, hooded work coat, winter coat, hoodie, blouse, pull-on pants, trousers, shorts | A line each in `drape.RECIPES`. Tried 2026-12-25: all ten sew shut (under 3 mm), settle in 10-23 s (twelve running at once) and are never more than 2 mm inside the body. The trousers and shorts show a hole at the slant pocket. |
+| **b.** Placing first | jacket, shirt, women's shirt, pajamas | A button front laps: cut each front off at the centre front and pin the two together there. The shirt's yoke is placed by what it is sewn to. |
+| | dress, bodice muslin | The back is two halves joined at the centre back: placed like the two halves of a front. |
+| | jeans | The back yoke, placed by the back. |
+| | sport coat | The side panel between front and back; the two-piece sleeve round the arm; the vent held shut. |
+
+**Then the details**, each for every garment that has it:
+- **c.** *Darts*: a dart's two legs become edges of the mesh, the cloth between them goes, and they are sewn
+  (the fronts of the blouse, dress, women's shirt and bodice muslin; the backs of the trousers, shorts and
+  trouser muslin; the jeans' yoke).
+- **d.** *Waists*: the waistband on front + pocket side piece + back with the dart closed (3D-3's open point), which
+  also fills the hole at the pocket; elastic casings folded and drawn in.
+- **e.** *Collars, stands, hoods, cuffs*: stiffer where interfaced, folded on the roll line, held off the cloth below. This
+  needs cloth to collide with cloth at least there.
+- **f.** *Pockets, flaps, buttons, zips* drawn on the cloth (item 32.7).
+- **g.** *Layers* last: facings, linings, a coat's interfacing, pockets as cloth, lapels that roll.
+
+**Done when.** *a and b:* all 23 garments drape for the three sample people in under 30 s each, seams within
+3 mm, nothing more than 2 mm inside the form; the drape selftest places and meshes every one and
+drapes a different few in full each run. *c to e:* the finished waist and the dart's place on the form agree with the
+pattern's within 5 mm, and a collar stands and folds on its line. "See in 3D" no longer refuses a garment.
+
+**Gate C** was: each settles in under 60 s on this PC and the Mac, none blows up, no cloth more than 2 mm inside
+the form, every seam within 1 mm, a tee 100 mm too small shows clearly more strain. On this PC the five
+in the app pass, except the trouser muslin (3 mm inside at the crotch, seams 2.4 mm). The Mac is not measured.
 
 ## Phase 5: fit, and whether to believe it
 
@@ -535,6 +611,9 @@ the 2D ease band on every garment that has bands, and pulling in a side seam mov
 and the map the same way.
 
 ## 3D-15. Drape from the designer
+
+**Now item 30** of `IMPROVEMENTS.md`: the garment on the body is beside the pieces all the time, not behind a
+button. What stays from here is the check at the end.
 
 **Missing.** A way to see a design change in 3D.
 

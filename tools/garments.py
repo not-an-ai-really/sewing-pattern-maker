@@ -701,8 +701,6 @@ def shirt_collar(G, T, b, NSA, ext, has_collar=True):
 
 
 def shirt_collar_steps(G, st, co, has_collar, fr, back):
-    if has_collar:
-        G.seam3d(co, "neck", st, "top", mode="stretch")
     """The steps of a shirt_collar(): the collar into the stand (or the band alone), then the
     stand onto the neckline (back: the piece with the back neckline, the yoke or the back)."""
     if has_collar:
@@ -1320,7 +1318,7 @@ def make_jacket(m):
                 "At each front's bottom, sew across the facing on the HEM LINE so the corner turns "
                 "cleanly. Trim, clip the neckline, turn, understitch the facing where you can, "
                 "press."],
-               sew=[[(fr, "front edge"), (ff, "front edge")], [(fr, "neck"), (ff, "neck"), (nf, "neck")],
+               sew=[[(fr, "front edge"), (ff, "front edge")], [(fr, "neck"), (ff, "neck")], [(bk, "neck"), (nf, "neck")],
                     [(fr, "hem"), (ff, "hem")]])
     G.step("Set in the sleeves (flat)",
            ["Run two rows of long stitches in the cap allowance between B and C. Pin %s to the "
@@ -1841,6 +1839,14 @@ def make_sport_coat(m):
             "Final press with a press cloth; roll the lapels over your hand and steam them along "
             "the roll line, then let them cool."],
            show=[fr, tp])
+    # 3D seam-graph hints (IMPROVEMENTS_3D.md, 3D-3): the felt halves are butted at the CB; the
+    # two-piece sleeves go into closed armholes, turned to meet the B and C notches
+    G.seam3d(col, "cb", mode="self_seam")
+    for sleeve, hole in (((tp, us), (fr, sp_, bk)), ((ltp, lus), (lfr, lsp, lbk))):
+        for pc in sleeve:
+            G.seam3d(pc, "cap", mode="closed")
+        for pc in hole:
+            G.seam3d(pc, "armhole", mode="closed")
     return G
 
 
@@ -2159,7 +2165,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     o.to(P(xr, 0), 0, "inner")
     psp = G.add(Piece.build(T, "POCKET SIDE PIECE", o, WSA, [("self", 2, "pair")], close_edge="waist",
                             info=["bottom + inner edges %s onto the bag" % finish(m, "seam")]))
-    psp.lines.append(([op_top, op_bot], "pocket"))
+    psp.lines.append((list(opening), "pocket"))
     psp.notch(op_bot, "P")
     psp.grain = (P(xr - 20, 30), P(xr - 20, 200))
     psp.label_at = P((side_w[0] + xr) / 2 + 10, 110)
@@ -2174,13 +2180,13 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     o.to(P(xr2, 0), 10, "inner")
     pbu = G.add(Piece.build(T, "POCKET BAG UNDER", o, WSA, [("pocketing", 2, "pair")], close_edge="waist",
                             info=["carries the pocket side piece"]))
-    pbu.lines.append(([op_top, op_bot], "ref"))
+    pbu.lines.append((list(opening), "ref"))
     pbu.notch(op_bot, "P")
     pbu.grain = (P(xr2 - 25, 30), P(xr2 - 25, 300))
     pbu.label_at = P((side_w[0] + xr2) / 2, 200)
     pbu.label_rot = -90
     o = Outline(op_top)
-    o.to(op_bot, 10, "pocket opening")
+    o.path(opening[1:], 10, "pocket opening")            # the front's own opening: the scoop on jeans
     o.path([op_bot] + [q for q in bag_side if q[1] > op_y + 0.5], SA, "side")
     o.path(bottom, 10, "bottom")
     o.to(P(xr2, 0), 10, "inner")
@@ -2235,6 +2241,8 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     G.check("%s waistband to CF vs front + back waist" % key, half, fr_waist + bk_waist, 3)
     G.check("%s pocket side piece covers the opening (side length to P)" % key,
             psp.edge_len("side"), plen(s_part), 1)
+    G.check("%s pocket opening: front vs the bag that faces it" % key,
+            fr.edge_len("pocket opening"), pbf.edge_len("pocket opening"), 0.5)
 
     zin = 7 if short else 9
     G.finished = [("waist", W), ("seat", S + SE), ("inseam", yhem - ycl),
@@ -2371,7 +2379,6 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
            sew=[[(fr, "hem"), (bk, "hem")]])
     # 3D seam-graph hints (IMPROVEMENTS_3D.md, 3D-3): where the steps cannot say it
     G.seam3d(ffc, "cf", fr, "cf", mode="stretch")
-    G.seam3d(fr, "pocket opening", pbf, "pocket opening", mode="stretch")
     G.seam3d(fr, "inseam", bk, "inseam", mode="stretch")
     for wb_ in (wbl, wbr):
         G.seam3d(wb_, "front end", role="free")

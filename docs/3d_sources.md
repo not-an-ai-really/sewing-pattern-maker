@@ -22,6 +22,7 @@ ships inside the .exe and the Mac app and opens from the Help page. After PyInst
 | `tools/assemble3d.py` | 3D-3 | The seam graph: edge runs (merged across a fold), roles, seams as stretches of two runs with ordered match points (ends, shared notch letters, run joins), attached chains, closed loops aligned by notches and piece joins, partial stretches and placement records. Built from the garment's sewing steps and builder hints (`G.seam3d`). Only the app's own step/edge data and textbook arc-length geometry; no outside code, format or garment program. | 2026-12-19 |
 
 | `tools/assemble3d.py` | 3D-3 | Corrections found by draping: seams sewn end for end, loops that crossed over, bands joined at the wrong corners. Our own geometry. | 2026-12-22 |
+| `tools/assemble3d.py` | 3D-3 | Chains of pieces ordered by the seams already sewn; collars between their notches; three more checks, found by comparing every seam's two lengths and neighbours. Our own geometry and the app's own notch rules. | 2026-12-25 |
 | `tools/body3d.py` | 3D-5 | The dress form: superellipse sections sized to the measured girths, blended; a first-order distance grid; a surface-nets mesh. Written from scratch. | 2026-12-22 |
 | `tools/drape.py` | 3D-7, 3D-8, 3D-11 | Meshing, placing, sewing and hanging (compliant position based dynamics). Written from scratch from the published method; no other program's code was read. | 2026-12-22 |
 | `tools/view3d.py` | 3D-9 | One offline HTML page drawing with the browser's own WebGL 2. No 3D library. | 2026-12-22 |
