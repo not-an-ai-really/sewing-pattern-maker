@@ -13,12 +13,37 @@ CAD), CLO3D (3D fit) and Tailornova (designs from a library of parts). The same 
 found that garment lengths did not follow height; that is fixed (commit 753fc93).
 Items 25-28 were added 2026-11-28 (PDF patterns on the projector, shrinkage and saved
 fabrics, four more garments, steps for the machine you have). Item 29 (a 3D fit preview,
-2026-12-12) has its own file, `IMPROVEMENTS_3D.md`.
+2026-12-12) has its own file, `IMPROVEMENTS_3D.md`. Items 30-32 were added 2026-12-25: the
+design screen with the flat pieces and the garment on the body side by side, moving seams on
+either, and pockets, buttons and zips by drag and drop.
 
 A note that applies to all of them: **the vest has been sewn and worked (2026-11-28); the rest
 of the wardrobe has not been sewn yet.** Whatever the next garment teaches (ease, step order,
 notch positions) outranks this list. Fixes to `drafting.body_block` carry over to every garment
 built on it.
+
+## What is next (2026-12-25)
+
+In this order. Each step ends with something to use, and each can be stopped after.
+
+| | Step | Item | Size |
+|---|---|---|---|
+| 1 | Every garment in 3D in simple form (body, sleeves, legs) | 3D-13, `IMPROVEMENTS_3D.md` | small for ten garments, medium for the other eight |
+| 2 | The design screen shows the flat pieces and the garment on the body, and the cloth follows an edit | 30 | large |
+| 3 | Move a seam on either one | 31 | medium |
+| 4 | Pockets, then buttons, then zips by drag and drop, on either one | 32 | large |
+| 5 | The details in 3D: darts, waistbands, collars, hoods, cuffs | 3D-13 | large, in parts |
+
+Small is about the size of the seam corrections of 2026-12-25, medium of item 25 (PDF patterns on
+the projector), large of item 13 (the projector viewer).
+
+**Ahead of all of it, whenever there is time to sew:** the top muslin (`muslin_top`), compared
+with its drape (3D-16). It is still the only real test of the block and of the 3D view.
+
+**On hold:** the Mac version, until there is feedback from Anika. The Mac disk images are from
+2026-11-29 and have none of the work since. New code keeps to what runs on a Mac too, but
+nothing is built or tested there meanwhile. **Put off as before:** calibrating the projector
+from a photo (13.6) and splitting `app.gui()` (23).
 
 ## Review follow-up, 2026-12-03
 
@@ -818,3 +843,150 @@ other 3D garment program. It is too big for this list: the plan, the clean-room 
 to-do (3D-0 to 3D-16, in phases with stop/go gates) are in `IMPROVEMENTS_3D.md`. The first two
 items (a provenance log, and an AAMA/ASTM DXF export for CLO and pattern CAD) are worth doing
 even if the rest never is.
+
+## 30. The design screen: the flat pieces and the garment on the body, side by side
+
+**Missing.** The design window shows the flat pieces and a flat sketch. 3D is a separate page in
+the browser, made from the Make page in 10-20 s, for five garments, from the saved design.
+
+**Where.** `designer.open_designer` (the board `cv`, the sketch pane `pvf`, the panel `side`) and
+`designer.Model`; `drape.Drape`; `body3d.Form`. New: `tools/pane3d.py`.
+
+**Measured first (2026-12-25, throwaway scripts, on this PC).** These decided the direction:
+- *Drawing.* moderngl (MIT, 0.4 MB with glcontext) draws off screen and the picture is copied into
+  a Tk canvas: 900 x 900 with 4x smoothing at 100-170 frames a second, also from a PyInstaller
+  .exe. Without OpenGL a numpy z-buffer does 13 a second at 450 px, 4 at 900.
+- *What is under the mouse.* The same drawing with (piece, flat x, flat y) as its colours, one
+  pixel read back: 0.1 ms. This is what links the two views.
+- *Cloth that follows an edit.* Keep the mesh, move its flat outline with the edit, fill the
+  inside smoothly (0.1 s) and let the hung cloth go on from where it is: a first answer in 0.2 s,
+  after 0.5 s within 3 mm (median) of a drape from scratch, 95% of it within 9 mm (T-shirt) or
+  17 mm (woven top, whose folds can fall another way). A drape from scratch takes 12 s.
+- *Redrafting* takes 10-230 ms per change (skirt 10, shirt 94, winter coat 228): too slow for a
+  smooth drag of the bigger garments.
+
+**Direction.**
+1. *Split the window first.* `open_designer` is one function of about 800 lines. Give the board, the
+   sketch, the panel and (new) the 3D pane a class each, with no change in what they do; the UI
+   test passes before and after.
+2. *Layout.* Board on the left, body on the right, a divider to drag (its place is remembered).
+   The sketch with its ease bands becomes a second tab of the right side ("Body | Sketch") and is
+   what a garment without a drape shows. The finished measurements move into the panel. Under
+   about 1,100 px the two views are tabs.
+3. *`pane3d.py`.* The off-screen drawing, the fallback, turn / zoom / pan and the front, side and
+   back buttons, the 50 mm grid, piece colours the same as on the board, and the room and stretch
+   colours. `at(x, y)` gives (piece, side, flat x, flat y) or None. Drawn only when something changed.
+4. *One place, two views.* What the mouse is on, and what is selected, is marked in both.
+5. *Live cloth.* One worker process for as long as the window is open (`--tool drape --live`). It gets
+   the design, rebuilds, moves the mesh and settles it as measured above; an edit that comes in
+   meanwhile replaces the one before. After 2 s without an edit a full drape runs and replaces
+   the quick one. A change of pieces (collar, sleeve length) always takes the full drape, with
+   the old picture greyed until then. The pane says "settling" or "settled", and room and stretch
+   are only shown from a settled drape.
+6. *Redraft in under 60 ms.* Keep the unedited draft of the garment and options, copy it and apply
+   only the edits; do `drafting.plen` (half of the time) in numpy.
+7. *Say what is left out* for the garment shown ("Not shown: collar, pockets, lining").
+
+"See in 3D" on the Make page stays: it needs no graphics driver and its page can be sent to someone.
+
+**Done when.** For every garment with a recipe the window opens with both views; a side seam
+moved 20 mm on the board shows on the body within 0.5 s, and the full drape afterwards is within
+20 mm of it at 95% of the cloth. A point on the body picked with `at()` is the point on the board
+within 1 mm. Closing the window leaves no process behind. With OpenGL switched off every test
+passes on the fallback (GitHub's Windows machine probably has none). moderngl and glcontext are in
+`requirements.txt`, `docs/3d_sources.md` and the licence file; the .exe grows by under 2 MB. No printed
+pattern changes.
+
+## 31. Move a seam, on the flat pieces or on the body
+
+**Missing.**
+- Pulling a point on a seam takes the garment in or lets it out: the edge it is sewn to moves
+  outward or inward with it. There is no way to move the seam *line* and keep the fit: the side
+  seam forward, the shoulder seam back, the yoke lower.
+- Nothing can be moved on the body.
+- Some seams do not move together at all, because the links come from the sewing steps and those
+  list more than two edges (checked 2026-12-25 for every garment): the side seam of the trousers,
+  jeans and shorts; the yoke seam of the shirt and the jeans; the sport coat's two-piece sleeve; a
+  shirt collar on its stand; the right half of a waistband.
+
+**Where.** `design.clean_edits`, `seam_pairs`, `linked_edits`, `apply_edits`; `assemble3d.seam_graph`;
+`designer.Model`.
+
+**Direction.**
+1. *Links from the seam graph.* It knows which stretch of which edge is sewn to which, on which
+   side (3-153 ms per garment, 10 for most; it only changes with the options, so it is kept). `seam_pairs`
+   stays as the fallback. Each edge above gets its partner.
+2. *Two kinds of move.* An edit gets `"move": "fit"` (as now, and what old files mean) or `"line"`: the partner's
+   outward part is turned round, so one piece gives what the other takes. Tested with pulls of 15
+   and 30 mm: the two edges still fit within 0.1 mm (side seams of the T-shirt, shirt and vest,
+   the shoulder), 1.5 mm (dress) and 2 mm (trouser inseam), and the girth is the same to the
+   millimetre above, at and below the pull. At most 60 mm, and never leaving the giving piece
+   narrower than 40 mm. Only between two shell pieces; facings and linings follow as they do now.
+3. *On the board* a switch in the panel says what a pull on a seam does: "Moves the seam" or "Takes in / lets
+   out". Hems, necklines and front edges have no partner: a pull reshapes them, as now.
+4. *On the body* the direction of the pull says it: along the cloth moves the seam, away from the
+   body or toward it lets out or takes in. The first few pixels decide, words beside the mouse say
+   which and by how much ("side seam 12 mm forward", "let out 8 mm"), Shift gives the other one.
+5. *From the body to the flat piece.* Each triangle knows how its flat shape became its shape on the
+   body (`Drape._strain` works it out); turned round, it makes flat millimetres of the pull. They go
+   into the same `Model.add_point` / `drag_to`, so reach, undo, notes, versions and Save are shared.
+6. *While pulling* the new seam line is drawn on the cloth at once and the board follows; the cloth
+   settles when the mouse rests or lets go.
+7. An armhole, neckline or waist is pulled as now, and the sleeve, collar or band is re-drafted to
+   it. Left and right stay alike: a pull on one side moves both.
+
+**Done when.** The side seam pulled 20 mm forward on the body takes 20 mm from the front and gives
+it to the back (within 0.5), the girth and the seam checks unchanged; the same pull on the board gives
+the same edit. Pulled away from the body, both pieces grow. After settling, the seam lies within
+10 mm of where the mouse let go. Every seam between two shell edges of the 23 garments moves
+together. Every design saved before this builds the same patterns (hashes).
+
+## 32. Drag and drop: pockets, buttons and zips
+
+**Missing.** Since item 6 the pockets and button rows a garment has can be dragged on the flat pieces.
+They cannot be added where you want one, taken off by dragging, or resized, and there is nothing
+for zips: a zip is an option on the vest and fixed everywhere else.
+
+**Where.** `design.py` (the design's data, `marks`, `_follow`), the builders, `garments.patch_pocket`,
+`pocket_flap`, `added_patch_pockets`, `stock_zip`, `coats.welt_pocket_set`, `drafting.fit_inside`; the design
+window. New: `tools/parts.py`.
+
+**Direction.**
+1. *A part is data in the design*, so it is saved with the version, undone, and in the stamp:
+   `"parts": [{"kind": "patch_pocket", "piece": "FRONT", "at": [180, 420], "w": 130, "h": 150, "flap": false,
+   "side": "both"}]`. `at` is on the drafted piece and follows a reshaped outline as marks do. `side` is both, left
+   or right as worn; both is the default.
+2. *Drafted once.* `parts.py` takes over the shared pocket, flap, welt and zip drafting. Each builder says in one
+   line where parts belong in its sewing order (`G.parts_here()`: after the interfacing, before the
+   seams close). A part brings its placement marks, pieces, interfacing, step, notions, seam checks
+   and place in the cutting layout with it.
+3. *The pockets a garment comes with become parts* with a standard place. Its checkboxes stay and say
+   the same thing; designs saved with them keep working; every default pattern stays the same to
+   the last point (hashes).
+4. *The tray.* A strip of small pictures: patch pocket, pocket with flap, welt pocket, zip pocket,
+   button, snap, zip. Drag one onto a flat piece or onto the body: its outline at true size under
+   the mouse, green where it fits, red where it does not (6 mm inside the stitching line, not over a
+   dart, a seam or another part). It catches on the height and distance from the centre front of
+   the parts already there, and on the centre line (Alt: free). Corners to drag for the size. Dragged off
+   the garment, or Delete: gone.
+5. *Buttons.* Dropped on a button row: one more, the row respaced; one dragged off: one fewer. A button on its
+   own (a pocket flap, a tab) is a part, with a buttonhole or without, 11 to 22 mm. The notions count them.
+6. *Zips*, by where one is dropped:
+   - on a front opening: the garment closes with a zip instead of buttons, or the other way round, with
+     its facings, allowances and steps. The vest has both already; its drafting becomes a shared part
+     for the jackets, coats and pajama top;
+   - on a seam: a zip in it from its end, the seam sewn below. Drag its lower end: the length goes in
+     steps of zips you can buy, with the Z notch, 15 mm allowances and the facing step. The dress's back zip
+     becomes this part;
+   - on a piece: a zip pocket, from the welt pocket's pieces.
+   A trouser fly is part of the front's draft and is not moved; the window says so.
+7. *On the body* parts are drawn on the cloth from their flat place (outline, flap, buttons, the zip as a band)
+   and picked with the same `at()`. Pockets as real layers of cloth come later (3D-13).
+
+Order: the data and patch pockets on the board; the same on the body; buttons; zips.
+
+**Done when.** Each kind dropped at three places on every body piece of every garment builds with its
+seam checks passing, its piece, step and notions there, or is refused with the reason. A drop on the
+body and one on the board at the same place give the same part within 1 mm. Added and dragged off
+again, the pattern is the standard one (hash). A design file from before opens and builds the same.
+Zip lengths are ones in the shops. The UI test drags a pocket from the tray onto the T-shirt in both views.
