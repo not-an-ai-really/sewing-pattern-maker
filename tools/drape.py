@@ -104,6 +104,9 @@ HOOD_CLOTH = dict(weight=2.0, bend=8.0)      # double, or lined: two layers that
 FIRM_CLOTH = dict(weight=2.4, bend=12.0)                   # two layers and interfacing, against one; stretch: 2
 
 
+LEG_APART = 0.8e-3                                         # m from the middle to the cloth of either trouser leg
+
+
 class DrapeError(RuntimeError):
     pass
 
@@ -483,14 +486,18 @@ def place_sleeve(pn, group, form, right, front_sign):
     return P
 
 
-def place_leg(pn, group, form, side, sgn, y_crotch):
+LEG_UP = 6.0                                               # mm above the body's crotch that trousers are put on
+
+
+def place_leg(pn, group, form, side, sgn, y_crotch, sag=0.0, high=1.0):
+    """sag: how much lower than drafted the waist is put, which is `high` mm above the crotch."""
     x, y = drafted_x(pn), pn.xy[:, 1]
     rise = ("crotch", "cf", "seat seam")
     xs = _edge_x(group, y, ("side",))
     top = y <= y_crotch
     xi = np.where(top, _edge_x(group, y, rise), _edge_x(group, y, ("inseam",)))
     t = np.clip((x - xs) / np.where(np.abs(xi - xs) < 1, 1, xi - xs), 0, 1)
-    h = form.crotch + 6 + (y_crotch - y)
+    h = form.crotch + LEG_UP + (y_crotch - y) * np.where(top, 1 - sag / high, 1.0)
     s = 1.0 if side == "front" else -1.0
     a, d, _, cz = form.torso.at(np.maximum(h, form.crotch))
     X, Z = _round(t, a + 22, d + 24)
@@ -819,17 +826,39 @@ class Drape:
         if rec is None:
             raise DrapeError("%s cannot be draped yet" % G.title)
         self.rec = rec
+        self.sag = self._sag()
         if rec.get("belt") and rec["belt"][1]:              # a firm waist presses the body in where it sits
             h = form.trouser_waist + 6.0
             band = max((float(np.ptp([q[1] for q in p.seam])) / 2 for p in G.pieces if rec["pieces"].get(p.name) == "waistband"), default=0.0)
             tops = [min(q[1] for r in p.edge_runs("waist") for q in r) for p in G.pieces if p.name in rec["pieces"] and p.edge_runs("waist")]
             rise = max(tops, default=0.0) - min(tops, default=0.0)            # the waist is cut higher behind
+            h, rise = h - self.sag["front"], rise - (self.sag["back"] - self.sag["front"])
             self.form = form.pressed(h - 12.0, h + rise + band, form.m[rec["belt"][1]], rise)
         if any(rec["pieces"].get(p.name) == "hood" for p in G.pieces):
             self.form = self.form.with_head()
         self._mesh(assemble3d.seam_graph(G))
         self._place()
         self._build()
+
+    def _sag(self):
+        """How much lower than it was drafted a trouser waist sits, in front and behind (mm). The back is cut higher so that its
+        seam is long enough to go round the seat; how high it comes to sit, the length of the crotch seam says."""
+        out = {"front": 0.0, "back": 0.0}
+        top, long = {}, 0.0
+        for which, edges in (("front", ("cf", "crotch")), ("back", ("seat seam",))):
+            mine = [p for p in self.G.pieces if self.rec["pieces"].get(p.name) == "leg " + which]
+            seam = [p for p in mine if any(e in edges for e in p.edges)]
+            low = [np.asarray(r)[:, 1].min() for p in seam for r in p.edge_runs("inseam")]
+            high = [np.asarray(r)[:, 1].min() for p in seam for e in edges for r in p.edge_runs(e)]
+            if not low or not high or not self.rec.get("belt"):
+                return out
+            top[which] = LEG_UP + max(low) - min(high)
+            long += sum(p.edge_len(e) for p in seam for e in edges if e in p.edges)
+        want = self.form.crotch_tape(top["front"], top["back"], SKIN) - long * 1.01
+        back = min(max(want, 0.0), max(top["back"] - top["front"], 0.0))
+        both = min(max(want - back, 0.0) / 2, 40.0)
+        self.leg_top = top
+        return {"front": both, "back": back + both}
 
     # ---- which pieces, and what is left out
     def _chosen(self, g):
@@ -1043,7 +1072,7 @@ class Drape:
             elif kind[n] in ("leg front", "leg back"):
                 group = [p for p in at(kind[n]) if p.inst.mirrored == pn.inst.mirrored]
                 yc = max(np.asarray(q)[:, 1].min() for p in group for q in p.inst.piece.edge_runs("inseam"))
-                X[n] = place_leg(pn, group, form, kind[n][4:], -sgn, yc)      # (drafted: the wearer's right front)
+                X[n] = place_leg(pn, group, form, kind[n][4:], -sgn, yc, self.sag[kind[n][4:]], getattr(self, "leg_top", {}).get(kind[n][4:], 1.0))      # (drafted: the wearer's right front)
         for k, pn in enumerate(at("skirt")):
             X[panels.index(pn)] = place_skirt(pn, form, "front" if k == 0 else "back")
         # ---- sleeves: which arm, and which way round, from what the cap is sewn to
@@ -1280,6 +1309,13 @@ class Drape:
             fe = on[self.E[:, 0]] & on[self.E[:, 1]] & (E[:, 0] != E[:, 1])
             h["firm"] = (fe, Springs(E[fe], np.ones(fe.sum()), np.ones(fe.sum()), one, push=0.02)) if fe.any() else None
             h["pins"] = [(int(w[i]), p * 1e-3) for i, p in self.pins]
+            legs = np.zeros(len(self.flat))                   # (which side of the middle a trouser leg's cloth belongs to)
+            for k, p in enumerate(self.panels):
+                if self.rec["pieces"][p.inst.piece.name].startswith("leg"):
+                    q = slice(self.off[k], self.off[k + 1])
+                    legs[q] = np.sign(np.median(self.start[q, 0]))
+            one_side = [np.bincount(w, legs == s, nw) > 0 for s in (1.0, -1.0)]
+            h["legs"] = [np.where(a & ~b)[0] for a, b in (one_side, one_side[::-1])]
             h["over"] = [Over(w[a], np.setdiff1d(w[b], w[a]), w[self.tri], *d) for a, b, *d in self.over]
         h = self.hung
         h["mass"] = np.bincount(w, self.mass, nw)
@@ -1337,6 +1373,8 @@ class Drape:
                 L = np.linalg.norm(tan, axis=1)
                 hold = 0.35 * ph if grip is None else 0.35 * ph * grip[hit]
                 X[hit] -= tan * np.minimum(1.0, hold / np.maximum(L, 1e-12))[:, None]
+            for q, s_ in zip(h.get("legs", ()), (1.0, -1.0)):   # the other leg's cloth is in the way
+                X[q, 0] = s_ * np.maximum(s_ * X[q, 0], LEG_APART)
             for o in over:
                 if s % o.EVERY == 0:
                     o.find(X, n)
@@ -1799,6 +1837,9 @@ def selftest():
           "jeans (back yoke, darts, pocket corner): the waistband is %.0f mm round the body, cut %.0f, each half on its own leg; the darts' "
           "legs meet %s" % (band["waist"], band["cut"], band["bad"]))
     check(band["long"] < 1.0 and bust["long"] < 1.0, "hung, cloth is as long as it was cut: along the grain %+.1f %% (jeans), %+.1f %% (women's shirt)" % (band["long"], bust["long"]))
+    check(0 < band["crotch"] < 0.06 and band["crossed"] <= 0.0,
+          "the jeans' crotch: its seam is stretched %.1f %% from waist to waist, and neither leg's cloth is on the other's side (at least %.1f mm from the middle)" % (
+              100 * band["crotch"], -band["crossed"]))
     check(*_page_whole(page.result()))
     check(max(band["sunk"], elastic["sunk"], bust["sunk"]) < 0, "no edge of the cloth is drawn inside the body, not where the legs meet either (at least %.1f mm outside it)"
           % -max(band["sunk"], elastic["sunk"], bust["sunk"]))
@@ -1928,7 +1969,27 @@ def _waist_and_darts(key, who):
     N = D.drawn(D.pos, D.normals())
     out["sunk"] = max(-float(D.form.distance((N[T[:, i]] + N[T[:, (i + 1) % 3]]) / 2)[0].min()) for i in range(3))
     out["long"] = 100 * float((along * D.area).sum() / D.area.sum())
+    out["crotch"], out["crossed"] = _crotch(D)
     return out
+
+
+def _crotch(D):
+    """How much a trouser's crotch seam is stretched from waist to waist (share), and how far either leg's cloth is on the
+    other's side (mm)."""
+    cut, hung, crossed = 0.0, 0.0, -1e9
+    for k, p in enumerate(D.panels):
+        if not D.rec["pieces"][p.inst.piece.name].startswith("leg"):
+            continue
+        x = D.pos[D.off[k]:D.off[k + 1], 0].copy()
+        side = np.sign(np.median(x))
+        for r, _, _ in p.shape.ring:
+            if r.name in ("cf", "crotch", "seat seam") and id(r) in p.own:
+                ids = p.own[id(r)][1]
+                x[ids] = side                                 # (the seam itself belongs to both)
+                cut += float(np.linalg.norm(np.diff(p.xy[ids], axis=0), axis=1).sum())
+                hung += float(np.linalg.norm(np.diff(D.pos[ids + D.off[k]], axis=0), axis=1).sum())
+        crossed = max(crossed, float((-side * x).max()))
+    return (hung / cut - 1, crossed) if cut else (0.0, 0.0)
 
 
 def _too_small(cut):

@@ -331,6 +331,67 @@ def main():
     fs_ = copy.deepcopy(raw)
     fs_["figure"] = {"seat": "full"}
     seat_ok = {}
+    # the cutting line runs its full allowance outside the stitching line, all the way round every piece (2026-12-26: at the
+    # sharp tip of the sport coat's side panel it was 4 mm instead of 15)
+    def allowance_(pc_):
+        S_, C_, sa_ = np.asarray(pc_.seam, float), np.asarray(pc_.cutline, float), np.asarray(pc_.sa, float)
+        far_ = lambda p_, Q_: np.hypot(*(Q_ + (np.roll(Q_, -1, 0) - Q_) * np.clip(((p_ - Q_) * (np.roll(Q_, -1, 0) - Q_)).sum(1) / np.maximum(
+            ((np.roll(Q_, -1, 0) - Q_) ** 2).sum(1), 1e-12), 0, 1)[:, None] - p_).T)
+        worst_ = 0.0
+        for i_ in range(len(S_)):
+            a_, b_ = S_[i_], S_[(i_ + 1) % len(S_)]
+            if np.hypot(*(b_ - a_)) >= 0.5:
+                d_ = far_((a_ + b_) / 2, C_).min()
+                worst_ = max(worst_, sa_[far_((a_ + b_) / 2, S_) < max(1.6 * sa_[i_], 3.0)].min() - d_, d_ - sa_[i_])
+        return float(worst_)
+    # and the trousers' crotch: front and back meet at the inseam in one smooth line, whoever they are for
+    def crotch_(G_):
+        out_ = 0.0
+        for pc_ in G_.pieces:
+            if "inseam" in pc_.edges and {"crotch", "seat seam"} & set(pc_.edges):
+                S_, E_ = np.asarray(pc_.seam, float), pc_.edges
+                i_ = next(i for i in range(len(S_)) if {E_[i - 1], E_[i]} in ({"crotch", "inseam"}, {"seat seam", "inseam"}))
+                u_, v_ = S_[i_ - 1] - S_[i_], S_[(i_ + 1) % len(S_)] - S_[i_]
+                out_ += float(np.degrees(np.arccos(u_ @ v_ / np.hypot(*u_) / np.hypot(*v_))))
+        return out_
+    thin_, meet_, n_ = [], {}, 0
+    for f_ in ("measurements", "mens_sample", "womens_sample"):
+        rj_, mj_ = W.load_measurements(os.path.join(HERE, "..", "models", f_ + ".json"))
+        for g_ in BUILDERS:
+            G_ = W.build_garment(g_, rj_, mj_)
+            n_ += len(G_.pieces)
+            thin_ += ["%s %s %s %.1f" % (f_, g_, pc_.name, allowance_(pc_)) for pc_ in G_.pieces if allowance_(pc_) > 1.0]
+            if crotch_(G_):
+                meet_[f_, g_] = crotch_(G_)
+        if f_ == "mens_sample":
+            for s_, r_, w_ in ((860, 245, 720), (1140, 285, 1040), (1320, 315, 1260)):
+                for g_ in ("pants", "jeans", "shorts", "muslin_pants"):
+                    meet_["seat %d" % s_, g_] = crotch_(W.build_garment(g_, rj_, dict(mj_, seat=float(s_), rise=float(r_), pant_waist=float(w_))))
+    check("the cutting line keeps its allowance all round %d pieces %s" % (n_, thin_[:4]), not thin_ and n_ > 400, str(thin_))
+    lo_, hi_ = min(meet_.values()), max(meet_.values())
+    check("front and back crotch meet at the inseam in one line, for seats from 860 to 1320 mm (%.0f to %.0f degrees)" % (lo_, hi_),
+          172 < lo_ and hi_ < 188 and len(meet_) >= 28, str(meet_))
+    # the crotch seam from waist to waist against people of the same seat (ANSUR II: 4082 men; one seat differs by 34 mm)
+    rj_, mj_ = W.load_measurements(os.path.join(HERE, "..", "models", "mens_sample.json"))
+    room_ = {}
+    for s_, r_, w_ in ((900, 250, 760), (1020, 265, 890), (1143, 292, 1041), (1250, 305, 1180)):
+        for g_, up_, cas_ in (("pants", 40, 0), ("jeans", 40, 0), ("pajamas", 0, 48), ("womens_pants", 0, 48)):
+            G_ = W.build_garment(g_, rj_, dict(mj_, seat=float(s_), rise=float(r_), pant_waist=float(w_)))
+            seam_ = sum(pc_.edge_len(e_) for pc_ in G_.pieces if "inseam" in pc_.edges or "YOKE" in pc_.name
+                        for e_ in ("cf", "crotch", "seat seam") if e_ in pc_.edges) - 2 * cas_
+            room_[g_, s_] = round(float(seam_ - 2 * (r_ - up_) - (201 + 0.397 * (s_ - 1020))))
+    check("the crotch seam is as long as people of that seat need, for seats from 900 to 1250 mm (%+d to %+d mm)" % (
+        min(room_.values()), max(room_.values())), min(room_.values()) > -34 and max(room_.values()) < 70 and len(room_) == 16, str(room_))
+    # the women's fitting bodice: the side seam runs straight for its last stretch over the hem (it hooked in there)
+    rj_, mj_ = W.load_measurements(os.path.join(HERE, "..", "models", "womens_sample.json"))
+    hook_ = {}
+    for pc_ in W.build_garment("muslin_bodice", rj_, mj_).pieces:
+        if pc_.name in ("FRONT", "BACK"):
+            q_ = max((np.asarray(r_, float) for r_ in pc_.edge_runs("side")), key=lambda r: r[:, 1].max())
+            q_ = q_ if q_[0][1] < q_[-1][1] else q_[::-1]
+            d_ = np.degrees(np.unwrap(np.arctan2(*np.diff(q_[q_[:, 1] > q_[-1][1] - 60], axis=0).T)))
+            hook_[pc_.name] = round(float(np.abs(np.diff(d_)).max()), 1) if len(d_) > 1 else 0.0
+    check("the fitting bodice's side seam has no hook over the hem %s" % hook_, len(hook_) == 2 and max(hook_.values()) < 6.0, str(hook_))
     # the jeans' pockets and the trousers' left waistband (corrected 2026-12-26, seen in 3D)
     import trim3d as trim_
     off_ = []

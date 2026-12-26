@@ -651,6 +651,11 @@ and the map the same way.
 drafted chest: ten garments within 3.5%, seven of them within 1.5%; waist and hip of the dress within 1.5%. The drape selftest
 keeps the check on two of them. (The sport coat is open there between its lapels.)
 
+**The crotch (2026-12-26).** Cloth near the crotch was stretched 10 to 15 %, and it was the form, not the pattern: its crotch
+was up to 29 mm too long and 15 mm too low, and the waist could not settle. `Form.crotch_tape` now reads what a tape reads on
+people (ANSUR II means: 622 mm men, 621 mm women; `TURN`, `TURN_W`), `Drape._sag` starts the waist where the crotch seam lets
+it sit, and each leg's cloth stays on its own side of the middle (`LEG_APART`). The jeans' crotch seam is stretched 4.5 %.
+
 **Stretch by the threads (2026-12-26).** For woven cloth the stretch is measured along the grain and across it. The most
 stretched direction, which knits keep, counted plain shear on the bias as stretch and coloured loose cloth as tight.
 

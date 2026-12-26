@@ -201,10 +201,34 @@ class Form:
                           (self.hps + 30, neck_a, neck_d * 0.96, 0.0, 12 * k), (self.hps + 90, neck_a * 0.96, neck_d * 0.96, 0.0, 24 * k)], 2.0)
         return Tube(st, 2.3)
 
-    TURN = 45.0                                          # mm, how round the trunk ends between the legs
+    # mm, how round the trunk ends between the legs. Its lowest point is where the inside leg was measured to, and with
+    # this a tape from the navel through the crotch to the same height behind reads what it does on people: 622 mm for men
+    # and 621 for women of 1020 mm round the seat (ANSUR II, NATICK/TR-15/007, measurements 16, 27, 28 and 90)
+    TURN, TURN_W = 60.0, 15.0
     PART = 9.0                                           # mm from the middle to either thigh
     PRESS = 0.12                                         # a firm band takes a body in by this share at most
     PRESS_FADE = 55.0                                    # mm above and below it, until the body is as it was
+
+    def crotch_tape(self, front, back, off=0.0):
+        """A tape through the crotch, taut round the body in its middle plane: from `front` mm above the crotch in front to
+        `back` mm above it behind (off: so far outside the skin), mm."""
+        top = max(front, back)
+        ys, zs = np.arange(-60.0, top + 2.0, 2.0), np.arange(-400.0, 401.0, 2.0)
+        Y, Z = np.meshgrid(ys, zs, indexing="ij")
+        d = self.distance(np.c_[np.zeros(Y.size), Y.ravel() + self.crotch, Z.ravel()])[0].reshape(Y.shape) - off
+        rows = [(y, zs[r < 0].min(), zs[r < 0].max()) for y, r in zip(ys, d) if (r < 0).any()]
+        low = rows[0]
+        mid = (low[1] + low[2]) / 2
+        total = 0.0
+        for k, s, upto in ((2, 1.0, front), (1, -1.0, back)):
+            line = []                                          # (outward, up), from the waist down to the middle: only its outer hull is touched
+            for q in [(s * r[k], r[0]) for r in rows[::-1] if r[0] <= upto] + [(s * mid, low[0])]:
+                while len(line) > 1 and ((line[-1][0] - line[-2][0]) * (q[1] - line[-2][1])
+                                         - (line[-1][1] - line[-2][1]) * (q[0] - line[-2][0])) >= 0:
+                    line.pop()
+                line.append(q)
+            total += float(np.hypot(*np.diff(np.array(line), axis=0).T).sum())
+        return total
 
     def girth_at(self, h):
         """Round the torso at height h (without the arms), mm."""
@@ -288,7 +312,7 @@ class Form:
         half = n[0] // 2
         ax = [np.arange(half - 3, n[0]) * CELL + lo[0]] + [np.arange(n[i]) * CELL + lo[i] for i in (1, 2)]
         X, Y, Z = np.meshgrid(*[a.astype(np.float32) for a in ax], indexing="ij")
-        torso = self._tube_distance(self.torso, Y, X, Z, self.crotch - 12, self.hps - 3, turn=self.TURN)
+        torso = self._tube_distance(self.torso, Y, X, Z, self.crotch, self.hps - 3, turn=self.TURN_W if self.m.get("apex_depth") else self.TURN)
         torso = _smooth_min(torso, self._tube_distance(self.neck, Y, X, Z, self.hps - 80, self.neck_top), 22.0)
         leg = self._tube_distance(self.leg, Y, X, Z, 0.0, self.crotch + 60)
         leg = -_smooth_min(-leg, np.abs(X) - self.PART, 10.0)       # room between the thighs for the cloth of both legs
@@ -418,6 +442,13 @@ def selftest():
     F = Form(m)
     check(abs(F._shoulder_to_bust(F.torso) - m["apex_depth"]) < 2.0,
           "the bust is where a tape from the shoulder finds it: %.0f mm down the front, measured %.0f" % (F._shoulder_to_bust(F.torso), m["apex_depth"]))
+    tapes = []
+    for f, seat, tall, leg, navel, people in (("mens_sample", 1019.5, 1755.0, 845.9, 1056.5, 622.3), ("womens_sample", 1021.2, 1629.0, 782.3, 980.1, 620.8)):
+        _, q = W.load_measurements(os.path.join(PROJECT, "models", f + ".json"))
+        F = Form(dict(q, seat=seat, height=tall, inseam=leg))
+        tapes.append((F.crotch_tape(navel - leg, navel - leg), people))
+    check(all(abs(a - b) < 5 for a, b in tapes), "a tape from the navel through the crotch to the back reads %s mm, on people (ANSUR II) %s" % tuple(
+        " and ".join("%.0f" % t[i] for t in tapes) for i in (0, 1)))
     F = Form(dict(m, waist_body=1000.0, pant_waist=930.0))
     h = F.trouser_waist
     Q = F.pressed(h, h + 60, 930.0, 35.0)

@@ -20,7 +20,7 @@ import math
 
 import numpy as np
 
-from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rounded_rect_bottom,
+from drafting import (crotch_room, P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rounded_rect_bottom,
                       Outline, Piece, Garment, GARMENT_BLOCK, body_block, armhole_notch,
                       sleeve_base, one_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
                       sleeve_size, SLEEVE_WORDS, finish)
@@ -764,7 +764,8 @@ def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRON
     PHEM = 30.0
     Hf, Hb = (S + E) / 4 - 10, (S + E) / 4 + 10
     fs = extra(m, "seat_shape")                 # prominent (+) / flat (-) seat, as in trouser_draft
-    ext_f, ext_b = S / 16 + 10, S / 10 + 25 + 0.6 * fs
+    room_f, room_b, room_up = crotch_room(S)
+    ext_f, ext_b = S / 16 + 10 + room_f, S / 10 + 25 + 0.6 * fs + room_b
     xc, xcb = (Hf + ext_f) / 2, (Hb + ext_b) / 2
     def inseam_curve(x_top, x_hem, y_end=None):
         """Crotch point to hem: the straight line bowed 8 mm outward 200 mm below the crotch."""
@@ -796,7 +797,7 @@ def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRON
     pf.notch(point_at(inseam, 200.0), "J")
     pf.grain = (P(xc, ycl + 300), P(xc, yhem - 200))
     pf.label_at = P(xc - 20, ycl + 420)
-    cb_top = P(Hb - 25 - 0.6 * fs, -40 - fs)
+    cb_top = P(Hb - 25 - 0.6 * fs, -40 - fs - room_up)
     seat = [cb_top, P(Hb, yh)] + cubic(P(Hb, yh), P(Hb, yh + 0.6 * (ycl - yh)), P(Hb + 0.4 * ext_b, ycl),
                                        P(Hb + ext_b, ycl), 16)[1:]
     # TRUE the back to the front: its leg slants further out (bigger crotch extension), so
@@ -820,7 +821,7 @@ def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRON
     o.path(list(reversed(seat)), SA, "seat seam")
     o.to(cb_top + P(0, -top), SA, "seat seam")
     pb = G.add(Piece.build(T, names[1], o, 0, [("self", 2, "pair")], close_edge="waist",
-                           info=["CB rises %.0f mm; casing follows the slope" % (40 + fs)]))
+                           info=["CB rises %.0f mm; casing follows the slope" % (40 + fs + room_up)]))
     pb.lines.append(([P(0, 0), cb_top], "fold"))
     pb.texts.append((P(20, -6), "FOLD LINE = finished top", 11, 0))
     pb.lines.append(([P(0, cas), cb_top + P(0, cas)], "ref"))

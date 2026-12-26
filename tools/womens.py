@@ -66,6 +66,12 @@ def side_line(xu, sd, xw, wy, xh, hipy, hemy, flare=0.0):
         xe = xw + (xh - xw) * (hemy - wy) / (hipy - wy)
         return catmull([P(xu, sd), P(xw, wy), P(xe + flare, hemy)], 16)
     pts = [P(xu, sd), P(xw, wy), P(xh, hipy)]
+    if 5 < hemy - hipy < 0.35 * (hipy - wy):
+        # a hem just below the hip: the curve ends at the hip in the direction of the hem, and from there it is
+        # straight (one curve through all four points swings out and back in the last few mm)
+        end = P(xh + flare, hemy)
+        return (catmull(pts, 16)[:17] + list(cubic(pts[1], pts[1] + (pts[2] - pts[0]) / 6,
+                                                   pts[2] - unit(end - pts[2]) * (hipy - wy) / 3, pts[2], 16))[1:] + [end])
     if hemy > hipy + 5:
         pts.append(P(xh + flare, hemy))
     return catmull(pts, 16)

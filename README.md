@@ -534,6 +534,18 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-26** — the crotch of all trousers, and two pieces with a fault in the cutting line.
+  **Trousers for a seat over 1020 mm** (pants, jeans, shorts, pajamas, women's pants, fitting pants) get more room through the
+  crotch: a body gets deeper with its seat faster than the old rule allowed for, checked against 4082 men and 1986 women
+  measured in the ANSUR II survey. For every 100 mm of seat over 1020 the front crotch point goes out 5 mm more, the back one
+  7 mm, and the centre back waist rises 12 mm. For a seat of 1143 mm the crotch seam was about 45 mm short of the average and
+  is now 18 mm, where people of one seat differ by 34 mm. Front and back crotch now also meet at the inseam in one smooth line
+  for every seat (at 1200 mm they made a point of 155 degrees). **Print trousers for such a seat again**; at 1020 mm and
+  below the lines moved less than 2 mm. This is worked out from measurements, not sewn yet: try the fitting pants first.
+  **The women's fitting bodice**: the side seam runs straight to the hem (it hooked in over the last 5 mm). **The sport coat's
+  side panel** and its lining: the sharp tip at the armhole has the full 15 mm of allowance (it had 4). Print these pieces
+  again. In 3D the trousers now sit in the crotch without stretching: the body's crotch is as long as people's, the waist
+  settles where the crotch seam lets it, and the two legs' cloth keeps to its own side.
 - **2026-12-26** — moving seams in the design window, corrected in several places. The **shoulder seam** moved forward or back made
   front and back both longer or both shorter on 17 garments (and the shirt's side seam both wider); now the one gives what the
   other takes, facings, linings and sleeves with them. A pull is carried over to the other side of the seam place by place, in

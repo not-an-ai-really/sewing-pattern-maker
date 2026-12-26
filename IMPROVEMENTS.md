@@ -38,16 +38,11 @@ What is left, none of it urgent:
 |---|---|---|---|
 | a | Facings, linings and pockets as cloth in 3D (they are named beside the view) | 3D-13 g | large, little to see |
 
-**For the user to decide** (printed standard pieces, so not changed without a yes; found 2026-12-26 by measuring the allowance
-between stitching and cutting line round all 178 standard pieces, 174 of them right to 0.2 mm):
-- the women's fitting bodice (`muslin_bodice`, front and back): the side seam swerves 4 mm inward in its last 5 mm above the
-  hem, because the curve is squeezed into the 30 mm below the hip, and the cutting line has a small hook there. A straight
-  end would be right.
-- the sport coat's side panel and its lining: the tip between back seam and armhole is so sharp that the cutting line is
-  bevelled flat across it (`drafting.offset_outline`), 4 mm outside the stitched corner instead of 15. It can be sewn, but
-  is thin where the sleeve goes in. A tip squared off at the full allowance would be right; the same rule would then hold for
-  sharp corners that a pull makes.
-With both done, the measuring can become a test without exceptions.
+**Decided by the user and done 2026-12-26:** the women's fitting bodice's side seam runs straight to the hem; the sport coat's
+side panel and its lining have the full 15 mm at the sharp tip (`drafting._square_tip`, which holds for tips that a pull
+makes too); the crotch of all trousers was checked and corrected (`drafting.crotch_room` for seats over 1020 mm,
+`garments.square_to` for the join at the inseam). All of it is tested in `p2_selftest.py`, the allowance on every piece
+without exceptions. The crotch is worked out from the ANSUR II survey and still wants a test sew (`muslin_pants`).
 
 **On hold:** the Mac version, until there is feedback from Anika. The Mac disk images are from
 2026-11-29 and have none of the work since. New code keeps to what runs on a Mac too, but

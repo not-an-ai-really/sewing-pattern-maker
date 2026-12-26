@@ -78,6 +78,17 @@ def cubic(p0, p1, p2, p3, n=24):
     return [np.array(q) for q in pts]
 
 
+def crotch_room(seat):
+    """(front crotch point, back crotch point, back waist): how much further out and higher than the plain rule trousers are
+    drafted for this seat, mm. A body gets deeper with its seat faster than seat / 16 and seat / 10 do: from waist to waist
+    through the crotch people need about 40 mm (men) or 31 mm (women) more for every 100 mm of seat, beside the height
+    of their waist (ANSUR II, 4082 men and 1986 women), the plain rule gives 11. At 1020 mm it is right as it is, and
+    smaller seats keep it: there it errs on the long side, which does not bind. With this trousers come out a little under
+    the average; people of one seat differ by 34 mm either way."""
+    e = max(0.0, min(250.0, seat - 1020.0))
+    return 0.05 * e, 0.07 * e, 0.12 * e
+
+
 def catmull(pts, n=14):
     """Catmull-Rom spline THROUGH the given points (endpoints included)."""
     pts = [np.asarray(p, float) for p in pts]
@@ -165,8 +176,8 @@ def _isect(p, u, q, v):
 
 
 def offset_outline(pts, sas):
-    """Cut line: offset every seam edge outward by its own seam allowance (mitred, bevelled
-    when the mitre would overshoot)."""
+    """Cut line: offset every seam edge outward by its own seam allowance (mitred; where the mitre
+    would overshoot, a sharp tip is cut off square, the full allowance outside its corner)."""
     n = len(pts)
     s = 1.0 if signed_area(pts) > 0 else -1.0
     lines = []
@@ -185,10 +196,22 @@ def offset_outline(pts, sas):
             if np.hypot(*(pb - ca)) < 0.05:
                 out.append(ca)
             else:
-                out.extend([pb, ca])
+                out.extend(_square_tip(pts[i], pb, pu, ca, cu, max(sas[i - 1], sas[i])))
         else:
             out.append(x)
     return out
+
+
+def _square_tip(p, pb, pu, ca, cu, far):
+    """The two corners of the cut line round a sharp tip p: both offset edges (ending at pb, starting at
+    ca) run on to a cut square across the tip, `far` outside it."""
+    if pu @ cu > -0.1 or far <= 0:                           # not a tip: the allowance changes along the edge
+        return [pb, ca]
+    b = unit(pu - cu)                                        # out of the tip, halfway between its two edges
+    if (pb - p) @ b < -1e-6 or (ca - p) @ b < -1e-6:         # an inner corner
+        return [pb, ca]
+    t1, t2 = (far - (pb - p) @ b) / (pu @ b), (far - (ca - p) @ b) / -(cu @ b)
+    return [pb + pu * max(t1, 0.0), ca - cu * max(t2, 0.0)]
 
 
 def hline_inside(poly, y, x0, x1):

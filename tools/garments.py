@@ -21,7 +21,7 @@ import math
 
 import numpy as np
 
-from drafting import (P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_y, rot,
+from drafting import (crotch_room, P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_y, rot,
                       hline_inside, rect, rounded_rect_bottom, mirror_x, Outline, Piece,
                       Garment, GARMENT_BLOCK, body_block, armhole_notch, sleeve_base,
                       one_piece_sleeve, two_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
@@ -1874,6 +1874,14 @@ def make_sport_coat(m):
 
 # ================================================================== PANTS
 
+def square_to(inseam, reach):
+    """The handle, `reach` mm long, with which a crotch curve ends square to the inseam: sewn together, front and back
+    crotch are one smooth line across it, however much the inseam slopes in (a large seat over the same knee)."""
+    t = unit(inseam[1] - inseam[0])
+    tilt = max(-0.42, min(0.42, float(t[0])))                 # (25 degrees at most)
+    return inseam[0] + P(-math.sqrt(1 - tilt * tilt), tilt) * reach
+
+
 def trouser_draft(m, inseam=None, se0=60.0):
     """The trouser legs, shared by the trousers, the shorts and the trouser muslin: front and
     back side seams, crotch / seat curves and inseams (seam lines, mm, y down from the waist
@@ -1900,7 +1908,8 @@ def trouser_draft(m, inseam=None, se0=60.0):
     SE0 = float(se0)                           # seat ease as designed (before the fit style): 60, jeans 35
     SE = scaled_ease(m, SE0, floor=min(30.0, SE0 * 0.6), extra_name="seat_ease")   # seat ease
     Hf = (S + SE) / 4 - 15
-    ext_f = S / 16 + 5
+    room_f, room_b, room_up = crotch_room(S)
+    ext_f = S / 16 + 5 + room_f
     cf_w = P(Hf - 12, 0)
     xc = (Hf + ext_f) / 2 - 5                # crease
     Kf, Hmf = 270.0, 210.0
@@ -1908,10 +1917,9 @@ def trouser_draft(m, inseam=None, se0=60.0):
     side_w = cf_w + P(-wf, 0)
     side = leg(catmull([side_w, P(-2, yh * 0.55), P(0, yh), P(5, ycl), P(xc - Kf / 2, yk)], 12)
                + [P(xc - Hmf / 2, yhem_full)])
-    crotch = cubic(P(Hf, yh), P(Hf, yh + 0.6 * (ycl - yh)), P(Hf + 0.35 * ext_f, ycl),
-                   P(Hf + ext_f, ycl), 16)
     inseam_f = leg(catmull([P(Hf + ext_f, ycl), P(xc + Kf / 2 + 25, ycl + 160), P(xc + Kf / 2, yk)], 12)
                    + [P(xc + Hmf / 2, yhem_full)])
+    crotch = cubic(P(Hf, yh), P(Hf, yh + 0.6 * (ycl - yh)), square_to(inseam_f, 0.65 * ext_f), P(Hf + ext_f, ycl), 16)
     hem_fx = inseam_f[-1][0]
 
     Hb = (S + SE) / 4 + 15
@@ -1919,8 +1927,8 @@ def trouser_draft(m, inseam=None, se0=60.0):
     # seam raised and slanted more (the seat angle) and a longer back crotch point; a flat
     # seat (-) less. The back waist still meets the side seam where it did.
     fs = extra(m, "seat_shape")
-    lift = 35.0 + fs                          # CB waist above the side waist
-    ext_b = S / 10 + 15 + 0.6 * fs
+    lift = 35.0 + fs + room_up                # CB waist above the side waist
+    ext_b = S / 10 + 15 + 0.6 * fs + room_b
     cb_w = P(Hb - 40 - 0.6 * fs, -lift)
     wb_ = W / 4 + 10 + 20                     # +20 dart
     dxw = math.sqrt(wb_ ** 2 - lift ** 2)
@@ -1976,7 +1984,7 @@ def trouser_draft(m, inseam=None, se0=60.0):
             sideb = [new_top] + list(sideb)
         side_wb = sideb[0]
         dart = max(8.0, min(40.0, 20.0 + float(np.hypot(*(cb_w - side_wb))) - wb_))
-    seat = [cb_w, P(Hb, yh), cbm] + cubic(cbm, cbm + P(slope * 40, 40), P(Hb + ext_b - 70, ycl + drop),
+    seat = [cb_w, P(Hb, yh), cbm] + cubic(cbm, cbm + P(slope * 40, 40), square_to(inseamb, 70.0),
                                           P(Hb + ext_b, ycl + drop), 16)[1:]
     return dict(S=S, W=W, R=R, band=band, ycl=ycl, yh=yh, yk=yk, yhem_full=yhem_full, yhem=yhem, SE=SE, SE0=SE0, Hf=Hf, ext_f=ext_f, cf_w=cf_w, xc=xc, Kf=Kf, Hmf=Hmf, wf=wf, side_w=side_w, side=side, crotch=crotch, inseam_f=inseam_f, hem_fx=hem_fx, Hb=Hb, ext_b=ext_b, cb_w=cb_w, wb_=wb_, side_wb=side_wb, xcb_=xcb_, Kb=Kb, Hmb=Hmb, sideb=sideb, slope=slope, cbm=cbm, drop=drop, inseamb=inseamb, dart=dart, seat=seat)
 
