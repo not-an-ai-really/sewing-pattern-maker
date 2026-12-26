@@ -924,7 +924,8 @@ random pulls: a front and a back drafted on the same place were taken for two la
 line made both longer (`_neighbours`); a move is carried over place by place in the seam's own directions (`_follow_to`,
 "field") and only once (it came by two seams); a sleeve's underarm seam links its own two edges; a yoke seam slides along
 under a pull beside it; a facing or pocket side piece runs out smoothly where it leaves the other's line (`_run_out`); an
-outline that folds over itself is named and held back (`folded_over`). `stress.py seams SEED` counts it: 4 % of random designs
+outline that folds over itself is named and held back (`folded_over`); the notches on a sleeve's cap go on meeting the armhole's
+and the shoulder seam (`meet_armhole`, `meet_shoulder`). `stress.py seams SEED` counts it: 4 % of random designs
 have a word about a seam, 20 % had. What stays: on a strongly curved
 stretch (the trousers' hip beside the pocket) the two edges change length by up to 8 mm for a 12 mm move, and a note says so.
 

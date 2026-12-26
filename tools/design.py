@@ -1794,6 +1794,99 @@ def seam_fit(G, links, runs0):
     return out
 
 
+def cap_notches(G, links, runs0):
+    """The notches of a sleeve's cap that meet one of the armhole (same letter), as drafted:
+    [(Link, notch on the cap, its arc, notch on the armhole, its arc, which end of the Link is at the underarm)]."""
+    names, out = {pc.name: pc for pc in G.pieces}, []
+    for (name, edge), ls in links.items():
+        if edge != "cap":
+            continue
+        order = sorted((L for L in ls if L.cap and L.oedge == "armhole"), key=lambda L: (L.ka, L.a[0]))
+        tops = {A.ka: A.a[-1] for A, B in zip(order, order[1:]) if A.ka == B.ka and _neighbours(A.other, B.other)}
+        for L in order:
+            if L.ka not in tops:                               # (an under sleeve: it has no shoulder point)
+                continue
+            for i, q in enumerate(names[name].notches):
+                s, off = _on_run_k(runs0[(name, edge)][L.ka], q[0])
+                if not q[1] or off > 1.0 or not L.a[0] + 1.0 < s < L.a[-1] - 1.0:
+                    continue
+                for j, q2 in enumerate(names[L.other].notches):
+                    s2, off2 = _on_run_k(runs0[(L.other, L.oedge)][L.kb], q2[0])
+                    if q2[1] == q[1] and off2 <= 1.0 and L.b.min() - 1.0 <= s2 <= L.b.max() + 1.0:
+                        out.append((L, i, s, j, s2, 0 if (L.a[0] + L.a[-1]) / 2 < tops[L.ka] else -1))
+    return out
+
+
+def meet_armhole(G, met, runs0):
+    """The cap's notches (cap_notches) put back as far from the underarm as the armhole's are now, plus what they were
+    drafted to differ: the ease stays between the notches. -> info lines."""
+    from drafting import plen, point_at
+    names, moved = {pc.name: pc for pc in G.pieces}, {}
+    for L, i, s, j, s2, end in met:
+        pc, o = names[L.piece], names[L.other]
+        if i >= len(pc.notches) or j >= len(o.notches) or pc.notches[i][1] != o.notches[j][1]:
+            continue
+        c = _length_now(pc, runs0[(L.piece, L.edge)][L.ka], L.a[end], s) - abs(s - L.a[end])
+        h = _length_now(o, runs0[(L.other, L.oedge)][L.kb], L.b[end], s2) - abs(s2 - L.b[end])
+        if abs(h - c) < 0.5:
+            continue
+        run = pc.edge_runs(L.edge)[L.ka]
+        at = _on_run_k(run, pc.notches[i][0])[0] + (h - c) * (1 if end == 0 else -1)
+        pc.notches[i] = (point_at(run, min(max(at, 1.0), plen(run) - 1.0)),) + tuple(pc.notches[i][1:])
+        pc.edited = True
+        if abs(h - c) >= 1.5:
+            moved.setdefault(pc.ref, []).append(pc.notches[i][1])
+    return ["%s: notch %s moved along the cap to meet the armhole's" % (r, " and ".join(sorted(set(v)))) for r, v in moved.items()]
+
+
+def meet_shoulder(G, links, runs0):
+    """The notch on a sleeve's cap that meets the shoulder seam moves along the cap when front and back armhole have
+    changed by different amounts (a shoulder seam moved forward): each half keeps the ease it was drafted with.
+    -> info lines."""
+    from drafting import plen, point_at
+    names, info = {pc.name: pc for pc in G.pieces}, []
+    for (name, edge), ls in links.items():
+        if edge != "cap":
+            continue
+        pc, order = names[name], sorted((L for L in ls if L.cap and L.oedge == "armhole"), key=lambda L: L.a[0])
+        for A, B in zip(order, order[1:]):
+            if A.ka != B.ka or not _neighbours(A.other, B.other):
+                continue
+            run0 = runs0[(name, edge)][A.ka]
+            now = _drafted_place(pc, point_at(run0, A.a[-1]))
+            near = [(float(np.hypot(*(np.asarray(q[0], float) - now))), k) for k, q in enumerate(pc.notches)]
+            if not near or min(near)[0] > 6.0:
+                continue
+            k = min(near)[1]
+            more = []                                          # how much longer each half of the cap became against its armhole
+            for L in (A, B):
+                c = _length_now(pc, run0, L.a[0], L.a[-1]) - (L.a[-1] - L.a[0])
+                h = _length_now(names[L.other], runs0[(L.other, L.oedge)][L.kb], L.b[0], L.b[-1]) - abs(L.b[-1] - L.b[0])
+                more.append(c - h)
+            by = (more[1] - more[0]) / 2                       # (+: toward B)
+            if abs(by) < 0.5:
+                continue
+            run = pc.edge_runs(edge)[A.ka]
+            s = _on_run_k(run, pc.notches[k][0])[0] + by
+            pc.notches[k] = (point_at(run, min(max(s, 1.0), plen(run) - 1.0)),) + tuple(pc.notches[k][1:])
+            to = (B if by > 0 else A).other
+            info.append("%s: the notch %s for the shoulder seam moved %.0f mm toward the %s" % (
+                pc.ref, pc.notches[k][1], abs(by), "front" if "FRONT" in to else "back"))
+            pc.edited = True
+    return info
+
+
+def _drafted_place(pc, p):
+    """Where a place on pc's drafted outline is now."""
+    if not hasattr(pc, "seam0") or len(pc.seam0) != len(pc.seam):
+        return np.asarray(p, float)
+    S0, S1 = np.asarray(pc.seam0, float), np.asarray(pc.seam, float)
+    AB = np.roll(S0, -1, axis=0) - S0
+    t = np.clip(((p - S0) * AB).sum(1) / np.maximum((AB * AB).sum(1), 1e-12), 0, 1)
+    i = int(np.argmin(np.hypot(*(S0 + AB * t[:, None] - p).T)))
+    return S1[i] + (S1[(i + 1) % len(S1)] - S1[i]) * t[i]
+
+
 def refit_two_piece(G, before):
     """A top and an under sleeve whose armhole changed: both caps are made taller or flatter by the same
     factor until together they are as much longer (or shorter) as the armhole. -> info lines."""
@@ -1907,6 +2000,7 @@ def apply_edits(G, edits, link=True):
     before = {(pc.name, e): pc.edge_len(e) for pc in G.pieces for e in pc.edge_names()}
     runs0 = {k: [np.array(r) for r in names[k[0]].edge_runs(k[1])] for k in seam_links(G)} if new and link else {}
     known = seam_links(G) if new and link else {}
+    met = cap_notches(G, known, runs0)
     G.design_links = seam_links(G) if link else {}
     table = {}
     for name, es in by_piece.items():
@@ -1967,7 +2061,7 @@ def apply_edits(G, edits, link=True):
     slack = 3.5 if any(e["move"] == "line" for _, e in new) else 0.5         # (a cap that took over what the armhole gave)
     refit = refit_attached(G, before, pairs, layers, wide=bool(new), slack=slack) if link else []
     if link and new:
-        refit += refit_two_piece(G, before) + refit_strips(G, before)
+        refit += refit_two_piece(G, before) + refit_strips(G, before) + meet_shoulder(G, known, runs0) + meet_armhole(G, met, runs0)
     for pc in G.pieces:
         for g in groups.get(pc.name, []):
             if g.get("seam"):
@@ -2340,6 +2434,32 @@ def _selftest_moves(raw, m, check):
         corner.append(math.degrees(math.acos(float(a @ b) / (np.hypot(*a) * np.hypot(*b)))))
     check(max(tip) < 0.01 and min(corner) > 60 and abs(lens[0] - lens[1]) < 2 and not G.design_notes,
           "a pull at the top of the sleeve keeps the shoulder point a corner (%.0f and %.0f degrees) and the shoulders alike (%.0f, %.0f mm)" % (*corner, *lens))
+    # the notches of a sleeve go on meeting the armhole's, and its shoulder notch the shoulder seam
+    far, tops = [], []
+    for g, front, slv in (("muslin_top", "FRONT", "SLEEVE"), ("hoodie", "FRONT", "SLEEVE"), ("sport_coat", "FRONT", "TOP SLEEVE")):
+        G0 = W.build_garment(g, raw, m)
+        L0 = seam_links(G0)
+        R0 = {k: [np.array(r) for r in pcs(G0)[k[0]].edge_runs(k[1])] for k in L0}
+        met = cap_notches(G0, L0, R0)
+        hole, sh = (max(pcs(G0)[front].edge_runs(e), key=plen) for e in ("armhole", "shoulder"))
+        for run, u, d, mv in ((hole, 0.6, [14.0, -13.0], "line"), (hole, 0.4, [-10.0, 6.0], "fit"), (sh, 0.5, [3.0, 12.0], "line")):
+            G = build(g, [{"piece": front, "at": [float(v) for v in point_at(run, u * plen(run))], "d": d, "r": 180.0, "move": mv}])
+            for L, i, s, j, s2, end in met:
+                gap = []                                       # from the underarm end of cap and armhole: moved, drafted
+                for X in (G, G0):
+                    a, b = pcs(X)[L.piece], pcs(X)[L.other]
+                    ra, rb = a.edge_runs("cap")[L.ka], b.edge_runs("armhole")[L.kb]
+                    x, y = _on_run_k(ra, a.notches[i][0])[0], _on_run_k(rb, b.notches[j][0])[0]
+                    gap.append((x if end == 0 else plen(ra) - x) -
+                               (y if L.b[end] < plen(R0[(L.other, "armhole")][L.kb]) / 2 else plen(rb) - y))
+                far.append((abs(gap[0] - gap[1]), g, a.notches[i][1], mv))
+        now, was = pcs(G)[front].edge_len("armhole"), pcs(G0)[front].edge_len("armhole")
+        k = next(i for i, q in enumerate(pcs(G0)[slv].notches) if q[1] == "D")
+        x, x0 = (_on_run_k(max(pcs(X)[slv].edge_runs("cap"), key=plen), pcs(X)[slv].notches[k][0])[0] for X in (G, G0))
+        tops.append((round(x - x0, 1), round(now - was, 1)))
+    check(len(far) >= 12 and max(far)[0] < 1.5 and all(abs(x - y) < 1.5 and abs(y) > 5 for x, y in tops),
+          "after a moved armhole or shoulder seam the sleeve's notches still meet the armhole's (%d pairs, %.1f mm at most) and its top notch "
+          "the shoulder seam (moved, front armhole: %s)" % (len(far), max(far)[0], tops))
     # a facing that follows its shell stays on its own fold
     import assemble3d
     off = []
