@@ -607,7 +607,8 @@ sweep drape too. New: a layer worn over another (`Over`, the pajama top over its
   is folded back over its roll line and the collar lies beside it at the gorge (from **g**). A hood is worn up on a head
   estimated from the height, its edge kept at the hairline: cut for a hat too, it would slide over the eyes. Closed
   collars showed the form's neck to be wrong: the tape round its base read 477 for a neck of 380. The neck is a tube of
-  its own now, on a thin shoulder slope, and reads within 7%. Left: the band of a shirt's front is not lapped.
+  its own now, on a thin shoulder slope, and reads within 7%. The edge of a buttoned front is drawn where
+  it laps over the other one (`trim3d._lap`).
 - **f.** *Pockets, flaps, buttons, zips* drawn on the cloth (item 32.7).
 - **g.** *Layers* last: facings, linings, a coat's interfacing, pockets as cloth.
 

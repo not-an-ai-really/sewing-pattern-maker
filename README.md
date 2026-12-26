@@ -478,6 +478,7 @@ tools/pane3d.py            the garment on the body in a window: drawing, and the
 tools/live.py              the process that drapes it while it is edited
 tools/trim3d.py            pockets, buttons and zips as they show on the cloth
 tools/parts.py             pockets, buttons and zips put on by hand: where they fit, their pieces and steps
+tools/stress.py            random design work on every garment (a long round: stress.py work / drape / print SEED)
 tools/assemble3d.py        every piece of fabric as cut, and the graph of what is sewn to what
 tools/body3d.py            the dress form from the measurements
 tools/drape.py             the pieces meshed, sewn and hung on the form ("See in 3D")
@@ -535,7 +536,8 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 - **2026-12-26** — a shirt's pleats are pleats in 3D: the box pleat at the centre back opens below the yoke, the cuffs' two pleats are
   folded and the cuff is buttoned over its underlap (before, the extra width was spread as gathers and the cuff was 20 mm too wide).
-- **2026-12-26** — found by stress tests (about 1800 random moves in the design window, 550 random designs put on the body, 69
+  A buttoned front shows the edge of its upper side lapped over the other one: men's left over right, women's right over left.
+- **2026-12-26** — found by stress tests (about 1800 random moves in the design window, 550 random designs put on the body, 46
   printed) and corrected: a button or pocket in the middle of a piece on the fold could not be printed once that piece was
   reshaped; pulling an outline near a PLACE ON FOLD line could take it over the fold; three rare kinds of
   design could not be shown in 3D; a pocket that a moved seam runs into is named in plain words.

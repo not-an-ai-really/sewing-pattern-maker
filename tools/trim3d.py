@@ -114,6 +114,31 @@ def _added(pc, g):
     return [Shape(pc.name, "zip", [[L[0][:, 0].min(), y], [L[0][:, 0].max(), y]], worn, g["name"])]
 
 
+def _lap(G):
+    """The edge of the upper front of a buttoned garment, lying on the other front: past the centre front by its overlap. The one
+    with the buttonholes is on top, the wearer's left unless the piece says right."""
+    out = []
+    for pc in G.pieces:
+        if pc.name not in ("FRONT", "TOP FRONT") or pc.fold or "lapel" in pc.edges:
+            continue
+        cf = next((np.asarray(p, float) for p, st in pc.lines if st == "cf"), None)
+        row = next((g for g in design.marks(pc) if g["name"] == "buttons"), None)
+        if cf is None or row is None:
+            continue
+        x = float(cf[:, 0].mean())
+        side = 1.0 if np.mean([p[0] for p in pc.seam]) > x else -1.0
+        past = [np.asarray(p, float) for p, st in pc.lines if st == "fold" and len(p) == 2 and abs(p[0][0] - p[1][0]) < 1.0 and (x - p[0][0]) * side > 3]
+        past += [np.asarray(r, float) for r in pc.edge_runs("front edge")]       # a grown-on band's fold, or the edge itself
+        if not past:
+            continue
+        ext = min(abs(float(q[:, 0].mean()) - x) for q in past)
+        words = " ".join(pc.info).lower()
+        top = "right" if "buttonhole" in words and "right front" in words.split("button", 1)[1].split("buttons", 1)[0] else "left"
+        y0, y1 = cf[:, 1].min(), cf[:, 1].max()
+        out.append(Shape(pc.name, "edge", [[x + side * ext, y0 + 6.0], [x + side * ext, y1 - 2.0]], "right" if top == "left" else "left"))
+    return out
+
+
 LOOP = (12.0, 48.0)        # mm: a belt loop as it shows, wide and long
 
 
@@ -204,7 +229,7 @@ def shapes(G):
             run = np.asarray(max(pc.edge_runs("cf"), key=len), float)
             x_in = 1.0 if np.mean([p[0] for p in pc.seam]) > run[:, 0].mean() else -1.0
             out.append(Shape(pc.name, "zip", run + [x_in * ZIP_WIDE / 4, 0.0], None, None, ZIP_WIDE / 2))
-    return out + _belt_loops(G)
+    return out + _lap(G) + _belt_loops(G)
 
 
 class Trim:
@@ -256,7 +281,7 @@ class Trim:
                 elif s.kind == "zip":
                     out.append(pane3d.ribbon(P, N, s.r or ZIP_WIDE, 1.6) + (ZIP_RGB,))
                 else:
-                    out.append(pane3d.ribbon(P, N, 1.4 if s.kind == "stitch" else 2.2, 1.6) + (edge if s.kind == "stitch" else INK,))
+                    out.append(pane3d.ribbon(P, N, 1.4 if s.kind == "stitch" else 2.2, 1.6) + (edge if s.kind in ("stitch", "edge") else INK,))
         return out
 
     @staticmethod
@@ -281,6 +306,10 @@ def selftest():
     n = lambda g, kind, worn=0: sum(s.kind == kind and (worn == 0 or s.worn == worn) for s in got[g])
     check(n("vest", "patch") == 2 and n("vest", "patch", "left") == 1 and n("vest", "flap") == 1 and n("vest", "zip") == 1,
           "the vest shows its lower pocket and flap, a chest pocket on the wearer's left and the zip (%s)" % got["vest"])
+    lap = {g: [(s.worn, round(abs(float(s.pts[0, 0])))) for s in got[g] if s.kind == "edge"] for g in BUILDERS}
+    check(lap["shirt"] == [("right", 18)] and lap["jacket"] == [("right", 25)] and lap["womens_shirt"][0][0] == "left" and len(lap["pajamas"]) == 1
+          and not lap["vest"] and not lap["tee"] and not lap["sport_coat"],
+          "a buttoned front laps: its edge shows on the other front, men's left over right, women's right over left (%s)" % {k: v for k, v in lap.items() if v})
     cuff = next(p for p in W.build_garment("shirt", raw, m).pieces if p.name == "CUFF")
     at = next(s.pts[0] for s in got["shirt"] if s.piece == "CUFF" and s.kind == "button")
     check(abs(at[0] - np.mean([q[0] for q in cuff.holes[0]])) < 0.1, "a cuff's button shows over its buttonhole, not on the underlap")

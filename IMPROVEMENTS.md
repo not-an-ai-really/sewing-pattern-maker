@@ -37,7 +37,6 @@ What is left, none of it urgent:
 | | What | Item | Size |
 |---|---|---|---|
 | a | The winter coat's and the work coats' fronts with snaps or buttons instead of the zip; a button with its buttonhole on its own | 32 | small to medium |
-| b | A shirt's front band shown lapped in 3D (its pleats are done) | 3D-13 | small |
 | c | Facings, linings and pockets as cloth in 3D (they are named beside the view) | 3D-13 g | large, little to see |
 | d | Moving the jeans' side seam at the hip leaves up to 3 mm at the yoke; the window says so | 31 | small |
 
