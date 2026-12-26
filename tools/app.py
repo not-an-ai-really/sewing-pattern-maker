@@ -3419,6 +3419,43 @@ def gui():
                          "%s, one step to undo" % (took_, pane_.r.name, got_, moved_),
                          got_ == ("side", True) and set(moved_) == {"FRONT", "BACK"} and min(moved_.values()) > 4 and
                          max(moved_.values()) - min(moved_.values()) < 1.0 and n_ == 1 and not M_.edits and M_.notes == []))
+            # a pocket dragged from the strip onto the flat front, then one onto the back on the body (item 32)
+            step_("design window: parts")
+
+            def drop_(cv_, x_, y_):
+                w_.tray.take("patch", {})
+                for i_ in range(4):
+                    w_.tray.over(cv_.winfo_rootx() + int(x_) + 9 - 3 * i_, cv_.winfo_rooty() + int(y_))
+                    root.update()
+                w_.tray.drop()
+                root.update()
+                return [e_ for e_ in M_.edits if "part" in e_]
+            b_, off_ = w_.board, M_.pos["FRONT"]
+            on1_ = drop_(b_.cv, b_.SX(130 + off_[0]), b_.SY(480 + off_[1]))
+            t0_ = time_.time()                             # (aim at cloth that is at rest: the seam pulled above moved it)
+            while time_.time() - t0_ < 30 and not (pane_.cloth.state == "settled" and pane_.cloth.id == w_.body.id):
+                root.update()
+                time_.sleep(0.01)
+            pane_.look("Back")
+            pane_.draw()
+            X_ = pane_.cloth.on_body(*pane_.cloth.from_draft("BACK", [(150.0, 480.0)])[0])[0]
+            xy_, z_ = pane_.cam.project(X_, *wh_)
+            on2_ = drop_(pane_.cv, *xy_[0])
+            at_ = [(e_["piece"], [round(v_) for v_ in e_["at"]]) for e_ in on2_]
+            k_ = len(M_.edits) - 1
+            w_.grabbed()
+            w_.take_part(k_, on2_[-1]["at"])
+            w_.carry(k_, None)
+            gone_ = w_.let_go(k_)
+            left_ = [e_["piece"] for e_ in M_.edits if "part" in e_]
+            w_.undo()
+            back_ = len(M_.edits)
+            for _ in range(2):
+                w_.undo()
+            res_.append(("the design window: a pocket dragged from the strip onto the flat front and onto the body's back: %s; dragged off the "
+                         "garment it is gone, undo puts it back" % at_, len(on1_) == 1 and [a_[0] for a_ in at_] == ["FRONT", "BACK"]
+                         and abs(at_[0][1][0] - 130) <= 6 and abs(at_[0][1][1] - 405) <= 6 and abs(at_[1][1][0] - 150) <= 3
+                         and abs(at_[1][1][1] - 405) <= 3 and gone_ and left_ == ["FRONT"] and back_ == 2 and not M_.edits))
             w_.tab("sketch")
             proc_ = w_.body.worker.process
             dw.destroy()

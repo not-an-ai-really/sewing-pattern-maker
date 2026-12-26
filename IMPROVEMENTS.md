@@ -31,7 +31,7 @@ In this order. Each step ends with something to use, and each can be stopped aft
 | 1 | Every garment in 3D in simple form (body, sleeves, legs): **done 2026-12-25** | 3D-13, `IMPROVEMENTS_3D.md` | small for ten garments, medium for the other eight |
 | 2 | The design screen shows the flat pieces and the garment on the body, and the cloth follows an edit: **done 2026-12-25** | 30 | large |
 | 3 | Move a seam on either one: **done 2026-12-25** | 31 | medium |
-| 4 | Pockets, then buttons, then zips by drag and drop, on either one | 32 | large |
+| 4 | Pockets, then buttons, then zips by drag and drop, on either one: **pockets, buttons and zip pockets done 2026-12-26**; zips in seams and front openings (all but the vest's) still to do | 32 | large |
 | 5 | The details in 3D: darts, waistbands, collars, hoods, cuffs | 3D-13 | large, in parts |
 
 Small is about the size of the seam corrections of 2026-12-25, medium of item 25 (PDF patterns on
@@ -957,6 +957,18 @@ the same edit. Pulled away from the body, both pieces grow. After settling, the 
 together. Every design saved before this builds the same patterns (hashes).
 
 ## 32. Drag and drop: pockets, buttons and zips
+
+**Mostly done 2026-12-26** (`parts.py`; `Model.add_part`, `carry`, `take_off`, `closing`; `design_window.Tray`). Points
+1, 2, 4, 5 and 7 below work, for patch pockets with or without a flap, welt pockets, zip pockets, buttons and snaps.
+Differences from the plan: a part is an entry in the design's `"edits"` (with `"part"`), so undo, versions, the stamp and
+Delete needed nothing new; no builder was touched, the sewing step goes in before the first one that sews its
+piece to another, found by itself; the pockets a garment comes with stay options (point 3), and one dragged off the
+garment switches its option off. Checked: 5 kinds at 3 places on every body piece of 23 garments, 835 builds.
+
+**Still to do.** (a) A zip in a seam, with its length, Z notch and step. (b) Changing how the front closes on the
+jackets, coats and pajama top (the vest can). (c) Buttons with a buttonhole on their own; a button row for garments
+without the *Buttons* option (the shirts). (d) A drop into cloth that only a reshaped outline added is moved back inside
+the piece as drafted.
 
 **Missing.** Since item 6 the pockets and button rows a garment has can be dragged on the flat pieces.
 They cannot be added where you want one, taken off by dragging, or resized, and there is nothing

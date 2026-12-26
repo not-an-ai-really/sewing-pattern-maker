@@ -96,6 +96,7 @@ class Cloth:
         if getattr(self, "flat", None) is None or not np.array_equal(self.flat, s["flat"]):
             self.flat, self._grid, self.shape = s["flat"], {}, getattr(self, "shape", 0) + 1      # (shape: counts its flat shapes)
         self.pos, self.nor, self.stretch, self.state = s["pos"], s["nor"], s["stretch"], s["state"]
+        self.id = s.get("id")                                 # the request it answers (live.Worker.show)
         if "gap" in s:
             self.gap, self.problems = s["gap"], s["problems"]
         elif self.state != "settled":

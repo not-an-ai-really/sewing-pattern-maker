@@ -1654,8 +1654,12 @@ def build_garment(gname, raw, m, style=None, name=None):
     G.design = D
     G.design_notes, G.design_info = [], []
     G.design_linked = []
+    added = [e for e in D["edits"] if design.is_part(e)]
     if D["edits"]:
+        import parts
+        said = parts.add(G, added, mm)
         design.apply_edits(G, D["edits"], link=D["link"])
+        G.design_notes = said + G.design_notes
     sa = sa_choice(raw)
     if sa is not None:
         set_seam_allowance(G, sa)
@@ -1664,10 +1668,11 @@ def build_garment(gname, raw, m, style=None, name=None):
     if own_design or D["edits"]:
         # the booklet's "before you sew" list says what was changed and what to watch for
         n_out = sum(1 for e in D["edits"] if not design.is_mark(e))
-        moved = list(dict.fromkeys(e["mark"].lower() for e in D["edits"] if design.is_mark(e)))
+        moved = list(dict.fromkeys(e["mark"].lower() for e in D["edits"] if design.is_mark(e) and not design.is_part(e)))
         G.prep = list(G.prep) + ["Your own design: %s." % "; ".join(
             own_design + (["%d hand-moved outline point(s)" % n_out] if n_out else [])
-            + (["moved by hand: %s" % ", ".join(moved)] if moved else []))]
+            + (["moved by hand: %s" % ", ".join(moved)] if moved else [])
+            + (["added: %s" % ", ".join("%s on the %s" % (e["mark"].lower(), e["piece"].lower()) for e in added)] if added else []))]
         G.prep += G.design_notes
     # the machine the steps are written for (IMPROVEMENTS.md 28): one method, not "or a serger"
     G.machine = fit.machine(raw)

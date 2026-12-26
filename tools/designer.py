@@ -52,6 +52,7 @@ import numpy as np
 
 import design
 import fit
+import parts
 import preview
 from drafting import plen
 
@@ -161,7 +162,7 @@ class Model:
 
     @property
     def dirty(self):
-        live = [e for e in self.edits if math.hypot(*e["d"]) >= 0.05]
+        live = [e for e in self.edits if design.counts(e)]
         return ((self.options, live, self.link or not live) != (
             self.saved[0], self.saved[1], self.saved[2] or not self.saved[1])
             or self.state()[3] != getattr(self, "saved_own", self.state()[3])
@@ -253,8 +254,11 @@ class Model:
         for label, a, b, tol in self.G.checks:
             if not ((a >= b) if tol is None else abs(a - b) <= tol):
                 self.notes.append("Seam check failed: %s (%.0f vs %.0f mm)." % (label, a, b))
-        if relayout or {pc.name for pc in self.G.pieces} != set(self.pos):
+        names = {pc.name for pc in self.G.pieces}
+        if relayout or not names & set(self.pos):
             self.layout()
+        elif names != set(self.pos):
+            self.layout_new()
 
     def design_cfg(self):
         """The person's data with the version shown selected (what a build would use)."""
@@ -275,6 +279,21 @@ class Model:
             bx0, bx1, by0, by1 = pc.bbox
             if x > 0 and x + (bx1 - bx0) > limit:
                 x, y, rowh = 0.0, y + rowh + GAP, 0.0
+            self.pos[pc.name] = np.array([x - bx0, y - by0])
+            x += bx1 - bx0 + GAP
+            rowh = max(rowh, by1 - by0)
+
+    def layout_new(self):
+        """Pieces that came with a part go in rows under the others, which stay where they are."""
+        old = [pc for pc in self.G.pieces if pc.name in self.pos]
+        self.pos = {pc.name: self.pos[pc.name] for pc in old}
+        x0 = min(pc.bbox[0] + self.pos[pc.name][0] for pc in old)
+        x1 = max(pc.bbox[1] + self.pos[pc.name][0] for pc in old)
+        x, y, rowh = x0, max(pc.bbox[3] + self.pos[pc.name][1] for pc in old) + GAP, 0.0
+        for pc in sorted((pc for pc in self.G.pieces if pc.name not in self.pos), key=lambda p: -(p.bbox[3] - p.bbox[2])):
+            bx0, bx1, by0, by1 = pc.bbox
+            if x > x0 and x + (bx1 - bx0) > x1:
+                x, y, rowh = x0, y + rowh + GAP, 0.0
             self.pos[pc.name] = np.array([x - bx0, y - by0])
             x += bx1 - bx0 + GAP
             rowh = max(rowh, by1 - by0)
@@ -439,7 +458,7 @@ class Model:
 
     def drop_if_still(self, k):
         """Take back a point that was only touched, never moved."""
-        if k < len(self.edits) and self.edits[k]["d"] == [0.0, 0.0] and self.undo:
+        if k < len(self.edits) and self.edits[k]["d"] == [0.0, 0.0] and self.undo and not design.is_part(self.edits[k]):
             self.options, self.edits, self.link, own = self.undo.pop()
             self._set_own(own)
             self.sel = None
@@ -482,7 +501,170 @@ class Model:
         self.set_d(k, d[0], d[1], undoable=not getattr(self, "_pushed", True))
         self._pushed = True
 
+    # ---- parts: pockets, buttons and zips put on by hand (parts.py)
+    def catch(self, pc, e, tol=6.0):
+        """The part moved a little, to stand level with or above another mark of its piece."""
+        F, at = parts.outline(e), np.array(parts.spot(e))
+        q = np.vstack([s for s, st in F[:1]])
+        mine = [(q[:, 0].min(), q[:, 0].max()), (q[:, 1].min(), q[:, 1].max())]
+        best = [None, None]
+        for g in self.marks_of(pc):
+            if g["name"] == e["mark"] or g["kind"] == "buttons":
+                continue
+            o = design.mark_points(pc, g, with_texts=False)
+            for a in (0, 1):
+                lo, hi = o[:, a].min(), o[:, a].max()
+                ways = [lo - mine[a][0], hi - mine[a][1]] + ([(lo + hi) / 2 - sum(mine[a]) / 2] if a == 0 else [])
+                d = min(ways, key=abs)
+                if abs(d) <= tol and (best[a] is None or abs(d) < abs(best[a])):
+                    best[a] = d
+        return dict(e, at=[float(v + (b if b is not None else round(v) - v)) for v, b in zip(at, best)], d=[0.0, 0.0])
+
+    def fits(self, e, piece, at, free=False, reach=25.0):
+        """(the part e at place `at` of a piece as shown, where it fits, None) or (the part there, why not)."""
+        e = dict(e, piece=piece, at=[float(at[0]), float(at[1])], d=[0.0, 0.0])
+        pc = parts.host_of(self.G, piece)
+        if pc is None:
+            return e, "nothing can be put on the %s" % piece.lower()
+        ground = parts.Ground(pc, e["mark"])
+        if not free:
+            c = self.catch(pc, e)
+            if ground.why_not(c) is None and (ground.x0 is None or abs(c["at"][0] - ground.x0) > 1.0):
+                return c, None
+        return parts.place(pc, e, reach, ground)
+
+    def _put(self, k, e):
+        """Part k is e, whose place is on the piece as shown: kept where it was drafted."""
+        want, back = np.array(e["at"]), self.edits[k]
+        self.edits[k] = e
+        self.build()
+        for _ in range(2):
+            pc = self.piece(e["piece"])
+            at = parts.shown(pc, e["mark"]) if pc is not None else None
+            if at is None:                                    # it did not fit after all
+                self.edits[k] = back
+                self.build()
+                return "it does not fit there"
+            off = at - want
+            if np.abs(off).max() < 0.3 or not getattr(pc, "edited", False):
+                break
+            self.edits[k] = e = dict(e, at=[float(v) for v in np.array(e["at"]) - off])
+            self.build()
+        return None
+
+    def new_part(self, kind, **kw):
+        return parts.new(kind, "", (0.0, 0.0), self.edits, **kw)
+
+    def add_part(self, e, piece, at, free=False):
+        """A new part e at a place of a piece as shown: (its number among the edits, None) or (None, why not)."""
+        got, why = self.fits(e, piece, at, free)
+        if why is None:
+            self.push()
+            self.edits.append(got)
+            why = self._put(len(self.edits) - 1, got)
+            if why is None:
+                self.sel = len(self.edits) - 1
+                return self.sel, None
+            del self.edits[-1]
+            self.undo.pop()
+            self.build()
+        return None, why
+
+    def carry(self, k, piece, at, free=False, undoable=True, side=None):
+        """Part k goes along with the mouse, to another piece too: None, or why it stays where it is.
+        side: the side of the body the mouse is on; a part for one side only changes over with it."""
+        e = self.edits[k]
+        got, why = self.fits(e, piece, at, free)
+        if side and got["side"] not in ("both", side):
+            got, e = dict(got, side=side), dict(e, piece="")
+        if why is None and (got["piece"] != e["piece"] or np.abs(np.array(got["at"]) - parts.shown(self.piece(e["piece"]), e["mark"])).max() > 0.05):
+            if undoable:
+                self.push()
+            why = self._put(k, got)
+        return why
+
+    def set_part(self, k, undoable=True, **kw):
+        """Another size, side or flap for part k: None, or why it cannot be."""
+        e = self.edits[k]
+        new = parts.clean(dict(e, **kw))
+        if new == parts.clean(e):
+            return None
+        at = parts.shown(self.piece(e["piece"]), e["mark"])
+        got, why = self.fits(new, e["piece"], at if at is not None else parts.spot(e), free=True, reach=40.0)
+        if why is None:
+            if undoable:
+                self.push()
+            why = self._put(k, got)
+        return why
+
+    def option_behind(self, piece, mark):
+        """The detail (an option that is on) that puts this mark on the piece, or None."""
+        import wardrobe as W
+        for key, _, kind, _, _ in design.OPTIONS.get(self.key, []):
+            if kind == "bool" and self.options.get(key):
+                cfg = self.live_cfg()
+                v = cfg["design"][self.key]["versions"][self.version or design.OLD_NAME]
+                v["options"], v["edits"] = dict(self.options, **{key: False}), []
+                pc = next((p for p in W.build_garment(self.key, cfg, self.m).pieces if p.name == piece), None)
+                if pc is not None and not any(g["name"] == mark for g in design.marks(pc)):
+                    return key
+        return None
+
+    def take_off(self, k):
+        """What was dragged off the garment goes: a part, a pocket the garment comes with (its detail is
+        switched off) or one button of a row. How it was before the drag is the last thing on the undo list.
+        None, or why not."""
+        e = self.edits[k]
+        if not design.is_part(e) and self.undo:              # (as it was before the drag)
+            self.edits = copy.deepcopy(self.undo[-1][1])
+        if design.is_part(e):
+            del self.edits[k]
+        elif e["mark"] == "buttons":
+            lo = next((x[4][0] for x in design.OPTIONS.get(self.key, []) if x[0] == "buttons"), None)
+            if lo is None or self.options["buttons"] <= lo:
+                return "this row keeps %s" % ("its buttons" if lo is None else "at least %d buttons" % lo)
+            self.options = dict(self.options, buttons=self.options["buttons"] - 1)
+        else:
+            key = self.option_behind(e["piece"], e["mark"])
+            if key is None:
+                return "the %s belongs to this garment" % e["mark"].lower()
+            self.options = design.clean_options(self.key, dict(self.options, **{key: False}))
+            self.edits = [x for x in self.edits if not (design.is_mark(x) and not design.is_part(x) and (x["piece"], x["mark"]) == (e["piece"], e["mark"]))]
+        self.sel = None
+        self.build(relayout=not design.is_part(e))
+        return None
+
+    def opening(self, piece, at, tol=25.0):
+        """True when a place on a piece as shown is at the garment's front opening or its row of buttons."""
+        pc = self.piece(piece)
+        if pc is None or pc.name not in ("FRONT", "TOP FRONT") or pc.fold:
+            return False
+        lines = [np.asarray(p, float) for p, st in pc.lines if st == "cf"] + [np.asarray(r, float) for r in pc.edge_runs("cf")]
+        return any(np.hypot(*(parts._dense(q) - at).T).min() <= tol for q in lines)
+
+    def closing(self, kind, piece, at):
+        """What a button or zip dropped at the front opening does: (words, option, value), (why not, None, None), or
+        None when it is not there."""
+        if kind not in ("button", "snap", "zip") or not self.opening(piece, at):
+            return None
+        has = {x[0]: x for x in design.OPTIONS.get(self.key, [])}
+        now = self.options.get("closure")
+        if kind == "zip":
+            if now == "buttons":
+                return "close the front with a zip", "closure", "zip"
+            return ("the front has a zip already" if now == "zip" else "this front cannot be changed to a zip yet"), None, None
+        if now == "zip":
+            return "close the front with buttons", "closure", "buttons"
+        if "buttons" in has:
+            n, hi = self.options["buttons"], has["buttons"][4][1]
+            return ("add a button to the row (%d)" % (n + 1), "buttons", n + 1) if n < hi else ("this front takes %d buttons at most" % hi, None, None)
+        return None
+
     def set_d(self, k, dx, dy, undoable=True):
+        if design.is_part(self.edits[k]):                    # typed or nudged: moved by that much
+            e = self.edits[k]
+            at = parts.shown(self.piece(e["piece"]), e["mark"])
+            return self.carry(k, e["piece"], np.array(at) + [dx, dy], free=True, undoable=undoable) if at is not None else None
         n = math.hypot(dx, dy)
         if n > design.MAX_MOVE:
             dx, dy = dx * design.MAX_MOVE / n, dy * design.MAX_MOVE / n
@@ -567,9 +749,9 @@ class Model:
         self.build()
 
     def reset_outlines(self):
-        if self.edits:
+        if any(not design.is_part(e) for e in self.edits):
             self.push()
-            self.edits = []
+            self.edits = [e for e in self.edits if design.is_part(e)]
             self.sel = None
             self.build()
 
@@ -586,7 +768,7 @@ class Model:
         saves the file). Changes made to the standard design become a new version."""
         v = self.version
         if v is None and (self.options != design.defaults(self.key) or
-                          any(math.hypot(*e["d"]) >= 0.05 for e in self.edits)):
+                          any(design.counts(e) for e in self.edits)):
             v = design.new_version(self.raw, self.key, design.OLD_NAME, copy_of=None)
         if v is None:
             design.select_version(self.raw, self.key, None)

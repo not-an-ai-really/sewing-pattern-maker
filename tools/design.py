@@ -240,14 +240,28 @@ def clean_options(garment, given):
 
 
 def is_mark(e):
-    """True for an edit that moves a mark inside a piece (not the outline)."""
+    """True for an edit that moves a mark inside a piece (not the outline), and for a part that was added."""
     return "mark" in e
+
+
+def is_part(e):
+    """True for a pocket, button or zip that was added (parts.py)."""
+    return "part" in e
+
+
+def counts(e):
+    """True for an edit that changes something: a part, or a point or mark that moved."""
+    return is_part(e) or math.hypot(*e["d"]) >= 0.05
 
 
 def clean_edits(edits):
     out = []
     for e in edits or []:
         try:
+            if is_part(e):
+                import parts
+                out.append(parts.clean(e))
+                continue
             if is_mark(e):
                 d = [float(e["d"][0]), float(e["d"][1])]
                 n = math.hypot(*d)
@@ -365,15 +379,16 @@ def store(cfg, garment, options, edits, link=True, version=CURRENT):
     v = cur if version == CURRENT else version
     dflt = defaults(garment)
     opts = {k: v_ for k, v_ in clean_options(garment, options).items() if v_ != dflt.get(k)}
-    edits = [e for e in clean_edits(edits) if math.hypot(*e["d"]) >= 0.05]
+    edits = [e for e in clean_edits(edits) if counts(e)]
     if opts or edits or (v and v != OLD_NAME):
         v = v or OLD_NAME
         d = {}
         if opts:
             d["options"] = opts
         if edits:
+            import parts
             d["edits"] = [
-                dict(e, d=[round(x, 1) for x in e["d"]]) if is_mark(e) else
+                parts.stored(e) if is_part(e) else dict(e, d=[round(x, 1) for x in e["d"]]) if is_mark(e) else
                 dict({"piece": e["piece"], "at": [round(x, 1) for x in e["at"]],
                       "d": [round(x, 1) for x in e["d"]], "r": round(e["r"], 1)}, **({"move": e["move"]} if "move" in e else {}))
                 for e in edits]
@@ -565,8 +580,10 @@ def marks(pc):
         # the outline, not a mark
         ends = np.array([pts[0], pts[-1]], float)
         return bool(np.abs(_signed_clear(pc.seam, ends)).min() < 1.0)
+    added = list(getattr(pc, "part_marks", ()))                   # parts put on by hand: each is a mark of its own
+    theirs = {k: {i for g in added for i in g[k]} for k in ("lines", "texts", "buttons", "holes")}
     seeds = [i for i, (pts, st) in enumerate(pc.lines)
-             if st in MARK_STYLES and len(pts) and not on_seam(pts)]
+             if st in MARK_STYLES and len(pts) and i not in theirs["lines"] and not on_seam(pts)]
     boxes = {i: _bbox(pc.lines[i][0]) for i in seeds}
     parent = {i: i for i in seeds}
 
@@ -600,6 +617,8 @@ def marks(pc):
         t = np.clip(((p - A) * AB).sum(axis=1) / np.maximum((AB * AB).sum(axis=1), 1e-12), 0.0, 1.0)
         return float(np.hypot(*(A + AB * t[:, None] - p).T).min())
     for t, (p, txt, _, _) in enumerate(pc.texts):
+        if t in theirs["texts"]:
+            continue
         p = np.asarray(p, float)
         inside = [g for g in out if _bbox_dist(g["box"], p) == 0.0]
         if inside:
@@ -630,10 +649,10 @@ def marks(pc):
         used.add(name)
         g["name"] = name
         del g["box"]
-    if pc.holes or len(pc.buttons) >= 2:     # one circle alone is a point (the bust point)
-        out.append({"name": "buttons", "kind": "buttons", "lines": [], "texts": [],
-                    "buttons": list(range(len(pc.buttons))), "holes": list(range(len(pc.holes)))})
-    return out
+    bt, ht = ([i for i in range(len(q)) if i not in theirs[k]] for k, q in (("buttons", pc.buttons), ("holes", pc.holes)))
+    if ht or len(bt) >= 2:                   # one circle alone is a point (the bust point)
+        out.append({"name": "buttons", "kind": "buttons", "lines": [], "texts": [], "buttons": bt, "holes": ht})
+    return out + added
 
 
 def mark_points(pc, g, with_texts=True):
@@ -1705,7 +1724,7 @@ def apply_edits(G, edits, link=True):
     applied. Also sets G.design_notes (the same warnings) and G.design_info (what was
     re-drafted, and every edge whose length changed, old and new)."""
     edits = clean_edits(edits)
-    mark_edits = [e for e in edits if is_mark(e)]
+    mark_edits = [e for e in edits if is_mark(e) and not is_part(e)]      # (parts are drafted where they were put)
     edits = [e for e in edits if not is_mark(e)]
     pairs = seam_pairs(G) if link else {}
     layers = layer_pairs(G) if link else []

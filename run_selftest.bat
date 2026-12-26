@@ -49,6 +49,8 @@ echo === the garment on the body in the design window: the live drape, the view,
 python tools\live.py --selftest || goto fail
 python tools\pane3d.py --selftest || goto fail
 python tools\trim3d.py --selftest || goto fail
+echo === pockets, buttons and zips put on by hand ===
+python tools\parts.py --selftest || goto fail
 echo === safe output: index fit/adjust, measurement gate, JPG frames, import order ===
 python tools\safe_output_selftest.py || goto fail
 echo === app helpers: output options, fit merge, preview, projector geometry, start page ===

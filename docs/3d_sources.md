@@ -30,7 +30,7 @@ ships inside the .exe and the Mac app and opens from the Help page. After PyInst
 
 | `tools/live.py` | item 30 | The process that keeps the garment on the body while it is edited: which drape to make when, what is sent. Standard library processes and pipes. Its reshaping (`Drape.reshape`) moves an outline and fills the inside with the Laplace equation on the mesh, a textbook method. | 2026-12-25 |
 | `tools/pane3d.py` | item 30 | The view in the window: camera, shading (the web page's own), a z-buffer in numpy, the place under the mouse read from a second picture whose colours are places on the flat piece, a grid of cells to find a triangle. Written from scratch. | 2026-12-25 |
-| `tools/trim3d.py` | item 30, 32 | Pockets, flaps, buttons and zips painted on the cloth from the drafts' own marks. | 2026-12-25 |
+| `tools/trim3d.py` | item 30, 32 | Pockets, flaps, buttons and zips painted on the cloth from the drafts' own marks, and those put on by hand (`tools/parts.py`, our own drafting). | 2026-12-25 |
 
 ## Papers and books
 

@@ -130,6 +130,16 @@ on the person's body.
   other takes, so the garment's size stays (the side seam forward, the yoke lower, the armhole
   in); pull it away from the body to let it out, or toward it to take it in. Shift gives the other
   of the two. Pockets and buttons can be dragged there too.
+- **Pockets, buttons and zips by drag and drop**: drag one from the strip above the pieces onto a flat
+  piece or onto the body. Its outline goes with the mouse at true size, green where it fits and red
+  where it does not, with the reason below; it catches on the height and edges of the pockets already
+  there (Alt: free) and, near a fold, on the middle. Patch pockets (with or without a flap), welt
+  pockets, zip pockets, buttons and snaps. Drag it to move it, to another piece or from one view to the
+  other; pull a corner for its size, or type it in the panel; both sides, left or right only. Drag it off
+  the garment (or Delete) to remove it: that also takes off a pocket the garment came with. A button
+  dropped on a button row adds one, one dragged out of it takes one away; a zip or a button dropped at
+  the vest's front opening changes how it closes. Each part brings its pieces, its marks, a sewing step in
+  the right place, its notions and seam checks.
 - **Sketch and ease** (the other tab): a flat sketch of the finished garment, front and
   back, built from the pieces as they are now (`tools/preview.py`). It follows every change.
 - **Ease on the sketch**: coloured bands across the front at the chest, the waist (and the hip
@@ -465,6 +475,7 @@ tools/design_window.py     the design window: the board, the garment on the body
 tools/pane3d.py            the garment on the body in a window: drawing, and the way back to the flat piece
 tools/live.py              the process that drapes it while it is edited
 tools/trim3d.py            pockets, buttons and zips as they show on the cloth
+tools/parts.py             pockets, buttons and zips put on by hand: where they fit, their pieces and steps
 tools/assemble3d.py        every piece of fabric as cut, and the graph of what is sewn to what
 tools/body3d.py            the dress form from the measurements
 tools/drape.py             the pieces meshed, sewn and hung on the form ("See in 3D")
@@ -519,6 +530,10 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-12-26** — pockets, buttons and zips by drag and drop in the design window (item 32): from a strip
+  onto the flat pieces or the body, moved between pieces and views, resized, dragged off. Kept with the design as
+  one of its edits. The 3D view answers fast on a busy PC too. No default pattern changed.
 
 - **2026-12-25** — the design window shows the garment on the body beside the flat pieces (item 30): sewn
   from the pieces as they are, following every edit, with room and stretch colours; drawn with the graphics

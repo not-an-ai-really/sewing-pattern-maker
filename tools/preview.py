@@ -218,12 +218,13 @@ class _Half:
         return [[self.T(p) for p in r] for r in runs if len(r) > 1]
 
     def details(self, flaps=(), welts=(), skip=()):
-        """(shapes on both sides, shapes on the wearer's left only, dots): the marked details,
+        """(shapes on both sides, on the wearer's left only, on the right only, dots): the marked details,
         a flap or a welt filled in on the pocket mouth it belongs to."""
         pc = self.pc
         only = [np.asarray(p) for p, txt, _, _ in pc.texts if "ONLY" in txt or "(LEFT)" in txt]
         extra = _pocket_parts(pc.lines, flaps, welts, pc.seam)
-        both, left = [], []
+        sides = {i: g["part"]["side"] for g in getattr(pc, "part_marks", ()) for i in g["lines"]}      # (parts.py)
+        both, left, right = [], [], []
         for i, (pts, st) in enumerate(pc.lines):
             if st not in DETAIL or st in skip or (st == "pocket" and self.M is not None):
                 continue                          # (a mouth across a panel seam: drawn on the main piece)
@@ -239,12 +240,18 @@ class _Half:
             a = np.array(pts)
             lo, hi = a.min(axis=0) - 40, a.max(axis=0) + 40
             one = any(lo[0] <= t[0] <= hi[0] and lo[1] <= t[1] <= hi[1] for t in only)
-            out = left if one else both
+            out = {"both": both, "left": left, "right": right}[sides.get(i, "left" if one else "both")]
             out.append(("line" if st in ("pocket", "slit", "dart") else "dash", q, "ink"))
             for kind, poly, style in extra.get(i, ()):
                 out.append((kind, [self.T(p) for p in poly], style))
-        dots = [(self.T(p), r) for p, r in pc.buttons if abs(self.T(p)[0]) < 30]
-        return both, left, dots
+        loose = {i: g["part"]["side"] for g in getattr(pc, "part_marks", ()) for i in g["buttons"]}
+        dots = [(self.T(p), r) for i, (p, r) in enumerate(pc.buttons) if abs(self.T(p)[0]) < 30 and i not in loose]
+        for i, side in loose.items():
+            p, r = pc.buttons[i]
+            a = np.linspace(0, 2 * math.pi, 13)
+            {"both": both, "left": left, "right": right}[side].append(("line", [self.T(np.asarray(p, float) + r * np.array([c, s]))
+                                                                                for c, s in zip(np.cos(a), np.sin(a))], "ink"))
+        return both, left, right, dots
 
 
 def _on_outline(p, poly, tol=1.5):
@@ -588,11 +595,13 @@ def _view(G, back):
             ext = min(40.0, float(np.ptp([p[0] for p in vent])))
             shapes.append(("line", [P(0, vt[1]), P(-ext, vt[1] + ext)], "ink"))
         for h in halves:
-            both, left, dots = h.details(flaps, welts, skip=("roll",) if roll is not None and h is half else ())
+            both, left, right, dots = h.details(flaps, welts, skip=("roll",) if roll is not None and h is half else ())
             for kind, q, st in both:
                 shapes += [(kind, q, st), (kind, _mir(q), st)]
             for kind, q, st in left:
                 shapes.append((kind, q if not back else _mir(q), st))
+            for kind, q, st in right:
+                shapes.append((kind, q if back else _mir(q), st))
             for p, r in dots:
                 shapes.append(("dot", [P(0, p[1])], r))
         if "STORM FLAP" in by and nk and not back:
@@ -638,8 +647,8 @@ def _view(G, back):
         ys = [p[1] for p in h.poly if abs(p[0]) < 0.05]
         if ys:
             shapes.append(("line", mv([P(0, min(ys)), P(0, max(ys))]), "ink"))
-        both, left, dots = h.details(flaps, welts)
-        for kind, q, st in both + left:
+        both, left, right, dots = h.details(flaps, welts)
+        for kind, q, st in both + left + right:
             shapes += [(kind, mv(q), st), (kind, mv(_mir(q)), st)]
         wb = next((pc for pc in G.pieces if pc.name.startswith("WAISTBAND")), None)
         waist = [h.T(p) for p in _edge_pts(h.pc, "waist")]

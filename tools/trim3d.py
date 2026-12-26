@@ -45,6 +45,27 @@ def _left_only(pc):
     return [np.asarray(p, float) for p, txt, _, _ in pc.texts if "ONLY" in str(txt) or "(LEFT)" in str(txt)]
 
 
+def _added(pc, g):
+    """The shapes of a part put on by hand."""
+    e, worn = g["part"], None if g["part"]["side"] == "both" or g["centred"] else g["part"]["side"]
+    if g["buttons"]:
+        p, r = pc.buttons[g["buttons"][0]]
+        return [Shape(pc.name, "button", [p], worn, g["name"], float(r))]
+    L = [np.asarray(pc.lines[i][0], float) for i in g["lines"]]
+    if e["part"] == "patch":
+        out = [Shape(pc.name, "patch", L[0] if g["centred"] else L[0][:-1], worn, g["name"])]
+        if len(L) > 1:                                        # the flap hangs from its line
+            a, b = L[1]
+            dep, r = min(75.0, max(50.0, 0.45 * e["h"])), 14.0
+            q = [a, b, b + [0, dep - r], b + [-r, dep], a + [0 if g["centred"] else r, dep]] + ([] if g["centred"] else [a + [0, dep - r]])
+            out.append(Shape(pc.name, "flap", q, worn, g["name"]))
+        return out
+    if e["part"] == "welt":
+        return [Shape(pc.name, "welt", [L[0][0], L[0][1], L[1][1], L[1][0]], worn, g["name"])]
+    y = (L[0][:, 1].min() + L[0][:, 1].max()) / 2
+    return [Shape(pc.name, "zip", [[L[0][:, 0].min(), y], [L[0][:, 0].max(), y]], worn, g["name"])]
+
+
 def shapes(G):
     import preview
     out = []
@@ -57,10 +78,14 @@ def shapes(G):
         if pc.name not in seen:
             continue
         only = _left_only(pc)
+        added = getattr(pc, "part_marks", ())                 # put on by hand (parts.py)
+        theirs = {i for g in added for i in g["lines"]}
+        for g in added:
+            out += _added(pc, g)
         owner = {i: g["name"] for g in design.marks(pc) for i in g["lines"]}
         parts = preview._pocket_parts(pc.lines, flaps, welts, pc.seam)
         for i, (pts, st) in enumerate(pc.lines):
-            if st not in ("place", "pocket", "slit") or len(pts) < 2:
+            if st not in ("place", "pocket", "slit") or len(pts) < 2 or i in theirs:
                 continue
             q = np.asarray(pts, float)
             near = 70 if len(q) > 3 and st == "pocket" else 40        # (the fly's words stand further off)
@@ -82,8 +107,9 @@ def shapes(G):
                 out.append(Shape(pc.name, "zip", q, worn, mark))
             else:
                 out.append(Shape(pc.name, "slit" if st == "slit" else "stitch", q, worn, mark))
-        if pc.holes or len(pc.buttons) > 1:
-            out += [Shape(pc.name, "button", [p], None, "buttons", float(r)) for p, r in pc.buttons]
+        row = [b for i, b in enumerate(pc.buttons) if not any(i in g["buttons"] for g in added)]
+        if pc.holes or len(row) > 1:
+            out += [Shape(pc.name, "button", [p], None, "buttons", float(r)) for p, r in row]
             out += [Shape(pc.name, "hole", [a, b], None, "buttons") for a, b in pc.holes if not pc.buttons]
         if zipped and pc.name == "FRONT" and "cf" in pc.edges:
             run = np.asarray(max(pc.edge_runs("cf"), key=len), float)
