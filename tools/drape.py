@@ -316,16 +316,18 @@ def mesh_panel(shape, arcs, creases=()):
     L2 = np.maximum((d * d).sum(1), 1e-9)
     t = np.clip(((Q[:, None] - E0) * d).sum(2) / L2, 0, 1)
     gap = np.linalg.norm(E0 + t[..., None] * d - Q[:, None], axis=2).min(1)
-    Q, L = Q[gap > 0.55 * H], np.zeros((0, 2))
+    Q, L, near = Q[gap > 0.55 * H], np.zeros((0, 2)), np.zeros((0, 2))
     for line in creases:
         q = np.asarray(line, float)
         cum = np.r_[0.0, np.cumsum(np.hypot(*np.diff(q, axis=0).T))]
+        fine = np.linspace(0, cum[-1], int(cum[-1] / 2) + 2)  # (nothing close to the line itself: no triangle may cross it)
+        near = np.vstack([near, np.c_[np.interp(fine, cum, q[:, 0]), np.interp(fine, cum, q[:, 1])]])
         s = np.linspace(0, cum[-1], max(2, int(round(cum[-1] / H)) + 1))
         q = np.c_[np.interp(s, cum, q[:, 0]), np.interp(s, cum, q[:, 1])]
         q = q[path.contains_points(q)]
         L = np.vstack([L, q[np.array([np.hypot(*(B - p).T).min() > 0.45 * H for p in q], bool)] if len(q) else q])
     if len(L):
-        Q = Q[np.array([np.hypot(*(L - p).T).min() > 0.6 * H for p in Q], bool)]
+        Q = Q[np.array([np.hypot(*(near - p).T).min() > 0.6 * H for p in Q], bool)]
     V = np.vstack([B, L, Q])
     T = Triangulation(V[:, 0], V[:, 1]).triangles
     c = V[T].mean(1)
@@ -380,7 +382,8 @@ def centre_path(pc):
         x = c[0][0]
         t = (x - a[0]) / (b[0] - a[0])
         if "lapel" in pc.edges:                               # the lapel stays, and is folded back over the roll line (Lapel)
-            return np.array([b if b[1] > a[1] else a, a + t * (b - a), c[-1]])
+            on = a + t * (b - a)                              # (its narrow lower end, which would stick out, is left off)
+            return np.array([on + 200.0 * np.array([np.sign(min(p[0] for p in pc.seam) - on[0]), 0.7]), on, c[-1]])
         return np.array([a, a + t * (b - a), c[-1]])
     return c
 
@@ -647,7 +650,7 @@ def place_flap(k, panels, X, seams, form):
     base = np.stack([np.interp(pn.xy[:, 1], here[o, 1], there[o, c]) for c in range(3)], 1)
     d = np.abs(pn.xy[:, 0] - np.median(here[:, 0]))
     P = base - np.c_[side * d, np.zeros(len(d)), np.zeros(len(d))]
-    pn.label = np.where(d > 1.0, 2, 1)
+    pn.label = np.where(d > 1.0, 3, 1)                        # (3: under a collar's fall)
     pn.crease = d <= 1.0
     return P + np.minimum(d, 6.0)[:, None] * form.distance(P)[1]
 
@@ -744,8 +747,8 @@ class Over:
     outside being the inner cloth's own direction away from the body. Good while the order of the layers is known."""
     THICK, REACH, EVERY = 3.0e-3, 0.030, 15
 
-    def __init__(self, outer, inner, tri, thick=THICK):
-        self.outer, self.inner, self.thick = np.unique(outer), np.unique(inner), thick
+    def __init__(self, outer, inner, tri, thick=THICK, reach=REACH):
+        self.outer, self.inner, self.thick, self.REACH = np.unique(outer), np.unique(inner), thick, reach
         on = np.zeros(int(tri.max()) + 1, bool)
         on[self.inner] = True
         self.tri = tri[on[tri].all(1)]                       # the inner cloth
@@ -850,11 +853,11 @@ class Drape:
     def left_out(self):
         """What the garment has and the drape does not show, in a few words."""
         words = [("LINING", "lining"), ("COLLAR", "collar"), ("HOOD", "hood"), ("STORM", "storm flap"), ("POCKET", "pockets"), ("WELT", "pockets"),
-                 ("JETTING", "pockets"), ("FLAP", "pockets"), ("WAISTBAND", "waistband"), ("FLY", "fly"), ("LOOP", "belt loops"),
+                 ("JETTING", "pockets"), ("FLAP", "pockets"), ("WAISTBAND", "waistband"), ("FLY", "fly facing and shield"),
                  ("PLACKET", "plackets"), ("CUFF", "cuffs"), ("FACING", "facings")]
         out = []
         for pc in self.G.pieces:
-            if pc.name in self.rec["pieces"]:
+            if pc.name in self.rec["pieces"] or "LOOP" in pc.name:      # (belt loops are painted on: trim3d)
                 continue
             w = next((w for k, w in words if k in pc.name), pc.name.lower())
             if w not in out:
@@ -1063,9 +1066,11 @@ class Drape:
         self.skin = np.concatenate([np.full(len(p.xy), SKIN) for p in panels])
         size = np.concatenate([np.full(len(p.xy), k in (self.rec.get("over") or ())) for p, k in zip(panels, kind)])
         # what is worn over what: [(points, the points under them)]
-        falls = self.label == 2
+        falls, flap = self.label == 2, self.label == 3
         self.over = ([(np.where(size)[0], np.where(~size & (self.label == 0))[0], Over.THICK)] if size.any() else []) + (
-            [(np.where(falls)[0], np.where(~falls)[0], COLLAR_THICK)] if falls.any() else [])
+            [(np.where(flap)[0], np.where(self.label < 2)[0], COLLAR_THICK)] if flap.any() else []) + (
+            [(np.where(falls)[0], np.where(self.label < 2)[0], COLLAR_THICK)] if falls.any() else []) + (
+            [(np.where(falls)[0], np.where(flap)[0], COLLAR_THICK, 0.75e-3 * H)] if falls.any() and flap.any() else [])
         self.off = np.concatenate([[0], np.cumsum([len(p.xy) for p in panels])])
         self.flat = np.vstack([p.xy for p in panels])
         self.tri = np.vstack([p.tri + o for p, o in zip(panels, self.off)])
@@ -1080,6 +1085,14 @@ class Drape:
             mine = self.piece[T[:, 0]] == k
             if faces[mine].sum() < 0:
                 self.tri[mine] = T[mine][:, [0, 2, 1]]
+        folded = (self.label[self.tri] >= 2).any(1)           # what is folded back shows its other side, all of it
+        for k in np.unique(self.piece[self.tri[folded, 0]]):
+            for part in (folded, ~folded):
+                mine = np.where(part & (self.piece[self.tri[:, 0]] == k))[0]
+                t = self.tri[mine]
+                n = np.cross(self.start[t[:, 1]] - self.start[t[:, 0]], self.start[t[:, 2]] - self.start[t[:, 0]])
+                if (n * (out[t[:, 0]] + out[t[:, 1]] + out[t[:, 2]])).sum() < 0:
+                    self.tri[mine] = t[:, [0, 2, 1]]
         S = [np.c_[ia + self.off[ka], ib + self.off[kb]] for ka, ia, kb, ib in self.seams]
         S = np.vstack(S)
         self.sew = S[S[:, 0] != S[:, 1]]
@@ -1243,7 +1256,7 @@ class Drape:
             fe = on[self.E[:, 0]] & on[self.E[:, 1]] & (E[:, 0] != E[:, 1])
             h["firm"] = (fe, Springs(E[fe], np.ones(fe.sum()), np.ones(fe.sum()), one, push=0.02)) if fe.any() else None
             h["pins"] = [(int(w[i]), p * 1e-3) for i, p in self.pins]
-            h["over"] = [Over(w[a], np.setdiff1d(w[b], w[a]), w[self.tri], d) for a, b, d in self.over]
+            h["over"] = [Over(w[a], np.setdiff1d(w[b], w[a]), w[self.tri], *d) for a, b, *d in self.over]
         h = self.hung
         h["mass"] = np.bincount(w, self.mass, nw)
         iw = 1.0 / h["mass"]
@@ -1325,7 +1338,7 @@ class Drape:
         loose = dict(pins=[(i, p * 1e-3) for i, p in self.pins], mass=self.mass, skin=self.skin, floor=self.floor,
                      spr=Springs(self.E, self._drawn(), 1.0 / self.stiff, w, push=0.02),
                      bend=Springs(self.B, self.brest, 1.0 / np.minimum(self.bstiff, 3 * FABRICS[self.rec["fabric"]]["bend"]), w),
-                     over=[Over(a, b, self.tri, d) for a, b, d in self.over])      # (a stiff collar is worked while it is sewn)
+                     over=[Over(a, b, self.tri, *d) for a, b, *d in self.over])      # (a stiff collar is worked while it is sewn)
         gap0 = np.linalg.norm(X[self.sew[:, 0]] - X[self.sew[:, 1]], axis=1)
         falls = np.where(self.label == 2)[0]
         X, V = self._stage(X, np.zeros_like(X), loose, sew_time, 0.05, 6.0, "sewing",
@@ -1442,12 +1455,23 @@ class Drape:
         N /= np.maximum(np.linalg.norm(N, axis=1), 1e-9)[:, None]
         return N[w]
 
+    def drawn(self, pos, nor):
+        """Where to draw the cloth: what lies on other cloth a little further out, so that a sharp ridge below does
+        not show through between its points."""
+        k = (self.label >= 2) & ~self.crease
+        return pos + np.where(k, 2.0, 0.0)[:, None] * nor
+
     def seam_lines(self):
         """Pairs of points along every seam, to draw."""
         out = []
         for ka, ia, kb, ib in self.seams:
             i = ia + self.off[ka]
             out.append(np.c_[i[:-1], i[1:]])
+        for p, o in zip(self.panels, self.off):               # the free edges of a lapel, a collar, a flap
+            r = np.arange(p.nb)
+            e = np.c_[r, np.roll(r, -1)] + o
+            on = (self.label[e] >= 2) | self.crease[e]
+            out.append(e[on.all(1) & (self.label[e] >= 2).any(1)])
         S = np.vstack(out)
         return S[S[:, 0] != S[:, 1]]
 
@@ -1483,7 +1507,7 @@ def drape_garment(job):
         label += ", " + ", ".join("%s %+.0f mm" % (k.replace("_", " "), v) for k, v in own.items())
     G = W.build_garment(key, raw, m)
     D = Drape(G, form).run()
-    return dict(key=key, title=G.title, who=label, pos=D.pos, tri=D.tri, normal=D.normals(), flat=D.flat, piece=D.piece,
+    return dict(key=key, title=G.title, who=label, pos=D.drawn(D.pos, D.normals()), tri=D.tri, normal=D.normals(), flat=D.flat, piece=D.piece,
                 pieces=[p.inst.piece.name.title() for p in D.panels], stretch=D.stretch, gap=D.gap,
                 seams=D.seam_lines(), body=form.mesh(), problems=D.problems(), seconds=D.seconds, speed=D.speed,
                 open=float(D.open_seams.max()), knit=D.rec["fabric"] in ("knit", "fleece"),

@@ -58,6 +58,20 @@ def opening_corner(pc):
     return np.vstack([op, side[side[:, 1] < op[-1][1]], op[:1]])
 
 
+def _on_the_piece(pc, poly):
+    """The part of an outline that lies on the piece: a flap across a seam goes on on the next piece."""
+    from matplotlib.path import Path
+    import pane3d
+    S = np.asarray(pc.seam, float)
+    if Path(S).contains_points(np.asarray(poly, float)).all():
+        return poly
+    q, edge = pane3d.dense(poly, 4.0, closed=True), pane3d.dense(S, 2.0, closed=True)
+    out = ~Path(S).contains_points(q)
+    q[out] = edge[np.hypot(*(q[out][:, None] - edge[None]).transpose(2, 0, 1)).argmin(1)]
+    keep = np.r_[True, np.hypot(*np.diff(q, axis=0).T) > 0.5]
+    return q[keep]
+
+
 def _in_the_opening(pc, poly):
     """What shows of a patch on the pocket side piece: the part inside the front pocket's opening."""
     from matplotlib.path import Path
@@ -100,6 +114,41 @@ def _added(pc, g):
     return [Shape(pc.name, "zip", [[L[0][:, 0].min(), y], [L[0][:, 0].max(), y]], worn, g["name"])]
 
 
+LOOP = (12.0, 48.0)        # mm: a belt loop as it shows, wide and long
+
+
+def _belt_loops(G):
+    """Belt loops on the waistband where the sewing steps put them: at the centre back, beside each back dart, on each side
+    seam and over each front crease."""
+    by = {pc.name: pc for pc in G.pieces}
+    if "BELT LOOP STRIP" not in by or "WAISTBAND LEFT" not in by or "FRONT" not in by:
+        return []
+    fr, waist = by["FRONT"], by.get("BACK YOKE", by.get("BACK"))
+    crease = next((np.asarray(p, float)[:, 0].mean() for p, st in fr.lines if st == "crease"), None)
+    cf = max(p[0] for r in fr.edge_runs("waist") for p in r)
+    dart = next((np.asarray(p, float) for p, st in waist.lines if st == "dart"), None)
+    cb = max((p for r in waist.edge_runs("waist") for p in r), key=lambda p: p[0])
+    out = []
+    for name in ("WAISTBAND LEFT", "WAISTBAND RIGHT"):
+        pc = by[name]
+        at = {l: float(q[0]) for q, l, _ in pc.notches}
+        x_cb = float(np.mean([p[0] for p in pc.edge_runs("cb end")[0]]))
+        way = 1.0 if at["N"] > x_cb else -1.0
+        low = max(p[1] for p in pc.seam)
+        places = [at["W"]] + ([x_cb] if name.endswith("RIGHT") else [])
+        if crease is not None:
+            places.append(at["N"] - way * (cf - crease))
+        if dart is not None:
+            places.append(x_cb + way * (float(np.hypot(*(dart[2] - cb))) - 14.0))
+        for x in places:
+            q = np.array([[x - LOOP[0] / 2, low - LOOP[1] + 6], [x + LOOP[0] / 2, low - LOOP[1] + 6], [x + LOOP[0] / 2, low], [x - LOOP[0] / 2, low]])
+            lo, hi = min(p[0] for p in pc.seam), max(p[0] for p in pc.seam)
+            q[:, 0] = np.clip(q[:, 0], lo, hi)
+            q[:, 1] = np.maximum(q[:, 1], low - 39.0)
+            out.append(Shape(name, "loop", q))
+    return out
+
+
 def shapes(G):
     import preview
     out = []
@@ -132,7 +181,7 @@ def shapes(G):
                 continue
             for kind, poly, style in parts.get(i, ()):
                 if kind == "fill":
-                    out.append(Shape(pc.name, "flap" if style == "body" else "welt", poly, worn, mark))
+                    out.append(Shape(pc.name, "flap" if style == "body" else "welt", _on_the_piece(pc, poly), worn, mark))
             if i in parts or any(kind == "fill" and all(np.hypot(*(np.asarray(poly) - e).T).min() < 0.5 for e in (q[0], q[-1]))
                                  for made in parts.values() for kind, poly, _ in made):
                 continue                                      # (the other long side of a welt)
@@ -153,7 +202,7 @@ def shapes(G):
             run = np.asarray(max(pc.edge_runs("cf"), key=len), float)
             x_in = 1.0 if np.mean([p[0] for p in pc.seam]) > run[:, 0].mean() else -1.0
             out.append(Shape(pc.name, "zip", run + [x_in * ZIP_WIDE / 4, 0.0], None, None, ZIP_WIDE / 2))
-    return out
+    return out + _belt_loops(G)
 
 
 class Trim:
@@ -167,7 +216,7 @@ class Trim:
     def _flat(self, s):
         import pane3d
         if id(s) not in self._made:
-            if s.kind in ("patch", "flap", "welt"):
+            if s.kind in ("patch", "flap", "welt", "loop"):
                 v, t = pane3d.filled(s.pts)
                 self._made[id(s)] = (v, t, pane3d.dense(s.pts, 8.0, closed=True))
             elif s.kind == "button":
@@ -191,14 +240,14 @@ class Trim:
             edge = (0.95, 0.62, 0.15) if on else tuple(host * 0.42)
             for k, q in cloth.from_draft(s.piece, line, s.worn):
                 P, N = cloth.on_body(k, q)
-                if s.kind in ("patch", "flap", "welt", "button"):
+                if s.kind in ("patch", "flap", "welt", "loop", "button"):
                     for k2, w in cloth.from_draft(s.piece, v, s.worn):
                         if k2 == k and np.abs(w - q[:1]).max() < 1200 and self._same_half(w, q):
                             P2, N2 = cloth.on_body(k, w)
                             if s.kind == "button":
                                 out.append((P2 + N2 * 2.6, N2, t, BUTTON_RGB))
                             elif fills:
-                                lift = 1.6 if s.kind == "flap" else 1.0
+                                lift = 3.0 if s.kind == "loop" else 1.6 if s.kind == "flap" else 1.0
                                 out.append((P2 + N2 * lift, N2, t, tuple(np.clip(host * (0.86 if s.kind == "welt" else 0.93) + 0.03, 0, 1))))
                     out.append(pane3d.ribbon(P, N, 1.2 if s.kind == "button" else 3.0 if on else 2.0, 3.0 if s.kind == "button" else 2.0, closed=True) + (
                         INK if s.kind == "button" else edge,))
@@ -231,8 +280,16 @@ def selftest():
     check(n("vest", "patch") == 2 and n("vest", "patch", "left") == 1 and n("vest", "flap") == 1 and n("vest", "zip") == 1,
           "the vest shows its lower pocket and flap, a chest pocket on the wearer's left and the zip (%s)" % got["vest"])
     check(n("shirt", "button") >= 7 and n("shirt", "hole") == 0 and n("shirt", "patch", "left") == 1, "the shirt its buttons and chest pocket")
-    check(n("sport_coat", "flap") == 1 and n("sport_coat", "welt", "left") == 1, "the sport coat its hip flap and a chest welt on the left (%s)" % got["sport_coat"])
+    raw2, m2 = W.load_measurements(os.path.join(HERE, "..", "models", "mens_sample.json"))
+    flap = sorted(round(float(np.ptp(s.pts[:, 0]))) for s in shapes(W.build_garment("sport_coat", raw2, m2)) if s.kind == "flap")
+    check(n("sport_coat", "flap") == 1 and len(flap) == 2 and abs(sum(flap) - 173) < 6 and flap[0] < 40 and n("sport_coat", "welt", "left") == 1, "the sport coat its hip flap, going on over the panel seam, and a chest welt on the left")
     check(n("pants", "welt") == 1 and n("pants", "stitch", "left") == 1, "the trousers a back welt and the fly's stitching on the left (%s)" % got["pants"])
+    loops = [s for s in got["jeans"] if s.kind == "loop"]
+    G_ = W.build_garment("jeans", raw, m)
+    half = next(p for p in G_.pieces if p.name == "WAISTBAND LEFT").edge_len("waist seam")
+    far = sorted(round(min(abs(s.pts[:, 0].mean() - x) for x in ((half,) if s.piece.endswith("LEFT") else (0.0,)))) for s in loops)
+    check(len(loops) == 7 and far[0] < 8 and all(far[i + 1] - far[i] < 4 for i in (1, 3, 5)) and n("skirt", "loop") == 0,
+          "the jeans their seven belt loops, the same distances from the centre back on both halves (%s mm)" % far)
     check(n("dress", "zip") == 1 and n("hoodie", "patch") == 1 and not got["skirt"], "the dress its back zip, the hoodie its front pocket, the skirt nothing")
     print("HEADLESS %s" % ("FAIL" if fails else "PASS"))
     return 1 if fails else 0

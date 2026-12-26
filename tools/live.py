@@ -80,7 +80,7 @@ def moved(D, who, state, X=None):
         pos = X * 1000 if loose else X[D.weld] * 1000
         nor = D.normals(loose=pos) if loose else D.normals(X * 1000)
         D._strain(pos)
-    out = dict(what="moved", id=who, state=state, pos=f4(pos), nor=f4(nor), flat=f4(D.flat), stretch=f4(D.stretch))
+    out = dict(what="moved", id=who, state=state, pos=f4(D.drawn(pos, nor)), nor=f4(nor), flat=f4(D.flat), stretch=f4(D.stretch))
     if state == "settled":
         out.update(gap=f4(D.gap), problems=D.problems())
     return out
