@@ -27,6 +27,8 @@ def _scene(r):
                 pos=_b64(r["pos"], "<f4"), nor=_b64(r["normal"], "<f4"), flat=_b64(r["flat"], "<f4"),
                 piece=_b64(r["piece"], "<f4"), stretch=_b64(100 * r["stretch"], "<f4"), gap=_b64(r["gap"], "<f4"),
                 tri=_b64(r["tri"], "<u4"), seams=_b64(r["seams"], "<u4"),
+                paint=None if r.get("paint") is None else dict(pos=_b64(r["paint"][0], "<f4"), nor=_b64(r["paint"][1], "<f4"), rg=_b64(r["paint"][2][:, :2], "<f4"),
+                                                               b=_b64(r["paint"][2][:, 2], "<f4"), tri=_b64(r["paint"][3], "<u4")),
                 bpos=_b64(V, "<f4"), bnor=_b64(N, "<f4"), btri=_b64(T, "<u4"), height=float(V[:, 1].max()))
 
 
@@ -34,7 +36,11 @@ def write(path, results):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     data = json.dumps([_scene(r) for r in results]).replace("</", "<\\/")
     with open(path, "w", encoding="utf-8") as f:
-        f.write(PAGE.replace("/*DATA*/[]", data))
+        import pane3d
+        rgb = "".join("%s i==%d?vec3(%s)" % (":" if i else "", i, ",".join("%.3f" % v for v in c)) for i, c in enumerate(pane3d.PALETTE[:-1]))
+        last = ":vec3(%s)" % ",".join("%.3f" % v for v in pane3d.PALETTE[-1])
+        page = PAGE.replace("/*COUNT*/6", str(len(pane3d.PALETTE))).replace("/*COLOURS*/vec3(.5)", (rgb + last).strip())
+        f.write(page.replace("/*DATA*/[]", data))
     return path
 
 
@@ -72,11 +78,11 @@ in vec3 p;in vec3 n;in vec2 f;in float k;in float v;uniform mat4 M;uniform float
 out vec3 N;out vec2 F;out float K,V;out vec3 W;void main(){N=n;F=f;K=k;V=v;W=p;gl_Position=M*vec4(p+n*lift,1.);}`;
 const FS=`#version 300 es
 precision highp float;in vec3 N;in vec2 F;in float K,V;in vec3 W;uniform int mode;uniform vec3 eye;uniform vec2 range;uniform bool grid;uniform vec3 base;out vec4 o;
-vec3 pal(float k){int i=int(k+.5)%6;return i==0?vec3(.36,.53,.70):i==1?vec3(.80,.62,.38):i==2?vec3(.47,.65,.52):i==3?vec3(.62,.70,.48):i==4?vec3(.70,.47,.49):vec3(.55,.50,.70);}
+vec3 pal(float k){int i=int(k+.5)%/*COUNT*/6;return /*COLOURS*/vec3(.5);}
 vec3 ramp(float t){t=clamp(t,0.,1.);vec3 a=vec3(.78,.20,.16),b=vec3(.93,.80,.42),c=vec3(.42,.66,.42),d=vec3(.24,.45,.72);
 return t<.33?mix(a,b,t/.33):t<.6?mix(b,c,(t-.33)/.27):mix(c,d,(t-.6)/.4);}
 void main(){vec3 n=normalize(N),e=normalize(eye-W);bool back=dot(n,e)<0.;if(back)n=-n;
-vec3 c=base;if(mode==1)c=pal(K);if(mode==2){float t=clamp((V-range.x)/(range.y-range.x),0.,1.);c=t<.4?mix(vec3(.93,.88,.76),vec3(.45,.70,.72),t/.4):mix(vec3(.45,.70,.72),vec3(.14,.27,.50),(t-.4)/.6);}if(mode==3)c=ramp(1.-(V-range.x)/(range.y-range.x));
+vec3 c=base;if(mode==4)c=vec3(F,K);if(mode==1)c=pal(K);if(mode==2){float t=clamp((V-range.x)/(range.y-range.x),0.,1.);c=t<.4?mix(vec3(.93,.88,.76),vec3(.45,.70,.72),t/.4):mix(vec3(.45,.70,.72),vec3(.14,.27,.50),(t-.4)/.6);}if(mode==3)c=ramp(1.-(V-range.x)/(range.y-range.x));
 if(mode>0&&back)c*=.72;
 if(mode>0&&grid){vec2 g=abs(fract(F/50.-.5)-.5)*50.,w=max(fwidth(F),vec2(.01));float l=1.-min(smoothstep(0.6,0.6+1.5*w.x,g.x),smoothstep(0.6,0.6+1.5*w.y,g.y));c=mix(c,c*.55,l*.8);}
 float d=max(dot(n,normalize(e+vec3(.35,.75,.2))),0.),b=max(dot(n,normalize(vec3(-.7,.2,.3)+.4*e)),0.),r=pow(1.-max(dot(n,e),0.),3.);
@@ -90,9 +96,10 @@ for(const s of S){const p=dec(s.pos,Float32Array),n=dec(s.nor,Float32Array),f=de
 s.st=vao([["p",p,3],["n",n,3],["f",f,2],["k",k,1],["v",dec(s.stretch,Float32Array),1]],t);
 s.gp=vao([["p",p,3],["n",n,3],["f",f,2],["k",k,1],["v",dec(s.gap,Float32Array),1]],t);
 s.sm=vao([["p",p,3],["n",n,3]],dec(s.seams,Uint32Array));
+if(s.paint)s.pt=vao([["p",dec(s.paint.pos,Float32Array),3],["n",dec(s.paint.nor,Float32Array),3],["f",dec(s.paint.rg,Float32Array),2],["k",dec(s.paint.b,Float32Array),1]],dec(s.paint.tri,Uint32Array));
 s.bd=vao([["p",dec(s.bpos,Float32Array),3],["n",dec(s.bnor,Float32Array),3]],dec(s.btri,Uint32Array));
 let lo=1e9,hi=-1e9;for(let i=1;i<p.length;i+=3){lo=Math.min(lo,p[i]);hi=Math.max(hi,p[i])}s.mid=(lo+hi)/2;s.tall=hi-lo}
-let cur=0,mode="fabric",yaw=.5,pitch=.08,dist=2400,pan=[0,0],show={body:true,garment:true,seams:true,grid:true};
+let cur=0,mode="fabric",yaw=.5,pitch=.08,dist=2400,pan=[0,0],show={body:true,garment:true,seams:true,details:true,grid:true};
 const mul=(a,b)=>{const o=new Float32Array(16);for(let i=0;i<4;i++)for(let j=0;j<4;j++)for(let k=0;k<4;k++)o[j*4+i]+=a[k*4+i]*b[j*4+k];return o};
 function draw(){const r=devicePixelRatio||1,w=cv.clientWidth*r|0,h=cv.clientHeight*r|0;if(cv.width!=w||cv.height!=h){cv.width=w;cv.height=h}
 gl.viewport(0,0,w,h);gl.clearColor(.913,.906,.886,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);const s=S[cur];if(!s)return;
@@ -105,6 +112,7 @@ if(show.body){gl.uniform1i(U("mode"),0);gl.uniform3f(U("base"),.80,.76,.71);gl.b
 if(show.garment){gl.uniform1i(U("grid"),show.grid?1:0);gl.uniform1i(U("mode"),mode=="fabric"?1:mode=="gap"?2:3);
 if(mode=="gap")gl.uniform2f(U("range"),0,60);else gl.uniform2f(U("range"),0,s.knit?20:3);
 const g=mode=="gap"?s.gp:s.st;gl.bindVertexArray(g.v);gl.drawElements(gl.TRIANGLES,g.n,gl.UNSIGNED_INT,0);
+if(show.details&&s.pt&&mode=="fabric"){gl.uniform1i(U("grid"),0);gl.uniform1i(U("mode"),4);gl.bindVertexArray(s.pt.v);gl.drawElements(gl.TRIANGLES,s.pt.n,gl.UNSIGNED_INT,0)}
 if(show.seams){gl.uniform1i(U("mode"),0);gl.uniform1f(U("lift"),1.5);gl.uniform3f(U("base"),.10,.10,.13);gl.bindVertexArray(s.sm.v);gl.drawElements(gl.LINES,s.sm.n,gl.UNSIGNED_INT,0)}}}
 const views={Front:[0,.05],"Three-quarter":[.6,.08],Side:[Math.PI/2,.05],Back:[Math.PI,.05]};
 function btn(box,label,on,f){const b=document.createElement("button");b.textContent=label;b.className=on?"on":"";b.setAttribute("aria-pressed",on);b.onclick=()=>{f();ui()};$(box).append(b)}
@@ -113,7 +121,7 @@ function ui(){for(const b of["garments","modes","views","shows"])$(b).textConten
 S.forEach((g,i)=>btn("garments",g.title,i==cur,()=>pick(i)));
 for(const[k,l]of[["fabric","Pieces"],["gap","Room"],["stretch","Stretch"]])btn("modes",l,mode==k,()=>mode=k);
 for(const k in views)btn("views",k,false,()=>{[yaw,pitch]=views[k]});
-for(const[k,l]of[["body","Body"],["garment","Garment"],["seams","Seams"],["grid","50 mm grid"]])btn("shows",l,show[k],()=>show[k]=!show[k]);
+for(const[k,l]of[["body","Body"],["garment","Garment"],["seams","Seams"],["details","Pockets, buttons"],["grid","50 mm grid"]])btn("shows",l,show[k],()=>show[k]=!show[k]);
 $("legend").style.display=mode=="fabric"?"none":"block";const c=mode=="gap"?"#ede0c2,#73b3b8 40%,#244580":"#c73329,#edcc6b 33%,#6ba86b 60%,#3d73b8";
 $("bar").style.background="linear-gradient(to right,"+c+")";const L=mode=="gap"?["touching","25 mm","60 mm away"]:s.knit?["20% stretched","","relaxed"]:["3% stretched","","relaxed"];
 $("lo").textContent=L[0];$("mid").textContent=L[1];$("hi").textContent=L[2];$("belt").style.display=s.belt?"block":"none";$("left").textContent=s.left?"Not shown: "+s.left+".":"";$("warn").textContent=s.problems.length?"Check: "+s.problems.join("; ")+".":"";draw()}

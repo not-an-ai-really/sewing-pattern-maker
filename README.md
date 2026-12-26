@@ -534,6 +534,10 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-26** — the 3D view, closer to the cloth. Hung cloth is within 1% of the length it was cut to (trousers came out up to
+  2% too long, so hems sat 10-20 mm too low). The *Stretch* colours of woven cloth go by its threads: pulled on the bias it only
+  shears. The body is rounded between the legs, with room there for the cloth of both; it no longer shows through at the crotch. The
+  *See in 3D* page has the pockets, buttons, zips and belt loops too, and the design window's colours. No pattern changed.
 - **2026-12-26** — a shirt's pleats are pleats in 3D: the box pleat at the centre back opens below the yoke, the cuffs' two pleats are
   folded and the cuff is buttoned over its underlap (before, the extra width was spread as gathers and the cuff was 20 mm too wide).
   A buttoned front shows the edge of its upper side lapped over the other one: men's left over right, women's right over left.

@@ -201,6 +201,8 @@ class Form:
                           (self.hps + 30, neck_a, neck_d * 0.96, 0.0, 12 * k), (self.hps + 90, neck_a * 0.96, neck_d * 0.96, 0.0, 24 * k)], 2.0)
         return Tube(st, 2.3)
 
+    TURN = 45.0                                          # mm, how round the trunk ends between the legs
+    PART = 9.0                                           # mm from the middle to either thigh
     PRESS = 0.12                                         # a firm band takes a body in by this share at most
     PRESS_FADE = 55.0                                    # mm above and below it, until the body is as it was
 
@@ -239,8 +241,9 @@ class Form:
 
     # ------------------------------------------------------------ the distance grid
     @staticmethod
-    def _tube_distance(tube, t, u, v, lo, hi):
-        """Distance to a tube, first order: f / |grad f| on the grid, cut off beyond lo and hi."""
+    def _tube_distance(tube, t, u, v, lo, hi, turn=0.0):
+        """Distance to a tube, first order: f / |grad f| on the grid, cut off beyond lo and hi. turn: the radius of the
+        edge round its lower end."""
         T = np.unique(t)
         if len(T) < 4000:
             tab = [np.interp(t, T, c).astype(np.float32) for c in tube.at(T)]
@@ -254,7 +257,11 @@ class Form:
         slope = np.sqrt(g[0] ** 2 + g[1] ** 2 + g[2] ** 2)
         dist = f / np.maximum(slope, 1e-4)
         over = np.maximum(lo - t, t - hi)
-        return np.where(over > 0, np.hypot(np.maximum(dist, 0), over), np.maximum(dist, over)).astype(np.float32)
+        far = np.where(over > 0, np.hypot(np.maximum(dist, 0), over), np.maximum(dist, over))
+        if turn:                                          # a rounded edge: the corner's own two distances, moved in by its radius
+            a, b = dist + turn, lo - t + turn
+            far = np.where(b > 0, np.minimum(np.maximum(a, b), 0) + np.hypot(np.maximum(a, 0), b) - turn, far)
+        return far.astype(np.float32)
 
     def with_head(self):
         """This form with a head on it, for a hood to be worn on. Nobody measures it: its size follows the height."""
@@ -281,9 +288,10 @@ class Form:
         half = n[0] // 2
         ax = [np.arange(half - 3, n[0]) * CELL + lo[0]] + [np.arange(n[i]) * CELL + lo[i] for i in (1, 2)]
         X, Y, Z = np.meshgrid(*[a.astype(np.float32) for a in ax], indexing="ij")
-        torso = self._tube_distance(self.torso, Y, X, Z, self.crotch - 12, self.hps - 3)
+        torso = self._tube_distance(self.torso, Y, X, Z, self.crotch - 12, self.hps - 3, turn=self.TURN)
         torso = _smooth_min(torso, self._tube_distance(self.neck, Y, X, Z, self.hps - 80, self.neck_top), 22.0)
         leg = self._tube_distance(self.leg, Y, X, Z, 0.0, self.crotch + 60)
+        leg = -_smooth_min(-leg, np.abs(X) - self.PART, 10.0)       # room between the thighs for the cloth of both legs
         qx, qy = X - self.joint[0], Y - self.joint[1]
         t = qx * self.axis[0] + qy * self.axis[1]
         u = qx * self.out[0] + qy * self.out[1]

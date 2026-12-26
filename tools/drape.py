@@ -1294,6 +1294,9 @@ class Drape:
                       1.0 / np.r_[self.bstiff, h["soft"] * float(np.median(self.bstiff))][h["good"]], iw)
         return h
 
+    LIGHT = 0.3                                               # the weight cloth has at the end, once it hangs: at this step size its springs
+    #                                                           give way under its own weight (trousers came out 2% too long); so
+    #                                                           relieved it is within 1% of the length it was cut to (with less still it buckles at the hips)
     CREASE = 0.01                                             # how much of its stiffness cloth keeps where it is creased
     FIRM = 6                                                  # more passes for the springs of a waistband: it hardly stretches
 
@@ -1375,7 +1378,8 @@ class Drape:
         if len(falls):
             X, V = self._stage(X, V, h, hang_time * 0.15, 1.0, 5.0, "hanging", tick=tick, held=np.unique(self.weld[falls]))
         X, V = self._stage(X, V, h, hang_time * (0.45 if len(falls) else 0.6), 1.0, 1.5, "hanging", tick=tick)
-        X, V = self._stage(X, V, h, hang_time * 0.4, 1.0, 5.0, "settling", tick=tick)
+        X, V = self._stage(X, V, h, hang_time * 0.2, 1.0, 5.0, "settling", tick=tick)
+        X, V = self._stage(X, V, h, hang_time * 0.2, self.LIGHT, 12.0, "settling", tick=tick)
         self._done(X, V)
         self.seconds = time.time() - t0
         return self
@@ -1449,20 +1453,28 @@ class Drape:
     def settle(self, seconds=0.5, drag=5.0, tick=None, rest_at=None):
         """Let the hung cloth go on from where it is (after reshape)."""
         h = self._hang_up()
-        X, V = self._stage(self.welded * 1e-3, np.zeros_like(self.welded), h, seconds, 1.0, drag, "settling", tick=tick, rest_at=rest_at)
+        X, V = self._stage(self.welded * 1e-3, np.zeros_like(self.welded), h, seconds, self.LIGHT, drag, "settling", tick=tick, rest_at=rest_at)
         self._done(X, V)
         return self
 
     def _strain(self, pos=None):
-        """Per triangle: how much the cloth is stretched in its most stretched direction, and
-        the average of that round each point."""
+        """Per triangle: how much the cloth is stretched, and the average of that round each point. A knit: in its
+        most stretched direction. A woven: along its threads (the grain and across it); pulled on the bias it only
+        shears, and no thread gets longer."""
         T, f, X = self.tri, self.flat, self.pos if pos is None else pos
         A = np.stack([f[T[:, 1]] - f[T[:, 0]], f[T[:, 2]] - f[T[:, 0]]], 2)
         D = np.stack([X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]]], 2)
         F = D @ np.linalg.inv(A)
         C = np.einsum("nki,nkj->nij", F, F)
-        tr, dt = C[:, 0, 0] + C[:, 1, 1], np.linalg.det(C)
-        self.tri_stretch = np.sqrt(tr / 2 + np.sqrt(np.maximum(tr * tr / 4 - dt, 0))) - 1.0
+        if self.rec["fabric"] in ("knit", "fleece"):
+            tr, dt = C[:, 0, 0] + C[:, 1, 1], np.linalg.det(C)
+            self.tri_stretch = np.sqrt(tr / 2 + np.sqrt(np.maximum(tr * tr / 4 - dt, 0))) - 1.0
+        else:
+            g = np.array([p.grain for p in self.panels])[self.piece[T[:, 0]]]
+            g = g / np.maximum(np.linalg.norm(g, axis=1), 1e-9)[:, None]
+            c = np.c_[-g[:, 1], g[:, 0]]
+            along, across = (np.sqrt(np.einsum("ni,nij,nj->n", v, C, v)) for v in (g, c))
+            self.tri_stretch = np.maximum(along, across) - 1.0
         num, den = np.zeros(len(f)), np.zeros(len(f))
         for c in range(3):
             np.add.at(num, T[:, c], self.tri_stretch * self.area)
@@ -1481,9 +1493,27 @@ class Drape:
 
     def drawn(self, pos, nor):
         """Where to draw the cloth: what lies on other cloth a little further out, so that a sharp ridge below does
-        not show through between its points."""
+        not show through between its points; and where an edge of a triangle cuts a corner of the body, its ends out
+        by as much."""
         k = (self.label >= 2) & ~self.crease
-        return pos + np.where(k, 2.0, 0.0)[:, None] * nor
+        X = pos + np.where(k, 2.0, 0.0)[:, None] * nor
+        if not hasattr(self, "_mids"):
+            self._mids = np.unique(np.sort(np.vstack([self.tri[:, [0, 1]], self.tri[:, [1, 2]], self.tri[:, [2, 0]]]), axis=1), axis=0)
+        E, W = self._mids, self.weld
+        for _ in range(3):
+            d, n = self.form.distance((X[E[:, 0]] + X[E[:, 1]]) / 2)
+            low = np.where(d < self.CLEAR)[0]
+            if not len(low):
+                break
+            low = low[np.argsort(-d[low])]                # (the deepest last: of several it decides)
+            push = np.zeros((W.max() + 1, 3))
+            by = (np.minimum(self.CLEAR - d[low], 8.0))[:, None] * n[low]
+            push[W[E[low, 0]]] = by
+            push[W[E[low, 1]]] = by
+            X = X + push[W]
+        return X
+
+    CLEAR = 1.0                                               # mm the middle of an edge is drawn off the body
 
     def round_body(self, h):
         """The length of the body's cloth (front, back, side panels; not what is folded back) round the body at height h (mm)."""
@@ -1543,6 +1573,22 @@ class Drape:
 
 # ------------------------------------------------------------------ making the preview
 
+def _painted(D, names):
+    """Pockets, buttons, zips, belt loops on the cloth, as in the design window: (points, directions, colours, triangles),
+    and what is still left out."""
+    import live
+    import pane3d
+    import trim3d
+    cloth, trim = pane3d.Cloth(live.scene(D, 0, "settled")), trim3d.Trim(D.G)
+    items = [i for i in trim.items(cloth, lambda n: pane3d.PALETTE[names.index(n) % len(pane3d.PALETTE)]) if len(i[2])]
+    left = [w for w in D.left_out() if w != "pockets" or not any(s.kind in ("patch", "flap", "welt") for s in trim.shapes)]
+    if not items:
+        return None, left
+    o = np.cumsum([0] + [len(i[0]) for i in items])
+    return (np.vstack([i[0] for i in items]), np.vstack([i[1] for i in items]),
+            np.vstack([np.broadcast_to(i[3], (len(i[0]), 3)) for i in items]), np.vstack([i[2] + k for i, k in zip(items, o)])), left
+
+
 def drape_garment(job):
     """(garment, measurements file) -> what the viewer needs. Runs in its own process."""
     key, path, label = job
@@ -1556,11 +1602,14 @@ def drape_garment(job):
         label += ", " + ", ".join("%s %+.0f mm" % (k.replace("_", " "), v) for k, v in own.items())
     G = W.build_garment(key, raw, m)
     D = Drape(G, form).run()
-    return dict(key=key, title=G.title, who=label, pos=D.drawn(D.pos, D.normals()), tri=D.tri, normal=D.normals(), flat=D.flat, piece=D.piece,
-                pieces=[p.inst.piece.name.title() for p in D.panels], stretch=D.stretch, gap=D.gap,
+    names = [p.name for p in G.pieces]                       # (one colour a piece, the design window's: a left and a right front alike)
+    of = np.array([names.index(p.inst.piece.name) for p in D.panels])
+    paint, left = _painted(D, names)
+    return dict(key=key, title=G.title, who=label, pos=D.drawn(D.pos, D.normals()), tri=D.tri, normal=D.normals(), flat=D.flat, piece=of[D.piece],
+                pieces=[n.title() for n in names], paint=paint, stretch=D.stretch, gap=D.gap,
                 seams=D.seam_lines(), body=form.mesh(), problems=D.problems(), seconds=D.seconds, speed=D.speed,
                 open=float(D.open_seams.max()), knit=D.rec["fabric"] in ("knit", "fleece"),
-                belt=D.belted and D.belted[2:], levels=form.levels, left_out=D.left_out())
+                belt=D.belted and D.belted[2:], levels=form.levels, left_out=left)
 
 
 def _try(job):
@@ -1665,7 +1714,8 @@ def selftest():
             fails.append(what)
     from live import one_thread
     with one_thread():                                      # the whole drapes, beside the checks below
-        ex = concurrent.futures.ProcessPoolExecutor(5)
+        ex = concurrent.futures.ProcessPoolExecutor(6)
+        page = ex.submit(drape_garment, ("shorts", os.path.join(MODELS, "mens_sample.json"), "sample man"))
         more = [ex.submit(_drapes, k) for k in ("sport_coat", "shirt", "hoodie")]
         worn = [ex.submit(_waist_and_darts, *a) for a in (("jeans", "mens_sample"), ("skirt", "womens_sample"), ("womens_shirt", "womens_sample"))]
         chest = [ex.submit(_too_small, c) for c in (0.0, 200.0)]
@@ -1748,6 +1798,10 @@ def selftest():
     check(not band["bad"] and abs(band["waist"] - band["cut"]) <= 5.0 and band["sides"] and abs(band["cut"] - band["pattern"]) < 1.0,
           "jeans (back yoke, darts, pocket corner): the waistband is %.0f mm round the body, cut %.0f, each half on its own leg; the darts' "
           "legs meet %s" % (band["waist"], band["cut"], band["bad"]))
+    check(band["long"] < 1.0 and bust["long"] < 1.0, "hung, cloth is as long as it was cut: along the grain %+.1f %% (jeans), %+.1f %% (women's shirt)" % (band["long"], bust["long"]))
+    check(*_page_whole(page.result()))
+    check(max(band["sunk"], elastic["sunk"], bust["sunk"]) < 0, "no edge of the cloth is drawn inside the body, not where the legs meet either (at least %.1f mm outside it)"
+          % -max(band["sunk"], elastic["sunk"], bust["sunk"]))
     check(not elastic["bad"] and abs(elastic["waist"] / elastic["pattern"] - 1) < 0.05 and elastic["cut"] > 1.25 * elastic["pattern"] and elastic["gap"] < 16,
           "a skirt's elastic casing gathers from %.0f to %.0f mm round a waist of %.0f, at most %.0f mm off the body %s" % (
               elastic["cut"], elastic["waist"], elastic["pattern"], elastic["gap"], elastic["bad"]))
@@ -1759,6 +1813,27 @@ def selftest():
           "person's own does not (%.1f%%)" % (small[0], small[1], fits[1]))
     print("HEADLESS %s" % ("FAIL" if fails else "PASS"))
     return 1 if fails else 0
+
+
+def _page_whole(r):
+    """The web page of one draped garment: everything filled in, its numbers there and in range, the pockets painted."""
+    import base64
+    import tempfile
+    import view3d
+    from pane3d import PALETTE
+    with tempfile.TemporaryDirectory() as d:
+        with open(view3d.write(os.path.join(d, "p.html"), [r]), encoding="utf-8") as f:
+            text = f.read()
+    a = text.index("[{", text.index("<script"))
+    s = json.JSONDecoder().raw_decode(text[a:])[0][0]
+    get = lambda q, t: np.frombuffer(base64.b64decode(q), t)
+    n, tri, own = len(get(s["pos"], "<f4")) // 3, get(s["tri"], "<u4"), get(s["piece"], "<f4")
+    q, on = get(s["paint"]["pos"], "<f4").reshape(-1, 3), get(s["paint"]["tri"], "<u4")
+    ok = (n and tri.max() < n and own.max() < len(r["pieces"]) and all(np.isfinite(get(s[k], "<f4")).all() for k in ("pos", "nor", "stretch", "gap"))
+          and len(on) and on.max() < len(q) and np.isfinite(q).all() and "%%%d;return i==0?" % len(PALETTE) in text and "/*" not in text[:a].split("<script")[1]
+          and "pockets" not in r["left_out"])
+    return ok, "the web page of the shorts: %d points of cloth in the window's %d colours, pockets and button painted (%d triangles), left out: %s" % (
+        n, len(PALETTE), len(on) // 3, ", ".join(r["left_out"]) or "nothing")
 
 
 def _drapes(key):
@@ -1844,6 +1919,15 @@ def _waist_and_darts(key, who):
                     out["tips"].append((form.chest - D.pos[tip, 1], q[1][1] - m["apex_depth"]))
     if not out["pattern"]:
         out["pattern"] = D.belted[3]
+    T, f, X = D.tri, D.flat, D.pos
+    g = np.array([p.grain for p in D.panels])[D.piece[T[:, 0]]]
+    g = g / np.linalg.norm(g, axis=1)[:, None]
+    A = np.stack([f[T[:, 1]] - f[T[:, 0]], f[T[:, 2]] - f[T[:, 0]]], 2)
+    B = np.stack([X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]]], 2)
+    along = np.linalg.norm(np.einsum("nij,nj->ni", B @ np.linalg.inv(A), g), axis=1) - 1
+    N = D.drawn(D.pos, D.normals())
+    out["sunk"] = max(-float(D.form.distance((N[T[:, i]] + N[T[:, (i + 1) % 3]]) / 2)[0].min()) for i in range(3))
+    out["long"] = 100 * float((along * D.area).sum() / D.area.sum())
     return out
 
 
