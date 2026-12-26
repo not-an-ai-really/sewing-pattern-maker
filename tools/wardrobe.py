@@ -1664,8 +1664,9 @@ def build_garment(gname, raw, m, style=None, name=None):
     added = [e for e in D["edits"] if design.is_part(e)]
     if D["edits"]:
         import parts
-        said = parts.add(G, added, mm)
+        said = parts.add(G, D["edits"], mm)
         design.apply_edits(G, D["edits"], link=D["link"])
+        parts.check(G)
         G.design_notes = said + G.design_notes
     sa = sa_choice(raw)
     if sa is not None:

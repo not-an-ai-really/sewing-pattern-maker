@@ -88,6 +88,8 @@ def clean(e):
         out["h"] = min(h1, max(h0, num(e.get("h", h))))
     if kind == "patch":
         out["flap"] = bool(e.get("flap"))
+        if e.get("button") and out["flap"]:
+            out["button"] = True
     return out
 
 
@@ -101,7 +103,16 @@ def stored(e):
         out["edge"] = e["edge"]
     if "flap" in e:
         out["flap"] = e["flap"]
+    if e.get("button"):
+        out["button"] = True
     return out
+
+
+def flap_depth(e):
+    return min(75.0, max(50.0, 0.45 * e["h"]))
+
+
+FLAP_BUTTON, FLAP_BUTTON_UP = 15.0, 18.0       # mm: the button that closes a flap, and how far it sits above the flap's lower edge
 
 
 def new(kind, piece, at, edits=(), **kw):
@@ -546,13 +557,20 @@ def _pieces(G, pc, e, mm):
                 "triangles." % (it, e["mark"], where)]
         sew = [[(pk, "edge")]]
         if e.get("flap"):
-            fw, dep = w + 2 * FLAP_OUT, min(75.0, max(50.0, 0.45 * e["h"]))
+            fw, dep = w + 2 * FLAP_OUT, flap_depth(e)
             _need(G, "interfacing", "light fusible interfacing")
             fl = pocket_flap(G, T, "POCKET FLAP " + letter, fw, dep, min(15.0, fw / 4), (P(fw * 0.25, 8), P(fw * 0.25, dep - 8)), P(fw / 2 + 12, dep / 2))
             fl.cuts = [("self", 2 * n, "two"), ("interfacing", n, "two")]
             G.check("flap %s = its line" % letter.lower(), fl.edge_len("top"), fw, 0.5)
             body += [FLAP_HOW[0] % fl.ref, FLAP_HOW[1]]
             sew += [[(fl, "edge")], [(fl, "top")]]
+            if e.get("button"):                               # the hole in the flap, the button on the pocket under it
+                r, up = FLAP_BUTTON / 2, dep - FLAP_BUTTON_UP
+                fl.holes.append((P(fw / 2 - r - 1.5, up), P(fw / 2 + r + 1.5, up)))
+                pk.buttons.append((P(w / 2, up - FLAP_UP), r))
+                G.notions = list(G.notions) + ["%d button%s %.0f mm (flap of %s)" % (n, "s" if n > 1 else "", FLAP_BUTTON, e["mark"])]
+                body += ["Work the buttonhole in the flap where marked, through both its layers; close the flap and sew the button on the "
+                         "pocket under the hole."]
         _insert_step(G, pc, name + (" and its flap" if e.get("flap") else ""), body, sew, [pc])
         return
     _need(G, "pocketing", "cotton pocketing")
@@ -607,9 +625,19 @@ def _free_label(pc):
                 return
 
 
+def check(G):
+    """The seam checks of the parts, on the pieces as they are after their outlines were reshaped."""
+    for pc in G.pieces:
+        for g in getattr(pc, "part_marks", ()):
+            if not g.get("seam"):
+                G.check_min("%s inside %s (mm)" % (g["name"].lower(), pc.name.lower()), Ground(pc).inside(footprint(g["part"], shown(pc, g["name"]))), PLACE_MIN)
+
+
 def add(G, edits, mm):
     """Draft the parts of a design into G. A part that does not fit this body is moved to the nearest place
-    that does, or made smaller, or left out: with a note. Returns the notes."""
+    that does, or made smaller, or left out: with a note. On a design with reshaped outlines it goes where it was
+    put: whether it fits there is judged on the piece as reshaped (check()). Returns the notes."""
+    reshaped = any("mark" not in e and "part" not in e for e in edits)
     notes, hosts = [], []
     for e in edits:
         if not is_part(e):
@@ -628,7 +656,7 @@ def add(G, edits, mm):
             _seam_zip(G, pc, got)
             continue
         got = dict(e, at=[float(v) for v in spot(e)], d=[0.0, 0.0])
-        why = Ground(pc).why_not(got, clear=PLACE_CLEAR)
+        why = None if reshaped else Ground(pc).why_not(got, clear=PLACE_CLEAR)
         for k, reach in ((1.0, 60.0), (0.85, 100.0), (0.7, 150.0)) if why else ():
             first = why
             got, why = place(pc, smaller(e, k), reach)
@@ -640,8 +668,6 @@ def add(G, edits, mm):
         if why:
             notes.append("%s on %s was left out: %s." % (title(e), pc.ref, why))
             continue
-        c = Ground(pc).inside(footprint(got))
-        G.check_min("%s inside %s (mm)" % (e["mark"].lower(), pc.name.lower()), c, PLACE_MIN)
         _draw(pc, got, outline(got), e["mark"])
         _pieces(G, pc, got, mm)
         hosts += [pc] if not any(pc is q for q in hosts) else []
@@ -837,6 +863,32 @@ def selftest():
         q, now = np.vstack([np.asarray(f.lines[i][0], float) for i in f.part_marks[0]["lines"]]), np.array(f.label_at, float)
         lo, hi = q.min(0) - [80, 26], q.max(0) + [80, 26]
         check(not ((now > lo) & (now < hi)).all() and Ground(f).inside(now[None]) > 60, "a pocket where the front's name stood: the name moves aside (%.0f mm)" % np.hypot(*(now - was)))
+        # cloth that is only there since the outline was reshaped
+        E_ = designer.Model(copy.deepcopy(raw), m, "tee")
+        run_ = np.asarray(E_.piece("FRONT").edge_runs("side")[0], float)
+        p = (run_[0] + run_[-1]) / 2
+        E_.edits.append({"piece": "FRONT", "at": [float(p[0]), float(p[1])], "d": [45.0, 0.0], "r": 260.0, "move": "fit"})
+        E_.build()
+        edge = float(np.asarray(E_.piece("FRONT").seam)[:, 0].max())
+        k, why = E_.add_part(E_.new_part("patch", w=70.0, h=80.0), "FRONT", (edge - 48.0, float(p[1]) - 40.0), free=True)
+        at = shown(E_.piece("FRONT"), "POCKET A") if k is not None else np.zeros(2)
+        out_ = [c for c in E_.G.checks if "pocket a" in c[0]]
+        check(why is None and abs(at[0] - edge + 48) < 1.5 and at[0] + 35 > p[0] - 4 and out_ and out_[0][1] >= PLACE_MIN and not any("moved" in n for n in E_.notes),
+              "a pocket dropped on cloth the outline was let out by stays there (its edge %.0f mm past the drafted seam)" % (at[0] + 35 - p[0]))
+        # a flap that closes with a button
+        B_ = designer.Model(copy.deepcopy(raw), m, "tee")
+        k, _ = B_.add_part(B_.new_part("patch", flap=True), "FRONT", (130.0, 420.0))
+        none = len(B_.G.notions)
+        B_.set_part(k, button=True)
+        pk, fl = B_.piece("POCKET A"), B_.piece("POCKET FLAP A")
+        under = pk.buttons[0][0][1] + FLAP_UP if pk.buttons else -1
+        over = fl.holes[0][0][1] if fl.holes else -2
+        s_ = [s for s in __import__("trim3d").shapes(B_.G) if s.kind == "button"]
+        B_.commit()
+        again = designer.Model(json_copy(B_.raw), m, "tee")
+        check(abs(under - over) < 0.1 and len(B_.G.notions) == none + 1 and len(s_) == 1 and again.edits[k].get("button") is True
+              and B_.set_part(k, flap=False) is None and not B_.piece("POCKET A").buttons,
+              "a flap with a button: the hole lies over the button (%.0f and %.0f mm below the flap's line), kept in the file, gone with the flap" % (over, under))
         # a shirt's row, whose number follows the length until it is changed
         for g_ in ("shirt", "womens_shirt"):
             H = designer.Model(copy.deepcopy(raw), m, g_)

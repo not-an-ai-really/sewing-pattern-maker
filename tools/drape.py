@@ -97,7 +97,8 @@ RECIPES = {
 # seam on the stand) and falls outside it, over the garment.
 for _r in RECIPES.values():
     if any(k in ("front", "back") for k in _r["pieces"].values()):
-        _r["pieces"] = dict(_r["pieces"], **{"COLLAR STAND": "stand", "STAND COLLAR": "stand", "COLLAR": "collar", "HOOD": "hood"})
+        _r["pieces"] = dict(_r["pieces"], **{"COLLAR STAND": "stand", "STAND COLLAR": "stand", "COLLAR": "collar", "HOOD": "hood",
+                                             "STORM FLAP": "flap"})
 COLLAR_THICK = 2.4e-3                                      # m from the middle of a collar's fall to the cloth below it
 HOOD_CLOTH = dict(weight=2.0, bend=8.0)      # double, or lined: two layers that hold each other up
 FIRM_CLOTH = dict(weight=2.4, bend=12.0)                   # two layers and interfacing, against one; stretch: 2
@@ -212,7 +213,7 @@ class Shape:
             s = Shape.__new__(Shape)
             s.inst, s.ring, s.made = self.inst, ring, self.made
             parts.append(s)
-        want = {"big": lambda s: s.area(), "small": lambda s: -s.area(), "low": lambda s: s.middle()[1]}[keep]
+        want = {"zip edge": lambda s: any(r.name == "zip edge" for r, _, _ in s.ring), "big": lambda s: s.area(), "small": lambda s: -s.area(), "low": lambda s: s.middle()[1]}[keep]
         self.ring = max(parts, key=want).ring
         self.made.append(edge)
         return edge
@@ -628,6 +629,29 @@ def place_collar(k, panels, X, seams, form, folds, lapel=None, front=None):
     return P
 
 
+def place_flap(k, panels, X, seams, form):
+    """A storm flap from the front edge it is sewn to, lying over the other front."""
+    pn = panels[k]
+    here, there = [], []
+    for (ka, ia, kb, ib) in seams:
+        for p, i, q, j in ((ka, ia, kb, ib), (kb, ib, ka, ia)):
+            if p == k and q != k and X[q] is not None:
+                here.append(pn.xy[i])
+                there.append(X[q])
+                side = np.sign(X[q][:, 0].mean())
+                there[-1] = X[q][j]
+    if not here:
+        raise DrapeError("%s is not sewn to anything placed" % pn.inst.piece.name)
+    here, there = np.vstack(here), np.vstack(there)
+    o = np.argsort(here[:, 1], kind="stable")
+    base = np.stack([np.interp(pn.xy[:, 1], here[o, 1], there[o, c]) for c in range(3)], 1)
+    d = np.abs(pn.xy[:, 0] - np.median(here[:, 0]))
+    P = base - np.c_[side * d, np.zeros(len(d)), np.zeros(len(d))]
+    pn.label = np.where(d > 1.0, 2, 1)
+    pn.crease = d <= 1.0
+    return P + np.minimum(d, 6.0)[:, None] * form.distance(P)[1]
+
+
 def place_hood(k, panels, X, seams, form):
     """Half a hood, worn up: from the centre back round the back of the head and forward, over the crown, its neck
     edge on the neckline."""
@@ -873,6 +897,8 @@ class Drape:
                 x = i.outline[:, 0]
                 if cf is not None and x.min() + 2 < cf[0] < x.max() - 2:
                     made[id(i)] = sh.cut("centre front", [(cf[0], cf[1] - 400), (cf[0], cf[1] + 400)], "big")
+            if kind == "flap":                                # folded in half, the half that is sewn on
+                sh.cut("fold", self._fold_path(i), "zip edge")
             path = centre_path(pc) if kind in ("front", "back") and not i.whole else None
             if path is not None:
                 made[id(i)] = sh.cut("centre", [on_piece(i, p) for p in path], "big")
@@ -922,7 +948,7 @@ class Drape:
                     x = float(e[1].pts[:, 0].mean())
                     pairs.append((e[0], s, e[1], np.array([e[1].project((x, y))[0] for y in ys])))
                 continue
-            if kind not in ("band", "waistband", "collar") and j is not None and not i.mirrored:
+            if kind not in ("band", "waistband", "collar", "flap") and j is not None and not i.mirrored:
                 if made.get(id(i)) is not None:               # (the lapels part above the centre line)
                     e, o = made[id(i)], made[id(j)]
                     s = float(e.cum[-2]) + steps(float(e.cum[-1] - e.cum[-2]))
@@ -1027,6 +1053,8 @@ class Drape:
                 if kind[n] == what:
                     X[n] = place_collar(n, panels, X, self.seams, form, what == "collar", *fronts.get(bool(pn.inst.mirrored), ()))
         for n, pn in enumerate(panels):
+            if kind[n] == "flap":
+                X[n] = place_flap(n, panels, X, self.seams, form)
             if kind[n] == "hood":
                 X[n] = place_hood(n, panels, X, self.seams, form)
         self.label = np.concatenate([getattr(p, "label", np.zeros(len(p.xy), int)) for p in panels])

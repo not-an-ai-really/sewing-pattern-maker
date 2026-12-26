@@ -536,7 +536,9 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 - **2026-12-26** — the summer jacket's front can close with snaps instead of its zip. Both shirts have a number for their
   front buttons (0: as many as the length needs, as before), so a button can be dropped on their row or dragged off it.
   The bust point of the women's shirt no longer counts as a button. The words beside the ease bands are not cut off.
-  The standard patterns are unchanged.
+  The flap of a pocket put on by hand can close with a button: the hole in the flap, the button on the pocket.
+  The flat sketch of trousers shows the back yoke, the pocket corner and the waistband behind. In 3D the coats
+  have their storm flap. The standard patterns are unchanged.
 
 - **2026-12-26** — collars and hoods in 3D. Stand collars, shirt collars on their stand, fold-over collars and the sport coat's
   notched collar with its lapel folded back; hoods worn up, on a head sized from the height. The form's neck was corrected:

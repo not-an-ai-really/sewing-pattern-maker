@@ -774,8 +774,10 @@ class Sketch(Part):
                     for p0, p1 in b["segs"] or [((x0, b["y"]), (x1, b["y"]))]:
                         pv.create_line(p0[0] * z + ox, p0[1] * z + oy, p1[0] * z + ox, p1[1] * z + oy, fill=b["colour"], width=4)
                     left_ = b["what"] == "upper arm"      # beside the chest's words otherwise
-                    pv.create_text((x0 * z + ox - 4) if left_ else (x1 * z + ox + 4), yy, anchor="e" if left_ else "w",
-                                   fill=b["colour"], font=(UIF, 8, "bold"), text="%s %+.0f\n%s" % (b["what"], b["ease"], b["word"]))
+                    t_ = pv.create_text((x0 * z + ox - 4) if left_ else (x1 * z + ox + 4), yy, anchor="e" if left_ else "w",
+                                        fill=b["colour"], font=(UIF, 8, "bold"), text="%s %+.0f\n%s" % (b["what"], b["ease"], b["word"]))
+                    bx = pv.bbox(t_)
+                    pv.move(t_, max(0, 3 - bx[0]) - max(0, bx[2] - w + 3), 0)
 
 
 class Finished(Part):
@@ -907,6 +909,8 @@ class Panel(Part):
         self.bside = ttk.Combobox(self.prow, values=[SIDE_WORDS[s] for s in parts.SIDES], textvariable=self.vside, state="readonly", width=10, font=FS)
         self.bside.pack(side="left")
         self.cflap = ttk.Checkbutton(self.partf, text="With a flap", variable=self.vflap, style="Design.TCheckbutton", command=self.part_typed)
+        self.vbutton = tk.BooleanVar()
+        self.cbutton = ttk.Checkbutton(self.partf, text="The flap closes with a button", variable=self.vbutton, style="Design.TCheckbutton", command=self.part_typed)
         for w_ in (self.ew, self.eh):
             w_.bind("<Return>", self.part_typed)
             w_.bind("<FocusOut>", self.part_typed)
@@ -1092,6 +1096,7 @@ class Panel(Part):
         kw = dict(side=next((s for s, t in SIDE_WORDS.items() if t == self.vside.get()), e["side"]))
         if e["part"] == "patch":
             kw["flap"] = bool(self.vflap.get())
+            kw["button"] = bool(self.vbutton.get()) and kw["flap"]
         for key, v in (("w", self.vw), ("h", self.vh)):
             try:
                 if key in e and abs(float(v.get().replace(",", ".")) - e[key]) >= 0.5:
@@ -1125,7 +1130,9 @@ class Panel(Part):
             self.eh.state(["!disabled"] if "h" in e else ["disabled"])
             self.vside.set(SIDE_WORDS[e["side"]])
             self.vflap.set(bool(e.get("flap")))
+            self.vbutton.set(bool(e.get("button")))
             self.cflap.pack(fill="x", pady=(self.S(4), 0)) if e["part"] == "patch" else self.cflap.pack_forget()
+            self.cbutton.pack(fill="x", pady=(self.S(2), 0)) if e.get("flap") else self.cbutton.pack_forget()
         for wdg in (self.edx, self.edy, self.rscale, self.b_remove):
             wdg.state(["!disabled"] if on and not (mk and wdg is self.rscale) else ["disabled"])
         if on:

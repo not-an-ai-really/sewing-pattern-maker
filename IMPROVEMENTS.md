@@ -977,8 +977,8 @@ when that is moved. The chore jacket's front closes with buttons or a separating
 The summer jacket closes with its zip or with snaps, and both shirts have a number of front buttons (2026-12-26).
 
 **Still to do.** (a) Changing how the front closes on the winter coat and the work coats (their storm flap goes with the zip).
-(b) Buttons with a buttonhole on their own.
-(c) A drop into cloth that only a reshaped outline added is moved back inside the piece as drafted. (d) Moving the jeans' side
+(b) A button with its buttonhole on its own; the flap of a pocket can have one (2026-12-26).
+(c) Moving the jeans' side
 seam 12 mm at the hip leaves the yoke seam 3 mm longer than its partner; the window says so (item 31).
 
 **Missing.** Since item 6 the pockets and button rows a garment has can be dragged on the flat pieces.

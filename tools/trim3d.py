@@ -46,17 +46,27 @@ def _one_side(pc):
             if "ONLY" in str(txt) or "(LEFT)" in str(txt)]
 
 
+def opening_corner(pc):
+    """What shows of the pocket side piece: the corner the front pocket's opening cuts off the front (a closed
+    outline), or None."""
+    op = next((np.asarray(p, float) for p, st in pc.lines if st == "pocket"), None)
+    if op is None:
+        return None
+    side = np.vstack([np.asarray(r, float) for r in pc.edge_runs("side")])
+    side = side[np.argsort(-side[:, 1])]
+    op = op if op[0][1] < op[-1][1] else op[::-1]             # from the waist to the side seam, then up the side seam
+    return np.vstack([op, side[side[:, 1] < op[-1][1]], op[:1]])
+
+
 def _in_the_opening(pc, poly):
     """What shows of a patch on the pocket side piece: the part inside the front pocket's opening."""
     from matplotlib.path import Path
     import pane3d
-    op = next((np.asarray(p, float) for p, st in pc.lines if st == "pocket"), None)
-    if op is None:
+    corner = opening_corner(pc)
+    if corner is None:
         return poly
-    side = np.vstack([np.asarray(r, float) for r in pc.edge_runs("side")])
-    side = side[np.argsort(-side[:, 1])]
-    op = op if op[0][1] < op[-1][1] else op[::-1]             # from the waist to the side seam, then up the side seam
-    seen = Path(np.vstack([op, side[side[:, 1] < op[-1][1]], op[:1]]))
+    op = next(np.asarray(p, float) for p, st in pc.lines if st == "pocket")
+    seen = Path(corner)
     q, edge = pane3d.dense(poly, 4.0, closed=True), pane3d.dense(op, 2.0)
     hidden = ~seen.contains_points(q)
     q[hidden] = edge[np.hypot(*(q[hidden][:, None] - edge[None]).transpose(2, 0, 1)).argmin(1)]
@@ -76,9 +86,13 @@ def _added(pc, g):
         out = [Shape(pc.name, "patch", L[0] if g["centred"] else L[0][:-1], worn, g["name"])]
         if len(L) > 1:                                        # the flap hangs from its line
             a, b = L[1]
-            dep, r = min(75.0, max(50.0, 0.45 * e["h"])), 14.0
+            import parts
+            dep, r = parts.flap_depth(e), 14.0
             q = [a, b, b + [0, dep - r], b + [-r, dep], a + [0 if g["centred"] else r, dep]] + ([] if g["centred"] else [a + [0, dep - r]])
             out.append(Shape(pc.name, "flap", q, worn, g["name"]))
+            if e.get("button"):
+                c = a if g["centred"] else (a + b) / 2
+                out.append(Shape(pc.name, "button", [c + [0, dep - parts.FLAP_BUTTON_UP]], worn, g["name"], parts.FLAP_BUTTON / 2))
         return out
     if e["part"] == "welt":
         return [Shape(pc.name, "welt", [L[0][0], L[0][1], L[1][1], L[1][0]], worn, g["name"])]

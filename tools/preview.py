@@ -640,10 +640,26 @@ def _view(G, back):
         h = _Half(bottoms[0])
         dy = np.array([0.0, yoff - min(p[1] for p in h.poly) if tops else 0.0])
         mv = lambda pts: [p + dy for p in pts]
-        for q in (h.poly, _mir(h.poly)):
-            shapes.append(("fill", mv(q), "body"))
-        for run in _outline(h.poly):
-            shapes += [("line", mv(run), "ink"), ("line", mv(_mir(run)), "ink")]
+        # drafted in one drawing with it: the pocket side piece behind the front, the yoke above the back
+        with_ = next((pc for pc in G.pieces if pc.name == ("BACK YOKE" if back else "POCKET SIDE PIECE") and "waist" in pc.edges), None)
+        parts, T2 = [h.poly], h.T
+        if with_ is not None and back:                        # its slanted centre back drawn straight
+            cb = np.array(sorted((np.asarray(p, float).tolist() for p in _edge_pts(with_, "seat seam")), key=lambda p: p[1]))
+            T2 = lambda p: np.array([h.flip * (p[0] - float(np.interp(p[1], cb[:, 1], cb[:, 0]))), p[1]])
+            parts = [h.poly, _clip([T2(p) for p in with_.seam])]
+        elif with_ is not None:                               # what shows of it: the corner cut off the front
+            import trim3d
+            corner = trim3d.opening_corner(with_)
+            parts = [[h.T(p) for p in corner], h.poly] if corner is not None else parts
+        for k, poly in enumerate(parts):
+            for q in (poly, _mir(poly)):
+                shapes.append(("fill", mv(q), "body"))
+            for run in _outline(poly):
+                shapes += [("line", mv(run), "ink"), ("line", mv(_mir(run)), "ink")]
+            if with_ is not None and not back and k == 0:     # a coin pocket: the wearer's right, the front hides the rest of it
+                for pts, st in with_.lines:
+                    if st == "place":
+                        shapes.append(("dash", mv(_mir([h.T(p) for p in trim3d._in_the_opening(with_, pts)])), "ink"))
         ys = [p[1] for p in h.poly if abs(p[0]) < 0.05]
         if ys:
             shapes.append(("line", mv([P(0, min(ys)), P(0, max(ys))]), "ink"))
@@ -651,7 +667,7 @@ def _view(G, back):
         for kind, q, st in both + left + right:
             shapes += [(kind, mv(q), st), (kind, mv(_mir(q)), st)]
         wb = next((pc for pc in G.pieces if pc.name.startswith("WAISTBAND")), None)
-        waist = [h.T(p) for p in _edge_pts(h.pc, "waist")]
+        waist = [h.T(p) for p in _edge_pts(h.pc, "waist")] + ([T2(p) for p in _edge_pts(with_, "waist")] if with_ is not None else [])
         if wb is not None and waist:
             band = _short_side(wb) / 2
             w = sorted((p for p in waist if p[0] >= 0), key=lambda p: p[0])
