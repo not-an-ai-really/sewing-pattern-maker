@@ -225,9 +225,10 @@ def make_skirt(m):
     sk.texts.append((P(20, cas + 18), "CASING STITCH LINE", 10, 0))
     sk.lines.append(([P(0, Lsk), side_end], "ref"))
     sk.texts.append((P(30, Lsk - HEM - 10), "HEM LINE (turn up %.0f mm)" % HEM, 11, 0))
-    # pocket opening on the side seam: P notches 90 and 250 mm below the waist fold
+    # pocket opening on the side seam: P notches 90 and 250 mm below the waist fold, along the seam as it is cut
     ys = (90.0, 250.0)
-    side_pt = lambda y: P(xt, 0) + d * (y / d[1])
+    down = unit(side_end - P(xt, -top))
+    side_pt = lambda y: P(xt, -top) + down * (top / down[1] + y)
     for y in ys if has_pk else ():
         sk.notch(side_pt(y), "P")
     sk.grain = (P(xt * 0.35, 120), P(xt * 0.35, Lsk - 120))

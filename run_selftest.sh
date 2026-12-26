@@ -21,6 +21,7 @@ step "size sweep: ~50 made-up bodies x every garment x fit styles" "$PY" tools/s
 step "measurement checks: models/measurements.json" "$PY" tools/fit.py models/measurements.json
 step "measurement checks: models/mens_sample.json" "$PY" tools/fit.py models/mens_sample.json
 step "measurement checks: models/womens_sample.json" "$PY" tools/fit.py models/womens_sample.json
+step "words, notches and grain arrows on the projected pieces" "$PY" tools/labels.py --selftest
 step "paper selftest" "$PY" tools/paper.py --selftest
 step "export selftest: SVG + DXF read back" "$PY" tools/export.py --selftest
 step "AAMA / ASTM pattern DXF read back" "$PY" tools/aama.py --selftest

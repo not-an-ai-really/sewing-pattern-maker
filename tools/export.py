@@ -57,13 +57,8 @@ def piece_marks(pc):
     seam = np.array(pc.seam)
     sgn = 1.0 if signed_area(pc.seam) > 0 else -1.0
     for npnt, letter, double in pc.notches:
-        i = int(np.argmin(np.hypot(*(seam - npnt).T)))
-        u = unit(pc.seam[(i + 1) % len(pc.seam)] - pc.seam[i - 1])
-        nrm = sgn * np.array([u[1], -u[0]])
-        sa = max(pc.sa[i], pc.sa[i - 1], 6.0)
-        for dk in ((-4.0, 4.0) if double else (0.0,)):
-            base = npnt + u * dk
-            out["notches"].append((base - nrm * 4, base + nrm * (sa + 1), letter, npnt - nrm * 14))
+        at, _, nrm, _ = pc.tick(npnt)
+        out["notches"] += [(p0, p1, letter, at - nrm * 14) for p0, p1 in pc.ticks(npnt, double)]
     if pc.grain is not None:
         a, b = np.asarray(pc.grain[0], float), np.asarray(pc.grain[1], float)
         d = unit(b - a)

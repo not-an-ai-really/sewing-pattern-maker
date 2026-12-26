@@ -470,7 +470,7 @@ tools/muslin.py            fitting muslins: top, bodice, trousers
 tools/fit.py               fit styles, 15 corrections, measurement checks
 tools/wardrobe.py          renders pieces, cutting layouts, step diagrams, booklets
 tools/paper.py             print-at-home PDFs (Letter, A4, A0, 24/36 in rolls)
-tools/labels.py            where the words go on a printed page: never across a join
+tools/labels.py            where the words go on a piece, projected or printed: never on each other or across a join
 tools/design.py            design options per garment + outline edits ("design" in a person's file)
 tools/designer.py          the design window's model: switch details, drag outline points, undo, versions
 tools/design_window.py     the design window: the board, the garment on the body, the sketch, the panel
@@ -529,11 +529,21 @@ centre/second-diagonal check, and that a PNG with no dpi metadata is refused.
 argument, five tape sides and four corners in inches, fit-style and correction merging with
 clamping, inline measurement notes, the finished-measurement and yardage preview, frame
 discovery, and the restored start page.
-Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
+Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
 
+- **2026-12-26** — the words and marks on projected and printed pieces. Notch ticks were drawn at a slant on long straight edges:
+  right on the stitching line, but at the cut edge, where they are snipped, 4-12 mm from their place. Every tick is square to
+  its edge now, on the projector, on paper and in the SVG and DXF files. **Pieces you have cut already can be used:** the stitching
+  and cut lines were right, and the side seams' notches (summer jacket, vest, hoodie, sweatshirt) were off by the same amount on
+  front and back, so they still meet. Go by the stitching line for the pleat mark X on the shirt's back, the notches on
+  the hoodie's and sweatshirt's bands and the end of the dress's zip. On the projector the words no longer cover each
+  other, the match letters or the buttons (they did on most pieces), and grain arrows stay on the piece. The skirt's pocket
+  notches are on its side seam, as far apart as the pocket's.
+- **2026-12-26** — the winter coat's and both work coats' fronts can close with snaps instead of the zip (and then have no storm
+  flap, which is there to cover the zip). The standard coats are unchanged.
 - **2026-12-26** — the 3D view, closer to the cloth. Hung cloth is within 1% of the length it was cut to (trousers came out up to
   2% too long, so hems sat 10-20 mm too low). The *Stretch* colours of woven cloth go by its threads: pulled on the bias it only
   shears. The body is rounded between the legs, with room there for the cloth of both; it no longer shows through at the crotch. The

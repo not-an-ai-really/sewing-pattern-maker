@@ -95,7 +95,8 @@ linings and the back dart of the trouser muslin are left out; a waist edge is he
 slipping down cannot show; the form's depths and all fabric numbers are estimates.
 
 *In the app:* **See in 3D** on the Make page runs `--tool drape` in a process of its own (3D-10) and
-opens `3D preview.html` in the person's folder; the UI test drapes a T-shirt and cancels one.
+opens `3D preview.html` in the person's folder; the UI test drapes a T-shirt and cancels one. Since 2026-12-26 the page
+paints the pockets, buttons, zips and belt loops on the cloth, as the design window does, in the same colours.
 
 ## Clean-room ground rules (read before writing any 3D code)
 
@@ -543,6 +544,16 @@ under its own weight by the predicted amount within 5%; a square dropped on a sp
 without passing through it; energy only falls once the sewing ramp ends. A NaN anywhere stops
 the run and reports it.
 
+**Cloth as long as it was cut (2026-12-26).** One pass a step leaves the springs giving way under the cloth's own weight:
+trousers hung 2% too long. The last part of the settling is done at three tenths of the weight, which leaves +0.9% (jeans) and
++0.2% (women's shirt). Lighter still (0.12) is closer to nothing, but then the slack buckles at the hips. The drape selftest
+keeps it under 1%.
+
+**Where the legs meet (2026-12-26).** The trunk of the form ended there in a flat floor with a square edge, and the thighs left 8 mm
+for the cloth of both legs: it creased, and the body showed through by up to 5.5 mm. The edge is rounded now (`Form.TURN`), the
+thighs are 18 mm apart (`Form.PART`; the girths the tape measures are untouched), and `Drape.drawn` lifts an edge that would
+still cut a corner of the body. On all 23 garments nothing is drawn inside the body.
+
 ## 3D-12. Fabric numbers we measure ourselves
 
 **Missing.** Physical numbers for the cloth, from a source that is ours.
@@ -639,6 +650,9 @@ and the map the same way.
 **Checked 2026-12-26.** The draped cloth measured round the body just below the underarm (`Drape.round_body`) against the
 drafted chest: ten garments within 3.5%, seven of them within 1.5%; waist and hip of the dress within 1.5%. The drape selftest
 keeps the check on two of them. (The sport coat is open there between its lapels.)
+
+**Stretch by the threads (2026-12-26).** For woven cloth the stretch is measured along the grain and across it. The most
+stretched direction, which knits keep, counted plain shear on the bias as stretch and coloured loose cloth as tight.
 
 ## 3D-15. Drape from the designer
 

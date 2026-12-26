@@ -369,25 +369,6 @@ def main():
     rj_ = dict(rj_)
     design.store(rj_, "jeans", {"coin_pocket": False}, [])
     check("jeans without a coin pocket have none", not any("COIN" in p_.name for p_ in W.build_garment("jeans", rj_, mj_).pieces))
-    import matplotlib.pyplot as plt_
-    out_ = []
-    for g_ in ("jeans", "pants"):
-        for p_ in W.build_garment(g_, rj_, mj_).pieces:
-            if not p_.info or p_.label_rot == 0:
-                continue
-            x0_, x1_, y0_, y1_ = p_.bbox
-            fig_ = plt_.figure(figsize=((x1_ - x0_) / 25.4 + 1, (y1_ - y0_) / 25.4 + 1), dpi=40)
-            ax_ = fig_.add_axes([0, 0, 1, 1])
-            ax_.set_xlim(x0_ - 12.7, x1_ + 12.7)
-            ax_.set_ylim(y1_ + 12.7, y0_ - 12.7)
-            W.draw_piece(ax_, p_, 0, 0)
-            fig_.canvas.draw()
-            t_ = next(t_ for t_ in ax_.texts if t_.get_text() == "\n".join(p_.info))
-            q_ = ax_.transData.inverted().transform(t_.get_window_extent())
-            if min(q_[:, 0]) < x0_ - 2 or max(q_[:, 0]) > x1_ + 2 or min(q_[:, 1]) < y0_ - 2 or max(q_[:, 1]) > y1_ + 2:
-                out_.append("%s %s" % (g_, p_.name))
-            plt_.close(fig_)
-    check("the note on a narrow piece stays on the piece", not out_, ", ".join(out_))
     for g, bname in (("pants", "BACK"), ("shorts", "BACK"), ("muslin_pants", "BACK"), ("womens_pants", "BACK"),
                      ("pajamas", "PANTS BACK")):
         Ga, Gb = W.build_garment(g, raw, m), W.build_garment(g, fs_, m)

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
-labels.py — where the words go on a PRINTED pattern (paper.py).
+labels.py — where the words go on a pattern piece: printed (paper.py) and projected
+(wardrobe.draw_piece, with bigger letters).
 
-The projector renders (wardrobe.draw_piece) put every label at a fixed spot. On paper the
-sheet is cut into pages, so a fixed spot is often on a join, under a page number, or on top
-of another label. Here every label is an item with a preferred spot and some freedom, and a
-small solver places them one by one so that
+A label at a fixed spot is often on a page join, under a page number, or on top of another
+label. Here every label is an item with a preferred spot and some freedom, and a small solver
+places them one by one so that
 
     * a label lies completely on ONE page (never across a join, never in the unprinted
       strip between two pages),
     * it keeps clear of the page number / header of that page and of every other label,
-    * it stays inside its piece and off the piece's own lines where it can,
+    * it stays inside its piece, off its buttons, and off the piece's own lines where it can,
     * it shrinks (down to MIN_FS) before it gives up any of that.
 
 When a label cannot be placed inside its piece at all (tiny pieces), it goes beside the
@@ -36,6 +36,8 @@ PT = 25.4 / 72.0         # mm per point
 MIN_FS = 7.0             # pt: smallest label
 PAD = 5.5                # mm kept clear inside a page frame
 SEP = 1.5                # mm between two labels
+PROJECT = 1.55           # letters on a projected piece are this much bigger: they are read from standing height
+LEAST = 11.0             # pt: ...and not smaller than this while there is any other way
 CLUTTER = 8.0            # cost (mm of displacement) per 5 mm of line under a label
 LINE_PITCH = 1.2         # line pitch in em (x linespacing)
 LS = 1.12
@@ -110,10 +112,12 @@ def _dense(pts, step=5.0):
 
 class Item:
     def __init__(self, kind, variants, fs, gen, inside=True, fail="drop", min_fs=MIN_FS,
-                 anchor=None, circle=False, color="black", key=None):
+                 anchor=None, circle=False, color="black", key=None, up=1.0):
         self.kind = kind
         self.variants = variants      # [(text, bold, italic, tag)]; tag is passed to gen
-        self.fs, self.min_fs = fs, min(min_fs, fs)
+        self.fs = fs * up
+        self.last_fs = min(min_fs, self.fs)               # smaller than this it is not placed
+        self.min_fs = self.last_fs if up == 1.0 else min(max(min_fs, LEAST), self.fs)
         self.gen = gen                # gen(w, h, tag, ctx) -> [(centre, rot, cost)]
         self.inside = inside
         self.fail = fail              # drop | callout | force
@@ -124,7 +128,9 @@ class Item:
 
 
 class Layout:
-    def __init__(self, cells=None, reserved=()):
+    def __init__(self, cells=None, reserved=(), up=1.0, ground="white"):
+        """up: letters this much bigger than on paper; ground: the colour round the pieces."""
+        self.up, self.ground = up, ground
         self.cells = [tuple(c) for c in cells] if cells else None
         self.reserved = [tuple(r) for r in reserved]
         self.groups = []              # (items, seam path, clutter points, ctx)
@@ -144,12 +150,14 @@ class Layout:
             pts += _dense([np.asarray(p) + off for p in line])
         if pc.grain is not None:
             pts += _dense([np.asarray(pc.grain[0]) + off, np.asarray(pc.grain[1]) + off])
-        for p, r in pc.buttons:
-            pts.append(np.asarray(p) + off)
+        for p, r in pc.buttons:                           # nothing is written over a button
+            q = np.asarray(p, float) + off
+            pts.append(q)
+            self._boxes.append(((q[0] - r, q[1] - r, q[0] + r, q[1] + r), _corners(q, 2 * r, 2 * r, 0)))
         for a, b in pc.holes:
             pts += _dense([np.asarray(a) + off, np.asarray(b) + off])
         ctx = {}
-        self.groups.append((piece_items(pc, off, ctx), MplPath(seam), np.array(pts), ctx))
+        self.groups.append((piece_items(pc, off, ctx, self.up), MplPath(seam), np.array(pts), ctx))
 
     # ---------------------------------------------------------------- constraints
 
@@ -217,7 +225,10 @@ class Layout:
         while fs > it.min_fs:
             out.append(fs)
             fs *= 0.88
-        return out + [it.min_fs]
+        out.append(it.min_fs)
+        while out[-1] > it.last_fs:
+            out.append(max(it.last_fs, out[-1] * 0.88))
+        return out
 
     def _dims(self, it, text, fs, bold, italic):
         w, h = text_size(text, fs, bold, italic)
@@ -226,17 +237,18 @@ class Layout:
         return w, h
 
     def _place(self, it, path, pts, ctx):
-        for fs in self._sizes(it):
-            for text, bold, italic, tag in it.variants:
-                w, h = self._dims(it, text, fs, bold, italic)
-                b = self._best(it.gen(w, h, tag, ctx), w, h, path, pts, it.inside)
-                if b:
-                    return self._put(it, text, bold, italic, fs, b[1], b[2], b[3], ctx)
+        for within in ((True, False) if it.inside == "prefer" else (it.inside,)):
+            for fs in self._sizes(it):
+                for text, bold, italic, tag in it.variants:
+                    w, h = self._dims(it, text, fs, bold, italic)
+                    b = self._best(it.gen(w, h, tag, ctx), w, h, path, pts, within)
+                    if b:
+                        return self._put(it, text, bold, italic, fs, b[1], b[2], b[3], ctx)
         if it.fail == "drop" or it.anchor is None:
             self.dropped.append(it.variants[0][0])
             return
         text, bold, italic, tag = it.variants[-1]
-        fs = max(it.min_fs, min(it.fs, 9.0))
+        fs = max(it.last_fs, min(it.fs, 9.0 if self.up == 1.0 else LEAST))
         w, h = self._dims(it, text, fs, bold, italic)
         a = np.asarray(it.anchor, float)
         if it.fail == "callout":
@@ -275,7 +287,8 @@ class Layout:
     def draw(self, ax, ox=0.0, oy=0.0, view=None):
         """Draw the placed labels shifted by (ox, oy); view = (x0, y0, x1, y1) in sheet mm
         leaves out the ones that are not on this page."""
-        halo = [pe.withStroke(linewidth=2.2, foreground="white")]
+        halo = [pe.withStroke(linewidth=2.2 * self.up, foreground="white")]
+        beside = "white" if self.ground == "black" else None      # a label beside its piece, on a dark ground
         for d in self.placed:
             cs = d["corners"]
             if view is not None and (cs[:, 0].max() < view[0] or cs[:, 0].min() > view[2] or
@@ -287,15 +300,16 @@ class Layout:
                 ax.plot([s[0] + ox, a[0] + ox], [s[1] + oy, a[1] + oy], color=(0.3, 0.3, 0.3),
                         lw=0.5, zorder=5)
                 ax.plot([a[0] + ox], [a[1] + oy], marker="o", ms=2.2, color=(0.3, 0.3, 0.3), zorder=5)
-            kw = dict(color=d["color"], fontsize=d["fs"], rotation=d["rot"], ha="center", va="center",
+            out = beside if d["leader"] is not None else None
+            kw = dict(color=out or d["color"], fontsize=d["fs"], rotation=d["rot"], ha="center", va="center",
                       rotation_mode="anchor", zorder=6, linespacing=LS,
                       fontweight="bold" if d["bold"] else "normal",
                       style="italic" if d["italic"] else "normal")
             if d["circle"]:
                 ax.text(x, y, d["text"], bbox=dict(boxstyle="circle,pad=0.15", facecolor="white",
-                                                   edgecolor="black", lw=0.8), **kw)
+                                                   edgecolor="black", lw=0.8 * self.up), **kw)
             else:
-                ax.text(x, y, d["text"], path_effects=halo, **kw)
+                ax.text(x, y, d["text"], path_effects=[] if out else halo, **kw)
 
 
 # ------------------------------------------------------------------ the labels of one piece
@@ -342,8 +356,10 @@ def _near(anchor, rot, along=80.0, across=16.0, step=4.0):
     return gen
 
 
-def piece_items(pc, off, ctx):
-    """Label items of a piece placed at `off` on the sheet, most constrained first."""
+def piece_items(pc, off, ctx, up=1.0):
+    """Label items of a piece placed at `off` on the sheet, most constrained first. up: how much bigger than on paper."""
+    def Item(*a, **k):
+        return globals()["Item"](*a, up=up, **k)
     T = lambda p: np.asarray(p, float) + off
     items = []
     seam = np.array(pc.seam)
@@ -356,15 +372,13 @@ def piece_items(pc, off, ctx):
     for npnt, letter, double in pc.notches:
         if not letter:
             continue
-        i = int(np.argmin(np.hypot(*(seam - npnt).T)))
-        u = unit(pc.seam[(i + 1) % len(pc.seam)] - pc.seam[i - 1])
-        nrm = sgn * np.array([u[1], -u[0]])
-        base = T(npnt - nrm * (15 if big else 11))
+        at, u, nrm, _ = pc.tick(npnt)
+        base = T(at - nrm * (15 if big else 11) * (1.0 + 0.3 * (up - 1.0)))
 
-        def gen(w, h, tag, ctx, base=base, u=u):
-            return [(base + u * s, 0, abs(s)) for s in (0, 12, -12, 24, -24, 36, -36, 48, -48)]
+        def gen(w, h, tag, ctx, base=base, u=u, nrm=nrm):
+            return [(base + u * s - nrm * d, 0, abs(s) + d) for d in (0, 6, 12) for s in (0, 12, -12, 24, -24, 36, -36, 48, -48)]
         items.append(Item("notch", [(letter, True, False, None)], 15 if big else 11, gen,
-                          inside=False, fail="force", anchor=base, circle=True, min_fs=9))
+                          inside="prefer", fail="force", anchor=base, circle=True, min_fs=9))
 
     # PLACE ON FOLD along every fold edge
     for a, b in pc.fold:
@@ -374,21 +388,21 @@ def piece_items(pc, off, ctx):
         t = unit(b - a)
         s_in = -sgn                     # inward = -sgn * (ty, -tx)
         items.append(Item("fold", [("PLACE ON FOLD", True, False, None)], 15 if big else 11,
-                          _slide([T(a), T(b)], [s_in * (9 if big else 7)]), fail="force",
+                          _slide([T(a), T(b)], [s_in * (9 if big else 7) * up]), fail="force",
                           anchor=T((a + b) / 2), min_fs=8))
 
     # GRAIN beside the arrow
     if pc.grain is not None:
         g0, g1 = pc.grain
         items.append(Item("grain", [("GRAIN", False, False, None)], 12,
-                          _slide([T(g0), T(g1)], [7, -7, 12, -12]), fail="drop", min_fs=8))
+                          _slide([T(g0), T(g1)], [7 * up, -7 * up, 12 * up, -12 * up]), fail="drop", min_fs=8))
 
     # the garment's own notes (POCKET, WAIST, CF ...): close to where they were drafted
     for p, txt, size, r in pc.texts:
         fs = size * 1.1
-        w, h = text_size(txt, fs)
-        al, up = _axes(r)
-        c = T(p) + al * w / 2 + up * 0.36 * fs * PT
+        w, h = text_size(txt, fs * up)
+        al, high = _axes(r)
+        c = T(p) + al * w / 2 + high * 0.36 * fs * up * PT
         items.append(Item("note", [(txt, False, False, None)], fs, _near(c, r), fail="callout",
                           anchor=c, min_fs=8))
 
@@ -421,13 +435,13 @@ def piece_items(pc, off, ctx):
             blk = ctx.get("id")
             if not blk:
                 return []
-            al, up = _axes(blk["rot"])
+            al, high = _axes(blk["rot"])
             out = []
             for sd in (side, -side):
                 for j in range(0, 9):
                     for i in range(-10, 11):
                         d = blk["h"] / 2 + 2.5 + h / 2 + j * 5
-                        out.append((blk["c"] + up * sd * d + al * i * 6, blk["rot"],
+                        out.append((blk["c"] + high * sd * d + al * i * 6, blk["rot"],
                                     j * 5 + abs(i) * 3 + (0 if sd == side else 30)))
             for i in range(len(grid)):
                 out.append((grid[i], blk["rot"], 120 + float(np.hypot(*(grid[i] - blk["c"])))))
@@ -443,7 +457,7 @@ def piece_items(pc, off, ctx):
 
     # what each edge is sewn to, and in which step: along the edge, inside the seam line
     if short >= 70:
-        inset = min(14.0, max(8.0, short * 0.12))
+        inset = min(14.0, max(8.0, short * 0.12)) * up
         for e, joins in pc.joins.items():
             runs = pc.edge_runs(e)
             if not runs:
@@ -466,3 +480,82 @@ def piece_items(pc, off, ctx):
                                        ("%s:\n%s" % (e.upper(), what), False, True, None)],
                               10.5 if big else 9, gen, fail="drop", color=(0.15, 0.15, 0.15)))
     return items
+
+
+# ------------------------------------------------------------------ the test
+
+def _core(d):
+    """What a placed label covers, without the room kept round it."""
+    w, h = text_size(d["text"], d["fs"], d["bold"], d["italic"])
+    return _corners(d["c"], *((max(w, h) * 1.35,) * 2 if d["circle"] else (w, h * 0.8)), d["rot"])
+
+
+def _faults(job):
+    """(pieces, labels, faults) of one garment as it is projected."""
+    import wardrobe as W
+    key, who = job
+    raw, m = W.load_measurements(who)
+    bad, n = [], 0
+    G = W.build_garment(key, raw, m)
+    for pc in G.pieces:
+        say = lambda t: bad.append("%s %s %s: %s" % (key, pc.id, pc.name, t))
+        x0, x1, y0, y1 = pc.bbox
+        lay = Layout([(x0 - 20, y0 - 20, x1 + 20, y1 + 20)], up=PROJECT, ground="black")
+        lay.add_piece(pc, 0, 0)
+        cut, D = lay.cuts[0], lay.solve()
+        n += len(D)
+        boxes = [_core(d) for d in D]
+        for k, (d, b) in enumerate(zip(D, boxes)):
+            for c, e in zip(boxes[:k], D):
+                if _sat(b, c):
+                    say("%r is on %r" % (d["text"][:20], e["text"][:20]))
+            if d["leader"] is None and not cut.contains_points(b).all():
+                say("%r runs off the piece" % d["text"][:20])
+            if any(_sat(b, np.asarray(p) + 0.9 * r * np.array([(1, 0), (0, 1), (-1, 0), (0, -1)])) for p, r in pc.buttons):
+                say("%r is on a button" % d["text"][:20])
+        if [d["text"] for d in D if d["circle"]] != [q[1] for q in pc.notches if q[1]]:
+            say("a match letter is missing")
+        if not any(d["kind"] == "id" for d in D):
+            say("no name")
+        # a notch is snipped at the cut line: there it has to be straight across from its place on the seam
+        S = np.asarray(pc.seam)
+        for p, letter, double in pc.notches:
+            q, u, out, far = pc.tick(p)
+            on = MplPath(np.asarray(pc.cutline)).contains_points([q + out * (far - 0.3), q + out * (far + 0.3)])
+            ab = np.roll(S, -1, axis=0) - S
+            L = np.hypot(*ab.T)
+            t = np.clip(((q - S) * ab).sum(axis=1) / np.maximum(L * L, 1e-9), 0, 1)
+            gap = np.hypot(*(S + ab * t[:, None] - q).T)
+            sides = [k for k in np.where(gap < 0.5)[0] if L[k] > 20]          # the straight edges it lies on
+            if len(sides) == 1 and min(t[sides[0]], 1 - t[sides[0]]) * L[sides[0]] > 1 and abs(ab[sides[0]] @ out) / L[sides[0]] > 0.02:
+                say("notch %s is not square to its edge" % letter)
+            if far > 1 and (not on[0] or on[1]):
+                say("notch %s does not end at the cut line" % letter)
+        if pc.grain is not None and not MplPath(S).contains_points(np.asarray(pc.grain)).all():
+            say("the grain arrow runs off the piece")
+    return len(G.pieces), n, bad
+
+
+def selftest():
+    import concurrent.futures
+    import os
+    from garments import BUILDERS
+    from live import one_thread
+    here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
+    women = ("skirt", "blouse", "dress", "womens_pants", "womens_shirt", "muslin_bodice")
+    with one_thread(), concurrent.futures.ProcessPoolExecutor(3) as ex:
+        R = list(ex.map(_faults, [(k, os.path.join(here, ("womens" if k in women else "mens") + "_sample.json")) for k in BUILDERS]))
+    bad = [b for r in R for b in r[2]]
+    ok = not bad
+    print("  [%s] projected: %d pieces of %d garments, %d labels, none on another or on a button, none off its piece; every match letter "
+          "and name is there; notches are square to their edge and end at the cut line; grain arrows stay inside%s" % (
+              "PASS" if ok else "FAIL", sum(r[0] for r in R), len(R), sum(r[1] for r in R), "" if ok else ": " + "; ".join(bad[:8])))
+    print("HEADLESS " + ("PASS" if ok else "FAIL"))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    import sys
+    if "--selftest" in sys.argv:
+        sys.exit(selftest())
+    print(__doc__)

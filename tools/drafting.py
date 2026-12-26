@@ -333,6 +333,73 @@ class Piece:
         self.notches.append((np.asarray(p, float), letter, double))
         return self
 
+    def tick(self, p):
+        """Where a notch marked at p is drawn: (the nearest place on the stitching line, the direction along it,
+        straight out of the piece, how far out the cut line is). At a corner: out along its middle; where one side
+        of the corner has no allowance (a fold), straight out of the other."""
+        S = np.asarray(self.seam, float)
+        n = len(S)
+        ab = np.roll(S, -1, axis=0) - S
+        L = np.hypot(*ab.T)
+        t = np.clip(((np.asarray(p, float) - S) * ab).sum(axis=1) / np.maximum(L * L, 1e-12), 0.0, 1.0)
+        near = S + ab * t[:, None]
+        far = np.hypot(*(near - p).T) + np.where(L < 1e-6, 1e9, 0.0)      # (points on top of each other make no direction)
+        j = int(np.argmin(far))
+        q, u = near[j], ab[j] / L[j]
+        for k, step in ((j, -1), ((j + 1) % n, 1)):
+            if math.hypot(*(S[k] - q)) < 0.5:
+                i = (j + step) % n                        # the side on the other side of this corner
+                while L[i] < 1e-6:
+                    i = (i + step) % n
+                v = ab[i] / L[i]
+                if v @ u < 0.9 and (self.sa[i] > 0) != (self.sa[j] > 0):
+                    u = v if self.sa[i] > 0 else u
+                elif math.hypot(*(u + v)) > 1e-3:
+                    u = unit(u + v)
+                break
+        out = (1.0 if signed_area(self.seam) > 0 else -1.0) * np.array([u[1], -u[0]])
+        # how far the cut line is, straight out
+        C = np.asarray(self.cutline, float)
+        e = np.roll(C, -1, axis=0) - C
+        w = C - q
+        det = out[0] * e[:, 1] - out[1] * e[:, 0]
+        ok = np.abs(det) > 1e-9
+        d = np.where(ok, det, 1.0)
+        a = (w[:, 0] * e[:, 1] - w[:, 1] * e[:, 0]) / d
+        b = (w[:, 0] * out[1] - w[:, 1] * out[0]) / d
+        a = a[ok & (b >= -1e-9) & (b <= 1 + 1e-9) & (a > -0.01)]
+        sa = max(self.sa[j], 0.0)
+        return q, u, out, (float(a.min()) if len(a) and a.min() < 2.5 * sa + 1.0 else sa)
+
+    def ticks(self, p, double=False):
+        """The lines drawn for a notch at p: from inside the stitching line to the cut line, 10 mm long at least."""
+        q, u, out, far = self.tick(p)
+        return [(q + u * k - out * max(4.0, 10.0 - far), q + u * k + out * (far + 1)) for k in ((-4.0, 4.0) if double else (0.0,))]
+
+    def keep_grain_inside(self, clear=6.0):
+        """A grain arrow that runs over the edge: as much of it as lies inside, moved sideways where that shows more of it."""
+        if self.grain is None or inside_by(self.seam, self.grain) > 0:
+            return
+        g0, g1 = (np.asarray(g, float) for g in self.grain)
+        L = math.hypot(*(g1 - g0))
+        d = (g1 - g0) / L
+        side = np.array([-d[1], d[0]])
+        t = np.arange(0.0, L + 1e-6, 5.0)
+        best = None
+        for s in range(0, 201, 10):
+            for k in ((s, -s) if s else (0,)):
+                line = g0 + side * k + d * t[:, None]
+                ok = np.array([inside_by(self.seam, [q]) >= clear for q in line])
+                run = max((r for r in np.split(np.arange(len(t)), np.where(np.diff(ok.astype(int)) != 0)[0] + 1) if ok[r[0]]), key=len, default=None)
+                if run is not None:
+                    score = t[run[-1]] - t[run[0]] - 0.6 * s
+                    if best is None or score > best[0]:
+                        best = (score, line[run[0]], line[run[-1]])
+            if best is not None and best[0] >= L - 6.0 - 0.6 * s:
+                break
+        if best is not None and math.hypot(*(best[2] - best[1])) >= 20.0:
+            self.grain = (best[1], best[2])
+
     def transform(self, fn):
         """Apply a rigid point map to everything drawn on the piece."""
         self.seam = [fn(p) for p in self.seam]

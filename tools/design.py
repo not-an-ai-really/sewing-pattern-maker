@@ -141,6 +141,8 @@ _WORK_COAT = [
     ("chest_pockets", "Chest pockets", "bool", True, None),
     ("chest_flaps", "Flaps on the chest pockets", "bool", True, None),
     ("lower_pockets", "Lower patch pockets", "bool", True, None),
+    ("closure", "Front closure", "choice", "zip", [("zip", "Separating zip"), ("buttons", "Snaps")]),
+    ("buttons", "Snaps", "int", 7, (4, 10)),
     ("storm_flap", "Storm flap over the zip", "bool", True, None),
 ]
 OPTIONS.update({
@@ -168,6 +170,8 @@ OPTIONS.update({
     "winter_coat": [
         ("lower_pockets", "Lower patch pockets", "bool", True, None),
         ("flaps", "Flaps on the lower pockets", "bool", True, None),
+        ("closure", "Front closure", "choice", "zip", [("zip", "Separating zip"), ("buttons", "Snaps")]),
+        ("buttons", "Snaps", "int", 7, (4, 10)),
         ("storm_flap", "Storm flap over the zip", "bool", True, None),
     ],
     "summer_jacket": [
@@ -206,12 +210,13 @@ OPTIONS.update({
         ("stretch", "Knit stretch (%)", "int", 25, (15, 100)),
     ],
 })
+_ZIP_OR_SNAPS = {"buttons": ("closure", "buttons"), "storm_flap": ("closure", "zip")}
 WHEN = {"vest": {"buttons": ("closure", "buttons"), "flaps": ("lower_pockets", True)},
         "jacket": {"flaps": ("lower_pockets", True), "buttons": ("closure", "buttons")},
         "summer_jacket": {"buttons": ("closure", "buttons")},
-        "winter_coat": {"flaps": ("lower_pockets", True)},
-        "work_coat": {"chest_flaps": ("chest_pockets", True)},
-        "work_coat_hood": {"chest_flaps": ("chest_pockets", True)}}
+        "winter_coat": dict(_ZIP_OR_SNAPS, flaps=("lower_pockets", True)),
+        "work_coat": dict(_ZIP_OR_SNAPS, chest_flaps=("chest_pockets", True)),
+        "work_coat_hood": dict(_ZIP_OR_SNAPS, chest_flaps=("chest_pockets", True))}
 
 MAX_MOVE = 200.0      # mm: a handle is never moved further than this
 MIN_R, MAX_R = 5.0, 600.0
@@ -2176,6 +2181,18 @@ def selftest():
     col_off = {g: [v for v, _ in dict((o[0], o[4]) for o in OPTIONS[g])["collar"]] for g in TAKES
                if "collar" in TAKES[g]}
     r = copy.deepcopy(raw)
+    from output_safety import failed_checks
+    told = []
+    for key in ("winter_coat", "work_coat", "work_coat_hood"):
+        store(r, key, {"closure": "buttons", "buttons": 6}, [])
+        Gs = W.build_garment(key, r, m)
+        fr_ = next(p for p in Gs.pieces if p.name == "FRONT")
+        words = " ".join([Gs.blurb] + Gs.notions + fr_.info + [t for s in Gs.steps for t in [s["title"]] + list(s["body"])]).lower()
+        if (failed_checks(Gs) or len(fr_.buttons) != 6 or "front edge" not in fr_.edge_names() or any("STORM" in p.name for p in Gs.pieces)
+                or " zip" in words or "storm flap" in words or "6 snaps" not in words):
+            told.append(key)
+        store(r, key, {}, [])
+    check(not told, "the winter and work coats with a front of 6 snaps: every seam check passes, no storm flap, no word of a zip %s" % told)
     store(r, "summer_jacket", {"collar": "stand"}, [])
     Gs = W.build_garment("summer_jacket", r, m)
     sc = next((pc for pc in Gs.pieces if pc.name == "STAND COLLAR"), None)

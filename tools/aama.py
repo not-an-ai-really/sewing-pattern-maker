@@ -38,7 +38,7 @@ sys.path.insert(0, HERE)
 
 import numpy as np
 
-from drafting import unit, signed_area
+from drafting import unit
 from export import _Dxf
 
 BOUNDARY, TURN, CURVE, NOTCH, MIRROR, GRAIN, INTERNAL, DRILL, SEW, ANNOTATION = (
@@ -76,17 +76,11 @@ def turn_points(poly):
 def notch_points(pc):
     """[(point on the cut line, letter)] for every notch of a piece; a double notch gives two
     points 8 mm apart, as export.py draws it."""
-    seam = np.array(pc.seam, float)
-    sgn = 1.0 if signed_area(pc.seam) > 0 else -1.0
     out = []
     for npnt, letter, double in pc.notches:
-        npnt = np.asarray(npnt, float)
-        i = int(np.argmin(np.hypot(*(seam - npnt).T)))
-        u = unit(seam[(i + 1) % len(seam)] - seam[i - 1])
-        nrm = sgn * np.array([u[1], -u[0]])
-        sa = max(pc.sa[i], pc.sa[i - 1])
+        at, u, nrm, far = pc.tick(npnt)
         for dk in ((-4.0, 4.0) if double else (0.0,)):
-            out.append((_nearest_on(pc.cutline, npnt + u * dk + nrm * sa), letter))
+            out.append((_nearest_on(pc.cutline, at + u * dk + nrm * far), letter))
     return out
 
 

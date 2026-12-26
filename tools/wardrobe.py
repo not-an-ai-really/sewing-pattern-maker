@@ -43,6 +43,7 @@ from matplotlib.path import Path as MplPath
 import numpy as np
 from PIL import Image, PngImagePlugin
 
+import labels as label_layout
 import rulers as pt          # gauge_canvas / draw_inch_rulers / RULER_BAND
 from drafting import unit, signed_area, offset_outline, plen, cut_lines, hline_inside, MM_PER_IN
 from garments import BUILDERS
@@ -117,7 +118,6 @@ SEW_COLOURS = ["#d62728", "#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b",
 # 1 pt = 0.35 mm), piece IDs >= 12 mm, lines >= 0.75 mm. Line widths below are PIXELS at
 # DPI (= 0.254 mm each).
 
-TXT = 1.6                     # multiplier on the label sizes the garments ask for
 STYLE = {
     "ref":    dict(color=GREY, lw=2.5, ls=(0, (2, 3))),
     "fold":   dict(color="black", lw=2.5, ls=(0, (8, 4))),
@@ -138,77 +138,15 @@ def _pt_lw(px):
     return px * 72.0 / DPI
 
 
-def _upright(deg):
-    return deg + 180 if (deg > 90 or deg < -90) else deg
-
-
-def _free_span(poly, p, horizontal=True):
-    """Room for text centred on p along the horizontal (or vertical) line through it:
-    twice the distance to the nearer piece edge."""
-    if horizontal:
-        segs, c = hline_inside(poly, p[1], -1e9, 1e9), p[0]
-    else:
-        segs, c = hline_inside([(q[1], q[0]) for q in poly], p[0], -1e9, 1e9), p[1]
-    for a, b in segs:
-        if a - 1 <= c <= b + 1:
-            return 2 * max(0.0, min(c - a, b - c))
-    return max((b - a for a, b in segs), default=0.0)
-
-
-def _fit_fs(fs, lines, along, across, bold=True):
-    """Largest font size <= fs (pt) whose text block fits: the longest line within 88% of
-    `along` mm, the stacked lines within 90% of `across` mm (DejaVu Sans estimate:
-    0.235 mm per character per pt bold, 0.21 regular; line pitch 1.15 em)."""
-    n = max(len(s) for s in lines)
-    per = 0.235 if bold else 0.21
-    cap_w = along * 0.88 / (per * n) if n else fs
-    cap_h = across * 0.90 / (1.15 * 0.353 * len(lines))
-    return max(9.0, min(fs, cap_w, cap_h))
-
-
-def _edge_label_spots(pc):
-    """(xy, angle, text) for every edge that a step sews: midpoint of its longest run,
-    ~26 mm inside the seam line (less on narrow pieces; none on pieces under 70 mm, where
-    the booklet's cut table has the same information), parallel to it."""
-    out = []
-    sgn = 1.0 if signed_area(pc.seam) > 0 else -1.0
-    bx0, bx1, by0, by1 = pc.bbox
-    short = min(bx1 - bx0, by1 - by0)
-    if short < 70:
-        return out
-    inset = min(26.0, max(12.0, short * 0.22))
-    for e, joins in pc.joins.items():
-        runs = pc.edge_runs(e)
-        if not runs:
-            continue
-        run = max(runs, key=plen)
-        L = plen(run)
-        if L < 80:
-            continue
-        acc, mid, tang = 0.0, run[0], np.array([1.0, 0.0])
-        for i in range(len(run) - 1):
-            seg = float(np.hypot(*(run[i + 1] - run[i])))
-            if acc + seg >= L / 2 and seg > 0:
-                t = (L / 2 - acc) / seg
-                mid = run[i] + (run[i + 1] - run[i]) * t
-                tang = unit(run[i + 1] - run[i])
-                break
-            acc += seg
-        n_in = -sgn * np.array([tang[1], -tang[0]])
-        ang = _upright(math.degrees(math.atan2(-tang[1], tang[0])))
-        out.append((mid + n_in * inset, ang, "%s: %s" % (e.upper(), " / ".join(joins))))
-    return out
-
-
-def draw_piece(ax, pc, ox, oy, paper=False, texts=True):
+def draw_piece(ax, pc, ox, oy, paper=False, texts=True, window=None):
     """Draw one piece at offset (ox, oy) in mm. Default: projector style (white piece on a
     black ground, big text). paper=True: heavy black cut line on white paper, the other
     lines at 0.7x, the stitching line thin and grey so the cut line is the one that stands
-    out. texts=False leaves every word out: paper.py places them itself (labels.py), page
-    by page."""
+    out. texts=False leaves every word out: paper.py places them itself, page by page. Otherwise
+    labels.py places them here, inside window (x0, y0, x1, y1) when that is given, and the placed labels
+    are returned."""
     T = lambda p: (p[0] + ox, p[1] + oy)
     ink = "black" if paper else "white"           # cut line
-    k = 0.8 if paper else 1.0                     # text scale
     lk = 0.55 if paper else 1.0                   # line scale
     ax.add_patch(plt.Polygon([T(p) for p in pc.cutline], closed=True, facecolor="white",
                              edgecolor=ink, lw=2.4 if paper else _pt_lw(2), joinstyle="miter",
@@ -220,31 +158,10 @@ def draw_piece(ax, pc, ox, oy, paper=False, texts=True):
         s = STYLE[st]
         ax.plot([T(p)[0] for p in pts], [T(p)[1] for p in pts], color=s["color"],
                 lw=_pt_lw(s["lw"] * lk), ls=s["ls"], zorder=3)
-    seam_np = np.array(pc.seam)
     sgn = 1.0 if signed_area(pc.seam) > 0 else -1.0
-    bx0, bx1, by0, by1 = pc.bbox
-    short = min(bx1 - bx0, by1 - by0)
-    placed = []                                   # letter positions, to keep them apart
     for npnt, letter, double in pc.notches:
-        i = int(np.argmin(np.hypot(*(seam_np - npnt).T)))
-        a, b_ = pc.seam[i - 1], pc.seam[(i + 1) % len(pc.seam)]
-        u = unit(b_ - a)
-        nrm = sgn * np.array([u[1], -u[0]])
-        sa_here = max(pc.sa[i], pc.sa[i - 1], 6.0)
-        for dk in ((-4.0, 4.0) if double else (0.0,)):
-            base = npnt + u * dk
-            p0, p1 = base - nrm * 4, base + nrm * (sa_here + 1)
+        for p0, p1 in pc.ticks(npnt, double):
             ax.plot([T(p0)[0], T(p1)[0]], [T(p0)[1], T(p1)[1]], color="black", lw=_pt_lw(5 * lk), zorder=4)
-        if letter and texts:
-            lp = npnt - nrm * (16 if short >= 90 else 11)
-            for _ in range(3):                    # slide along the edge if another letter is there
-                if all(np.hypot(*(lp - q)) >= 13 for q in placed):
-                    break
-                lp = lp + u * 13
-            placed.append(lp)
-            ax.text(*T(lp), letter, color="black", fontsize=(24 if short >= 90 else 17) * k,
-                    fontweight="bold", ha="center", va="center", zorder=6,
-                    bbox=dict(boxstyle="circle,pad=0.15", facecolor="white", edgecolor="black", lw=1.2))
     for (p, r) in pc.buttons:
         ax.add_patch(plt.Circle(T(p), r, fill=False, edgecolor="black", lw=_pt_lw(3 * lk), zorder=4))
         ax.plot([T(p)[0] - 3, T(p)[0] + 3], [T(p)[1], T(p)[1]], color="black", lw=_pt_lw(3 * lk), zorder=4)
@@ -255,14 +172,8 @@ def draw_piece(ax, pc, ox, oy, paper=False, texts=True):
         for e in (a, b_):
             ax.plot([T(e - n)[0], T(e + n)[0]], [T(e - n)[1], T(e + n)[1]], color="black", lw=_pt_lw(4 * lk), zorder=4)
     for (a, b_) in pc.fold:
-        mid = (np.asarray(a) + np.asarray(b_)) / 2
-        ang = _upright(math.degrees(math.atan2(-(b_[1] - a[1]), b_[0] - a[0])))
         d = unit(np.asarray(b_) - np.asarray(a))
         n_in = -sgn * np.array([d[1], -d[0]])
-        if texts and np.hypot(*(np.asarray(b_) - np.asarray(a))) > 60:
-            ax.text(*T(mid + n_in * (18 if short >= 90 else 12)), "PLACE ON FOLD", color="black",
-                    fontsize=(20 if short >= 90 else 14) * k, rotation=ang, ha="center", va="center",
-                    zorder=5, fontweight="bold")
         ax.plot(*zip(T(np.asarray(a) + n_in * 3), T(np.asarray(b_) + n_in * 3)),
                 color="black", lw=_pt_lw(4 * lk), zorder=4)
     if pc.grain is not None:
@@ -271,67 +182,12 @@ def draw_piece(ax, pc, ox, oy, paper=False, texts=True):
                     arrowprops=dict(arrowstyle="<->,head_width=0.5,head_length=0.9", color="black",
                                     lw=1.1 if paper else 2.6), zorder=5)
     if not texts:
-        return
-    if pc.grain is not None:
-        g0, g1 = pc.grain
-        gm = (np.asarray(g0) + np.asarray(g1)) / 2
-        gd = unit(np.asarray(g1) - np.asarray(g0))
-        ang = _upright(math.degrees(math.atan2(-gd[1], gd[0])))
-        ax.text(*T(gm + np.array([gd[1], -gd[0]]) * 10), "GRAIN", color="black", fontsize=18 * k,
-                rotation=ang, ha="center", va="center", zorder=5)
-    for (p, txt, size, r) in pc.texts:
-        ax.text(*T(p), txt, color="black", fontsize=size * TXT * k, rotation=r, zorder=5,
-                rotation_mode="anchor")
-    for xy, ang, txt in _edge_label_spots(pc):
-        ax.text(*T(xy), txt, color=(0.15, 0.15, 0.15), fontsize=(17 if short >= 90 else 13) * k,
-                rotation=ang, ha="center", va="center", zorder=5, rotation_mode="anchor",
-                style="italic")
-    lab = pc.label_at if pc.label_at is not None else np.mean(np.array(pc.seam), axis=0)
-    horiz = pc.label_rot == 0
-    along, across = _free_span(pc.seam, lab, horiz), _free_span(pc.seam, lab, not horiz)
-    fs = (34 if short >= 200 else (26 if short >= 120 else (18 if short >= 70 else 13))) * k
-    lines = ["%s  %s" % (pc.id, pc.name)] + cut_lines(pc.cuts)
-    if short < 160 and horiz:
-        lines = ["%s  %s" % (pc.id, pc.name), pc.cut_text(short=True)]
-    fs = _fit_fs(fs, [pc.garment] + lines, along, across * 0.6)
-    # white box under the label: it stays readable where a grain arrow or fold line
-    # runs through it (the line reappears either side, as on commercial patterns)
-    box = dict(boxstyle="square,pad=0.2", facecolor="white", edgecolor="none")
-    ax.text(*T(lab), "%s\n%s" % (pc.garment, "\n".join(lines)), color="black", fontsize=fs,
-            fontweight="bold", ha="center", va="center", rotation=pc.label_rot, zorder=6,
-            linespacing=1.15, bbox=box)
-    stamp = getattr(pc, "stamp", None)
-    if stamp:
-        # whose pattern, when, and which measurements: just above the ID block, so a piece cut
-        # out of paper still says it
-        block = 1.15 * 0.353 * fs * (len(lines) + 1)
-        sfs = min(max(9.0, 0.45 * fs), along * 0.9 / (0.21 * len(stamp)))
-        if sfs >= 7.0:
-            th = math.radians(pc.label_rot)
-            up = np.array([-math.sin(th), -math.cos(th)])      # the text's "up" in piece mm (y down)
-            d = block / 2 + 3 + 0.6 * 0.353 * sfs
-            ax.text(*T(lab + up * d), stamp, color="black", fontsize=sfs, ha="center", va="center",
-                    rotation=pc.label_rot, zorder=6, bbox=box)
-    if pc.info and (not horiz or (by1 - by0) >= 200):
-        block = 1.15 * 0.353 * fs * (len(lines) + 1)   # height of the ID block, mm
-        if horiz:                                      # under the ID block
-            off = np.array([0, block / 2 + 12])
-            ifs = _fit_fs(17 * k, pc.info, along, max(0.0, across / 2 - block / 2 - 12), bold=False)
-        else:                                          # narrow piece: further along it instead
-            lid = 0.235 * fs * max(len(s) for s in [pc.garment] + lines)
-            ifs = _fit_fs(17 * k, pc.info, max(0.0, along - lid - 28), across, bold=False)
-            ilen = 0.21 * ifs * max(len(s) for s in pc.info)
-            off = np.array([0, lid / 2 + 14 + ilen / 2])
-            if lid / 2 + 14 + ilen > along / 2:
-                # no room further along: beside the ID block, on the side away from the stamp. (Off the piece its
-                # white box would look like fabric to cut.)
-                n_ = max(len(s) for s in pc.info)
-                ifs = max(6.0, min(ifs, 0.92 * along / (0.21 * n_)))
-                th = math.radians(pc.label_rot)
-                off = np.array([math.sin(th), math.cos(th)]) * (block / 2 + 2 + 0.6 * 0.353 * ifs * len(pc.info))
-        ax.text(*T(lab + off), "\n".join(pc.info), color="black", fontsize=ifs, ha="center",
-                va="top" if horiz else "center", rotation=pc.label_rot, zorder=6,
-                linespacing=1.15, bbox=box)
+        return None
+    lay = label_layout.Layout([window] if window else None, up=1.0 if paper else label_layout.PROJECT, ground="white" if paper else "black")
+    lay.add_piece(pc, ox, oy)
+    lay.solve()
+    lay.draw(ax)
+    return lay
 
 
 def clip_all(ax, clip):
@@ -366,7 +222,7 @@ def render_piece(pc, out_png):
     ax.set_facecolor("black")
     ax.axis("off")
     clip = plt.Rectangle((x0 + sx, y0 + sy), x1 - x0, y1 - y0 + 60, transform=ax.transData)
-    draw_piece(ax, pc, sx, sy)
+    lay = draw_piece(ax, pc, sx, sy, window=(x0 + sx, y0 + sy, x1 + sx, y1 + sy))
     clip_all(ax, clip)
     ax.text(x0 + sx, y1 + sy + 30, "%s — %s %s — %s — %s1:1 @ %d dpi — cut on the white edge, "
             "stitch on the grey dashes" % (pc.garment, pc.id, pc.name, pc.cut_text(),
@@ -393,7 +249,8 @@ def render_piece(pc, out_png):
     if getattr(pc, "stamp", None):
         meta.add_text("pattern:stamp", pc.stamp)
     img.save(out_png, dpi=(DPI, DPI), pnginfo=meta)
-    return dict(file=out_png, gx0=gx0, vtop=vtop, sx=sx, sy=sy)
+    name = next(d for d in lay.placed if d["kind"] == "id")
+    return dict(file=out_png, gx0=gx0, vtop=vtop, sx=sx, sy=sy, name=(name["c"][0] - sx, name["c"][1] - sy, name["rot"]))
 
 
 def pixel_check(info, pc):
@@ -411,10 +268,10 @@ def pixel_check(info, pc):
     sub = a[max(0, row(by0) - 8):row(by1) + 8, max(0, col(bx0) - 8):col(bx1) + 8] > 200
     rows = np.where(sub.any(axis=1))[0]
     cols = np.where(sub.any(axis=0))[0]
-    # the ID label must be visible: count black pixels in a 60 x 30 mm window on the label
-    # position (guards against a text-size regression drawing labels at size 0)
-    lab = pc.label_at if pc.label_at is not None else np.mean(np.array(pc.seam), axis=0)
-    hw, hh = (30, 15) if pc.label_rot == 0 else (15, 30)
+    # the ID label must be visible: count black pixels in a 60 x 30 mm window where it was
+    # placed (guards against a text-size regression drawing labels at size 0)
+    lab, turned = info["name"][:2], info["name"][2]
+    hw, hh = (30, 15) if turned == 0 else (15, 30)
     win = a[max(0, row(lab[1] - hh)):row(lab[1] + hh), max(0, col(lab[0] - hw)):col(lab[0] + hw)]
     label_px = int((win < 60).sum())
     return ((cols.max() - cols.min()) * mpp, (rows.max() - rows.min()) * mpp, bx1 - bx0, by1 - by0,
@@ -1156,15 +1013,11 @@ def draw_step(G, st, out_png):
                 continue
             for run in pc.edge_runs(ename):
                 ax.plot(*zip(*[T(p) for p in run]), color=c, lw=4.0, solid_capstyle="round")
-        sgn = 1.0 if signed_area(pc.seam) > 0 else -1.0
-        seam_np = np.array(pc.seam)
         for npnt, letter, double in pc.notches:
             if not letter:
                 continue
-            i = int(np.argmin(np.hypot(*(seam_np - npnt).T)))
-            u = unit(pc.seam[(i + 1) % len(pc.seam)] - pc.seam[i - 1])
-            nrm = sgn * np.array([u[1], -u[0]])
-            ax.text(*T(npnt - nrm * 25 / e), letter, fontsize=8, ha="center", va="center",
+            at, _, nrm, _ = pc.tick(npnt)
+            ax.text(*T(at - nrm * 25 / e), letter, fontsize=8, ha="center", va="center",
                     fontweight="bold", bbox=dict(boxstyle="circle,pad=0.1", fc="white", ec="black", lw=0.5))
         ax.text(x + w * e / 2, h * e + 0.05 * hmax, "%s %s%s" % (pc.id, pc.name, "  (enlarged)" if e > 1.01 else ""),
                 ha="center", va="top", fontsize=9, fontweight="bold")
@@ -1672,6 +1525,8 @@ def build_garment(gname, raw, m, style=None, name=None):
     if sa is not None:
         set_seam_allowance(G, sa)
     add_adjust_lines(G)
+    for pc in G.pieces:
+        pc.keep_grain_inside()
     own_design = design.describe(gname, D["options"])
     if own_design or D["edits"]:
         # the booklet's "before you sew" list says what was changed and what to watch for

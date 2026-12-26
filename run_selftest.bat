@@ -32,6 +32,8 @@ echo === measurement checks: the three sample files ===
 python tools\fit.py models\measurements.json || goto fail
 python tools\fit.py models\mens_sample.json || goto fail
 python tools\fit.py models\womens_sample.json || goto fail
+echo === words, notches and grain arrows on the projected pieces ===
+python tools\labels.py --selftest || goto fail
 echo === paper selftest ===
 python tools\paper.py --selftest || goto fail
 echo === export selftest: SVG + DXF read back ===
