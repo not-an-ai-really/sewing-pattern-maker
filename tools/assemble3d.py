@@ -179,6 +179,7 @@ def instances(G):
 
 ROLES = ("sewn", "fold", "free", "overlap", "dart", "placement", "bonded")
 RATIO = 0.92              # an edge shorter than this against its seam is a knit band stretched on, not ease
+TOP_NOTCH = "D"           # the notch on a sleeve cap that meets the shoulder seam (drafting.py)
 NOTCH_TIE = 2.0           # two ways round whose notches fit within 2% of the seam of each other are a tie
 
 
@@ -474,6 +475,21 @@ def _bp_bonus(chainA, chainB):
     return bonus
 
 
+def _top_off(chainA, chainB, off, most=40.0):
+    """How far (mm, at most `most`) the top notch of a sleeve lies from the nearest join of the armhole when two rings
+    are laid on each other with chain B's place `off` at chain A's start. The front and the back notch of a two-piece
+    sleeve lie about opposite each other and fit either way round; the shoulder seam does not."""
+    na, nb = max(chainA.length, 1e-9), max(chainB.length, 1e-9)
+    far = 0.0
+    for tops, joins, at, n in ((chainA, chainB, lambda s: off + s * nb / na, nb), (chainB, chainA, lambda s: (s - off) * na / nb, na)):
+        if len(joins.segs) < 2 or any(l == TOP_NOTCH for _, l, _ in joins.notches()):
+            continue
+        for s, letter, _ in tops.notches():
+            if letter == TOP_NOTCH:
+                far += min(most, min(abs((at(s) - j + n / 2) % n - n / 2) for j in [0.0] + _chain_breakpoints(joins)))
+    return far
+
+
 def _score_pair(chainA, chainB, offset=None):
     """Score an orientation of two chains from their shared notches. Returns (score, pairs),
     where pairs are (sA, sB_unwrapped) matched notches in a consistent order; None if the
@@ -525,7 +541,7 @@ def _score_pair(chainA, chainB, offset=None):
                     pairs.append((a, bb))
             err = sum(min(abs((((bb - off) % nb) - a * nb / max(na, 1e-9)) % nb),
                           abs((((off + a * nb / max(na, 1e-9)) - bb) % nb))) for a, bb in pairs)
-            sc = 1000.0 * len(pairs) - err
+            sc = 1000.0 * len(pairs) - err - _top_off(chainA, chainB, off)
             if best is None or sc > best[0]:
                 best = (sc, pairs, off)
         return best[0], best[1]
@@ -2812,6 +2828,23 @@ def selftest():
     composite = ("dart legs", " - back", "top vs under", "yoke seam: back", "collar size", "facing = front",
                  "2-pc", "cap total", "side seam front vs back", "cap vs armhole", "yoke + back")
     stray = [lab for lab in unmatched_all if not any(k in lab for k in composite)]
+    # front and back notch of a two-piece sleeve lie about opposite each other: only the top notch tells the ways round apart
+    raw, m = W.load_measurements(os.path.join(PROJECT, "models", "mens_sample.json"))
+    wrong = []
+    for d1, d2 in (([20.0, -18.0], [4.0, -14.0]), ([24.0, -20.0], [4.0, -14.0]), ([20.0, -18.0], [0.0, -20.0])):
+        import design
+        from drafting import plen, point_at
+        G0 = W.build_garment("sport_coat", raw, m)
+        cap, hole = (max(next(p for p in G0.pieces if p.name == n).edge_runs(e), key=plen) for n, e in (("UNDER SLEEVE", "cap"), ("FRONT", "armhole")))
+        r = dict(raw)
+        design.store(r, "sport_coat", {}, [
+            {"piece": "UNDER SLEEVE", "at": [float(v) for v in point_at(cap, 0.28 * plen(cap))], "d": d1, "r": 40.0, "move": "fit"},
+            {"piece": "FRONT", "at": [float(v) for v in point_at(hole, 0.42 * plen(hole))], "d": d2, "r": 250.0, "move": "line"}])
+        for s in seam_graph(W.build_garment("sport_coat", r, m)).seams:
+            two = {x.run.inst.piece.name for x in s.sides}
+            if two == {"TOP SLEEVE", "SIDE PANEL"} or two == {"TOP SLEEVE LINING", "SIDE PANEL LINING"}:
+                wrong.append((d1, d2, repr(s)))
+    check(not wrong, "a sport coat with a steep pull at the under sleeve: the top sleeve is still sewn to front and back, not to the side panel %s" % wrong[:2])
     check(refl[1] > 0 and not stray,
           "the garments' own seam-length checks are carried by the seam graph: %d of %d measured seam checks agree "
           "with a run or seam length (the rest measure darts, differences or chains)%s" % (

@@ -541,7 +541,9 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
   sleeve's underarm seam move together; so do the jeans' yoke and back beside the yoke seam. A pocket side piece or a facing
   has no step any more where it leaves the front's line. The sleeve's notches move along its cap with the armhole's, and its top
   notch with the shoulder seam; before, they could be 5 to 20 mm from where they had to meet. An outline that folds over itself
-  after a steep pull is named in the window and not printed. **Designs with a seam moved in this window since 2026-12-25 come
+  after a steep pull is named in the window and not printed. A lined coat no longer warns about its collar or its lining's hem
+  when only the lining's pleat takes up a few millimetres (that is still said, once). On the body, a two-piece sleeve after a
+  steep pull could be set in turned round, inside the body; its top notch now decides which way it goes in. **Designs with a seam moved in this window since 2026-12-25 come
   out a little different: print their changed pieces again.** The standard patterns and older designs are the same as before.
 - **2026-12-26** — buttonholes by drag and drop too, level or upright, for a button put on by hand: marked on the piece, on the
   sketch and on the body, with a sewing step. Words and match letters now keep off buttonholes as they do off buttons, on the

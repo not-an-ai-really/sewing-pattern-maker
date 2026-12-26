@@ -1128,9 +1128,10 @@ def _sync_linings(G, table, user):
     A lining cut on the fold keeps its fold straight: where the shell moves across it by more
     than 1 mm (a shaped centre back), the lining's pleat takes it up, and a note says so (a
     seam sewn to that lining edge, the collar on the lining's neck, is then that much off).
-    Returns the notes."""
+    Returns the notes; G.design_pleats = {lining: how much its pleat takes up}."""
     names = {pc.name: pc for pc in G.pieces}
     notes = []
+    G.design_pleats = {}
     for ln, tws in lining_twins(G).items():
         if ln in user or not any(t in table and np.abs(table[t][1]).max() > 1e-9 for t in tws):
             continue
@@ -1159,6 +1160,8 @@ def _sync_linings(G, table, user):
                     e_ = L.edges[i] or L.edges[i - 1]
                     across[e_] = max(across.get(e_, 0.0), off)
                 ld[i] = u * float(ld[i] @ u)
+        if across:
+            G.design_pleats[ln] = max(across.values())
         for e_, off in across.items():
             notes.append("%s is cut on the fold, so it cannot follow the shell's %s there (up to %.0f mm): "
                          "its pleat takes up the difference. To follow it exactly, cut the lining with a "
@@ -2117,7 +2120,10 @@ def apply_edits(G, edits, link=True):
         tot0, tot1 = sum(before[x] for x in oth), sum(after[x] for x in oth)
         want = before[att] + (tot1 - tot0) if mode == "add" else before[att] * tot1 / max(tot0, 1e-9)
         off = after[att] - want
-        if abs(off) >= tol(att):
+        if att[1] == "hem" and all(x[1] == "hem" for x in oth):
+            continue                                             # hems worked in one step are not sewn to each other
+        pleat = sum(getattr(G, "design_pleats", {}).get(x[0], 0.0) for x in oth) if new else 0.0      # (said already)
+        if abs(off) >= tol(att) + pleat:
             notes.append("%s (%.0f mm) is %.0f mm too %s for %s (step %d): it could not be re-drafted "
                          "automatically%s." % (
                              ref(att), after[att], abs(off), "long" if off > 0 else "short",
@@ -2460,6 +2466,15 @@ def _selftest_moves(raw, m, check):
     check(len(far) >= 12 and max(far)[0] < 1.5 and all(abs(x - y) < 1.5 and abs(y) > 5 for x, y in tops),
           "after a moved armhole or shoulder seam the sleeve's notches still meet the armhole's (%d pairs, %.1f mm at most) and its top notch "
           "the shoulder seam (moved, front armhole: %s)" % (len(far), max(far)[0], tops))
+    # what the lining's pleat takes up is said once, and not again at the collar; hems are not sewn to each other
+    said = []
+    for e, u, d, r in (("neck", 0.5, [-5.0, 14.0], 180.0), ("neck", 0.9, [-5.0, 4.0], 180.0), ("hem", 0.5, [-7.0, 12.0], 180.0)):
+        run = max(pcs(W.build_garment("sport_coat", raw, m))["BACK"].edge_runs(e), key=plen)
+        G = build("sport_coat", [{"piece": "BACK", "at": [float(v) for v in point_at(run, u * plen(run))], "d": d, "r": r, "move": "fit"}])
+        said.append([x[:60] for x in G.design_notes])
+    check(all(len(s) == 1 and "cut on the fold" in s[0] for s in said),
+          "a sport coat's centre back pulled at the neck or hem: one word about the lining's pleat, none about its collar or hems %s" % (
+              "" if all(len(s) == 1 for s in said) else said))
     # a facing that follows its shell stays on its own fold
     import assemble3d
     off = []
