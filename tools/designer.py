@@ -253,7 +253,7 @@ class Model:
                             if (old.get(pc.name) or {}).get("fingerprint") != pc.fingerprint()]
         own = tuple(g["name"].lower() + " inside " for pc in self.G.pieces for g in getattr(pc, "part_marks", ()))
         for label, a, b, tol in self.G.checks:
-            if own and label.startswith(own):                 # (said in words already: parts.check)
+            if (own and label.startswith(own)) or design.FOLDED in label:      # (said in words already: parts.check, design._say_folded)
                 continue
             if not ((a >= b) if tol is None else abs(a - b) <= tol):
                 self.notes.append("Seam check failed: %s (%.0f vs %.0f mm)." % (label, a, b))

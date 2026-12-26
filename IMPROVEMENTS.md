@@ -37,7 +37,10 @@ What is left, none of it urgent:
 | | What | Item | Size |
 |---|---|---|---|
 | a | Facings, linings and pockets as cloth in 3D (they are named beside the view) | 3D-13 g | large, little to see |
-| b | Moving the jeans' side seam at the hip leaves up to 3 mm at the yoke; the window says so | 31 | small |
+
+**For the user to decide** (a printed standard piece): on the women's fitting bodice (`muslin_bodice`) the side seam swerves 4 mm
+inward in its last 5 mm above the hem, because the curve is squeezed into the 30 mm below the hip, and the cutting line has a
+small hook there. Harmless when sewing; a straight end would be right.
 
 **On hold:** the Mac version, until there is feedback from Anika. The Mac disk images are from
 2026-11-29 and have none of the work since. New code keeps to what runs on a Mac too, but
@@ -916,7 +919,13 @@ pattern changes.
 shapes of the 23 garments moves together, found through the 3D seam graph; a pull fades out round a corner in the
 same way on both pieces. More than planned: a sleeve in its armhole can be moved as a line too (the cap takes what
 the front gives), a two-piece sleeve is re-drafted to a changed armhole, and so are a sweatshirt's rib neckband and a
-storm flap. An edit saved before then has no `"move"` and is linked as it was. What stays: on a strongly curved
+storm flap. An edit saved before then has no `"move"` and is linked as it was. **Corrected 2026-12-26** after a survey of
+random pulls: a front and a back drafted on the same place were taken for two layers of one line, so a shoulder seam moved as a
+line made both longer (`_neighbours`); a move is carried over place by place in the seam's own directions (`_follow_to`,
+"field") and only once (it came by two seams); a sleeve's underarm seam links its own two edges; a yoke seam slides along
+under a pull beside it; a facing or pocket side piece runs out smoothly where it leaves the other's line (`_run_out`); an
+outline that folds over itself is named and held back (`folded_over`). `stress.py seams SEED` counts it: 4 % of random designs
+have a word about a seam, 20 % had. What stays: on a strongly curved
 stretch (the trousers' hip beside the pocket) the two edges change length by up to 8 mm for a 12 mm move, and a note says so.
 
 **Missing.**
@@ -976,9 +985,6 @@ when that is moved. The chore jacket's front closes with buttons or a separating
 The summer jacket, the winter coat and the work coats close with their zip or with snaps, and both shirts have a number of front buttons (2026-12-26).
 
 A buttonhole is a part of its own, level or upright; the flap of a pocket can have one with its button (2026-12-26).
-
-**Still to do.** Moving the jeans' side
-seam 12 mm at the hip leaves the yoke seam 3 mm longer than its partner; the window says so (item 31).
 
 **Missing.** Since item 6 the pockets and button rows a garment has can be dragged on the flat pieces.
 They cannot be added where you want one, taken off by dragging, or resized, and there is nothing

@@ -5,7 +5,8 @@ stress.py - random design work on every garment, to find what nobody thought of 
     python tools\\stress.py work  [SEED]     options, seams, parts, undo, save in the design window's model
     python tools\\stress.py drape [SEED]     random designs put on the body, some of them sewn and hung
     python tools\\stress.py print [SEED]     random designs to pieces, booklet, PDF and export files (in a temporary folder)
-    python tools\\stress.py --selftest       a short round of the first two (in the test suite)
+    python tools\\stress.py seams [SEED]     ordinary pulls at one or two seams: how many leave a seam that does not fit
+    python tools\\stress.py --selftest       a short round of the first two and the last (in the test suite)
 
 The same seed does the same work. Every line it prints as a fault names the garment and the last moves. A long round
 takes about two minutes. (2026-12-26: 1800 moves, 550 drapes and 46 prints found six faults, all corrected.)
@@ -130,6 +131,7 @@ def _move(M, R):
 def work(job):
     """Moves in the model: no error, no failed check without a word about it, saved and opened again the same, and
     everything undone the garment it began as."""
+    import assemble3d
     import designer
     import parts
     g, seed, moves, limit = job
@@ -142,6 +144,9 @@ def work(job):
         try:
             what = _move(M, R)
             log += [what] if what else []
+            for pc in M.G.pieces:
+                if len(pc.fold) == 1:
+                    assemble3d.unfold(pc)                  # (an error when its outline left the fold)
             if i % 6 == 5 and _failing(M.G) and not M.notes:
                 bad.append("%s: %s fails and nothing is said, after %s" % (g, _failing(M.G)[:2], " > ".join(log[-3:])))
             if i % 15 == 14:
@@ -213,7 +218,33 @@ def prints(job):
     return 1, []
 
 
-KINDS = {"work": (work, 45, 40.0, "moves"), "drape": (drapes, 8, 36.0, "designs on the body"), "print": (prints, 1, 0.0, "designs printed")}
+def seams(job):
+    """One or two ordinary pulls at a seam (up to 15 mm, a reach of 120 or more) on the plain garment: whose seams
+    do not fit any more, or whose outline folds over itself. Each has its note; there should be few of them."""
+    import numpy as np
+    import designer
+    import parts
+    g, seed, designs, limit = job
+    R, (raw, m) = random.Random("seams %s %s" % (g, seed)), _person(g)
+    M, n, bad, t0 = designer.Model(copy.deepcopy(raw), m, g), 0, [], time.time()
+    plain = [(p.name, [np.asarray(q, float) for q in p.seam]) for p in M.G.pieces if p.name in parts.HOSTS]
+    while n < designs and time.time() - t0 < limit:
+        M.edits = []
+        for _ in range(R.randint(1, 2)):
+            name, S = R.choice(plain)
+            M.edits.append({"piece": name, "at": S[R.randrange(len(S))].tolist(), "d": [R.uniform(-15, 15), R.uniform(-15, 15)],
+                            "r": R.choice([120.0, 180.0, 250.0]), "move": R.choice(["fit", "line"])})
+        M.build()
+        n += 1
+        said = [x for x in M.notes if "longer against" in x or "too long" in x or "too short" in x or "folds over" in x]
+        if said:
+            bad.append("%s: %s after %s" % (g, said[0][:110], ["%s %s %s" % (e["piece"], [round(v) for v in e["d"]], e["move"]) for e in M.edits]))
+    return n, bad
+
+
+KINDS = {"work": (work, 45, 40.0, "moves"), "drape": (drapes, 8, 36.0, "designs on the body"), "print": (prints, 1, 0.0, "designs printed"),
+         "seams": (seams, 25, 40.0, "designs with a pulled seam")}
+FEW = {"seams": 0.09}      # the share of designs that may have a word about a seam (one in five had until 2026-12-26)
 
 
 def rounds(which, workers):
@@ -237,11 +268,14 @@ def main(argv=None):
         ap.print_help()
         return 0
     fails = 0
-    which = [("work", "suite", 8, 12.0), ("drape", "suite", 1, 12.0)] if a.selftest else [(a.kind, a.seed, None, None)]
-    for (_, seed, _, _), (n, bad, words) in zip(which, rounds(which, 6 if a.selftest else 8)):
-        print("  [%s] seed %s: %d %s, %d faults" % ("PASS" if not bad else "FAIL", seed, n, words, len(bad)))
-        print("\n".join("      " + b[:600] for b in bad[:20]), end="\n" if bad else "")
-        fails += len(bad)
+    which = [("work", "suite", 8, 12.0), ("drape", "suite", 1, 12.0), ("seams", "suite", 6, 12.0)] if a.selftest else [(a.kind, a.seed, None, None)]
+    for (kind, seed, _, _), (n, bad, words) in zip(which, rounds(which, 6 if a.selftest else 8)):
+        ok = len(bad) <= FEW.get(kind, 0.0) * n
+        print("  [%s] seed %s: %d %s, %d %s" % ("PASS" if ok else "FAIL", seed, n, words, len(bad), "faults" if kind not in FEW else
+                                                "with a seam to look at (up to %.0f%% may)" % (100 * FEW[kind])))
+        if not ok or not a.selftest:
+            print("\n".join("      " + b[:600] for b in bad[:20]), end="\n" if bad else "")
+        fails += not ok
     print("HEADLESS %s" % ("FAIL" if fails else "PASS"))
     return 1 if fails else 0
 

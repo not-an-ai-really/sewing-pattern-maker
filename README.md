@@ -478,7 +478,7 @@ tools/pane3d.py            the garment on the body in a window: drawing, and the
 tools/live.py              the process that drapes it while it is edited
 tools/trim3d.py            pockets, buttons and zips as they show on the cloth
 tools/parts.py             pockets, buttons and zips put on by hand: where they fit, their pieces and steps
-tools/stress.py            random design work on every garment (a long round: stress.py work / drape / print SEED)
+tools/stress.py            random design work on every garment (a long round: stress.py work / drape / print / seams SEED)
 tools/assemble3d.py        every piece of fabric as cut, and the graph of what is sewn to what
 tools/body3d.py            the dress form from the measurements
 tools/drape.py             the pieces meshed, sewn and hung on the form ("See in 3D")
@@ -534,6 +534,14 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-26** — moving seams in the design window, corrected in several places. The **shoulder seam** moved forward or back made
+  front and back both longer or both shorter on 17 garments (and the shirt's side seam both wider); now the one gives what the
+  other takes, facings, linings and sleeves with them. A pull is carried over to the other side of the seam place by place, in
+  the seam's own directions, so far fewer seams end up unequal (of 460 random pulls 24 instead of 94). The two edges of a
+  sleeve's underarm seam move together; so do the jeans' yoke and back beside the yoke seam. A pocket side piece or a facing
+  has no step any more where it leaves the front's line. An outline that folds over itself after a steep pull is named in the
+  window and not printed. **Designs with a seam moved in this window since 2026-12-25 come out a little different: print
+  their changed pieces again.** The standard patterns and older designs are the same as before.
 - **2026-12-26** — buttonholes by drag and drop too, level or upright, for a button put on by hand: marked on the piece, on the
   sketch and on the body, with a sewing step. Words and match letters now keep off buttonholes as they do off buttons, on the
   projector and on paper (a letter lay on the one of the shirt's collar stand and on the chore jacket's front).
