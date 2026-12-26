@@ -533,6 +533,10 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-26** — found by stress tests (about 1800 random moves in the design window, 550 random designs put on the body, 23
+  printed) and corrected: pulling an outline near a PLACE ON FOLD line could take it over the fold; three rare kinds of
+  design could not be shown in 3D; a pocket that a moved seam runs into is named in plain words.
+
 - **2026-12-26** — the summer jacket's front can close with snaps instead of its zip. Both shirts have a number for their
   front buttons (0: as many as the length needs, as before), so a button can be dropped on their row or dragged off it.
   The bust point of the women's shirt no longer counts as a button. The words beside the ease bands are not cut off.

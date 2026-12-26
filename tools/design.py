@@ -563,6 +563,21 @@ def displacement(pc, edits):
 
 # ------------------------------------------------------------------ marks inside a piece
 
+def _off_the_fold(pc, orig, disp):
+    """The displacement, held back where it would take the outline over a PLACE ON FOLD line: toward the fold a point
+    gives up at most nine tenths of its distance to it, so the outline keeps its order and never crosses."""
+    disp = np.array(disp, float)
+    for a, b in pc.fold:
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        n = np.array([-(b - a)[1], (b - a)[0]]) / max(math.hypot(*(b - a)), 1e-9)
+        s = (orig - a) @ n
+        n, s = (n, s) if s.sum() >= 0 else (-n, -s)
+        d = disp @ n
+        short = np.maximum(-0.9 * np.maximum(s, 0.0) - d, 0.0) * (d < 0)
+        disp += short[:, None] * n
+    return disp
+
+
 def _bbox(pts, grow=0.0):
     a = np.asarray(pts, float).reshape(-1, 2)
     return a[:, 0].min() - grow, a[:, 1].min() - grow, a[:, 0].max() + grow, a[:, 1].max() + grow
@@ -1813,6 +1828,8 @@ def apply_edits(G, edits, link=True):
         pc = names[name]
         if not np.abs(disp).max() > 1e-9 and name not in by_piece:
             continue
+        if pc.fold:
+            disp = _off_the_fold(pc, orig, disp)
         pc.seam0 = [orig[i] for i in range(len(orig))]      # as drafted, same indices (designer.py)
         pc.seam = [orig[i] + disp[i] for i in range(len(orig))]
         moved = []
@@ -1965,6 +1982,33 @@ def seam_points(pc):
     return out
 
 
+def _selftest_folds(raw, m, check):
+    """No pull takes a piece over the line it is placed on the fold by."""
+    import copy
+    import wardrobe as W
+    from garments import BUILDERS
+    over, tried = [], 0
+    for g in BUILDERS:
+        G0 = W.build_garment(g, raw, m)
+        for pc in G0.pieces:
+            if not pc.fold or not (BODY_EDGES & set(pc.edges)):
+                continue
+            a, b = (np.asarray(q, float) for q in pc.fold[0])
+            n = np.array([-(b - a)[1], (b - a)[0]]) / np.hypot(*(b - a))
+            S = np.asarray(pc.seam, float)
+            n = n if ((S - a) @ n).sum() >= 0 else -n
+            far = (S - a) @ n
+            for k in np.where((far > 8) & (far < 60))[0][::3]:
+                r = copy.deepcopy(raw)
+                store(r, g, {}, [{"piece": pc.name, "at": S[k].tolist(), "d": (-n * 45.0).tolist(), "r": 120.0, "move": "fit"}])
+                P2 = next(p for p in W.build_garment(g, r, m).pieces if p.name == pc.name)
+                tried += 1
+                low = float(((np.asarray(P2.seam, float) - a) @ n).min())
+                if low < -0.05:
+                    over.append("%s %s %.0f mm" % (g, pc.name, low))
+    check(tried > 40 and not over, "%d pulls of 45 mm toward the fold: no outline crosses its fold line %s" % (tried, over[:5]))
+
+
 def _selftest_moves(raw, m, check):
     """Item 31: a seam moved as a line, links from the seam graph, corners, sleeves and bands."""
     import wardrobe as W
@@ -2077,6 +2121,7 @@ def selftest():
         return all((a >= b) if tol is None else abs(a - b) <= tol for _, a, b, tol in G.checks)
 
     _selftest_moves(raw, m, check)
+    _selftest_folds(raw, m, check)
     base = W.build_garment("vest", raw, m)
     n0 = len(base.pieces)
     # every combination of options drafts, passes its seam checks and refers only to real edges

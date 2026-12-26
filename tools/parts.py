@@ -630,7 +630,12 @@ def check(G):
     for pc in G.pieces:
         for g in getattr(pc, "part_marks", ()):
             if not g.get("seam"):
-                G.check_min("%s inside %s (mm)" % (g["name"].lower(), pc.name.lower()), Ground(pc).inside(footprint(g["part"], shown(pc, g["name"]))), PLACE_MIN)
+                c = Ground(pc).inside(footprint(g["part"], shown(pc, g["name"])))
+                G.check_min("%s inside %s (mm)" % (g["name"].lower(), pc.name.lower()), c, PLACE_MIN)
+                if c < PLACE_MIN:
+                    G.design_notes = list(G.design_notes) + ["%s on %s %s the stitching line now%s: move it or make it smaller, or it cannot be printed." % (
+                        title(g["part"]), pc.ref, "reaches" if c < 0.6 else "comes within %.0f mm of" % c,
+                        " with the bag behind it" if g["part"]["part"] in ("welt", "zip") else "")]
 
 
 def add(G, edits, mm):

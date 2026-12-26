@@ -633,6 +633,10 @@ garment" from `GARMENT_BLOCK`, so 2D and 3D tell the same story.
 the 2D ease band on every garment that has bands, and pulling in a side seam moves both the band
 and the map the same way.
 
+**Checked 2026-12-26.** The draped cloth measured round the body just below the underarm (`Drape.round_body`) against the
+drafted chest: ten garments within 3.5%, seven of them within 1.5%; waist and hip of the dress within 1.5%. The drape selftest
+keeps the check on two of them. (The sport coat is open there between its lapels.)
+
 ## 3D-15. Drape from the designer
 
 **Now item 30** of `IMPROVEMENTS.md`: the garment on the body is beside the pieces all the time, not behind a

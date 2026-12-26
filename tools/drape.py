@@ -918,7 +918,7 @@ class Drape:
                 j = next(j for j in insts if j.piece.name == corner[1] and j.mirrored == i.mirrored)
                 r = assemble3d.edge_runs(j, corner[2])[0]
                 q = np.array([assemble3d._drafted(j, p) for p in r.pts])
-                e = shapes[id(i)].cut("corner", [on_piece(i, p) for p in q], "small")
+                e = shapes[id(i)].cut("corner", _long([on_piece(i, p) for p in q], 6.0), "small")      # (its ends lie on the edges)
                 if e is None:
                     raise DrapeError("%s does not fill the corner of %s" % corner[:2])
                 s = steps(min(e.length, r.length))
@@ -966,6 +966,8 @@ class Drape:
                 s = steps(ends[0].length)                     # a cuff, buttoned
                 pairs.append((ends[0], s, ends[1], ends[1].length - s))
         pairs += sewn
+        whole = {id(r) for sh in shapes.values() for r, _, _ in sh.ring}
+        pairs = [(A, sa, B, sb) for A, sa, B, sb in pairs if id(A) in whole and id(B) in whole]      # (an edge can be cut away whole)
         arcs = {}
         for A, sa, B, sb in pairs:
             arcs.setdefault(id(A), []).extend(sa)
@@ -1095,6 +1097,13 @@ class Drape:
                     self.tri[mine] = t[:, [0, 2, 1]]
         S = [np.c_[ia + self.off[ka], ib + self.off[kb]] for ka, ia, kb, ib in self.seams]
         S = np.vstack(S)
+        # a point no triangle uses (a corner thinner than the mesh) has no weight of its own: it goes with its neighbour
+        used = np.zeros(len(self.flat), bool)
+        used[self.tri] = True
+        for v in np.where(~used)[0]:
+            k = self.piece[v]
+            near = np.where(used & (self.piece == k))[0]
+            S = np.vstack([S, [v, near[int(np.argmin(np.hypot(*(self.flat[near] - self.flat[v]).T)))]]])
         self.sew = S[S[:, 0] != S[:, 1]]
 
     def _build(self):
@@ -1190,6 +1199,7 @@ class Drape:
         self.mass = np.zeros(len(f))
         for c in range(3):
             np.add.at(self.mass, T[:, c], self.area * dens[self.piece[T[:, 0]]] / 3)
+        self.mass = np.where(self.mass > 0, self.mass, float(np.median(self.mass)))
         grain = np.array([p.grain for p in self.panels])[self.piece[E[:, 0]]]
         d = f[E[:, 1]] - f[E[:, 0]]
         rest = np.linalg.norm(d, axis=1)
@@ -1461,6 +1471,31 @@ class Drape:
         k = (self.label >= 2) & ~self.crease
         return pos + np.where(k, 2.0, 0.0)[:, None] * nor
 
+    def round_body(self, h):
+        """The length of the body's cloth (front, back, side panels; not what is folded back) round the body at height h (mm)."""
+        on = [k for k, p in enumerate(self.panels) if self.rec["pieces"][p.inst.piece.name] in ("front", "back", "side", "skirt")]
+        T = self.tri[np.isin(self.piece[self.tri[:, 0]], on) & (self.label[self.tri] == 0).all(1)]
+        X = self.pos[T]
+        a = X[:, :, 1] - h
+        cut = []
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            c = a[:, i] * a[:, j] < 0
+            t = np.where(c, a[:, i] / np.where(c, a[:, i] - a[:, j], 1.0), 0.0)
+            cut.append(np.where(c[:, None], X[:, i] + t[:, None] * (X[:, j] - X[:, i]), 0.0))
+        n = np.stack([a[:, i] * a[:, j] < 0 for i, j in ((0, 1), (1, 2), (2, 0))], 1)
+        ok = n.sum(1) == 2
+        first = n[ok].argmax(1)
+        last = 2 - n[ok][:, ::-1].argmax(1)
+        Q = np.stack(cut, 1)[ok]
+        r = np.arange(len(Q))
+        return float(np.linalg.norm(Q[r, first] - Q[r, last], axis=1).sum())
+
+    def underarm(self):
+        """Height of the lowest point of the armholes (mm)."""
+        low = [self.pos[self.off[k]:self.off[k + 1]][p.own[id(r)][1], 1].min() for k, p in enumerate(self.panels)
+               if self.rec["pieces"][p.inst.piece.name] in ("front", "back", "side") for r, _, _ in p.shape.ring if r.name == "armhole"]
+        return float(min(low)) if low else None
+
     def seam_lines(self):
         """Pairs of points along every seam, to draw."""
         out = []
@@ -1669,6 +1704,23 @@ def selftest():
         if far > 260:
             bad.append("%s has a seam %.0f mm apart before sewing: turned end for end?" % (key, far))
     check(not bad, "all %d garments mesh whole and are placed evenly round the form %s" % (len(RECIPES), "; ".join(bad)))
+    # designs that once could not be draped: an edge pulled past the centre line, an opening's end off the side piece
+    import design
+    bad = []
+    for key, pulls in (("muslin_bodice", (("BACK", "cb", (-21.0, -1.0)), ("BACK", "cb", (20.0, 0.0)))), ("shorts", (("FRONT", "side", (15.0, 6.0)), ("BACK", "side", (15.0, -8.0)))),
+                       ("jeans", (("FRONT", "side", (12.0, 0.0)), ("FRONT", "waist", (3.0, 9.0))))):
+        pcs = {p.name: p for p in W.build_garment(key, raw, m_).pieces}
+        for name, edge, d in pulls:
+            for u in (0.0, 0.5, 1.0):
+                r = max(pcs[name].edge_runs(edge), key=len)
+                at = np.asarray(r[0], float) + (np.asarray(r[-1], float) - r[0]) * u
+                cfg = copy.deepcopy(raw)
+                design.store(cfg, key, {}, [{"piece": name, "at": at.tolist(), "d": list(d), "r": 150.0, "move": "fit"}])
+                try:
+                    Drape(W.build_garment(key, cfg, m_), form)
+                except Exception as ex:                    # noqa: BLE001 - reported
+                    bad.append("%s %s.%s: %s %s" % (key, name, edge, type(ex).__name__, ex))
+    check(not bad, "reshaped at the centre back, the pocket and the waist they still go on the body %s" % "; ".join(bad[:3]))
     D = Drape(W.build_garment("tee", raw, m_), form).run(sew_time=0.8, hang_time=0.9)
     p = [q for q in D.problems() if "settled" not in q]
     check(not p, "the tee sews shut and hangs on the form: seams within %.1f mm, cloth never deeper than %.1f mm %s" % (
@@ -1678,7 +1730,7 @@ def selftest():
         fits, small = (c.result() for c in chest)
         more = [w for w in (f.result() for f in more) if w]
     check(not more, "a shirt (yoke, cuffs, its collar folded over the stand), a sport coat (side panels, two-piece sleeves, the lapel folded "
-          "back, a notched collar) and a hoodie (worn up, the face free) sew shut and hang %s" % "; ".join(more))
+          "back, a notched collar) and a hoodie (worn up, the face free) sew shut and hang, as wide round the chest as drafted %s" % "; ".join(more))
     check(not band["bad"] and abs(band["waist"] - band["cut"]) <= 5.0 and band["sides"] and abs(band["cut"] - band["pattern"]) < 1.0,
           "jeans (back yoke, darts, pocket corner): the waistband is %.0f mm round the body, cut %.0f, each half on its own leg; the darts' "
           "legs meet %s" % (band["waist"], band["cut"], band["bad"]))
@@ -1703,7 +1755,12 @@ def _drapes(key):
         D = Drape(W.build_garment(key, raw, m), Form(m)).run(sew_time=0.8, hang_time=0.9)
     except DrapeError as ex:
         return "%s: %s" % (key, ex)
-    return "; ".join("%s: %s" % (key, q) for q in [q for q in D.problems() if "settled" not in q] + _neck_faults(D))
+    bad = [q for q in D.problems() if "settled" not in q] + _neck_faults(D)
+    want = dict(D.G.finished)["chest"]
+    got = D.round_body(D.underarm() - 12.0)
+    if abs(got / want - 1) > 0.05 and not any("lapel" in p.inst.piece.edges for p in D.panels):      # (open between the lapels there)
+        bad.append("%.0f mm round below the underarm, drafted %.0f" % (got, want))
+    return "; ".join("%s: %s" % (key, q) for q in bad)
 
 
 def _neck_faults(D):
