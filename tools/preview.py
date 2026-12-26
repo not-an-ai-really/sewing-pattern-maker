@@ -245,6 +245,9 @@ class _Half:
             for kind, poly, style in extra.get(i, ()):
                 out.append((kind, [self.T(p) for p in poly], style))
         loose = {i: g["part"]["side"] for g in getattr(pc, "part_marks", ()) for i in g["buttons"]}
+        for g in getattr(pc, "part_marks", ()):
+            for i in g["holes"]:
+                {"both": both, "left": left, "right": right}[g["part"]["side"]].append(("line", [self.T(p) for p in pc.holes[i]], "ink"))
         dots = [(self.T(p), r) for i, (p, r) in enumerate(pc.buttons) if abs(self.T(p)[0]) < 30 and i not in loose]
         for i, side in loose.items():
             p, r = pc.buttons[i]

@@ -43,6 +43,7 @@ KINDS = {
     "seam": ("Zip in a seam", "SEAM ZIP", (9 * MM_PER_IN, 4 * MM_PER_IN, 24 * MM_PER_IN), (0, 0, 0)),
     "button": ("Button", "BUTTON", (15, 10, 30), (0, 0, 0)),
     "snap": ("Snap", "SNAP", (15, 10, 20), (0, 0, 0)),
+    "hole": ("Buttonhole", "BUTTONHOLE", (18, 10, 40), (0, 0, 0)),
 }
 SIDES = ("both", "left", "right")
 SEAM_ZIPS = (4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 22, 24)      # in: invisible zips in the shops
@@ -63,7 +64,7 @@ def is_part(e):
 
 
 def small(e):
-    return e["part"] in ("button", "snap")
+    return e["part"] in ("button", "snap", "hole")
 
 
 def zip_size(mm, sizes=ZIPS):
@@ -86,6 +87,8 @@ def clean(e):
         out["edge"] = str(e["edge"])
     elif not small(out):
         out["h"] = min(h1, max(h0, num(e.get("h", h))))
+    if kind == "hole":
+        out["up"] = bool(e.get("up"))
     if kind == "patch":
         out["flap"] = bool(e.get("flap"))
         if e.get("button") and out["flap"]:
@@ -101,8 +104,9 @@ def stored(e):
     out.update({k: round(e[k], 1) for k in ("w", "h") if k in e}, side=e["side"])
     if "edge" in e:
         out["edge"] = e["edge"]
-    if "flap" in e:
-        out["flap"] = e["flap"]
+    for k in ("flap", "up"):
+        if k in e:
+            out[k] = e[k]
     if e.get("button"):
         out["button"] = True
     return out
@@ -179,6 +183,9 @@ def outline(e, at=None):
     w, kind = e["w"], e["part"]
     if kind == "seam":
         return [(np.asarray(e["path"], float), "place")]
+    if kind == "hole":
+        q = np.array([[0, -w / 2], [0, w / 2]] if e.get("up") else [[-w / 2, 0], [w / 2, 0]])
+        return [(q + [x, y], "slit")]
     if small(e):
         a = np.linspace(0, 2 * math.pi, 17)
         return [(np.c_[x + w / 2 * np.cos(a), y + w / 2 * np.sin(a)], "button")]
@@ -242,9 +249,9 @@ class Ground:
                     q = np.vstack([q, g])
                 self.others.append((called.get(i, CROSSED[st]), q))
         dots = [p for i, (p, r) in enumerate(pc.buttons) if i not in own["buttons"]]
-        dots += [q for i, ab in enumerate(pc.holes) if i not in own["holes"] for q in ab]
-        if dots:
-            self.others.append(("a button", np.array(dots, float).reshape(-1, 2)))
+        for name, q in (("a button", dots), ("a buttonhole", [_dense(ab) for i, ab in enumerate(pc.holes) if i not in own["holes"]])):
+            if len(q):
+                self.others.append((name, np.vstack([np.reshape(p, (-1, 2)) for p in q]).astype(float)))
 
     def inside(self, Q):
         """How far inside the stitching line the points Q are, at the closest one (mm, < 0 outside)."""
@@ -487,7 +494,15 @@ def _draw(pc, e, shapes, name):
     own = dict(name=e["mark"], kind="place", lines=[], texts=[], buttons=[], holes=[], part=dict(e), centred=mid)
     x, y = spot(e)
     own["p0"] = np.array([x, y] if small(e) else shapes[0][0][0], float)          # where it was drawn, before anything moves it
-    if small(e):
+    if e["part"] == "hole":
+        a, b = shapes[0][0]
+        a = np.array([x0, y]) if mid and not e.get("up") else a                    # (across the fold: the half on this side)
+        own["p0"] = np.array(a, float)
+        own["holes"].append(len(pc.holes))
+        pc.holes.append((P(*a), P(*b)))
+        words = [(P(b[0] + 5, y + 4), "%s %.0f" % (name, e["w"]), 9, 0)]
+        dy = 14
+    elif small(e):
         own["buttons"].append(len(pc.buttons))
         pc.buttons.append((P(x, y), e["w"] / 2))
         words = [(P(x + e["w"] / 2 + 4, y + 4), "%s %.0f" % (name, e["w"]), 9, 0)]
@@ -526,7 +541,7 @@ def shown(pc, name):
     g = next((g for g in getattr(pc, "part_marks", ()) if g["name"] == name), None)
     if g is None:
         return None
-    now = pc.lines[g["lines"][0]][0][0] if g["lines"] else pc.buttons[g["buttons"][0]][0]
+    now = pc.lines[g["lines"][0]][0][0] if g["lines"] else pc.holes[g["holes"][0]][0] if g["holes"] else pc.buttons[g["buttons"][0]][0]
     return spot(g["part"]) + np.asarray(now, float) - g["p0"]
 
 
@@ -543,6 +558,11 @@ def _pieces(G, pc, e, mm):
     name = title(e)
     where = "%s%s" % (pc.ref, "" if e["side"] == "both" or centred(pc, e) else " (%s only)" % e["side"])
     where = ("each " if n > 1 and not pc.fold else "") + where
+    if e["part"] == "hole":
+        _insert_step(G, None, name, ["Fuse a scrap of interfacing behind the %s mark of %s if there is none, and work %s %.0f mm long where marked, through "
+                                     "all the layers. Try it on a scrap with its button first." % (e["mark"], where, "a buttonhole" if n == 1 else "the buttonholes,", w)],
+                     (), [pc])
+        return
     if small(e):
         what = "%d %s%s %.0f mm" % (n, "button" if e["part"] == "button" else "snap", "s" if n > 1 else "", w)
         G.notions = list(G.notions) + ["%s (%s)" % (what, e["mark"])]
@@ -772,7 +792,7 @@ def _everywhere(g):
                 more = [str(x) for x in assemble3d.seam_graph_problems(G) if str(x) not in known]
                 if more and j == 0:
                     bad.append("%s: %s" % (here, more[0]))
-                kinds = {"patch": "patch", "welt": "welt", "zip": "zip"}.get(kind, "button")
+                kinds = {"patch": "patch", "welt": "welt", "zip": "zip", "hole": "hole"}.get(kind, "button")
                 if not any(s.mark == e["mark"] and s.kind == kinds for s in trim3d.shapes(G)):
                     bad.append(here + ": not shown on the body")
     r = copy.deepcopy(raw)                                      # put on and taken off again: the standard pattern
@@ -885,6 +905,16 @@ def selftest():
         F_ = designer.Model(copy.deepcopy(raw), m, "tee")
         area = lambda S: 0.5 * abs(float(np.sum(S[:, 0] * np.roll(S[:, 1], -1) - np.roll(S[:, 0], -1) * S[:, 1])))
         plain_ = area(whole(F_.piece("BACK")))
+        k, _ = F_.add_part(F_.new_part("hole"), "BACK", (0.0, 300.0))
+        level = [np.round(np.array(ab), 1).tolist() for ab in F_.piece("BACK").holes]
+        F_.set_part(k, up=True)
+        kept = [clean(stored(e)) for e in F_.edits]
+        upright = [np.round(np.array(ab), 1).tolist() for ab in F_.piece("BACK").holes]
+        check(level == [[[0, 300], [9, 300]]] and upright == [[[0, 291], [0, 309]]] and kept[k]["up"] is True and kept[k]["w"] == 18
+              and any("Buttonhole" in s["title"] for s in F_.G.steps), "a buttonhole on the fold: half of it on the piece, whole when it is upright, "
+              "saved that way, with a step of its own (%s, %s)" % (level, upright))
+        F_.push()
+        F_.take_off(k)
         k, _ = F_.add_part(F_.new_part("button"), "BACK", (0.0, 420.0))
         F_.edits.append({"piece": "BACK", "at": [float(p[0]), float(p[1])], "d": [6.0, 0.0], "r": 120.0, "move": "fit"})
         F_.build()

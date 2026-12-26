@@ -3456,6 +3456,30 @@ def gui():
                          "garment it is gone, undo puts it back" % at_, len(on1_) == 1 and [a_[0] for a_ in at_] == ["FRONT", "BACK"]
                          and abs(at_[0][1][0] - 130) <= 6 and abs(at_[0][1][1] - 405) <= 6 and abs(at_[1][1][0] - 150) <= 3
                          and abs(at_[1][1][1] - 405) <= 3 and gone_ and left_ == ["FRONT"] and back_ == 2 and not M_.edits))
+            # a buttonhole, turned upright in the panel; the strip of parts goes onto two lines in a narrow window
+            k_, no_ = M_.add_part(M_.new_part("hole"), "BACK", (120.0, 300.0))
+            w_.update()
+            shown_ = bool(w_.panel.cup.winfo_manager())
+            w_.panel.vup.set(True)
+            w_.panel.part_typed()
+            hole_ = [[round(float(v_)) for v_ in q_] for ab_ in M_.piece("BACK").holes for q_ in ab_]
+            for _ in range(2):
+                w_.undo()
+            was_, fits_ = dw.geometry(), []
+            for size_ in ("1500x850", "1000x650"):
+                dw.geometry(size_)
+                for _ in range(3):
+                    root.update()
+                    time_.sleep(0.05)
+                f_ = w_.tray.frame
+                fits_.append((len(w_.tray.lines[1].pack_slaves()), all(
+                    t_.winfo_ismapped() and t_.winfo_rootx() + t_.winfo_width() <= f_.winfo_rootx() + f_.winfo_width() and
+                    t_.winfo_rooty() + t_.winfo_height() <= f_.winfo_rooty() + f_.winfo_height() for t_ in w_.tray.tiles)))
+            dw.geometry(was_)
+            root.update()
+            res_.append(("... a buttonhole on the back, turned upright: %s; every part of the strip in sight in a wide window and a narrow one "
+                         "(on its second line: %s)" % (hole_, [n_ for n_, _ in fits_]), no_ is None and shown_ and hole_ == [[120, 291], [120, 309]]
+                         and not M_.edits and all(ok_ for _, ok_ in fits_) and fits_[1][0] > 0))
             w_.tab("sketch")
             proc_ = w_.body.worker.process
             dw.destroy()

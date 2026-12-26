@@ -10,7 +10,7 @@ places them one by one so that
     * a label lies completely on ONE page (never across a join, never in the unprinted
       strip between two pages),
     * it keeps clear of the page number / header of that page and of every other label,
-    * it stays inside its piece, off its buttons, and off the piece's own lines where it can,
+    * it stays inside its piece, off its buttons and buttonholes, and off the piece's own lines where it can,
     * it shrinks (down to MIN_FS) before it gives up any of that.
 
 When a label cannot be placed inside its piece at all (tiny pieces), it goes beside the
@@ -154,8 +154,10 @@ class Layout:
             q = np.asarray(p, float) + off
             pts.append(q)
             self._boxes.append(((q[0] - r, q[1] - r, q[0] + r, q[1] + r), _corners(q, 2 * r, 2 * r, 0)))
-        for a, b in pc.holes:
+        for a, b in pc.holes:                             # nor over a buttonhole
             pts += _dense([np.asarray(a) + off, np.asarray(b) + off])
+            q = _bar(np.asarray(a) + off, np.asarray(b) + off)
+            self._boxes.append(((q[:, 0].min(), q[:, 1].min(), q[:, 0].max(), q[:, 1].max()), q))
         ctx = {}
         self.groups.append((piece_items(pc, off, ctx, self.up), MplPath(seam), np.array(pts), ctx))
 
@@ -490,13 +492,30 @@ def _core(d):
     return _corners(d["c"], *((max(w, h) * 1.35,) * 2 if d["circle"] else (w, h * 0.8)), d["rot"])
 
 
+def _bar(a, b, room=0.0):
+    """What a buttonhole covers: its line with a bar at each end."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    d = b - a
+    return _corners((a + b) / 2, np.hypot(*d) + 2 * room, 8.0 + 2 * room, -math.degrees(math.atan2(d[1], d[0])))
+
+
 def _faults(job):
-    """(pieces, labels, faults) of one garment as it is projected."""
+    """(pieces, labels, faults) of one garment as it is projected, with a buttonhole and a button put on by hand."""
     import wardrobe as W
+    import designer
+    import parts
     key, who = job
     raw, m = W.load_measurements(who)
     bad, n = [], 0
-    G = W.build_garment(key, raw, m)
+    M = designer.Model(raw, m, key)
+    host = next((p.name for p in M.G.pieces if parts.host_of(M.G, p.name)), None)
+    if host:
+        S = np.asarray(M.piece(host).seam, float)
+        for kind, dx, kw in (("hole", 0.0, {"up": True}), ("button", 45.0, {}), ("hole", -45.0, {})):
+            M.add_part(M.new_part(kind, **kw), host, (S.min(axis=0) + S.max(axis=0)) / 2 + [dx, 0.0])
+        if not M.edits:
+            bad.append("%s: no buttonhole fits on the %s" % (key, host))
+    G = M.G
     for pc in G.pieces:
         say = lambda t: bad.append("%s %s %s: %s" % (key, pc.id, pc.name, t))
         x0, x1, y0, y1 = pc.bbox
@@ -513,6 +532,8 @@ def _faults(job):
                 say("%r runs off the piece" % d["text"][:20])
             if any(_sat(b, np.asarray(p) + 0.9 * r * np.array([(1, 0), (0, 1), (-1, 0), (0, -1)])) for p, r in pc.buttons):
                 say("%r is on a button" % d["text"][:20])
+            if any(_sat(b, _bar(p, q)) for p, q in pc.holes):
+                say("%r is on a buttonhole" % d["text"][:20])
         if [d["text"] for d in D if d["circle"]] != [q[1] for q in pc.notches if q[1]]:
             say("a match letter is missing")
         if not any(d["kind"] == "id" for d in D):
@@ -547,7 +568,7 @@ def selftest():
         R = list(ex.map(_faults, [(k, os.path.join(here, ("womens" if k in women else "mens") + "_sample.json")) for k in BUILDERS]))
     bad = [b for r in R for b in r[2]]
     ok = not bad
-    print("  [%s] projected: %d pieces of %d garments, %d labels, none on another or on a button, none off its piece; every match letter "
+    print("  [%s] projected: %d pieces of %d garments, %d labels, none on another, on a button or a buttonhole, none off its piece; every match letter "
           "and name is there; notches are square to their edge and end at the cut line; grain arrows stay inside%s" % (
               "PASS" if ok else "FAIL", sum(r[0] for r in R), len(R), sum(r[1] for r in R), "" if ok else ": " + "; ".join(bad[:8])))
     print("HEADLESS " + ("PASS" if ok else "FAIL"))

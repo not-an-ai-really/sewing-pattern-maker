@@ -75,8 +75,8 @@ def _spot(M, R):
 
 def _part(M, R):
     import parts
-    kind = R.choice(["patch", "welt", "zip", "button", "snap"])
-    kw = dict(flap=R.random() < 0.5, button=R.random() < 0.5) if kind == "patch" else {}
+    kind = R.choice(["patch", "welt", "zip", "button", "snap", "hole"])
+    kw = dict(flap=R.random() < 0.5, button=R.random() < 0.5) if kind == "patch" else dict(up=R.random() < 0.5) if kind == "hole" else {}
     name, at = _spot(M, R)
     M.add_part(M.new_part(kind, side=R.choice(parts.SIDES), **kw), name, at)
     return "%s on %s" % (kind, name)

@@ -90,6 +90,8 @@ def _in_the_opening(pc, poly):
 def _added(pc, g):
     """The shapes of a part put on by hand."""
     e, worn = g["part"], None if g["part"]["side"] == "both" or g["centred"] else g["part"]["side"]
+    if g["holes"]:
+        return [Shape(pc.name, "hole", pc.holes[g["holes"][0]], worn, g["name"])]
     if g["buttons"]:
         p, r = pc.buttons[g["buttons"][0]]
         return [Shape(pc.name, "button", [p], worn, g["name"], float(r))]
@@ -220,11 +222,13 @@ def shapes(G):
             else:
                 out.append(Shape(pc.name, "slit" if st == "slit" else "stitch", q, worn, mark))
         row = [pc.buttons[i] for g in design.marks(pc) if g["name"] == "buttons" for i in g["buttons"]]
-        if pc.name == "CUFF" and pc.holes and row:            # buttoned: the underlap lies under the end with the hole
-            row = [((np.asarray(pc.holes[0][0], float) + np.asarray(pc.holes[0][1], float)) / 2, r) for _, r in row[:1]]
-        if pc.holes or len(row) > 1:
+        put_on = {i for g in added for i in g["holes"]}
+        holes = [ab for i, ab in enumerate(pc.holes) if i not in put_on]
+        if pc.name == "CUFF" and holes and row:               # buttoned: the underlap lies under the end with the hole
+            row = [((np.asarray(holes[0][0], float) + np.asarray(holes[0][1], float)) / 2, r) for _, r in row[:1]]
+        if holes or len(row) > 1:
             out += [Shape(pc.name, "button", [p], None, "buttons", float(r)) for p, r in row]
-            out += [Shape(pc.name, "hole", [a, b], None, "buttons") for a, b in pc.holes if not pc.buttons]
+            out += [Shape(pc.name, "hole", [a, b], None, "buttons") for a, b in holes if not row]
         if zipped and pc.name == "FRONT" and "cf" in pc.edges:
             run = np.asarray(max(pc.edge_runs("cf"), key=len), float)
             x_in = 1.0 if np.mean([p[0] for p in pc.seam]) > run[:, 0].mean() else -1.0

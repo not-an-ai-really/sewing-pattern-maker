@@ -36,9 +36,8 @@ What is left, none of it urgent:
 
 | | What | Item | Size |
 |---|---|---|---|
-| a | A button with its buttonhole on its own, put on by hand (the coats' fronts with snaps are done) | 32 | small |
-| c | Facings, linings and pockets as cloth in 3D (they are named beside the view) | 3D-13 g | large, little to see |
-| d | Moving the jeans' side seam at the hip leaves up to 3 mm at the yoke; the window says so | 31 | small |
+| a | Facings, linings and pockets as cloth in 3D (they are named beside the view) | 3D-13 g | large, little to see |
+| b | Moving the jeans' side seam at the hip leaves up to 3 mm at the yoke; the window says so | 31 | small |
 
 **On hold:** the Mac version, until there is feedback from Anika. The Mac disk images are from
 2026-11-29 and have none of the work since. New code keeps to what runs on a Mac too, but
@@ -965,7 +964,7 @@ together. Every design saved before this builds the same patterns (hashes).
 ## 32. Drag and drop: pockets, buttons and zips
 
 **Mostly done 2026-12-26** (`parts.py`; `Model.add_part`, `carry`, `take_off`, `closing`; `design_window.Tray`). Points
-1, 2, 4, 5 and 7 below work, for patch pockets with or without a flap, welt pockets, zip pockets, buttons and snaps.
+1, 2, 4, 5 and 7 below work, for patch pockets with or without a flap, welt pockets, zip pockets, buttons, buttonholes and snaps.
 Differences from the plan: a part is an entry in the design's `"edits"` (with `"part"`), so undo, versions, the stamp and
 Delete needed nothing new; no builder was touched, the sewing step goes in before the first one that sews its
 piece to another, found by itself; the pockets a garment comes with stay options (point 3), and one dragged off the
@@ -974,11 +973,11 @@ garment switches its option off. Checked: 5 kinds at 3 places on every body piec
 A zip goes into a side, inside leg, panel or centre back seam, notched on both pieces, 4 to 24 in long, and stays on the seam
 when that is moved. The chore jacket's front closes with buttons or a separating zip, as the vest's does.
 
-The summer jacket closes with its zip or with snaps, and both shirts have a number of front buttons (2026-12-26).
+The summer jacket, the winter coat and the work coats close with their zip or with snaps, and both shirts have a number of front buttons (2026-12-26).
 
-**Still to do.** (a) Changing how the front closes on the winter coat and the work coats (their storm flap goes with the zip).
-(b) A button with its buttonhole on its own; the flap of a pocket can have one (2026-12-26).
-(c) Moving the jeans' side
+A buttonhole is a part of its own, level or upright; the flap of a pocket can have one with its button (2026-12-26).
+
+**Still to do.** Moving the jeans' side
 seam 12 mm at the hip leaves the yoke seam 3 mm longer than its partner; the window says so (item 31).
 
 **Missing.** Since item 6 the pockets and button rows a garment has can be dragged on the flat pieces.

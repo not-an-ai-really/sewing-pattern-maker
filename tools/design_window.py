@@ -911,6 +911,8 @@ class Panel(Part):
         self.cflap = ttk.Checkbutton(self.partf, text="With a flap", variable=self.vflap, style="Design.TCheckbutton", command=self.part_typed)
         self.vbutton = tk.BooleanVar()
         self.cbutton = ttk.Checkbutton(self.partf, text="The flap closes with a button", variable=self.vbutton, style="Design.TCheckbutton", command=self.part_typed)
+        self.vup = tk.BooleanVar()
+        self.cup = ttk.Checkbutton(self.partf, text="Upright, not level", variable=self.vup, style="Design.TCheckbutton", command=self.part_typed)
         for w_ in (self.ew, self.eh):
             w_.bind("<Return>", self.part_typed)
             w_.bind("<FocusOut>", self.part_typed)
@@ -1097,6 +1099,8 @@ class Panel(Part):
         if e["part"] == "patch":
             kw["flap"] = bool(self.vflap.get())
             kw["button"] = bool(self.vbutton.get()) and kw["flap"]
+        if e["part"] == "hole":
+            kw["up"] = bool(self.vup.get())
         for key, v in (("w", self.vw), ("h", self.vh)):
             try:
                 if key in e and abs(float(v.get().replace(",", ".")) - e[key]) >= 0.5:
@@ -1133,6 +1137,8 @@ class Panel(Part):
             self.vbutton.set(bool(e.get("button")))
             self.cflap.pack(fill="x", pady=(self.S(4), 0)) if e["part"] == "patch" else self.cflap.pack_forget()
             self.cbutton.pack(fill="x", pady=(self.S(2), 0)) if e.get("flap") else self.cbutton.pack_forget()
+            self.vup.set(bool(e.get("up")))
+            self.cup.pack(fill="x", pady=(self.S(4), 0)) if e["part"] == "hole" else self.cup.pack_forget()
         for wdg in (self.edx, self.edy, self.rscale, self.b_remove):
             wdg.state(["!disabled"] if on and not (mk and wdg is self.rscale) else ["disabled"])
         if on:
@@ -1191,18 +1197,18 @@ class Panel(Part):
 class Tray(Part):
     """The strip of parts to drag onto the flat pieces or the body."""
     TILES = (("patch", "Patch pocket", {}), ("patch", "With a flap", {"flap": True}), ("welt", "Welt pocket", {}), ("zip", "Zip", {}),
-             ("button", "Button", {}), ("snap", "Snap", {}))
+             ("button", "Button", {}), ("hole", "Buttonhole", {}), ("snap", "Snap", {}))
 
     def __init__(self, w, parent):
         super().__init__(w)
         tk, C, S = self.tk, self.C, self.S
         self.frame = tk.Frame(parent, bg=C["card"], highlightthickness=1, highlightbackground=C["border"])
-        self.held, self.tiles = None, []
-        tk.Label(self.frame, text="Drag onto the garment:", bg=C["card"], fg=C["sub"], font=(UIF, 10), padx=S(10)).pack(side="left")
+        self.held, self.tiles, self.cut = None, [], None
+        self.lines = [tk.Frame(self.frame, bg=C["card"]) for _ in range(2)]
+        self.said = tk.Label(self.frame, text="Drag onto the garment:", bg=C["card"], fg=C["sub"], font=(UIF, 10), padx=S(10))
         for kind, words, kw in self.TILES:
             t = tk.Frame(self.frame, bg=C["card"], cursor="hand2", takefocus=1, highlightthickness=1, highlightbackground=C["card"],
                          highlightcolor=C["accent"])
-            t.pack(side="left", padx=S(3), pady=S(3))
             pic = tk.Canvas(t, width=S(30), height=S(30), bg=C["card"], highlightthickness=0)
             pic.pack(side="left", padx=(S(4), 0), pady=S(2))
             self.picture(pic, kind, kw)
@@ -1214,6 +1220,23 @@ class Tray(Part):
                 x.bind("<ButtonRelease-1>", lambda e: (w.now(), self.drop()))
             t.bind("<Return>", lambda e, k=kind, kw=kw: self.middle(k, kw))
             self.tiles.append(t)
+        self.flow()
+        self.frame.bind("<Configure>", lambda e: self.flow(e.width))
+
+    def flow(self, wide=None):
+        """The tiles on one line, or on two where the window is too narrow for one."""
+        all_ = [self.said] + self.tiles
+        self.frame.update_idletasks()
+        ends = np.cumsum([x.winfo_reqwidth() + (2 * self.S(3) if x is not self.said else 0) for x in all_])
+        cut = len(all_) if wide is None or ends[-1] + 2 <= wide else max(2, int(np.searchsorted(ends, wide - 2, side="right")))
+        if cut == self.cut:
+            return
+        self.cut = cut
+        for k, x in enumerate(all_):
+            x.pack_forget()
+            x.pack(in_=self.lines[k >= cut], side="left", **({} if x is self.said else dict(padx=self.S(3), pady=self.S(3))))
+        self.lines[0].pack(fill="x")
+        self.lines[1].pack(fill="x") if cut < len(all_) else self.lines[1].pack_forget()
 
     def picture(self, cv, kind, kw):
         s, ink = self.S(30) / 30.0, self.C["text"]
@@ -1229,6 +1252,10 @@ class Tray(Part):
             for x in range(4, 27, 4):
                 line(x, 11, x, 15)
                 line(x + 2, 15, x + 2, 19)
+        elif kind == "hole":
+            line(6, 15, 24, 15)
+            line(6, 11, 6, 19)
+            line(24, 11, 24, 19)
         else:
             cv.create_oval(7 * s, 7 * s, 23 * s, 23 * s, outline=ink, width=max(1, int(1.6 * s)))
             for x, y in (((12, 12), (18, 12), (12, 18), (18, 18)) if kind == "button" else ((15, 15),)):

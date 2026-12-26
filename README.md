@@ -134,11 +134,11 @@ on the person's body.
   piece or onto the body. Its outline goes with the mouse at true size, green where it fits and red
   where it does not, with the reason below; it catches on the height and edges of the pockets already
   there (Alt: free) and, near a fold, on the middle. Patch pockets (with or without a flap), welt
-  pockets, zip pockets, buttons and snaps. Drag it to move it, to another piece or from one view to the
+  pockets, zip pockets, buttons, buttonholes (level or upright) and snaps. Drag it to move it, to another piece or from one view to the
   other; pull a corner for its size, or type it in the panel; both sides, left or right only. Drag it off
   the garment (or Delete) to remove it: that also takes off a pocket the garment came with. A button
   dropped on a button row adds one, one dragged out of it takes one away; a zip or a button dropped at
-  the front opening of the vest, the chore jacket or the summer jacket changes how it closes. A zip dropped at a side, inside leg,
+  the front opening of the vest, a jacket or a coat with a zip changes how it closes. A zip dropped at a side, inside leg,
   panel or centre back seam goes into the seam: notches on both pieces, a length sold in the shops (pull its
   lower end), its step before the seam is sewn. Each part brings its pieces, its marks, a sewing step in
   the right place, its notions and seam checks.
@@ -534,6 +534,9 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-26** — buttonholes by drag and drop too, level or upright, for a button put on by hand: marked on the piece, on the
+  sketch and on the body, with a sewing step. Words and match letters now keep off buttonholes as they do off buttons, on the
+  projector and on paper (a letter lay on the one of the shirt's collar stand and on the chore jacket's front).
 - **2026-12-26** — the words and marks on projected and printed pieces. Notch ticks were drawn at a slant on long straight edges:
   right on the stitching line, but at the cut edge, where they are snipped, 4-12 mm from their place. Every tick is square to
   its edge now, on the projector, on paper and in the SVG and DXF files. **Pieces you have cut already can be used:** the stitching
