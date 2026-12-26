@@ -27,7 +27,10 @@ step "AAMA / ASTM pattern DXF read back" "$PY" tools/aama.py --selftest
 step "provenance: licences of everything bundled, the 3D sources log" "$PY" tools/provenance.py --selftest
 step "3D: every piece of fabric as cut, and the seam graph" "$PY" tools/assemble3d.py --selftest
 step "3D: the dress form" "$PY" tools/body3d.py --selftest
-step "3D: a T-shirt sewn and hung on the form" "$PY" tools/drape.py --selftest
+step "3D: every garment placed, some sewn and hung on the form" "$PY" tools/drape.py --selftest
+step "the design window's live drape" "$PY" tools/live.py --selftest
+step "the garment on the body: drawing it, and the place under the mouse" "$PY" tools/pane3d.py --selftest
+step "pockets, buttons and zips on the cloth" "$PY" tools/trim3d.py --selftest
 step "safe output: index fit/adjust, measurement gate, JPG frames, import order" "$PY" tools/safe_output_selftest.py
 step "app helpers: output options, fit merge, preview, projector geometry, start page" "$PY" tools/p2_selftest.py
 step "design options + outline edits" "$PY" tools/design.py

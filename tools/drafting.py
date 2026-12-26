@@ -92,19 +92,26 @@ def catmull(pts, n=14):
 
 
 def plen(pts):
-    return float(sum(np.hypot(*(np.asarray(pts[i + 1]) - np.asarray(pts[i])))
-                     for i in range(len(pts) - 1)))
+    """Length of a polyline. (Added up in order, so it is the same number to the last bit as adding the
+    pieces one by one, which every draft was made with.)"""
+    if len(pts) < 2:
+        return 0.0
+    a = np.asarray(pts, float)
+    d = a[1:] - a[:-1]
+    return float(np.cumsum(np.hypot(d[:, 0], d[:, 1]))[-1])
 
 
 def point_at(pts, d):
     """Point at arc distance d along a polyline (clamped)."""
-    acc = 0.0
-    for i in range(len(pts) - 1):
-        a, b = np.asarray(pts[i]), np.asarray(pts[i + 1])
-        L = float(np.hypot(*(b - a)))
-        if acc + L >= d and L > 0:
-            return a + (b - a) * (d - acc) / L
-        acc += L
+    if len(pts) > 1:
+        p = np.asarray(pts, float)
+        v = p[1:] - p[:-1]
+        L = np.hypot(v[:, 0], v[:, 1])
+        far = np.cumsum(L)
+        i = np.flatnonzero((far >= d) & (L > 0))
+        if len(i):
+            i = int(i[0])
+            return p[i] + v[i] * (d - (float(far[i - 1]) if i else 0.0)) / float(L[i])
     return np.asarray(pts[-1])
 
 

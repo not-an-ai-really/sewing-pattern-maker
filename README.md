@@ -115,9 +115,22 @@ what to buy, a cut table, cutting layouts and numbered sewing steps with diagram
 ## Designing your own version
 
 `python tools\designer.py --garment vest` (in the app: **Design a garment...** on the Make
-page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
+page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid, and beside them the garment
+on the person's body.
 
-- **The garment**: beside the board, a flat sketch of the finished garment, front and
+- **On the body**: the garment sewn on a dress form with the person's measurements, its pockets,
+  buttons and zip on it, each piece in the colour it has on the board. It takes a few seconds to be
+  sewn the first time; after that it follows every change within about half a second and settles in
+  the background. Drag beside the garment to turn it, wheel to zoom, right-drag to move; *Room*
+  shows how far the cloth is from the body, *Stretch* where it is tight, *Arms* takes the arms and
+  sleeves away so the side seams can be reached. What is not shown (collars, hoods, linings ...) is
+  named. The mouse on one side is marked on the other. An early preview: the form's depth and the
+  cloth's stretch are estimates, and a sewn muslin decides.
+- **Move a seam on the body**: pull it along the cloth and the seam moves, one piece giving what the
+  other takes, so the garment's size stays (the side seam forward, the yoke lower, the armhole
+  in); pull it away from the body to let it out, or toward it to take it in. Shift gives the other
+  of the two. Pockets and buttons can be dragged there too.
+- **Sketch and ease** (the other tab): a flat sketch of the finished garment, front and
   back, built from the pieces as they are now (`tools/preview.py`). It follows every change.
 - **Ease on the sketch**: coloured bands across the front at the chest, the waist (and the hip
   for the women's garments), across each sleeve at the upper arm, and across trousers at the
@@ -149,10 +162,12 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
 - **Outlines** (every garment): click the dashed stitching line of a piece to add a point,
   drag it (1 mm steps; arrow keys nudge). *Reach* sets how much of the seam follows, so a
   pulled point makes a fair curve. Points on a PLACE ON FOLD edge only slide along the
-  fold. Seam allowance and notches follow. Delete removes a point, Ctrl+Z undoes.
+  fold. Seam allowance and notches follow. Delete removes a point, Ctrl+Z undoes. For a seam, the
+  switch in the panel says what a pull on the board does: **Moves the seam** (across the garment, its
+  size unchanged) or **Takes in / lets out**.
 - **Matching seams move together.** The edge a moved edge is sewn to (front side seam and
-  back side seam, front edge and facing, the two inseams, shoulder and shoulder ...) gets
-  the same move on its own piece, shown with a diamond, so the seam still fits. Untick
+  back side seam, front edge and facing, the two inseams, a yoke and what hangs from it, a sleeve in
+  its armhole ...) moves on its own piece too, shown with a diamond, so the seam still fits. Untick
   "Move the matching seams too" to change one side only.
 - **Sewn-on pieces are re-drafted.** Change an armhole and the sleeve cap is made taller
   or flatter until it fits again with the same ease; change a neckline and the collar,
@@ -164,7 +179,7 @@ page) opens the pattern pieces on a drawing board, 1:1 in mm on a grid.
   itself). Placements you have not moved follow a reshaped outline near them, fading out over
   80 mm, and fold, hem and centre lines, darts and the grain arrow follow it too.
 - A red note appears when something still does not match: a placement pushed within 6 mm of
-  the stitching line, a two-piece sleeve in a changed armhole, or a lining cut on the fold
+  the stitching line, a strongly curved seam that changed length when it was moved, or a lining cut on the fold
   that cannot follow a shaped centre back (its pleat takes it up). Facings and linings
   otherwise follow the shell everywhere, also where their seams are not on its line.
 
@@ -445,7 +460,15 @@ tools/wardrobe.py          renders pieces, cutting layouts, step diagrams, bookl
 tools/paper.py             print-at-home PDFs (Letter, A4, A0, 24/36 in rolls)
 tools/labels.py            where the words go on a printed page: never across a join
 tools/design.py            design options per garment + outline edits ("design" in a person's file)
-tools/designer.py          the design window: switch details, drag outline points
+tools/designer.py          the design window's model: switch details, drag outline points, undo, versions
+tools/design_window.py     the design window: the board, the garment on the body, the sketch, the panel
+tools/pane3d.py            the garment on the body in a window: drawing, and the way back to the flat piece
+tools/live.py              the process that drapes it while it is edited
+tools/trim3d.py            pockets, buttons and zips as they show on the cloth
+tools/assemble3d.py        every piece of fabric as cut, and the graph of what is sewn to what
+tools/body3d.py            the dress form from the measurements
+tools/drape.py             the pieces meshed, sewn and hung on the form ("See in 3D")
+tools/view3d.py            the 3D page for the web browser
 tools/preview.py           flat front / back sketch of the garment, built from the pieces
 tools/export.py            SVG + DXF vector pieces
 tools/aama.py              the apparel pattern DXF (AAMA / ASTM layers) for pattern CAD and 3D programs
@@ -497,6 +520,14 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-25** — the design window shows the garment on the body beside the flat pieces (item 30): sewn
+  from the pieces as they are, following every edit, with room and stretch colours; drawn with the graphics
+  card (moderngl) or without one. Seams can be moved on either side (item 31): as a line, one piece giving
+  what the other takes, or taken in and let out. Every seam between two pieces now moves together (the trousers'
+  side seam, yokes, a sleeve in its armhole), two-piece sleeves and rib neckbands are re-drafted when their
+  opening changes, and redrafting while dragging is two to three times faster with every pattern unchanged. All
+  23 garments show in 3D, in simple form, also under *See in 3D*.
+
 - **2026-12-25** — pattern corrections. Jeans: the pocket bag that faces the scoop opening is cut to the
   scoop (it was cut straight across, 12 mm short of the edge it is sewn to), and the opening drawn on
   the side piece and the under bag follows it; a new check compares the two edges on every trouser.
@@ -504,8 +535,7 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
   shoulders in one go. Chore jacket, summer jacket, work coats, pajamas: the "STEP n to ..." labels on the
   neck edges of the facings name the piece they are sewn to. No other piece changed. 3D: the seam graph
   joins collars, hoods, facings and two-piece sleeves the right way round in every garment
-  (`IMPROVEMENTS_3D.md`, 3D-3). Planned: the garment on the body beside the flat pieces in the design
-  window, moving seams on either, pockets, buttons and zips by drag and drop (items 30-32).
+  (`IMPROVEMENTS_3D.md`, 3D-3).
 
 - **2026-12-12** — lengthen / shorten lines on skirts and the dress's skirt (item 18); the sport
   coat's chest and waist ease bands, and every waist band now matches the builder's finished

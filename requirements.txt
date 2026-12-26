@@ -6,3 +6,5 @@ matplotlib==3.10.8
 sv-ttk==2.6.1
 pypdfium2==5.6.0
 pypdf==7.2.0
+moderngl==5.13.0
+glcontext==3.3.0

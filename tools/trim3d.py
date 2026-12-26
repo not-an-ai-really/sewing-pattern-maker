@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""
+trim3d.py - pockets, flaps, buttons, buttonholes, zips and slits as they show on the outside of the
+garment, from the marks the drafts already have (IMPROVEMENTS.md, 30 and 32). They are painted on
+the cloth of the 3D view; the drape itself does not know about them.
+
+    shapes(G)            [Shape]: where, on which drafted piece, on which side as worn, and its look
+    Trim(G)              those shapes on a pane3d.Cloth: items for Pane.paint()
+
+    python tools\\trim3d.py --selftest
+"""
+import argparse
+import math
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import numpy as np
+
+import design
+
+ZIP_WIDE = 7.0             # mm, a closed zip's teeth and tape as they show
+INK = (0.13, 0.13, 0.17)
+ZIP_RGB = (0.27, 0.28, 0.32)
+BUTTON_RGB = (0.94, 0.92, 0.86)
+
+
+class Shape:
+    """kind: patch, flap, welt (filled outlines), stitch, slit, hole, zip (lines), button (a disc).
+    pts: on the drafted piece, mm. worn: "left", "right" or None for both sides. mark: the movable
+    mark it belongs to (design.marks), if any."""
+
+    def __init__(self, piece, kind, pts, worn=None, mark=None, r=0.0):
+        self.piece, self.kind, self.worn, self.mark, self.r = piece, kind, worn, mark, r
+        self.pts = np.asarray(pts, float).reshape(-1, 2)
+
+    def __repr__(self):
+        return "<%s on %s%s>" % (self.kind, self.piece, " (%s)" % self.worn if self.worn else "")
+
+
+def _left_only(pc):
+    """Boxes round the words that say a mark is for the wearer's left only."""
+    return [np.asarray(p, float) for p, txt, _, _ in pc.texts if "ONLY" in str(txt) or "(LEFT)" in str(txt)]
+
+
+def shapes(G):
+    import preview
+    out = []
+    flaps = [p for p in G.pieces if "FLAP" in p.name and "STORM" not in p.name and "top" in p.edges]
+    welts = [p for p in G.pieces if "WELT" in p.name and "top" in p.edges and any(st == "fold" for _, st in p.lines)]
+    zipped = any("separating zip" in n for n in G.notions)
+    seen = {"FRONT", "BACK", "YOKE", "TOP FRONT", "TOP BACK", "SLEEVE", "TOP SLEEVE", "UNDER SLEEVE", "CUFF", "SIDE PANEL", "PANTS FRONT",
+            "PANTS BACK", "FRONT AND BACK", "BACK YOKE"}
+    for pc in G.pieces:
+        if pc.name not in seen:
+            continue
+        only = _left_only(pc)
+        owner = {i: g["name"] for g in design.marks(pc) for i in g["lines"]}
+        parts = preview._pocket_parts(pc.lines, flaps, welts, pc.seam)
+        for i, (pts, st) in enumerate(pc.lines):
+            if st not in ("place", "pocket", "slit") or len(pts) < 2:
+                continue
+            q = np.asarray(pts, float)
+            near = 70 if len(q) > 3 and st == "pocket" else 40        # (the fly's words stand further off)
+            lo, hi = q.min(0) - near, q.max(0) + near
+            worn = "left" if any((lo <= t).all() and (t <= hi).all() for t in only) else None
+            mark = owner.get(i)
+            for kind, poly, style in parts.get(i, ()):
+                if kind == "fill":
+                    out.append(Shape(pc.name, "flap" if style == "body" else "welt", poly, worn, mark))
+            if i in parts or any(kind == "fill" and all(np.hypot(*(np.asarray(poly) - e).T).min() < 0.5 for e in (q[0], q[-1]))
+                                 for made in parts.values() for kind, poly, _ in made):
+                continue                                      # (the other long side of a welt)
+            closed = len(q) > 3 and np.hypot(*(q[0] - q[-1])) < 1.0
+            if st == "place" and closed:
+                out.append(Shape(pc.name, "patch", q[:-1], worn, mark))
+            elif st == "place" and len(q) > 3:                # a pocket that ends at the hem or the centre
+                out.append(Shape(pc.name, "patch", q, worn, mark))
+            elif st == "place":
+                out.append(Shape(pc.name, "zip", q, worn, mark))
+            else:
+                out.append(Shape(pc.name, "slit" if st == "slit" else "stitch", q, worn, mark))
+        if pc.holes or len(pc.buttons) > 1:
+            out += [Shape(pc.name, "button", [p], None, "buttons", float(r)) for p, r in pc.buttons]
+            out += [Shape(pc.name, "hole", [a, b], None, "buttons") for a, b in pc.holes if not pc.buttons]
+        if zipped and pc.name == "FRONT" and "cf" in pc.edges:
+            run = np.asarray(max(pc.edge_runs("cf"), key=len), float)
+            x_in = 1.0 if np.mean([p[0] for p in pc.seam]) > run[:, 0].mean() else -1.0
+            out.append(Shape(pc.name, "zip", run + [x_in * ZIP_WIDE / 4, 0.0], None, None, ZIP_WIDE / 2))
+    return out
+
+
+class Trim:
+    """The shapes of one garment, put on its cloth. The flat side is worked out once; the cloth may
+    move under it."""
+
+    def __init__(self, G):
+        self.shapes = shapes(G)
+        self._made = {}
+
+    def _flat(self, s):
+        import pane3d
+        if id(s) not in self._made:
+            if s.kind in ("patch", "flap", "welt"):
+                v, t = pane3d.filled(s.pts)
+                self._made[id(s)] = (v, t, pane3d.dense(s.pts, 8.0, closed=True))
+            elif s.kind == "button":
+                a = np.linspace(0, 2 * math.pi, 15)[:-1]
+                ring = s.pts[0] + s.r * np.c_[np.cos(a), np.sin(a)]
+                n = len(a)
+                self._made[id(s)] = (np.vstack([s.pts, ring]), np.array([(0, 1 + k, 1 + (k + 1) % n) for k in range(n)]), ring)
+            else:
+                self._made[id(s)] = (None, None, pane3d.dense(s.pts, 8.0))
+        return self._made[id(s)]
+
+    def items(self, cloth, colour_of, fills=True, chosen=None):
+        """For Pane.paint(). colour_of(piece name): its colour. fills False: outlines only (the colours
+        of the cloth are being read). chosen: (piece, mark) drawn brighter."""
+        import pane3d
+        out = []
+        for s in self.shapes:
+            v, t, line = self._flat(s)
+            host = np.asarray(colour_of(s.piece))
+            on = chosen == (s.piece, s.mark) and s.mark is not None
+            edge = (0.95, 0.62, 0.15) if on else tuple(host * 0.42)
+            for k, q in cloth.from_draft(s.piece, line, s.worn):
+                P, N = cloth.on_body(k, q)
+                if s.kind in ("patch", "flap", "welt", "button"):
+                    for k2, w in cloth.from_draft(s.piece, v, s.worn):
+                        if k2 == k and np.abs(w - q[:1]).max() < 1200 and self._same_half(w, q):
+                            P2, N2 = cloth.on_body(k, w)
+                            if s.kind == "button":
+                                out.append((P2 + N2 * 2.6, N2, t, BUTTON_RGB))
+                            elif fills:
+                                lift = 1.6 if s.kind == "flap" else 1.0
+                                out.append((P2 + N2 * lift, N2, t, tuple(np.clip(host * (0.86 if s.kind == "welt" else 0.93) + 0.03, 0, 1))))
+                    out.append(pane3d.ribbon(P, N, 1.2 if s.kind == "button" else 3.0 if on else 2.0, 3.0 if s.kind == "button" else 2.0, closed=True) + (
+                        INK if s.kind == "button" else edge,))
+                elif s.kind == "zip":
+                    out.append(pane3d.ribbon(P, N, s.r or ZIP_WIDE, 1.6) + (ZIP_RGB,))
+                else:
+                    out.append(pane3d.ribbon(P, N, 1.4 if s.kind == "stitch" else 2.2, 1.6) + (edge if s.kind == "stitch" else INK,))
+        return out
+
+    @staticmethod
+    def _same_half(a, b):
+        """Two sets of points of one shape on the same half of a whole piece."""
+        return np.hypot(*(a.mean(0) - b.mean(0))) < 60.0
+
+
+# ------------------------------------------------------------------ selftest
+
+def selftest():
+    import wardrobe as W
+    from garments import BUILDERS
+    fails = []
+
+    def check(ok, what):
+        print("  [%s] %s" % ("PASS" if ok else "FAIL", what))
+        if not ok:
+            fails.append(what)
+    raw, m = W.load_measurements(os.path.join(HERE, "..", "models", "measurements.json"))
+    got = {g: shapes(W.build_garment(g, raw, m)) for g in BUILDERS}
+    n = lambda g, kind, worn=0: sum(s.kind == kind and (worn == 0 or s.worn == worn) for s in got[g])
+    check(n("vest", "patch") == 2 and n("vest", "patch", "left") == 1 and n("vest", "flap") == 1 and n("vest", "zip") == 1,
+          "the vest shows its lower pocket and flap, a chest pocket on the wearer's left and the zip (%s)" % got["vest"])
+    check(n("shirt", "button") >= 7 and n("shirt", "hole") == 0 and n("shirt", "patch", "left") == 1, "the shirt its buttons and chest pocket")
+    check(n("sport_coat", "flap") == 1 and n("sport_coat", "welt", "left") == 1, "the sport coat its hip flap and a chest welt on the left (%s)" % got["sport_coat"])
+    check(n("pants", "welt") == 1 and n("pants", "stitch", "left") == 1, "the trousers a back welt and the fly's stitching on the left (%s)" % got["pants"])
+    check(n("dress", "zip") == 1 and n("hoodie", "patch") == 1 and not got["skirt"], "the dress its back zip, the hoodie its front pocket, the skirt nothing")
+    print("HEADLESS %s" % ("FAIL" if fails else "PASS"))
+    return 1 if fails else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args(argv)
+    if a.selftest:
+        return selftest()
+    ap.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

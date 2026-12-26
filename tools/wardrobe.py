@@ -1617,6 +1617,28 @@ def set_seam_allowance(G, new):
     return main
 
 
+_DRAFTS = {}
+
+
+def _draft(gname, mm):
+    """BUILDERS[gname](mm), kept: the design window redrafts the same garment with another edit at every
+    step of the mouse, and only the edits differ. Every call gives a garment of its own."""
+    import json
+    import pickle
+    key = gname + json.dumps({k: (v if k != "_design" else v["options"]) for k, v in mm.items()}, sort_keys=True, default=repr)
+    if key not in _DRAFTS:
+        G = BUILDERS[gname](mm)
+        try:
+            blob = pickle.dumps(G, protocol=pickle.HIGHEST_PROTOCOL)
+        except Exception:                                 # noqa: BLE001 - not kept, then
+            return G
+        while len(_DRAFTS) > 7:
+            del _DRAFTS[next(iter(_DRAFTS))]
+        _DRAFTS[key] = blob
+        return G
+    return pickle.loads(_DRAFTS[key])
+
+
 def build_garment(gname, raw, m, style=None, name=None):
     """Draft one garment for this person: fit style + corrections applied (fit.prepare), and
     the stamp (name, date, measurement code) set on the garment and every piece."""
@@ -1625,7 +1647,7 @@ def build_garment(gname, raw, m, style=None, name=None):
     D = design.for_garment(raw, gname)
     mm = fit.prepare(m, raw, gname, st)
     mm["_design"] = D
-    G = BUILDERS[gname](mm)
+    G = _draft(gname, mm)
     G.body = dict(m)                       # the body measured (preview.ease_bands compares with it)
     G.fit_style = st
     G.adjust = fit.adjustments(raw, gname)

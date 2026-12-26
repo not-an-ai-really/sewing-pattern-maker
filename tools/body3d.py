@@ -206,6 +206,7 @@ class Form:
         whole = _smooth_min(_smooth_min(torso, np.minimum(arm, ball), 35.0), leg, 25.0)
         mirror = lambda F: np.concatenate([F[:3:-1], F[3:]], axis=0)
         self.field, self.torso_field = mirror(whole), mirror(torso)
+        self.bare_field = mirror(_smooth_min(torso, leg, 25.0))         # the same body without arms
         assert self.field.shape == tuple(n), (self.field.shape, n)
         g = np.gradient(self.field, CELL)
         self.packed = np.stack([self.field] + [np.asarray(c, np.float32) for c in g], axis=-1).reshape(-1, 4)
@@ -248,9 +249,17 @@ class Form:
         P = max(lines, key=len) * CELL
         return _hull_length(P)
 
-    def mesh(self, step=2):
+    def mesh(self, step=2, bare=False):
         """(vertices, triangles, normals): one closed surface through the grid's zero level
-        (surface nets: a vertex per cell the skin passes through, a quad per crossed grid edge)."""
+        (surface nets: a vertex per cell the skin passes through, a quad per crossed grid edge).
+        bare: without arms, like most dress forms."""
+        if bare:
+            import copy
+            f = copy.copy(self)                          # the same form, read from the field without arms
+            f.field = self.bare_field
+            g = np.gradient(f.field, CELL)
+            f.packed = np.stack([f.field] + [np.asarray(c, np.float32) for c in g], axis=-1).reshape(-1, 4)
+            return f.mesh(step)
         F = self.field[::step, ::step, ::step]
         inside = F < 0
         cell = CELL * step

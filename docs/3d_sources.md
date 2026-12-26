@@ -6,7 +6,7 @@ commit that brings in an outside idea, library, number or file adds its line her
 commit.
 
 `python tools/provenance.py --selftest` (part of `run_selftest.bat`) reads the imports of every
-3D module that exists (`aama`, `assemble3d`, `body3d`, `view3d`, `drape`) and fails if one is
+3D module that exists (`aama`, `assemble3d`, `body3d`, `view3d`, `drape`, `live`, `pane3d`, `trim3d`) and fails if one is
 not named below, or imports a library that has no line in the Libraries table. The licence texts
 of everything the app bundles are collected from the installed packages by
 `tools/provenance.py --write THIRD_PARTY_LICENSES.txt`, which the build scripts run; the file
@@ -27,6 +27,10 @@ ships inside the .exe and the Mac app and opens from the Help page. After PyInst
 | `tools/drape.py` | 3D-7, 3D-8, 3D-11 | Meshing, placing, sewing and hanging (compliant position based dynamics). Written from scratch from the published method; no other program's code was read. | 2026-12-22 |
 | `tools/drape.py` | 3D-13 | Every garment: cutting a piece along its own drafted lines, side panels, two-piece sleeves, a layer over another (each outer point kept outside the nearest inner one, found over a grid of cells). Our own geometry. | 2026-12-25 |
 | `tools/view3d.py` | 3D-9 | One offline HTML page drawing with the browser's own WebGL 2. No 3D library. | 2026-12-22 |
+
+| `tools/live.py` | item 30 | The process that keeps the garment on the body while it is edited: which drape to make when, what is sent. Standard library processes and pipes. Its reshaping (`Drape.reshape`) moves an outline and fills the inside with the Laplace equation on the mesh, a textbook method. | 2026-12-25 |
+| `tools/pane3d.py` | item 30 | The view in the window: camera, shading (the web page's own), a z-buffer in numpy, the place under the mouse read from a second picture whose colours are places on the flat piece, a grid of cells to find a triangle. Written from scratch. | 2026-12-25 |
+| `tools/trim3d.py` | item 30, 32 | Pockets, flaps, buttons and zips painted on the cloth from the drafts' own marks. | 2026-12-25 |
 
 ## Papers and books
 
@@ -64,6 +68,8 @@ before the commit that imports it.
 | `matplotlib` | matplotlib | Matplotlib licence (PSF-style, BSD-compatible) | Paths and pictures; already used by the whole app |
 
 | `contourpy` | contourpy (comes with matplotlib) | BSD-3-Clause | The outline of a slice through the form, to measure it like a tape |
+| `moderngl` | moderngl, with glcontext | MIT, MIT | Drawing with the graphics card, off screen, for the design window; without it `pane3d.py` draws with numpy |
+| `PIL` | pillow | MIT-CMU (HPND) | The drawn picture into the window; already used by the whole app |
 
 ## Data
 

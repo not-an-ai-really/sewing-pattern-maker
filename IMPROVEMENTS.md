@@ -29,8 +29,8 @@ In this order. Each step ends with something to use, and each can be stopped aft
 | | Step | Item | Size |
 |---|---|---|---|
 | 1 | Every garment in 3D in simple form (body, sleeves, legs): **done 2026-12-25** | 3D-13, `IMPROVEMENTS_3D.md` | small for ten garments, medium for the other eight |
-| 2 | The design screen shows the flat pieces and the garment on the body, and the cloth follows an edit | 30 | large |
-| 3 | Move a seam on either one | 31 | medium |
+| 2 | The design screen shows the flat pieces and the garment on the body, and the cloth follows an edit: **done 2026-12-25** | 30 | large |
+| 3 | Move a seam on either one: **done 2026-12-25** | 31 | medium |
 | 4 | Pockets, then buttons, then zips by drag and drop, on either one | 32 | large |
 | 5 | The details in 3D: darts, waistbands, collars, hoods, cuffs | 3D-13 | large, in parts |
 
@@ -846,6 +846,14 @@ even if the rest never is.
 
 ## 30. The design screen: the flat pieces and the garment on the body, side by side
 
+**Done 2026-12-25**, as planned below, in `design_window.py` (the window in parts), `pane3d.py` (the view),
+`live.py` (its drape process) and `trim3d.py` (pockets, buttons and zips on the cloth). Differences: the finished
+measurements stay under the view, both views share the window at any width, and there is an *Arms* switch (a
+garment without sleeves is shown on a form without arms). First answers to an edit come in 0.2-0.5 s, also while
+the mouse is still moving; a garment is sewn in 3-6 s the first time (the drape needs 40% fewer steps than it took, with
+the same stretch figures); a mouse step costs 60-100 ms. Redrafting one edit takes 10-77 ms (was 10-228): `plen` in
+numpy, bit for bit the same, and the unedited draft kept. Every seam of the 145 compared builds is unchanged.
+
 **Missing.** The design window shows the flat pieces and a flat sketch. 3D is a separate page in
 the browser, made from the Make page in 10-20 s, for five garments, from the saved design.
 
@@ -898,6 +906,13 @@ passes on the fallback (GitHub's Windows machine probably has none). moderngl an
 pattern changes.
 
 ## 31. Move a seam, on the flat pieces or on the body
+
+**Done 2026-12-25** (`design.seam_links`, `followed`, `Model.is_seam`, `design_window.Body`). Every seam between two
+shapes of the 23 garments moves together, found through the 3D seam graph; a pull fades out round a corner in the
+same way on both pieces. More than planned: a sleeve in its armhole can be moved as a line too (the cap takes what
+the front gives), a two-piece sleeve is re-drafted to a changed armhole, and so are a sweatshirt's rib neckband and a
+storm flap. An edit saved before then has no `"move"` and is linked as it was. What stays: on a strongly curved
+stretch (the trousers' hip beside the pocket) the two edges change length by up to 8 mm for a 12 mm move, and a note says so.
 
 **Missing.**
 - Pulling a point on a seam takes the garment in or lets it out: the edge it is sewn to moves

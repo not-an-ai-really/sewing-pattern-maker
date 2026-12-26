@@ -23,6 +23,7 @@ is worn over another (Over).
 """
 import argparse
 import concurrent.futures
+import copy
 import json
 import math
 import multiprocessing
@@ -92,6 +93,10 @@ RECIPES = {
 
 class DrapeError(RuntimeError):
     pass
+
+
+class Stopped(Exception):
+    """Raised by a drape's tick(): this garment is not wanted any more, a newer one is waiting."""
 
 
 # ------------------------------------------------------------------ 1. mesh
@@ -248,8 +253,8 @@ def mesh_panel(shape, arcs):
     from matplotlib.path import Path
     from matplotlib.tri import Triangulation
     inst = shape.inst
-    pts, own = [], {}
-    for r, ra, rb in shape.ring:
+    pts, own, where = [], {}, []
+    for k, (r, ra, rb) in enumerate(shape.ring):
         lo, hi = min(ra, rb), max(ra, rb)
         S = [lo, hi] + [s for s in arcs.get(id(r), []) if lo - 0.5 <= s <= hi + 0.5]
         d = np.diff(r.pts, axis=0)
@@ -264,14 +269,17 @@ def mesh_panel(shape, arcs):
         if rb < ra:
             full = full[::-1]
         ids = []
-        for p in (r.point_at(s) for s in full):
+        for v in full:
+            p = r.point_at(v)
             if not pts or np.hypot(*(pts[-1] - p)) >= 0.3 * H:
                 pts.append(p)
+                where.append((k, (v - ra) / (rb - ra)))
             ids.append(len(pts) - 1)
         own.setdefault(id(r), []).append((np.array(full), np.array(ids)))
     while len(pts) > 3 and np.hypot(*(pts[-1] - pts[0])) < 0.3 * H:      # the loop closes
         last = len(pts) - 1
         pts.pop()
+        where.pop()
         for parts in own.values():
             for f, ids in parts:
                 ids[ids == last] = 0
@@ -303,7 +311,7 @@ def mesh_panel(shape, arcs):
     T, area = T[ok], area[ok]
     T[area < 0] = T[area < 0][:, ::-1]
     pn = Panel()
-    pn.inst, pn.shape, pn.xy, pn.tri, pn.own, pn.nb = inst, shape, V, T, own, nb
+    pn.inst, pn.shape, pn.xy, pn.tri, pn.own, pn.nb, pn.where, pn.fill = inst, shape, V, T, own, nb, where, None
     pn.area = float(np.abs(area).sum())
     pn.outline_area = abs(assemble3d._area(B))
     pn.grain = np.asarray(inst.grain, float)
@@ -521,10 +529,14 @@ class Springs:
     long before it resists, which is what lets it gather."""
 
     def __init__(self, pairs, rest, comp, w, push=1.0):
-        self.groups, self.push = [], push
-        for g in colour(pairs, len(w)):
-            i, j = pairs[g, 0], pairs[g, 1]
-            self.groups.append((i, j, rest[g], comp[g], w[i], w[j], g))
+        self.pairs, self.push = pairs, push
+        self.split = colour(pairs, len(w)) if len(pairs) else []
+        self.set(rest, comp, w)
+
+    def set(self, rest, comp, w):
+        """New lengths, stiffness and weights for the same springs."""
+        self.groups = [(self.pairs[g, 0], self.pairs[g, 1], rest[g], comp[g], w[self.pairs[g, 0]], w[self.pairs[g, 1]], g)
+                       for g in self.split]
 
     def solve(self, X, dt2, rest_scale=None):
         for i, j, r, c, wi, wj, g in self.groups:
@@ -655,13 +667,13 @@ class Drape:
             half = [on_piece(i, p, "b") for p in f[::-1]] + half[1:]
         return _long(half)
 
-    def _mesh(self, g):
+    def _cut(self, insts):
+        """The pieces cut to what is draped: (shapes, the pairs sewn along the cuts, the cut centre
+        lines, the casings' edges)."""
         how = self.rec["pieces"]
-        insts = self._chosen(g)
-        self.shapes = shapes = {id(i): Shape(i) for i in insts}
-        pairs, self.casing = [], []
+        shapes = {id(i): Shape(i) for i in insts}
+        pairs, casing = [], []
         steps = lambda L: np.linspace(0.0, L, max(1, int(round(L / H))) + 1)
-        twin = lambda i: next((j for j in insts if j.piece is i.piece and j.mirrored != i.mirrored), None)
         made = {}
         for i in insts:
             sh, pc, kind = shapes[id(i)], i.piece, how[i.piece.name]
@@ -670,7 +682,7 @@ class Drape:
             if fold is not None:
                 e = sh.cut("fold", fold, "low" if kind == "band" else "big")
                 if e is not None and kind != "band":
-                    self.casing.append(e)
+                    casing.append(e)
             path = centre_path(pc) if kind in ("front", "back") and not i.whole else None
             if path is not None:
                 made[id(i)] = sh.cut("centre", [on_piece(i, p) for p in path], "big")
@@ -692,6 +704,14 @@ class Drape:
                     raise DrapeError("%s does not fill the corner of %s" % corner[:2])
                 s = steps(min(e.length, r.length))
                 pairs.append((e, s * e.length / s[-1], r, s * r.length / s[-1]))
+        return shapes, pairs, made, casing
+
+    def _mesh(self, g):
+        how = self.rec["pieces"]
+        insts = self._chosen(g)
+        shapes, pairs, made, self.casing = self._cut(insts)
+        steps = lambda L: np.linspace(0.0, L, max(1, int(round(L / H))) + 1)
+        twin = lambda i: next((j for j in insts if j.piece is i.piece and j.mirrored != i.mirrored), None)
         sewn = seam_pairs(g, shapes)
         closed = {(id(A), id(B)) for A, _, B, _ in sewn} | {(id(B), id(A)) for A, _, B, _ in sewn}
         for i in insts:                                       # openings are shown closed
@@ -750,7 +770,7 @@ class Drape:
             elif kind[n] in ("leg front", "leg back"):
                 group = [p for p in at(kind[n]) if p.inst.mirrored == pn.inst.mirrored]
                 yc = max(np.asarray(q)[:, 1].min() for p in group for q in p.inst.piece.edge_runs("inseam"))
-                X[n] = place_leg(pn, group, form, kind[n][4:], sgn, yc)
+                X[n] = place_leg(pn, group, form, kind[n][4:], -sgn, yc)      # (drafted: the wearer's right front)
         for k, pn in enumerate(at("skirt")):
             X[panels.index(pn)] = place_skirt(pn, form, "front" if k == 0 else "back")
         # ---- sleeves: which arm, and which way round, from what the cap is sewn to
@@ -782,27 +802,25 @@ class Drape:
         self.tri = np.vstack([p.tri + o for p, o in zip(panels, self.off)])
         self.piece = np.concatenate([np.full(len(p.xy), k) for k, p in enumerate(panels)])
         self.start = np.vstack(X)
+        # every piece's triangles turned to face away from the body, so its outside is its outside
+        out = self.form.distance(self.start)[1]
+        T = self.tri
+        n = np.cross(self.start[T[:, 1]] - self.start[T[:, 0]], self.start[T[:, 2]] - self.start[T[:, 0]])
+        faces = (n * (out[T[:, 0]] + out[T[:, 1]] + out[T[:, 2]])).sum(1)
+        for k in range(len(panels)):
+            mine = self.piece[T[:, 0]] == k
+            if faces[mine].sum() < 0:
+                self.tri[mine] = T[mine][:, [0, 2, 1]]
         S = [np.c_[ia + self.off[ka], ib + self.off[kb]] for ka, ia, kb, ib in self.seams]
         S = np.vstack(S)
         self.sew = S[S[:, 0] != S[:, 1]]
 
     def _build(self):
-        """Weights, stretch and bending per flat point, the welded points, the belt."""
-        T, f = self.tri, self.flat
-        a, b = f[T[:, 1]] - f[T[:, 0]], f[T[:, 2]] - f[T[:, 0]]
-        self.area = 0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) * 1e-6
-        cl = []
-        for p in self.panels:
-            fab = p.inst.fabric
-            cl.append(FABRICS["rib" if fab == "rib" else self.rec["fabric"]])
-        self.cloth = cl
-        dens = np.array([c["weight"] for c in cl]) * 1e-3
-        mass = np.zeros(len(f))
-        for c in range(3):
-            np.add.at(mass, T[:, c], self.area * dens[self.piece[T[:, 0]]] / 3)
+        """What stays while the mesh does: the welded points, the springs' ends, the belt."""
+        T = self.tri
+        self.cloth = [FABRICS["rib" if p.inst.fabric == "rib" else self.rec["fabric"]] for p in self.panels]
         # welded: sewn points become one
-        rep = np.arange(len(f))
-        lab = rep.copy()
+        lab = np.arange(len(self.flat))
         while True:
             m = np.minimum(lab[self.sew[:, 0]], lab[self.sew[:, 1]])
             new = lab.copy()
@@ -812,28 +830,19 @@ class Drape:
                 break
             lab = new
         _, self.weld = np.unique(lab, return_inverse=True)
-        self.mass = mass
-        E, opp, mid = _edges(T)
-        grain = np.array([p.grain for p in self.panels])[self.piece[E[:, 0]]]
-        d = f[E[:, 1]] - f[E[:, 0]]
-        rest = np.linalg.norm(d, axis=1)
-        c2 = ((d * grain).sum(1) / rest) ** 2
-        k = np.array([[c["along"], c["across"]] for c in cl])[self.piece[E[:, 0]]]
-        stiff = 0.866 * (k[:, 0] * c2 + k[:, 1] * (1 - c2))   # springs of a triangular grid
-        self.E, self.rest, self.stiff = E, rest * 1e-3, stiff
-        # bending: the two points either side of an edge keep their flat distance
-        self.B, self.brest = opp, np.linalg.norm(f[opp[:, 0]] - f[opp[:, 1]], axis=1) * 1e-3
-        self.bstiff = np.array([c["bend"] for c in cl])[self.piece[opp[:, 0]]]
+        self.E, self.B, _ = _edges(T)
+        E = self.E
         # the belt: rest lengths along that edge drawn in to the body's girth
-        self.belted, self.floor = None, np.full(len(f), -1e9)
+        self.belted, self.floor, self.hung = None, np.full(len(self.flat), -1e9), None
+        self._measure()
         if self.rec.get("belt"):
             edge, girth = self.rec["belt"]
-            on = np.zeros(len(f), bool)
+            on = np.zeros(len(self.flat), bool)
             for p, o in zip(self.panels, self.off):
                 for r in assemble3d.edge_runs(p.inst, edge) if girth else self.casing:
                     if r.inst is p.inst and id(r) in p.own:
                         on[p.own[id(r)][1] + o] = True
-            nb = np.zeros(len(f), bool)
+            nb = np.zeros(len(self.flat), bool)
             for p, o in zip(self.panels, self.off):
                 nb[o:o + p.nb] = True
             sel = on[E[:, 0]] & on[E[:, 1]] & nb[E[:, 0]] & nb[E[:, 1]]
@@ -849,109 +858,199 @@ class Drape:
             on = np.unique(E[sel])
             self.floor[on] = self.start[on, 1] - 8.0
 
-    def run(self, sew_time=1.1, hang_time=2.6, dt=1 / 900.0):
-        """Sew, then hang. Deterministic. Raises DrapeError if it blows up."""
+    def _measure(self):
+        """What follows from the flat shape: weights, rest lengths, stiffness along the grain."""
+        T, f, E = self.tri, self.flat, self.E
+        a, b = f[T[:, 1]] - f[T[:, 0]], f[T[:, 2]] - f[T[:, 0]]
+        self.area = 0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) * 1e-6
+        dens = np.array([c["weight"] for c in self.cloth]) * 1e-3
+        self.mass = np.zeros(len(f))
+        for c in range(3):
+            np.add.at(self.mass, T[:, c], self.area * dens[self.piece[T[:, 0]]] / 3)
+        grain = np.array([p.grain for p in self.panels])[self.piece[E[:, 0]]]
+        d = f[E[:, 1]] - f[E[:, 0]]
+        rest = np.linalg.norm(d, axis=1)
+        c2 = ((d * grain).sum(1) / rest) ** 2
+        k = np.array([[c["along"], c["across"]] for c in self.cloth])[self.piece[E[:, 0]]]
+        self.rest, self.stiff = rest * 1e-3, 0.866 * (k[:, 0] * c2 + k[:, 1] * (1 - c2))   # springs of a triangular grid
+        # bending: the two points either side of an edge keep their flat distance
+        self.brest = np.linalg.norm(f[self.B[:, 0]] - f[self.B[:, 1]], axis=1) * 1e-3
+        self.bstiff = np.array([c["bend"] for c in self.cloth])[self.piece[self.B[:, 0]]]
+        if self.belted:
+            sel, _, _, want = self.belted
+            total = float(self.rest[sel].sum() * 1000)
+            self.belted = (sel, min(1.0, want / total), total, want)
+
+    def _drawn(self):
+        """Rest lengths, with the belt's edge drawn in."""
+        if not self.belted:
+            return self.rest
+        out = self.rest.copy()
+        out[self.belted[0]] *= self.belted[1]
+        return out
+
+    def _hang_up(self):
+        """The sewn garment, every sewn pair one point: its springs (made once; new lengths after a
+        reshape), weights and floor. Bending goes across the seams too, as if pressed flat."""
+        w = self.weld
+        nw = int(w.max()) + 1
+        if self.hung is None:
+            E, Bw = w[self.E], w[self.B]
+            _, opp, _ = _edges(w[self.tri])
+            key = lambda a: a.min(1) * nw + a.max(1)
+            across = opp[~np.isin(key(opp), key(Bw))]
+            across = across[across[:, 0] != across[:, 1]]
+            B = np.vstack([Bw, across])
+            self.hung = dict(ge=E[:, 0] != E[:, 1], good=B[:, 0] != B[:, 1], across=len(across), nw=nw)
+            one = np.ones(nw)
+            h = self.hung
+            h["spr"] = Springs(E[h["ge"]], np.ones(h["ge"].sum()), np.ones(h["ge"].sum()), one, push=0.02)
+            h["bend"] = Springs(B[h["good"]], np.ones(h["good"].sum()), np.ones(h["good"].sum()), one)
+            h["floor"] = np.full(nw, -1e9)
+            np.maximum.at(h["floor"], w, self.floor)
+            h["skin"] = np.full(nw, SKIN)
+            np.maximum.at(h["skin"], w, self.skin)
+            h["over"] = None if self.over is None else Over(w[self.over], np.setdiff1d(np.arange(nw), w[self.over]))
+        h = self.hung
+        h["mass"] = np.bincount(w, self.mass, nw)
+        iw = 1.0 / h["mass"]
+        h["spr"].set(self._drawn()[h["ge"]], 1.0 / self.stiff[h["ge"]], iw)
+        n = h["across"]
+        h["bend"].set(np.r_[self.brest, np.full(n, 2 * H * 0.866e-3)][h["good"]],
+                      1.0 / np.r_[self.bstiff, np.full(n, float(np.median(self.bstiff)))][h["good"]], iw)
+        return h
+
+    def _stage(self, X, V, h, seconds, gravity, drag, tag, sew=None, tick=None, rest_at=None, dt=1 / 900.0):
+        """seconds of cloth time. tick(tag, how far, X) every 30 steps; rest_at: stop once nine tenths
+        of the cloth moves slower than this (mm/s)."""
+        w, spr, bend, over = 1.0 / h["mass"], h["spr"], h["bend"], h["over"]
+        skin, floor = h["skin"], h["floor"] * 1e-3
+        steps = int(seconds / dt)
+        keep, dt2 = math.exp(-drag * dt), dt * dt
+        for s in range(steps):
+            P = X.copy()
+            V[:, 1] -= 9.81 * gravity * dt
+            V *= keep
+            sp = np.sqrt(np.einsum("ij,ij->i", V, V))
+            V *= np.minimum(1.0, 3.0 / np.maximum(sp, 1e-9))[:, None]
+            X += V * dt
+            spr.solve(X, dt2)
+            bend.solve(X, dt2)
+            if sew is not None:
+                sew.solve(X, dt2, max(0.0, 1.0 - 1.25 * (s + 1) / steps))
+            X[:, 1] = np.maximum(X[:, 1], floor)
+            d, n = self.form.distance(X * 1000)
+            pen = (skin - d) * 1e-3
+            hit = np.where(pen > 0)[0]
+            if len(hit):
+                nh, ph = n[hit], np.minimum(pen[hit], 0.004)
+                X[hit] += ph[:, None] * nh
+                mv = X[hit] - P[hit]
+                tan = mv - (mv * nh).sum(1)[:, None] * nh
+                L = np.linalg.norm(tan, axis=1)
+                X[hit] -= tan * np.minimum(1.0, 0.35 * ph / np.maximum(L, 1e-12))[:, None]
+            if over is not None:
+                if s % over.EVERY == 0:
+                    over.find(X)
+                over.solve(X, w, n)
+            V = (X - P) / dt
+            if s % 30 == 29:
+                if not np.isfinite(X).all():
+                    raise DrapeError("the cloth blew up while %s" % tag)
+                if s % 300 == 299:
+                    self.log("%s %.0f%%, cloth moving %.0f mm/s" % (tag, 100 * s / steps, 1000 * np.median(np.linalg.norm(V, axis=1))))
+                if tick:
+                    tick(tag, (s + 1) / steps, X)
+                if rest_at and 1000 * np.percentile(np.linalg.norm(V, axis=1), 90) < rest_at:
+                    break
+        return X, V
+
+    def run(self, sew_time=0.8, hang_time=1.6, tick=None):
+        """Sew, then hang. Deterministic. Raises DrapeError if it blows up. tick: see _stage."""
         t0 = time.time()
-        g = 9.81
         X = self.start * 1e-3
         d, n = self.form.distance(X * 1000)
         X = X + np.maximum(self.skin + 4 - d, 0)[:, None] * n * 1e-3
-        scale = np.ones(len(self.E))
-        if self.belted:
-            scale[self.belted[0]] = self.belted[1]
-
-        def stage(X, V, mass, skin, floor, E, rest, stiff, B, brest, bstiff, sew, T, gravity, drag, tag, over=None):
-            w = 1.0 / mass
-            spr = Springs(E, rest, 1.0 / stiff, w, push=0.02)
-            bend = Springs(B, brest, 1.0 / bstiff, w)
-            if sew is not None:
-                gap0 = np.linalg.norm(X[sew[:, 0]] - X[sew[:, 1]], axis=1)
-                seam = Springs(sew, gap0, np.full(len(sew), 1e-6), w)
-            steps = int(T / dt)
-            keep = math.exp(-drag * dt)
-            dt2 = dt * dt
-            for s in range(steps):
-                P = X.copy()
-                V[:, 1] -= g * gravity * dt
-                V *= keep
-                sp = np.sqrt(np.einsum("ij,ij->i", V, V))
-                V *= np.minimum(1.0, 3.0 / np.maximum(sp, 1e-9))[:, None]
-                X += V * dt
-                spr.solve(X, dt2)
-                bend.solve(X, dt2)
-                if sew is not None:
-                    seam.solve(X, dt2, max(0.0, 1.0 - 1.25 * (s + 1) / steps))
-                X[:, 1] = np.maximum(X[:, 1], floor * 1e-3)
-                d, n = self.form.distance(X * 1000)
-                pen = (skin - d) * 1e-3
-                hit = np.where(pen > 0)[0]
-                if len(hit):
-                    nh, ph = n[hit], np.minimum(pen[hit], 0.004)
-                    X[hit] += ph[:, None] * nh
-                    mv = X[hit] - P[hit]
-                    tan = mv - (mv * nh).sum(1)[:, None] * nh
-                    L = np.linalg.norm(tan, axis=1)
-                    X[hit] -= tan * np.minimum(1.0, 0.35 * ph / np.maximum(L, 1e-12))[:, None]
-                if over is not None:
-                    if s % over.EVERY == 0:
-                        over.find(X)
-                    over.solve(X, w, n)
-                V = (X - P) / dt
-                if s % 300 == 0:
-                    if not np.isfinite(X).all():
-                        raise DrapeError("the cloth blew up while %s" % tag)
-                    self.log("%s %.0f%%, cloth moving %.0f mm/s" % (tag, 100 * s / steps, 1000 * np.median(
-                        np.linalg.norm(V, axis=1))))
-            return X, V
-
-        rest_of = lambda who, n: np.setdiff1d(np.arange(n), who)
-        lay = None if self.over is None else Over(self.over, rest_of(self.over, len(X)))
-        X, V = stage(X, np.zeros_like(X), self.mass, self.skin, self.floor, self.E, self.rest * scale, self.stiff, self.B, self.brest,
-                     self.bstiff, self.sew, sew_time, 0.05, 6.0, "sewing", lay)
+        w = 1.0 / self.mass
+        loose = dict(mass=self.mass, skin=self.skin, floor=self.floor,
+                     spr=Springs(self.E, self._drawn(), 1.0 / self.stiff, w, push=0.02),
+                     bend=Springs(self.B, self.brest, 1.0 / self.bstiff, w),
+                     over=None if self.over is None else Over(self.over, np.setdiff1d(np.arange(len(X)), self.over)))
+        gap0 = np.linalg.norm(X[self.sew[:, 0]] - X[self.sew[:, 1]], axis=1)
+        X, V = self._stage(X, np.zeros_like(X), loose, sew_time, 0.05, 6.0, "sewing",
+                           Springs(self.sew, gap0, np.full(len(self.sew), 1e-6), w), tick)
         self.open_seams = 1000 * np.linalg.norm(X[self.sew[:, 0]] - X[self.sew[:, 1]], axis=1)
-        w = self.weld
-        nw = w.max() + 1
-        M = np.bincount(w, self.mass, nw)
-        floor = np.full(nw, -1e9)
-        np.maximum.at(floor, w, self.floor)
-        skin = np.full(nw, SKIN)
-        np.maximum.at(skin, w, self.skin)
-        merge = lambda A: np.stack([np.bincount(w, self.mass * A[:, c], nw) / M for c in range(3)], 1)
-        X, V = merge(X), merge(V) * 0
-        E = w[self.E]
-        # bending across the seams too, as if pressed flat
-        T = w[self.tri]
-        _, opp, mid = _edges(T)
-        p = X[opp]
-        key = lambda a: a.min(1) * nw + a.max(1)
-        inner = np.isin(key(opp), key(w[self.B]))
-        m = X[mid].mean(1)
-        so, sm = opp[~inner], m[~inner]
-        flat = np.full(len(so), 2 * H * 0.866e-3)
-        ok = so[:, 0] != so[:, 1]
-        B = np.vstack([w[self.B], so[ok]])
-        good = B[:, 0] != B[:, 1]
-        brest = np.r_[self.brest, flat[ok]][good]
-        bst = np.r_[self.bstiff, np.full(ok.sum(), float(np.median(self.bstiff)))][good]
-        ge = E[:, 0] != E[:, 1]
-        if lay is not None:
-            lay = Over(w[self.over], rest_of(w[self.over], nw))
-        X, V = stage(X, V, M, skin, floor, E[ge], (self.rest * scale)[ge], self.stiff[ge], B[good], brest, bst, None, hang_time * 0.6,
-                     1.0, 1.5, "hanging", lay)
-        X, V = stage(X, V, M, skin, floor, E[ge], (self.rest * scale)[ge], self.stiff[ge], B[good], brest, bst, None, hang_time * 0.4,
-                     1.0, 5.0, "settling", lay)
-        self.speed = 1000 * float(np.percentile(np.linalg.norm(V, axis=1), 90))
-        self.welded = X * 1000
-        self.pos = self.welded[w]
-        self.gap = self.form.distance(self.pos)[0]
-        self._strain()
+        h = self._hang_up()
+        X = np.stack([np.bincount(self.weld, self.mass * X[:, c], h["nw"]) / h["mass"] for c in range(3)], 1)
+        X, V = self._stage(X, np.zeros_like(X), h, hang_time * 0.6, 1.0, 1.5, "hanging", tick=tick)
+        X, V = self._stage(X, V, h, hang_time * 0.4, 1.0, 5.0, "settling", tick=tick)
+        self._done(X, V)
         self.seconds = time.time() - t0
         return self
 
-    def _strain(self):
+    def _done(self, X, V):
+        self.speed = 1000 * float(np.percentile(np.linalg.norm(V, axis=1), 90))
+        self.welded = X * 1000
+        self.pos = self.welded[self.weld]
+        self.gap = self.form.distance(self.pos)[0]
+        self._strain()
+
+    def twin(self):
+        """A copy to reshape and settle, leaving this one as it hangs."""
+        t = copy.copy(self)
+        t.panels = [copy.copy(p) for p in self.panels]
+        if self.hung is not None:
+            t.hung = dict(self.hung, **{k: copy.copy(self.hung[k]) for k in ("spr", "bend", "over")})
+        return t
+
+    # ---- an edit, on the cloth that hangs already
+    def reshape(self, G):
+        """This drape for the garment redrafted (an outline moved, some more ease), on the same mesh:
+        every outline point at its place on the new outline, the inside carried along smoothly.
+        Raises DrapeError when it is not made of the same pieces, or the mesh would fold: then it
+        has to be draped anew."""
+        if G.key != self.G.key:
+            raise DrapeError("another garment")
+        new = {i.id: i for i in assemble3d.instances(G)}
+        insts = [new.get(p.inst.id) for p in self.panels]
+        if any(i is None or i.piece.name != p.inst.piece.name for i, p in zip(insts, self.panels)):
+            raise DrapeError("other pieces")
+        shapes = self._cut(insts)[0]
+        flats = []
+        for pn, i in zip(self.panels, insts):
+            ring = shapes[id(i)].ring
+            if [r.name for r, _, _ in ring] != [r.name for r, _, _ in pn.shape.ring]:
+                raise DrapeError("%s has other edges" % i.piece.name)
+            move = np.array([ring[k][0].point_at(ring[k][1] + u * (ring[k][2] - ring[k][1])) for k, u in pn.where]) - pn.xy[:pn.nb]
+            if pn.fill is None:                               # how every inner point follows the outline (Laplace)
+                N, E = len(pn.xy), _edges(pn.tri)[0]
+                K = np.zeros((N, N))
+                K[E[:, 0], E[:, 1]] = K[E[:, 1], E[:, 0]] = -1.0
+                K[np.arange(N), np.arange(N)] = -K.sum(1)
+                pn.fill = np.linalg.solve(K[pn.nb:, pn.nb:], -K[pn.nb:, :pn.nb])
+            xy = pn.xy + np.vstack([move, pn.fill @ move])
+            side = lambda q: (q[pn.tri[:, 1]] - q[pn.tri[:, 0]], q[pn.tri[:, 2]] - q[pn.tri[:, 0]])
+            twice = lambda e: e[0][:, 0] * e[1][:, 1] - e[0][:, 1] * e[1][:, 0]
+            if (twice(side(xy)) < 0.12 * twice(side(pn.xy))).any():
+                raise DrapeError("%s would fold" % i.piece.name)
+            flats.append(xy)
+        for pn, i, xy in zip(self.panels, insts, flats):
+            pn.inst, pn.shape, pn.xy, pn.grain = i, shapes[id(i)], xy, np.asarray(i.grain, float)
+        self.G, self.flat = G, np.vstack(flats)
+        self._measure()
+        return self
+
+    def settle(self, seconds=0.5, drag=5.0, tick=None, rest_at=None):
+        """Let the hung cloth go on from where it is (after reshape)."""
+        h = self._hang_up()
+        X, V = self._stage(self.welded * 1e-3, np.zeros_like(self.welded), h, seconds, 1.0, drag, "settling", tick=tick, rest_at=rest_at)
+        self._done(X, V)
+        return self
+
+    def _strain(self, pos=None):
         """Per triangle: how much the cloth is stretched in its most stretched direction, and
         the average of that round each point."""
-        T, f, X = self.tri, self.flat, self.pos
+        T, f, X = self.tri, self.flat, self.pos if pos is None else pos
         A = np.stack([f[T[:, 1]] - f[T[:, 0]], f[T[:, 2]] - f[T[:, 0]]], 2)
         D = np.stack([X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]]], 2)
         F = D @ np.linalg.inv(A)
@@ -964,15 +1063,15 @@ class Drape:
             np.add.at(den, T[:, c], self.area)
         self.stretch = num / np.maximum(den, 1e-12)
 
-    def normals(self):
-        T = self.weld[self.tri]
-        X = self.welded
+    def normals(self, welded=None, loose=None):
+        """The cloth's outward direction at every flat point. loose: before it is sewn together."""
+        w = np.arange(len(self.flat)) if loose is not None else self.weld
+        X = loose if loose is not None else self.welded if welded is None else welded
+        T = w[self.tri]
         n = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
-        N = np.zeros_like(X)
-        for c in range(3):
-            np.add.at(N, T[:, c], n)
+        N = np.stack([np.bincount(T.ravel(), np.repeat(n[:, c], 3), len(X)) for c in range(3)], 1)
         N /= np.maximum(np.linalg.norm(N, axis=1), 1e-9)[:, None]
-        return N[self.weld]
+        return N[w]
 
     def seam_lines(self):
         """Pairs of points along every seam, to draw."""
@@ -1005,7 +1104,6 @@ class Drape:
 def drape_garment(job):
     """(garment, measurements file) -> what the viewer needs. Runs in its own process."""
     key, path, label = job
-    os.environ.setdefault("OMP_NUM_THREADS", "1")
     import wardrobe as W
     raw, m = W.load_measurements(path)
     form = Form(m)
@@ -1038,9 +1136,12 @@ def _try(job):
 def drape_all(jobs, workers=None, progress=None, stopped=None):
     """Every job, in processes of their own. progress(done, total) after each; stopped() True
     ends the work within half a second and returns None."""
+    from live import one_thread
     n = min(len(jobs), workers or max(1, (os.cpu_count() or 2) // 3))
     out = {}
-    with multiprocessing.Pool(n) as pool:                  # (leaving the block ends its processes)
+    with one_thread():
+        pool = multiprocessing.Pool(n)
+    with pool:                  # (leaving the block ends its processes)
         wait = {k: pool.apply_async(_try, (job,)) for k, job in enumerate(jobs)}
         while wait:
             if stopped and stopped():
@@ -1173,7 +1274,8 @@ def selftest():
     p = [q for q in D.problems() if "settled" not in q]
     check(not p, "the tee sews shut and hangs on the form: seams within %.1f mm, cloth never deeper than %.1f mm %s" % (
         D.open_seams.max(), max(0.0, -D.gap.min()), "; ".join(p)))
-    with concurrent.futures.ProcessPoolExecutor(5) as ex:
+    from live import one_thread
+    with one_thread(), concurrent.futures.ProcessPoolExecutor(5) as ex:
         more = ex.map(_drapes, ("shirt", "jeans", "sport_coat"))
         fits, small = ex.map(_too_small, (0.0, 200.0))
     more = [w for w in more if w]

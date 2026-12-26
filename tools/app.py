@@ -2328,6 +2328,7 @@ def gui():
                 root, person_path(person.get()), sel[0] if sel else "vest",
                 garments=[(k, t) for k, t, _, _ in ALL_GARMENTS], dark=dark, name=person.get(),
                 save=_write_json, scale=kdpi, printed=printed_manifest,
+                prefs=settings.setdefault("design_window", {}), on_closed=lambda: save_settings(settings),
                 on_saved=lambda k: (paint_versions(), status.configure(text="Design of the %s saved for %s." % (
                     GLABEL[k].lower(), person.get()))))
         except Exception as ex:
@@ -3379,6 +3380,51 @@ def gui():
                          len(cw_.winfo_children()) >= 3))
             cw_.destroy()
             dw.destroy()
+            step_("design window: the garment on the body")
+            # the flat pieces and the garment on the body side by side (IMPROVEMENTS.md 30, 31): it is sewn while
+            # the window is open, a seam pulled on the body moves both pieces, closing ends its process
+            import time as time_
+            import types
+            import numpy as np_
+            kept_ = {}
+            dw = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda p_, d_: None, prefs=kept_)
+            w_, t0_ = dw.window, time_.time()
+            pane_, M_ = w_.body.pane, dw.model
+            while time_.time() - t0_ < 60 and not (pane_.cloth is not None and pane_.cloth.state == "settled") and not w_.body.failed:
+                root.update()
+                time_.sleep(0.01)
+            took_ = time_.time() - t0_
+            pane_.set_arms(False)
+            pane_.look("Side")
+            pane_.draw()
+            run_ = np_.array(max(M_.piece("FRONT").edge_runs("side"), key=len))
+            spots_ = [(pane_.cloth.on_body(k_, h_)[0][0], k_) for u_ in (0.4, 0.5, 0.6)
+                      for k_, h_ in pane_.cloth.from_draft("FRONT", [run_[0] + (run_[-1] - run_[0]) * u_])]
+            wh_ = pane_.cv.winfo_width(), pane_.cv.winfo_height()
+            seen_ = [xy_[0] for xy_, z_ in (pane_.cam.project(X_, *wh_) for X_, _ in spots_) if pane_.seen(xy_[0, 0], xy_[0, 1], z_[0])]
+            ev_ = lambda x_, y_: types.SimpleNamespace(x=int(x_), y=int(y_), state=0, delta=0, num=0)
+            got_, moved_ = None, {}
+            if seen_:
+                x_, y_ = seen_[len(seen_) // 2]
+                pane_._press(ev_(x_, y_))
+                got_ = w_.body.grab and (w_.body.grab["edge"], w_.body.grab["seam"])
+                for i_ in range(1, 7):
+                    pane_._drag(ev_(x_ + 6 * i_, y_))
+                    root.update()
+                pane_._release(ev_(x_ + 36, y_))
+                moved_ = {e_["piece"]: round(float(np_.hypot(*e_["d"])), 1) for e_ in M_.edits + M_.G.design_linked}
+            n_ = len(M_.edits)
+            w_.undo()
+            res_.append(("the design window: the T-shirt sewn on the body beside its pieces (%.0f s, %s), its side seam pulled there: %s "
+                         "%s, one step to undo" % (took_, pane_.r.name, got_, moved_),
+                         got_ == ("side", True) and set(moved_) == {"FRONT", "BACK"} and min(moved_.values()) > 4 and
+                         max(moved_.values()) - min(moved_.values()) < 1.0 and n_ == 1 and not M_.edits and M_.notes == []))
+            w_.tab("sketch")
+            proc_ = w_.body.worker.process
+            dw.destroy()
+            root.update()
+            res_.append(("... closing it ends its process and remembers how it was (%s)" % kept_, not proc_.is_alive() and kept_.get("view") == "sketch"
+                         and 0.15 < kept_.get("split", 0) < 0.85))
             step_("shrinkage and saved fabrics")
             # shrinkage and saved fabrics on the Make page (IMPROVEMENTS.md 26)
             sq_ = square_test()

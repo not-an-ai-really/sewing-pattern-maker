@@ -46,6 +46,12 @@ link       (default on; "link": false turns it off) everything that has to follo
              the fold cannot follow the shell across its fold; its pleat takes that up and a
              note says so.
            Not followed, and reported instead: two-piece sleeves.
+move       (IMPROVEMENTS.md, 31) what a pull on a seam does, saved with each edit made since
+           2026-12-25: "fit" takes the garment in or lets it out (both sides of the seam move out
+           or in); "line" moves the seam across the garment, one piece giving what the other takes,
+           so the garment's size stays. These edits follow the 3D seam graph (seam_links): every seam,
+           stretch by stretch, also where a step lists more than two edges (the trousers' side
+           seam, a yoke). An edit without "move" was saved before and is linked as it was then.
 marks      what is drawn INSIDE a piece moves too (marks()):
            * a placement (pocket placement, pocket mouth, slit: lines that touch, with the
              words inside or right beside them) or a piece's row of buttons and buttonholes
@@ -259,6 +265,8 @@ def clean_edits(edits):
             if n > MAX_MOVE:
                 d = [d[0] * MAX_MOVE / n, d[1] * MAX_MOVE / n]
             out.append({"piece": str(e["piece"]), "at": at, "d": d, "r": r})
+            if e.get("move") in ("fit", "line"):
+                out[-1]["move"] = e["move"]
         except (KeyError, TypeError, ValueError, IndexError):
             continue
     return out
@@ -366,8 +374,8 @@ def store(cfg, garment, options, edits, link=True, version=CURRENT):
         if edits:
             d["edits"] = [
                 dict(e, d=[round(x, 1) for x in e["d"]]) if is_mark(e) else
-                dict(piece=e["piece"], at=[round(x, 1) for x in e["at"]],
-                     d=[round(x, 1) for x in e["d"]], r=round(e["r"], 1))
+                dict({"piece": e["piece"], "at": [round(x, 1) for x in e["at"]],
+                      "d": [round(x, 1) for x in e["d"]], "r": round(e["r"], 1)}, **({"move": e["move"]} if "move" in e else {}))
                 for e in edits]
             if not link:
                 d["link"] = False
@@ -516,7 +524,7 @@ def displacement(pc, edits):
             stale.append(e)
             continue
         arc = np.abs(cum[:n] - cum[i0])
-        arc = np.minimum(arc, total - arc)
+        arc = np.minimum(arc, total - arc) + e.get("tail", 0.0)       # (tail: the pull is that far off, round a corner)
         w = np.where(arc < e["r"], 0.5 * (1 + np.cos(np.pi * arc / e["r"])), 0.0)
         disp += w[:, None] * np.array(e["d"])[None, :]
     for i in range(n):
@@ -805,6 +813,10 @@ def _same_line(pa, ea, pb, eb):
 
 def layer_pairs(G):
     """[((piece, edge), (piece, edge))]: the same edge in two layers (see seam_pairs, 2.)."""
+    return _kept("layers", G, lambda: _layer_pairs(G))
+
+
+def _layer_pairs(G):
     sewn = {(pc.name, e) for st in G.steps for grp in st["sew"] for pc, e in grp}
     out = []
     for i, pa in enumerate(G.pieces):
@@ -936,14 +948,18 @@ def facing_twins(G):
     return sorted(out)
 
 
-def _sync_facings(G, table, user):
+POCKET_TWINS = [("POCKET SIDE PIECE", "FRONT"), ("POCKET BAG UNDER", "POCKET SIDE PIECE"), ("POCKET BAG UNDER", "FRONT"),
+                ("POCKET BAG FACING", "FRONT")]        # drawn on the front's own side and waist lines
+
+
+def _sync_facings(G, table, user, more=()):
     """Points of a facing drawn on its shell's outline (within 1 mm, same edge name) move
     exactly as the shell's do there, also where the facing's edge is only part of the
     shell's (a facing's shoulder is the neck end of the front's): the piece moved by hand
     gives its move to the other, else the shell gives. _sync_layers does this only for whole
     edges drawn on the very same line."""
     names = {pc.name: pc for pc in G.pieces}
-    for fn, sn in facing_twins(G):
+    for fn, sn in facing_twins(G) + [t for t in more if t[0] in names and t[1] in names]:
         if fn in user and sn not in user:
             src, dst = fn, sn
         elif sn in user and fn in user:
@@ -972,7 +988,9 @@ def _sync_facings(G, table, user):
             k = int(np.argmin(d))
             if d[k] <= 1.0:
                 j = js[k]
-                dd[i] = (1 - t[k]) * sd_[j] + t[k] * sd_[(j + 1) % m_]
+                move = (1 - t[k]) * sd_[j] + t[k] * sd_[(j + 1) % m_]
+                if (fn, sn) not in more or np.abs(move).max() > 1e-9:       # (two pieces share a bag's side)
+                    dd[i] = move
 
 
 def _sync_linings(G, table, user):
@@ -1031,6 +1049,10 @@ def seam_pairs(G):
     2. The same edge in another layer: two pieces with an edge of the same name drawn on the
        very same line (front and front facing neck, back and back lining armhole, sleeve
        and sleeve lining ...)."""
+    return {k: list(v) for k, v in _kept("pairs", G, lambda: _seam_pairs(G)).items()}
+
+
+def _seam_pairs(G):
     names = {pc.name: pc for pc in G.pieces}
     out = {}
     sewn = {(pc.name, e) for st in G.steps for grp in st["sew"] for pc, e in grp}
@@ -1226,13 +1248,195 @@ def linked_edits(G, edits):
     return out
 
 
-def attached_seams(G, L):
+class Link:
+    """One stretch of a seam: arcs `a` of run `ka` of `edge` on `piece`, and the arcs `b` of run `kb` of
+    `oedge` on `other` they are sewn to (matched, a rising). same: the two are one line drawn in
+    two layers (a front and its facing). cap: a sleeve in its armhole, which follows only when the seam
+    moves as a line; let out or taken in, the sleeve is re-drafted to fit instead."""
+
+    def __init__(self, piece, edge, ka, a, other, oedge, kb, b, same=False, shell=True, cap=False):
+        o = np.argsort(a)
+        self.piece, self.edge, self.ka, self.a = piece, edge, ka, np.asarray(a, float)[o]
+        self.other, self.oedge, self.kb, self.b = other, oedge, kb, np.asarray(b, float)[o]
+        self.same, self.shell, self.cap = same, shell, cap
+
+    def __repr__(self):
+        return "<%s.%s %.0f..%.0f -- %s.%s %.0f..%.0f>" % (self.piece, self.edge, self.a[0], self.a[-1], self.other, self.oedge, self.b[0], self.b[-1])
+
+
+_KEPT = {}
+
+
+def _kept(what, G, make):
+    """make(), kept for as long as the garment's outlines are the ones it was made for."""
+    key = (what, G.key, tuple((pc.name, len(pc.seam), hash(np.asarray(pc.seam, float).tobytes()), hash(tuple(pc.edges))) for pc in G.pieces),
+           sum(len(s["sew"]) for s in G.steps))
+    if key not in _KEPT:
+        while len(_KEPT) > 40:
+            del _KEPT[next(iter(_KEPT))]
+        _KEPT[key] = make()
+    return _KEPT[key]
+
+
+def seam_links(G):
+    """{(piece, edge): [Link]}: everything the edge moves with, from the 3D seam graph (assemble3d):
+    every seam between two pieces, stretch by stretch, except where a piece is sewn ON to several
+    others and re-drafted to fit (attached_seams); and the same line drawn in another layer.
+    Kept for the draft it was made for; a garment with edits keeps the links it was moved by."""
+    if getattr(G, "design_links", None) is not None:
+        return G.design_links
+    return _kept("links", G, lambda: _seam_links(G))
+
+
+def _seam_links(G):
+    import assemble3d
+    from drafting import plen
+    names = {pc.name: pc for pc in G.pieces}
+    out, seen = {}, set()
+
+    def add(L):
+        k = (L.piece, L.edge, L.ka, round(L.a[0]), round(L.a[-1]), L.other, L.oedge, L.kb, round(L.b[0]), round(L.b[-1]))
+        if k not in seen and L.a[-1] - L.a[0] > 5.0:
+            seen.add(k)
+            out.setdefault((L.piece, L.edge), []).append(L)
+    for (pa, ea), (pb, eb) in layer_pairs(G):
+        ra, rb = (max(names[n].edge_runs(e), key=plen) for n, e in ((pa, ea), (pb, eb)))
+        ka, kb = (next(i for i, r in enumerate(names[n].edge_runs(e)) if plen(r) == plen(q)) for n, e, q in ((pa, ea, ra), (pb, eb, rb)))
+        La, Lb = plen(ra), plen(rb)
+        turned = math.hypot(*(ra[0] - rb[0])) > math.hypot(*(ra[0] - rb[-1]))
+        b = [Lb, 0.0] if turned else [0.0, Lb]
+        add(Link(pa, ea, ka, [0.0, La], pb, eb, kb, b, same=True))
+        add(Link(pb, eb, kb, b, pa, ea, ka, [0.0, La], same=True))
+    lens = {(pc.name, e): pc.edge_len(e) for pc in G.pieces for e in pc.edge_names()}
+    on = set()
+    for att, oth, _, _ in attached_seams(G, lens, True):
+        on |= {(att, x) for x in oth} | {(x, att) for x in oth}
+    lined = lambda pc: {c[0] for c in pc.cuts} <= {"lining"}
+    for sm in assemble3d.seam_graph(G).seams:
+        A, B = sm.sides
+        pa, pb = A.run.inst.piece, B.run.inst.piece
+        ea, eb = (pa.name, A.run.name), (pb.name, B.run.name)
+        cap = "cap" in (ea[1], eb[1])
+        if pa is pb or ((ea, eb) in on and not cap) or not (BODY_EDGES & set(pa.edges) and BODY_EDGES & set(pb.edges)):
+            continue                          # (a collar is re-drafted to its neckline, a band or cuff stays straight)
+        u = sorted({0.0, A.length} | {A.length * k / 4 for k in (1, 2, 3)} | {float(p[0]) for p in sm.points})
+        v = np.interp(u, [p[0] for p in sm.points], [p[1] for p in sm.points])
+        got = []
+        for side, pc, ws in ((A, pa, u), (B, pb, v)):
+            hits = [_on_run(pc, side.run.name, _where_drafted(side.run.inst, side.at(w))) for w in ws]
+            k = max(set(h[0] for h in hits), key=[h[0] for h in hits].count)
+            got.append((k, [(h[2] if h[0] == k and h[3] < 2.0 else None) for h in hits]))
+        ok = [i for i in range(len(u)) if got[0][1][i] is not None and got[1][1][i] is not None]
+        if len(ok) < 2:
+            continue
+        a, b = [got[0][1][i] for i in ok], [got[1][1][i] for i in ok]
+        if max(a) - min(a) < 5 or max(b) - min(b) < 5:
+            continue
+        shell = not lined(pa) and not lined(pb)
+        add(Link(ea[0], ea[1], got[0][0], a, eb[0], eb[1], got[1][0], b, shell=shell, cap=cap))
+        add(Link(eb[0], eb[1], got[1][0], b, ea[0], ea[1], got[0][0], a, shell=shell, cap=cap))
+    return out
+
+
+def _where_drafted(inst, p):
+    """A point of an instance on the piece as drafted: a mirrored copy turned back, the second half of
+    a whole piece folded over."""
+    import assemble3d
+    if inst.whole:
+        a, b = (np.asarray(q, float) for q in inst.piece.fold[0])
+        n = np.array([-(b - a)[1], (b - a)[0]])
+        own = float((np.mean(np.asarray(inst.piece.seam, float), axis=0) - a) @ n)
+        return p if float((np.asarray(p, float) - a) @ n) * own >= 0 else assemble3d._reflect([p], a, b)[0]
+    if inst.mirrored:
+        x = inst.outline[:, 0]
+        return np.array([x.min() + x.max() - p[0], p[1]])
+    return np.asarray(p, float)
+
+
+def followed(G, edits):
+    """linked_edits for the edits that say how they move (see move, above): the points that go with each,
+    on every edge its edge is sewn to (seam_links), found through the seam's own match points."""
+    from drafting import plen, point_at
+    names, links, arcs, out = {pc.name: pc for pc in G.pieces}, seam_links(G), {}, []
+    arc = lambda pc: arcs.setdefault(pc.name, _Arc(pc))
+    for src, e0 in edits:
+        if e0["piece"] not in names:
+            continue
+        line = e0.get("move") == "line"
+        made, queue = [(e0["piece"], np.array(e0["at"]))], [dict(e0)]
+        while queue:
+            e = queue.pop(0)
+            pc, at, d = names[e["piece"]], np.array(e["at"], float), np.array(e["d"], float)
+            here, near = [], []
+            for (pn, edge), ls in links.items():
+                if pn != pc.name:
+                    continue
+                for L in ls:
+                    if L.cap and not (line and L.shell):
+                        continue                      # (re-drafted to fit: refit_attached; a lining's sleeve follows its shell)
+                    run = pc.edge_runs(edge)[L.ka]
+                    hit = _on_run_k(run, at)
+                    if hit[1] < 1.0 and L.a[0] - 0.5 <= hit[0] <= L.a[-1] + 0.5:
+                        here.append((L, run, hit[0]))
+                        continue
+                    A = arc(pc)
+                    a0, end = min((A.gap(A.pos(at), A.pos(point_at(run, L.a[i])))[0], i) for i in (0, -1))
+                    if a0 + e.get("tail", 0.0) < 0.95 * e["r"]:
+                        near.append((L, run, a0, end))
+            for L, run, s in here:                   # (s: the arc along this edge)
+                orun = names[L.other].edge_runs(L.oedge)[L.kb]
+                so = float(np.interp(s, L.a, L.b))
+                at2 = point_at(orun, so)
+                way = 1.0 if L.b[-1] >= L.b[0] else -1.0
+                tA, nA = _frame(pc, run, s, plen(run))
+                tB, nB = _frame(names[L.other], orun, so, plen(orun))
+                _follow_to(e, L, at2, d, tA, nA, way * tB, nB, line, made, queue, out, src, e.get("tail", 0.0))
+            for L, run, a0, end in sorted(near, key=lambda q: q[2]):
+                # the seam starts (or ends) a0 round the corner: what the pull still does there, its
+                # partner's end does too, and it goes on fading from there on both pieces
+                orun = names[L.other].edge_runs(L.oedge)[L.kb]
+                tA, nA = _frame(pc, run, float(L.a[end]), plen(run))
+                tB, nB = _frame(names[L.other], orun, float(L.b[end]), plen(orun))
+                way = 1.0 if L.b[-1] >= L.b[0] else -1.0
+                _follow_to(e, L, point_at(orun, L.b[end]), d, tA, nA, way * tB, nB, line, made, queue, out, src, a0 + e.get("tail", 0.0))
+    return out
+
+
+def _on_run_k(run, p):
+    """(arc, distance) of p's foot on one run."""
+    q = np.asarray(run, float)
+    a, ab = q[:-1], q[1:] - q[:-1]
+    L2 = np.maximum((ab * ab).sum(1), 1e-12)
+    t = np.clip(((p - a) * ab).sum(1) / L2, 0, 1)
+    d = np.hypot(*(a + ab * t[:, None] - p).T)
+    i = int(np.argmin(d))
+    cum = np.concatenate([[0.0], np.cumsum(np.sqrt(L2))])
+    return float(cum[i] + t[i] * (cum[i + 1] - cum[i])), float(d[i])
+
+
+def _follow_to(e, L, at2, d, tA, nA, tB, nB, line, made, queue, out, src, tail):
+    """One point on the other side of a link, unless a point already moves that stretch."""
+    if any(n == L.other and math.hypot(*(at2 - q)) < 0.5 * e["r"] for n, q in made):
+        return
+    if L.same:
+        d2 = d
+    else:                                    # along the seam stays along it; outward stays outward when the
+        turn = -1.0 if line and L.shell else 1.0      # garment is let out, and turns inward when the line moves
+        d2 = tB * float(d @ tA) + turn * nB * float(d @ nA)
+    e2 = {"piece": L.other, "at": [float(at2[0]), float(at2[1])], "d": [float(d2[0]), float(d2[1])], "r": e["r"], "from": src, "tail": float(tail)}
+    made.append((L.other, at2))
+    out.append(e2)
+    queue.append(e2)
+
+
+def attached_seams(G, L, wide=False):
     """Seams of three or more edges where ONE piece is sewn on to several others: a sleeve
     cap into the front + back armhole, a collar / neckband / hood onto the neckline, a
     waistband onto the front + back waist. L = {(piece, edge): drafted length}.
     -> [(attached (piece, edge), [the edges it is sewn to], step number, 'add' | 'ratio')]
     'add': the drafted difference is ease and is kept (sleeve cap = armhole + 10);
-    'ratio': the drafted proportion is kept (a T-shirt neckband = 85% of the neckline)."""
+    'ratio': the drafted proportion is kept (a T-shirt neckband = 85% of the neckline).
+    wide: also a rib band of 80% or less (a sweatshirt's; edits with "move" only, see above)."""
     from drafting import plen
     names = {pc.name: pc for pc in G.pieces}
 
@@ -1254,7 +1458,7 @@ def attached_seams(G, L):
                 oth = [x for x in mem if x != k]
                 tot = sum(L[x] for x in oth)
                 r = abs(once(k) - tot) / max(once(k), 1.0)
-                if r < 0.2 and (best is None or r < best[0]):
+                if r < (0.35 if wide and "BAND" in k[0] else 0.2) and (best is None or r < best[0]):
                     best = (r, k, oth)
             if best:
                 out.append((best[1], best[2], st["n"], "add" if best[0] < 0.08 else "ratio"))
@@ -1318,10 +1522,11 @@ def _refit(pc, edge, target=None, k=None):
     return k
 
 
-def refit_attached(G, before, pairs, layers=()):
+def refit_attached(G, before, pairs, layers=(), wide=False, slack=0.5):
     """After the outlines moved: every sewn-on piece (attached_seams) whose seam no longer
     fits is re-shaped to the new length, and what is sewn to IT one to one follows (the
-    collar on a re-fitted collar stand; the other waistband half). -> info lines."""
+    collar on a re-fitted collar stand; the other waistband half). slack: how much more or less ease (mm)
+    a sleeve cap may have before it is re-drafted. -> info lines."""
     names = {pc.name: pc for pc in G.pieces}
     L = lambda k: names[k[0]].edge_len(k[1])
     info, done = [], set()
@@ -1362,7 +1567,7 @@ def refit_attached(G, before, pairs, layers=()):
                 if e is not None and _refit(twin, e, k=k) is not None:
                     info.append("%s re-drafted the same way" % twin.ref)
 
-    seams = attached_seams(G, before)
+    seams = attached_seams(G, before, wide)
     inner = lambda oth: sum(("LINING" in x[0]) or ("FACING" in x[0]) for x in oth)
     for att, oth, n, mode in seams:
         pc = names[att[0]]
@@ -1373,7 +1578,7 @@ def refit_attached(G, before, pairs, layers=()):
             continue
         tot0, tot1 = sum(before[x] for x in oth), sum(L(x) for x in oth)
         target = before[att] + (tot1 - tot0) if mode == "add" else before[att] * tot1 / max(tot0, 1e-9)
-        if abs(target - L(att)) < 0.5:
+        if abs(target - L(att)) < (slack if att[1] == "cap" else 0.5):
             continue
         l0 = {x: pc.edge_len(x) for x in pc.edge_names()}
         k = _refit(pc, att[1], target=target)
@@ -1388,6 +1593,103 @@ def refit_attached(G, before, pairs, layers=()):
                 done.add(tw[0])
                 info.append("%s re-drafted the same way" % names[tw[0]].ref)
         follow(pc, l0, k)
+    return info
+
+
+def _length_now(pc, run0, a0, a1):
+    """How long the stretch from arc a0 to a1 of a drafted run is on the piece as it is now (its outline
+    points keep their order: seam0 as drafted, seam now)."""
+    from drafting import point_at
+    if not hasattr(pc, "seam0") or len(pc.seam0) != len(pc.seam):
+        return abs(a1 - a0)
+    S0, S1 = np.asarray(pc.seam0, float), np.asarray(pc.seam, float)
+    A, AB = S0, np.roll(S0, -1, axis=0) - S0
+    L2 = np.maximum((AB * AB).sum(1), 1e-12)
+    cum = np.concatenate([[0.0], np.cumsum(np.hypot(*(np.roll(S1, -1, axis=0) - S1).T))])
+
+    def pos(p):
+        t = np.clip(((p - A) * AB).sum(1) / L2, 0, 1)
+        i = int(np.argmin(np.hypot(*(A + AB * t[:, None] - p).T)))
+        return cum[i] + t[i] * (cum[i + 1] - cum[i])
+    # a little inside each end, so a corner is not taken for its neighbour's
+    e = min(0.2, abs(a1 - a0) / 10)
+    x, y, m = (pos(point_at(run0, a)) for a in (a0 + math.copysign(e, a1 - a0), a1 - math.copysign(e, a1 - a0), (a0 + a1) / 2))
+    way = abs(y - x)
+    return way if min(x, y) <= m <= max(x, y) else cum[-1] - way
+
+
+def seam_fit(G, links, runs0):
+    """[(Link, how much longer its first side has become against the other)] over every seam of links.
+    runs0: {(piece, edge): its runs as drafted}."""
+    names, out, seen = {pc.name: pc for pc in G.pieces}, [], set()
+    for ls in links.values():
+        for L in ls:
+            if L.same or L.cap or (L.other, L.oedge, L.piece, L.edge, round(L.b.min())) in seen:
+                continue
+            seen.add((L.piece, L.edge, L.other, L.oedge, round(L.a.min())))
+            a = _length_now(names[L.piece], runs0[(L.piece, L.edge)][L.ka], L.a[0], L.a[-1]) - (L.a[-1] - L.a[0])
+            b = _length_now(names[L.other], runs0[(L.other, L.oedge)][L.kb], L.b[0], L.b[-1]) - abs(L.b[-1] - L.b[0])
+            out.append((L, a - b))
+    return out
+
+
+def refit_two_piece(G, before):
+    """A top and an under sleeve whose armhole changed: both caps are made taller or flatter by the same
+    factor until together they are as much longer (or shorter) as the armhole. -> info lines."""
+    from drafting import plen
+    names = {pc.name: pc for pc in G.pieces}
+    info = []
+    for st in G.steps:
+        for grp in st["sew"]:
+            mem = list(dict.fromkeys((pc.name, e) for pc, e in grp))
+            caps, holes = [k for k in mem if k[1] == "cap"], [k for k in mem if k[1] == "armhole"]
+            if len(caps) != 2 or not holes:
+                continue
+            L = lambda ks: sum(names[n].edge_len(e) for n, e in ks)
+            want = sum(before[k] for k in caps) + L(holes) - sum(before[k] for k in holes)
+            if abs(want - L(caps)) < 0.5:
+                continue
+            pcs = [names[n] for n, _ in caps]
+            runs = [max(pc.edge_runs("cap"), key=plen) for pc in pcs]
+            y0 = min(q[1] for r in runs for q in r)
+            ch = max(q[1] for r in runs for q in (r[0], r[-1]))
+            sl = max(q[1] for pc in pcs for r in pc.edge_runs("hem") for q in r)
+
+            def fn(k):
+                return lambda q: np.array([q[0], y0 + k * (q[1] - y0) if q[1] <= ch else
+                                           q[1] + (k - 1) * (ch - y0) * max(0.0, sl - q[1]) / (sl - ch)])
+            length = lambda k: sum(plen([fn(k)(np.asarray(q, float)) for q in r]) for r in runs)
+            lo, hi = 0.5, 2.0
+            if not length(lo) <= want <= length(hi):
+                continue
+            for _ in range(40):
+                k = (lo + hi) / 2
+                lo, hi = (k, hi) if length(k) < want else (lo, k)
+            for pc in pcs:
+                if not hasattr(pc, "seam0"):
+                    pc.seam0 = [np.array(q) for q in pc.seam]
+                pc.transform(fn(k))
+                pc.refitted = True
+            info.append("%s caps re-drafted to %.0f mm together (were %.0f) to fit the armhole (step %d)" % (
+                " + ".join(pc.ref for pc in pcs), L(caps), sum(before[k_] for k_ in caps), st["n"]))
+    return info
+
+
+def refit_strips(G, before):
+    """A strip sewn along one body edge (a storm flap on the centre front) keeps its difference to it."""
+    names, info = {pc.name: pc for pc in G.pieces}, []
+    for st in G.steps:
+        for grp in st["sew"]:
+            mem = list(dict.fromkeys((pc.name, e) for pc, e in grp))
+            if len(mem) != 2:
+                continue
+            for a, b in (mem, mem[::-1]):
+                pc, d = names[a[0]], names[b[0]].edge_len(b[1]) - before[b]
+                if "STORM FLAP" not in a[0] or abs(d) < 1.0 or getattr(pc, "refitted", False):
+                    continue
+                l0 = pc.edge_len(a[1])
+                if _refit(pc, a[1], target=l0 + d) is not None:
+                    info.append("%s re-drafted to %.0f mm (was %.0f) to fit %s" % (pc.ref, pc.edge_len(a[1]), l0, names[b[0]].ref))
     return info
 
 
@@ -1407,7 +1709,15 @@ def apply_edits(G, edits, link=True):
     edits = [e for e in edits if not is_mark(e)]
     pairs = seam_pairs(G) if link else {}
     layers = layer_pairs(G) if link else []
-    G.design_linked = linked_edits(G, edits) if link else []
+    new = [(i, e) for i, e in enumerate(edits) if "move" in e]
+    G.design_linked = []
+    if link:
+        old = [dict(e, r=0.0) if "move" in e else e for e in edits]          # (kept in the list: "from" is a place in it)
+        G.design_linked = [e for e in linked_edits(G, old) if "move" not in edits[e["from"]]] + (followed(G, new) if new else [])
+        if new:                                                  # the notes below know these seams too
+            pairs = {k: list(v) for k, v in pairs.items()}
+            for k, ls in seam_links(G).items():
+                pairs.setdefault(k, []).extend((L.other, L.oedge) for L in ls if not L.cap and (L.other, L.oedge) not in pairs.get(k, []))
     edits = edits + G.design_linked
     notes, info = [], []
     # what is drawn inside each piece, as drafted: the marks keep these names and indices
@@ -1432,6 +1742,9 @@ def apply_edits(G, edits, link=True):
         if name not in names:
             notes.append("A moved mark on %s was skipped: this design has no such piece." % name)
     before = {(pc.name, e): pc.edge_len(e) for pc in G.pieces for e in pc.edge_names()}
+    runs0 = {k: [np.array(r) for r in names[k[0]].edge_runs(k[1])] for k in seam_links(G)} if new and link else {}
+    known = seam_links(G) if new and link else {}
+    G.design_links = seam_links(G) if link else {}
     table = {}
     for name, es in by_piece.items():
         pc = names.get(name)
@@ -1449,7 +1762,7 @@ def apply_edits(G, edits, link=True):
     if link:
         user = {e["piece"] for e in edits if "from" not in e}
         _sync_layers(G, table, user, layers)
-        _sync_facings(G, table, user)
+        _sync_facings(G, table, user, POCKET_TWINS if new else ())
         notes += _sync_linings(G, table, user)
     for name, (orig, disp) in table.items():
         pc = names[name]
@@ -1483,7 +1796,10 @@ def apply_edits(G, edits, link=True):
                 info.append("moved by hand: %s on %s (%+.0f, %+.0f mm%s)" % (
                     e["mark"], pc.ref, e["d"][0], e["d"][1],
                     {"first": ", first one", "last": ", last one"}.get(e.get("end"), "")))
-    refit = refit_attached(G, before, pairs, layers) if link else []
+    slack = 3.5 if any(e["move"] == "line" for _, e in new) else 0.5         # (a cap that took over what the armhole gave)
+    refit = refit_attached(G, before, pairs, layers, wide=bool(new), slack=slack) if link else []
+    if link and new:
+        refit += refit_two_piece(G, before) + refit_strips(G, before)
     for pc in G.pieces:
         for g in groups.get(pc.name, []):
             k = (pc.name, g["name"])
@@ -1509,7 +1825,8 @@ def apply_edits(G, edits, link=True):
                 info.append("%s %s: %.0f mm (drafted %.0f)" % (pc.ref, e, after[(pc.name, e)],
                                                                before[(pc.name, e)]))
     ref = lambda k: "%s %s" % (names[k[0]].ref, k[1])
-    tol = lambda *ks: max(2.0, 0.006 * max(after[k] for k in ks))    # more than eases in unnoticed
+    tol = lambda *ks: max(2.0, slack + 0.5 if any(k[1] == "cap" for k in ks) and slack > 1 else 0.0,
+                          0.006 * max(after[k] for k in ks))    # more than eases in unnoticed
     # seams: two edges sewn together must still differ by what they were drafted to differ (ease)
     seen = set()
     for st in G.steps:
@@ -1530,7 +1847,7 @@ def apply_edits(G, edits, link=True):
                              "match, or ease the difference in." % (
                                  ref(hi), after[hi], abs(off), ref(lo), after[lo], st["n"]))
     # a piece sewn on to several edges: does it still fit them?
-    for att, oth, n, mode in attached_seams(G, before):
+    for att, oth, n, mode in attached_seams(G, before, bool(new)):
         if att not in changed and not any(k in changed for k in oth):
             continue
         tot0, tot1 = sum(before[x] for x in oth), sum(after[x] for x in oth)
@@ -1544,7 +1861,7 @@ def apply_edits(G, edits, link=True):
                              "" if link else " because 'move the matching seams too' is off"))
     # other seams of three or more edges (two-piece sleeve caps ...): say so unless every
     # changed edge has a partner that changed with it
-    fitted = {tuple(sorted([a] + o)) for a, o, _, _ in attached_seams(G, before)}
+    fitted = {tuple(sorted([a] + o)) for a, o, _, _ in attached_seams(G, before, bool(new))}
     for st in G.steps:
         for grp in st["sew"]:
             mem = list(dict.fromkeys((pc.name, e) for pc, e in grp))
@@ -1552,6 +1869,16 @@ def apply_edits(G, edits, link=True):
             if len(mem) < 3 or key in seen or key in fitted:
                 continue
             seen.add(key)
+            caps = [k for k in mem if k[1] == "cap"]
+            if new and link and len(caps) == 2:                  # a two-piece sleeve in its armhole
+                holes = [k for k in mem if k not in caps]
+                off = sum(after[k] - before[k] for k in caps) - sum(after[k] - before[k] for k in holes)
+                if abs(off) >= tol(*caps):
+                    notes.append("%s are together %.0f mm too %s for the armhole (step %d): they could not be re-drafted "
+                                 "automatically." % (" + ".join(ref(k) for k in caps), abs(off), "long" if off > 0 else "short", st["n"]))
+                continue
+            if known and all(k in known for k in mem if k in changed):
+                continue                                         # judged stretch by stretch below
             ch = [k for k in mem if k in changed and not any(
                 abs((after[k] - before[k]) - (after[q] - before[q])) < 2.0 for q in pairs.get(k, []))]
             if ch:
@@ -1560,6 +1887,13 @@ def apply_edits(G, edits, link=True):
                                  " and ".join(ref(k) for k in ch),
                                  ", ".join("%+.0f mm" % (after[k] - before[k]) for k in ch), st["n"],
                                  ", ".join(ref(k) for k in mem if k not in ch) or "itself"))
+    pairs_said = {frozenset(k) for k in seen if len(k) == 2}
+    for L, off in seam_fit(G, known, runs0):
+        a, b = (L.piece, L.edge), (L.other, L.oedge)
+        if abs(off) >= tol(a, b) and frozenset((a, b)) not in pairs_said:
+            hi, lo = (a, b) if off > 0 else (b, a)
+            notes.append("%s is now %.0f mm longer against %s than it was drafted, where they are sewn together. Move one "
+                         "of them to match, or ease the difference in." % (ref(hi), abs(off), ref(lo)))
     if G.design_linked:
         moved = list(dict.fromkeys(names[e["piece"]].ref for e in G.design_linked if e["piece"] in names))
         info.insert(0, "moved along with your points, so the seams still fit: " + ", ".join(moved))
@@ -1584,6 +1918,100 @@ def seam_points(pc):
     return out
 
 
+def _selftest_moves(raw, m, check):
+    """Item 31: a seam moved as a line, links from the seam graph, corners, sleeves and bands."""
+    import wardrobe as W
+    from drafting import plen, point_at
+    from garments import BUILDERS
+
+    def build(g, edits):
+        r = copy.deepcopy(raw)
+        store(r, g, {}, edits)
+        return W.build_garment(g, r, m)
+
+    def pull(G, name, edge, mm, move, r=150.0, at=0.5):
+        pc = next(p for p in G.pieces if p.name == name)
+        run = max(pc.edge_runs(edge), key=plen)
+        s = at * plen(run)
+        q, n = point_at(run, s), _frame(pc, run, s, plen(run))[1]
+        return {"piece": name, "at": [float(v) for v in q], "d": [float(v) for v in n * mm], "r": r, "move": move}, q
+
+    def half(G, name, y):
+        S = np.array(next(p for p in G.pieces if p.name == name).seam)
+        S = np.vstack([S, S[:1]])
+        xs = [a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) for a, b in zip(S, S[1:]) if (a[1] - y) * (b[1] - y) < 0]
+        return max(xs) - min(xs)
+    G0 = W.build_garment("tee", raw, m)
+    e, q = pull(G0, "FRONT", "side", -20.0, "line")
+    G = build("tee", [e])
+    y = q[1] + 0.3
+    f, b = half(G, "FRONT", y) - half(G0, "FRONT", y), half(G, "BACK", y) - half(G0, "BACK", y)
+    girth = [2 * (half(X, "FRONT", y + d) + half(X, "BACK", y + d)) for d in (-90, 0, 90) for X in (G0, G)]
+    check(abs(f + 20) < 0.5 and abs(b - 20) < 0.5 and all(abs(girth[k] - girth[k + 1]) < 1.5 for k in (0, 2, 4)) and not G.design_notes,
+          "a side seam moved 20 mm forward: the front gives %.1f mm, the back takes %.1f, the girth stays within %.1f of %.0f mm" % (
+              -f, b, max(abs(girth[k] - girth[k + 1]) for k in (0, 2, 4)), girth[3]))
+    e["move"] = "fit"
+    G = build("tee", [e])
+    f, b = half(G, "FRONT", y) - half(G0, "FRONT", y), half(G, "BACK", y) - half(G0, "BACK", y)
+    check(abs(f + 20) < 0.5 and abs(b + 20) < 0.5, "the same pull taken in instead: %.1f and %.1f mm" % (f, b))
+    # trousers: one side seam over front, pocket side piece and back
+    G0 = W.build_garment("pants", raw, m)
+    e, q = pull(G0, "FRONT", "side", 15.0, "fit")
+    G = build("pants", [e])
+    old = build("pants", [{k: v for k, v in e.items() if k != "move"}])
+    w = lambda X, n: half(X, n, q[1] + 0.3)
+    check(abs(w(G, "BACK") - w(G0, "BACK") - 15) < 0.6 and abs(w(old, "BACK") - w(G0, "BACK")) < 1e-6 and not G.design_notes,
+          "the trousers' side seam let out on the front moves the back too (%.1f mm); an edit saved before is linked as it was" % (
+              w(G, "BACK") - w(G0, "BACK")))
+    e, q = pull(G0, "POCKET SIDE PIECE", "side", 10.0, "fit", r=90.0)
+    G = build("pants", [e])
+    moved = {n for n in ("FRONT", "BACK", "POCKET SIDE PIECE", "POCKET BAG UNDER") if any(p.name == n and getattr(p, "edited", False) for p in G.pieces)}
+    check({"BACK", "POCKET SIDE PIECE", "POCKET BAG UNDER"} <= moved, "let out beside the pocket, the side piece, the bag behind it and the back move (%s)" % sorted(moved))
+    # an armhole moved into the front: the sleeve's cap takes what the front gives, still fitting
+    G0 = W.build_garment("shirt", raw, m)
+    G = build("shirt", [pull(G0, "FRONT", "armhole", -20.0, "line", r=90.0)[0]])
+
+    went = {e["piece"]: float(np.hypot(*e["d"])) for e in G.design_linked}
+    sl = next(p for p in G.pieces if p.name == "SLEEVE")
+    at = next(np.array(e["at"]) for e in G.design_linked if e["piece"] == "SLEEVE")
+    i = int(np.argmin(np.hypot(*(np.array(sl.seam0) - at).T)))
+    took = float(np.hypot(*(np.asarray(sl.seam[i]) - np.asarray(sl.seam0[i]))))
+    L = lambda X, n, ed: next(p for p in X.pieces if p.name == n).edge_len(ed)
+    ease = [L(X, "SLEEVE", "cap") - sum(L(X, n, "armhole") for n in ("FRONT", "BACK", "YOKE")) for X in (G0, G)]
+    check(abs(went.get("SLEEVE", 0) - 20) < 0.1 and abs(took - 20) < 6 and abs(ease[0] - ease[1]) < 3.6 and not G.design_notes,
+          "an armhole moved 20 mm into the front: the sleeve's cap comes out %.0f mm there, its ease goes from %.0f to %.0f mm" % (
+              took, ease[0], ease[1]))
+    # every seam of every garment: between two shapes there is a link, or the piece is re-drafted to fit
+    import assemble3d
+    loose = []
+    for g in BUILDERS:
+        X = W.build_garment(g, raw, m)
+        L = seam_links(X)
+        lens = {(p.name, ed): p.edge_len(ed) for p in X.pieces for ed in p.edge_names()}
+        fitted = {k for a, o, _, _ in attached_seams(X, lens, True) for k in [a] + o}
+        for s in assemble3d.seam_graph(X).seams:
+            a, b = ((sd.run.inst.piece, sd.run.name) for sd in s.sides)
+            if a[0] is b[0] or not (BODY_EDGES & set(a[0].edges) and BODY_EDGES & set(b[0].edges)) or min(s.lengths()) < 25:
+                continue
+            ka, kb = (a[0].name, a[1]), (b[0].name, b[1])
+            if not (ka in fitted and kb in fitted and "cap" not in (a[1], b[1])) and not any((l.other, l.oedge) == kb for l in L.get(ka, [])):
+                loose.append("%s %s.%s -- %s.%s" % ((g,) + ka + kb))
+    check(not loose, "every seam between two shapes of the 23 garments moves together %s" % sorted(set(loose))[:4])
+    # a two-piece sleeve and a rib neckband are re-drafted to what they are sewn to
+    G0 = W.build_garment("sport_coat", raw, m)
+    G = build("sport_coat", [pull(G0, "BACK", "armhole", -12.0, "fit", r=70.0)[0]])
+    L = lambda X, n, ed: next(p for p in X.pieces if p.name == n).edge_len(ed)
+    cap = lambda X: L(X, "TOP SLEEVE", "cap") + L(X, "UNDER SLEEVE", "cap")
+    hole = lambda X: L(X, "BACK", "armhole") + L(X, "FRONT", "armhole") + L(X, "SIDE PANEL", "armhole")
+    check(abs(hole(G) - hole(G0)) > 1 and abs((cap(G) - cap(G0)) - (hole(G) - hole(G0))) < 1.0 and not G.design_notes,
+          "a deeper armhole on the sport coat (%+.1f mm) re-drafts both sleeve pieces' caps (%+.1f)" % (hole(G) - hole(G0), cap(G) - cap(G0)))
+    G0 = W.build_garment("sweatshirt", raw, m)
+    G = build("sweatshirt", [pull(G0, "FRONT", "neck", -15.0, "fit", r=80.0)[0]])
+    r0, r1 = (L(X, "NECKBAND", "long edge") / 2 / (L(X, "FRONT", "neck") + L(X, "BACK", "neck")) for X in (G0, G))
+    check(abs(r0 - r1) < 0.005 and L(G, "FRONT", "neck") > L(G0, "FRONT", "neck") + 3 and not G.design_notes,
+          "a wider neckline on the sweatshirt re-drafts its rib band (%.0f%% of it, as before)" % (100 * r1))
+
+
 def selftest():
     import os
     import sys
@@ -1601,6 +2029,7 @@ def selftest():
     def checks_pass(G):
         return all((a >= b) if tol is None else abs(a - b) <= tol for _, a, b, tol in G.checks)
 
+    _selftest_moves(raw, m, check)
     base = W.build_garment("vest", raw, m)
     n0 = len(base.pieces)
     # every combination of options drafts, passes its seam checks and refers only to real edges
