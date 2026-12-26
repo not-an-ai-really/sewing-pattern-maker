@@ -197,7 +197,7 @@ def hline_inside(poly, y, x0, x1):
     n = len(poly)
     for i in range(n):
         a, b = poly[i], poly[(i + 1) % n]
-        if (a[1] - y) * (b[1] - y) < 0:
+        if (a[1] <= y) != (b[1] <= y):                        # (a corner exactly at y counts once)
             xs.append(a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]))
     xs.sort()
     lo, hi = min(x0, x1), max(x0, x1)

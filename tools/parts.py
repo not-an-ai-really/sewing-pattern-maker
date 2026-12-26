@@ -10,7 +10,8 @@ stamp like any other edit:
 
 `at` is the middle of its top edge (a button: its centre) on the piece as drafted; `mark` is its name
 on the pattern. A part follows a reshaped outline as the garment's own marks do. side: both, left or
-right as worn; a pocket over the fold sits in the middle and is one pocket.
+right as worn; a pocket over the fold sits in the middle and is one pocket. A zip in a seam ("part":
+"seam", "edge": "side") has `at` at its upper end and goes `w` mm down the seam.
 
     add(G, edits, mm)        draft every part of a design into the garment: marks, pieces, a sewing
                              step before its piece is sewn to another, notions, seam checks
@@ -39,10 +40,15 @@ KINDS = {
     "patch": ("Patch pocket", "POCKET", (130, 60, 300), (150, 60, 320)),
     "welt": ("Welt pocket", "WELT POCKET", (150, 90, 200), (170, 90, 240)),
     "zip": ("Zip pocket", "ZIP POCKET", (6 * MM_PER_IN, ZIPS[0] * MM_PER_IN, ZIPS[-1] * MM_PER_IN), (170, 90, 240)),
+    "seam": ("Zip in a seam", "SEAM ZIP", (9 * MM_PER_IN, 4 * MM_PER_IN, 24 * MM_PER_IN), (0, 0, 0)),
     "button": ("Button", "BUTTON", (15, 10, 30), (0, 0, 0)),
     "snap": ("Snap", "SNAP", (15, 10, 20), (0, 0, 0)),
 }
 SIDES = ("both", "left", "right")
+SEAM_ZIPS = (4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 22, 24)      # in: invisible zips in the shops
+SEAMS = {"side": "side seam", "inseam": "inside leg seam", "panel seam": "panel seam", "back seam": "panel seam",
+         "front seam": "panel seam", "cb": "centre back seam"}
+SEAM_END = 12.0                           # mm of the seam left at each end of its zip, at least
 FLAP_UP, FLAP_OUT = 18.0, 5.0            # mm: the flap's line above the pocket, and how far it passes each side
 MOUTH = 15.0                              # mm: a welt's mouth, between its two lines
 WINDOW = 12.0                             # mm: the opening round a pocket zip
@@ -60,9 +66,9 @@ def small(e):
     return e["part"] in ("button", "snap")
 
 
-def zip_size(mm):
-    """The nearest pocket zip in the shops: inches."""
-    return min(ZIPS, key=lambda s: abs(s * MM_PER_IN - mm))
+def zip_size(mm, sizes=ZIPS):
+    """The nearest zip in the shops: inches."""
+    return min(sizes, key=lambda s: abs(s * MM_PER_IN - mm))
 
 
 def clean(e):
@@ -75,7 +81,10 @@ def clean(e):
            "w": min(w1, max(w0, num(e.get("w", w))))}
     if kind == "zip":
         out["w"] = zip_size(out["w"]) * MM_PER_IN
-    if not small(out):
+    if kind == "seam":
+        out["w"] = zip_size(out["w"], SEAM_ZIPS) * MM_PER_IN
+        out["edge"] = str(e["edge"])
+    elif not small(out):
         out["h"] = min(h1, max(h0, num(e.get("h", h))))
     if kind == "patch":
         out["flap"] = bool(e.get("flap"))
@@ -88,6 +97,8 @@ def stored(e):
     out["at"] = [round(a + d, 1) for a, d in zip(e["at"], e["d"])]
     out["d"] = [0.0, 0.0]
     out.update({k: round(e[k], 1) for k in ("w", "h") if k in e}, side=e["side"])
+    if "edge" in e:
+        out["edge"] = e["edge"]
     if "flap" in e:
         out["flap"] = e["flap"]
     return out
@@ -134,6 +145,12 @@ def named(mark):
     return a.lower() + " " + b if a in [k[1] for k in KINDS.values()] else mark.lower()
 
 
+def size_words(e):
+    if e["part"] in ("zip", "seam"):
+        return "%d in" % zip_size(e["w"], SEAM_ZIPS if e["part"] == "seam" else ZIPS)
+    return "%.0f%s mm" % (e["w"], " x %.0f" % e["h"] if e["part"] == "patch" else "")
+
+
 def spot(e):
     return np.array([e["at"][0] + e["d"][0], e["at"][1] + e["d"][1]], float)
 
@@ -148,6 +165,8 @@ def outline(e, at=None):
     """[(points, style)] as drawn on the piece, whole, with `at` the middle of the top edge."""
     x, y = spot(e) if at is None else at
     w, kind = e["w"], e["part"]
+    if kind == "seam":
+        return [(np.asarray(e["path"], float), "place")]
     if small(e):
         a = np.linspace(0, 2 * math.pi, 17)
         return [(np.c_[x + w / 2 * np.cos(a), y + w / 2 * np.sin(a)], "button")]
@@ -273,6 +292,133 @@ def place(pc, e, reach=25.0, ground=None):
     return e, why
 
 
+# ---- a zip in a seam
+def seams_of(G, pc):
+    """{edge: name in words} of the seams of a piece that can take a zip."""
+    import design
+    links = design.seam_links(G)
+    ok = lambda e: any(L.shell and not L.same for L in links.get((pc.name, e), [])) or (      # (a muslin's back is pinned, not sewn)
+        e == "cb" and not pc.fold and any(q is pc and x == "cb" for st in G.steps for g in st["sew"] for q, x in g))
+    return {e: SEAMS[e] for e in pc.edge_names() if e in SEAMS and ok(e)}
+
+
+def _along(run, p):
+    """(arc of the place on polyline run nearest to p, how far off it is)."""
+    R = np.asarray(run, float)
+    A, AB = R[:-1], np.diff(R, axis=0)
+    L = np.hypot(*AB.T)
+    t = np.clip(((p - A) * AB).sum(1) / np.maximum(L * L, 1e-12), 0, 1)
+    d = np.hypot(*(A + AB * t[:, None] - p).T)
+    i = int(np.argmin(d))
+    return float(L[:i].sum() + t[i] * L[i]), float(d[i])
+
+
+def _stretch(run, a, b):
+    """The part of polyline run between arcs a < b."""
+    from drafting import point_at
+    R = np.asarray(run, float)
+    s = np.r_[0, np.cumsum(np.hypot(*np.diff(R, axis=0).T))]
+    return np.vstack([[point_at(R, a)], R[(s > a + 0.05) & (s < b - 0.05)], [point_at(R, b)]])
+
+
+def in_seam(pc, e, at, edges, tol=1e9):
+    """(the zip in the seam of pc nearest to `at`, None) or (e, why not). edges: seams_of(). Its upper end is
+    at `at`, moved along the seam as far as it must; a zip longer than the seam is made shorter."""
+    best = None
+    for edge in ([e["edge"]] if e.get("edge") in edges and tol > 1e8 else edges):
+        for run in pc.edge_runs(edge):
+            run = run if run[0][1] <= run[-1][1] else run[::-1]            # downward
+            s, d = _along(run, np.asarray(at, float))
+            if d <= tol and (best is None or d < best[0]):
+                best = (d, edge, run, s)
+    if best is None:
+        return e, "there is no seam for a zip there"
+    _, edge, run, s = best
+    L = float(np.hypot(*np.diff(np.asarray(run, float), axis=0).T).sum())
+    fit = [z * MM_PER_IN for z in SEAM_ZIPS if z * MM_PER_IN <= min(L - 2 * SEAM_END, e["w"] + 1)]
+    if not fit:
+        return e, "that seam is too short for a zip"
+    w = max(fit)
+    s = min(max(s, SEAM_END), L - SEAM_END - w)
+    own = {i for g in getattr(pc, "part_marks", ()) if g["name"].rsplit(" ", 1)[-1] == e["mark"].rsplit(" ", 1)[-1] for i in g["lines"]}
+    taken = []
+    for i, (pts, st) in enumerate(pc.lines):                  # another zip in the same seam
+        if st == "place" and i not in own:
+            t = [_along(run, np.asarray(p, float)) for p in (pts[0], pts[-1])]
+            if max(d for _, d in t) < 1.0 and abs(t[0][0] - t[1][0]) > 20:
+                taken.append((min(t)[0] - SEAM_END, max(t)[0] + SEAM_END))
+    clear = lambda a: a >= SEAM_END - 0.1 and a + w <= L - SEAM_END + 0.1 and all(a + w <= lo or a >= hi for lo, hi in taken)
+    if not clear(s):
+        ways = [a for a in [hi for _, hi in taken] + [lo - w for lo, _ in taken] if clear(a)]
+        if not ways:
+            return e, "there is a zip in that seam already"
+        s = min(ways, key=lambda a: abs(a - s))
+    path = _stretch(run, s, s + w)
+    return dict({k: v for k, v in e.items() if k != "h"}, piece=pc.name, part="seam", mark="SEAM ZIP " + e["mark"].rsplit(" ", 1)[-1], edge=edge, w=w, d=[0.0, 0.0],
+                at=[float(v) for v in path[0]], path=path), None
+
+
+def as_pocket(e):
+    """A seam's zip taken off its seam: a zip pocket again."""
+    return clean(dict({k: v for k, v in e.items() if k not in ("edge", "path")}, part="zip", mark="ZIP POCKET " + e["mark"].rsplit(" ", 1)[-1]))
+
+
+def _partner(G, pc, e):
+    """(piece, edge, the same stretch on it) on the other side of the seam, or None for a seam of a piece to its
+    own mirror copy."""
+    import design
+    for L in design.seam_links(G).get((pc.name, e["edge"]), []):
+        other = next((p for p in G.pieces if p.name == L.other), None)
+        if L.same or not L.shell or other is None or (L.other, L.oedge) == (pc.name, e["edge"]):
+            continue
+        s, d0 = _along(pc.edge_runs(e["edge"])[L.ka], e["path"][0])
+        t, d1 = _along(pc.edge_runs(e["edge"])[L.ka], e["path"][-1])
+        lo, hi = L.a[0] - 1.5, L.a[-1] + 1.5
+        if max(d0, d1) > 1.0 or not (lo <= s <= hi and lo <= t <= hi):
+            continue
+        a, b = (float(v) for v in np.interp([s, t], L.a, L.b))
+        run = other.edge_runs(L.oedge)[L.kb]
+        full = float(np.hypot(*np.diff(np.asarray(run, float), axis=0).T).sum())
+        w = abs(t - s) * (1 if b > a else -1)                  # as long as the zip: any ease goes above or below it
+        b = min(max(a + w, 1.0), full - 1.0)
+        a = b - w
+        return other, L.oedge, _stretch(run, min(a, b), max(a, b))
+    return None
+
+
+def _seam_zip(G, pc, e):
+    """Marks, notches, notion and step of a zip in a seam."""
+    mate = _partner(G, pc, e)
+    name, words, size = title(e), seams_of(G, pc)[e["edge"]], zip_size(e["w"], SEAM_ZIPS)
+    used = {l for p in G.pieces for _, l, _ in p.notches}
+    Z = next(c for c in "ZYXWUTSRPOMLKJIHGF" if c not in used)              # (the trousers' fly has a Z, another zip too)
+    for host, path in [(pc, e["path"])] + ([(mate[0], mate[2])] if mate else []):
+        path = path if path[0][1] <= path[-1][1] else path[::-1]
+        S = np.asarray(host.seam, float)
+        inward = 1.0 if S[:, 0].mean() > path[:, 0].mean() else -1.0
+        t = P(path[-1][0] + (6 if inward > 0 else -95), path[-1][1] - 6)
+        own = dict(name=e["mark"], kind="place", lines=[len(host.lines)], texts=[len(host.texts)], buttons=[], holes=[], part=dict(e), centred=False,
+                   seam=True, letter=Z, p0=np.array(path[0], float))
+        host.lines.append(([P(*p) for p in path], "place"))
+        host.texts.append((t, "%s ENDS" % e["mark"], 10, 0))
+        if e["side"] != "both" and not (e["edge"] == "cb"):
+            own["texts"].append(len(host.texts))
+            host.texts.append((t + P(0, -14), "%s ONLY" % e["side"].upper(), 10, 0))
+        for p in (path[0], path[-1]):
+            host.notch(P(*p), Z)
+        host.part_marks = list(getattr(host, "part_marks", ())) + [own]
+    n = 1 if e["edge"] == "cb" else count(pc, e)
+    where = "" if e["edge"] == "cb" else " on %s" % ("both sides" if e["side"] == "both" else "the %s side" % e["side"])
+    both = "%s and %s" % (pc.ref, mate[0].ref) if mate else "the two %s" % pc.ref
+    G.notions = list(G.notions) + ["%d invisible zip%s, %d in (%s)" % (n, "s" if n > 1 else "", size, e["mark"])]
+    _insert_step(G, pc, name, [
+        "%d in invisible zip in the %s%s. Finish the two edges first, then open the zip and press its coils flat." % (size, words, where),
+        "Before that seam is sewn: with the invisible-zip foot, stitch one half of the zip to the edge of each of %s, right sides "
+        "together, the coil on the stitching line, from the upper %s notch to the lower one." % (both, Z),
+        "Close the zip. When you sew the %s, sew it above the upper %s and below the lower %s only, finishing just beside the ends of the zip "
+        "stitching (an ordinary zipper foot gets close enough)." % (words, Z, Z)], (), [pc] + ([mate[0]] if mate else []), edge=e["edge"])
+
+
 def smaller(e, k):
     """The part k times as large, but not smaller than a hand needs."""
     _, _, (_, w0, _), (_, h0, _) = KINDS[e["part"]]
@@ -293,14 +439,18 @@ def count(pc, e):
 
 # ------------------------------------------------------------------ drafting them into the garment
 
-def _insert_step(G, host, title, body, sew, show):
-    """The step goes in before the first one that sews its piece to another; the steps after it, and the
-    STEP words on the pieces, are numbered on."""
+def _insert_step(G, host, title, body, sew, show, edge=None):
+    """The step goes in before the first one that sews its piece to another (edge: that sews this edge); the
+    steps after it, and the STEP words on the pieces, are numbered on."""
     def joined(st):
         if re.match(r"(Interface|Mark|Stabilise|Finish)", st["title"]):      # (edges named to be finished, not sewn)
             return False
         for g in st["sew"]:
             mem = {pc.name for pc, _ in g}
+            if edge is not None:
+                if any(pc is host and x == edge for pc, x in g):
+                    return True
+                continue
             if host.name in mem and (len(mem & set(HOSTS)) > 1 or (len(g) > 1 and mem == {host.name})
                                      or any(pc is host and e in ("side", "inseam", "shoulder", "underarm", "cap", "crotch") for pc, e in g)):
                 return True
@@ -433,16 +583,49 @@ def _pieces(G, pc, e, mm):
                   "together, and sew its sides and top, clear of the garment." % size], (), [pc, bag])
 
 
+LABEL = ((175.0, 62.0), (130.0, 48.0))     # mm: the name block as printed on a piece, and a tight fit for it
+
+
+def _free_label(pc):
+    """Move the piece's name off the parts: to the nearest place where it covers no mark."""
+    if pc.label_at is None:
+        return
+    g, at = Ground(pc), np.asarray(pc.label_at, float)
+    for w, h in LABEL:
+        if pc.label_rot % 180:
+            w, h = h, w
+        u, v = np.meshgrid(np.linspace(-w / 2, w / 2, 7), np.linspace(-h / 2, h / 2, 4))
+        box = np.stack([u, v], -1).reshape(-1, 2)
+
+        def free(c):
+            lo, hi = c - [w / 2, h / 2], c + [w / 2, h / 2]
+            return not any(((q > lo) & (q < hi)).all(1).any() for _, q in g.others) and g.inside(box + c) > 2 and (
+                g.x0 is None or lo[0] > g.x0 + 2)
+        for s in _rings(420.0, 15.0):
+            if free(at + s):
+                pc.label_at = P(*(at + s))
+                return
+
+
 def add(G, edits, mm):
     """Draft the parts of a design into G. A part that does not fit this body is moved to the nearest place
     that does, or made smaller, or left out: with a note. Returns the notes."""
-    notes = []
+    notes, hosts = [], []
     for e in edits:
         if not is_part(e):
             continue
         pc = host_of(G, e["piece"])
         if pc is None:
             notes.append("%s was left out: this design has no %s to put it on." % (title(e), e["piece"]))
+            continue
+        if e["part"] == "seam":
+            got, why = in_seam(pc, e, spot(e), seams_of(G, pc))
+            if why:
+                notes.append("%s on %s was left out: %s." % (title(e), pc.ref, why))
+                continue
+            if abs(got["w"] - e["w"]) > 1:
+                notes.append("%s on %s is a shorter one, %d in: the seam is %.0f mm long." % (title(e), pc.ref, zip_size(got["w"], SEAM_ZIPS), pc.edge_len(got["edge"])))
+            _seam_zip(G, pc, got)
             continue
         got = dict(e, at=[float(v) for v in spot(e)], d=[0.0, 0.0])
         why = Ground(pc).why_not(got, clear=PLACE_CLEAR)
@@ -461,6 +644,9 @@ def add(G, edits, mm):
         G.check_min("%s inside %s (mm)" % (e["mark"].lower(), pc.name.lower()), c, PLACE_MIN)
         _draw(pc, got, outline(got), e["mark"])
         _pieces(G, pc, got, mm)
+        hosts += [pc] if not any(pc is q for q in hosts) else []
+    for pc in hosts:
+        _free_label(pc)
     return notes
 
 
@@ -484,11 +670,43 @@ def _everywhere(g):
     raw, m = W.load_measurements(os.path.join(MODELS, "measurements.json"))
     G0, n, refused, bad = W.build_garment(g, raw, m), 0, 0, []
     known = {str(x) for x in assemble3d.seam_graph_problems(G0)}
+    bare = lambda x: re.sub(r"step \d+", "step", str(x))
     for pc in [p for p in G0.pieces if host_of(G0, p.name)]:
         S = np.asarray(pc.seam, float)
         lo, hi = S.min(0), S.max(0)
         ground = Ground(pc)
-        for i, kind in enumerate(KINDS):
+        for edge in seams_of(G0, pc):                          # a zip in each of its seams, then that seam moved
+            run = max(pc.edge_runs(edge), key=len)
+            e, why = in_seam(pc, new("seam", pc.name, (0, 0), edge=edge, side="left"), (np.asarray(run[0]) + run[-1]) / 2, [edge])
+            here = "%s %s zip in the %s" % (g, pc.name, edge)
+            if why:
+                refused += 1
+                continue
+            r = copy.deepcopy(raw)
+            mid = np.asarray(run[len(run) // 2], float)
+            for moved in (False, True):
+                if moved:                                       # (what moving the seam alone does is not the zip's)
+                    design.store(r, g, {}, [{"piece": pc.name, "at": mid.tolist(), "d": [12.0, 0.0], "r": 150.0, "move": "line"}])
+                    alone = {bare(x) for x in assemble3d.seam_graph_problems(W.build_garment(g, r, m))}
+                design.store(r, g, {}, [e] + ([{"piece": pc.name, "at": mid.tolist(), "d": [12.0, 0.0], "r": 150.0, "move": "line"}] if moved else []))
+                G = W.build_garment(g, r, m)
+                n += 1
+                hosts = [p for p in G.pieces if any(x["name"] == e["mark"] for x in getattr(p, "part_marks", ()))]
+                Z = [q for p in hosts for q, l, _ in p.notches if l == p.part_marks[0]["letter"]]
+                own = [np.asarray(p.lines[x["lines"][0]][0], float) for p in hosts for x in p.part_marks]
+                off = max(max(min(_along(k, q)[1] for x in p.edge_names() for k in p.edge_runs(x)) for q in path) for p, path in zip(hosts, own)) if hosts else 99
+                long = [float(np.hypot(*np.diff(q, axis=0).T).sum()) for q in own]
+                step, close = next((s["n"] for s in G.steps if s["title"] == title(e)), 99), next(
+                    (s["n"] for s in G.steps if any(q.name == pc.name and x == edge for w_ in s["sew"] for q, x in w_) and "nterface" not in s["title"]), 0)
+                if len(hosts) != (1 if edge == "cb" or pc.name == "FRONT AND BACK" else 2) or len(Z) != 2 * len(hosts) or off > 0.6:
+                    bad.append("%s%s: marked on %d pieces, %.1f mm off the seam" % (here, " moved" if moved else "", len(hosts), off))
+                if long and max(long) - min(long) > (6.0 if moved else 3.0):
+                    bad.append("%s%s: %.0f and %.0f mm on its two sides" % (here, " moved" if moved else "", max(long), min(long)))
+                if not step < close or not any("invisible zip" in x and "SEAM ZIP" in x for x in G.notions):
+                    bad.append(here + ": its step or notion is missing, or comes after the seam is sewn")
+                if {bare(x) for x in assemble3d.seam_graph_problems(G)} - (alone if moved else {bare(x) for x in known}):
+                    bad.append(here + ": the seams in 3D changed")
+        for i, kind in enumerate(k for k in KINDS if k != "seam"):
             for j, (u, v) in enumerate(((0.35, 0.3), (0.5, 0.6), (0.7, 0.8))):
                 side = SIDES[(i + j) % 3]
                 e, why = place(pc, new(kind, pc.name, lo + (hi - lo) * [u, v], side=side, **({"flap": j == 1} if kind == "patch" else {})), 60.0, ground)
@@ -582,6 +800,18 @@ def selftest():
         want = after + [-20.0, 10.0]
         M.carry(k, "FRONT", want, free=True)
         check(np.abs(shown(M.piece("FRONT"), "WELT POCKET A") - want).max() < 1.0, "on a reshaped piece it is still put where the mouse is")
+        run_ = np.asarray(M.piece("FRONT").edge_runs("side")[0], float)
+        why = M.carry(k, "FRONT", run_[len(run_) // 2])
+        z = M.piece("FRONT").part_marks[0]
+        check(why is None and M.edits[k]["part"] == "welt" or why is not None, "a welt pocket stays a pocket at a seam (%s)" % why)
+        kz, why = M.add_part(M.new_part("zip"), "FRONT", run_[len(run_) // 3])
+        e = M.edits[kz] if kz is not None else {}
+        check(why is None and e["part"] == "seam" and e["edge"] == "side" and getattr(M.piece("BACK"), "part_marks", ()), "a zip dropped at the side seam goes into it, on both pieces")
+        check(M.set_part(kz, w=12.4 * MM_PER_IN) is None and abs(M.edits[kz]["w"] - 12 * MM_PER_IN) < 0.1 and any("12 in" in x for x in M.G.notions), "pulled longer: a 12 in one")
+        got, no = in_seam(M.piece("BACK"), M.new_part("seam", edge="side", w=20 * MM_PER_IN), shown(M.piece("FRONT"), M.edits[kz]["mark"]), {"side": "side seam"})
+        check(got["w"] < 20 * MM_PER_IN or no is not None, "a second zip does not go on top of it (%s)" % (no or "a shorter one, clear of it"))
+        why = M.carry(kz, "BACK", (140.0, 300.0))
+        check(why is None and M.edits[kz]["part"] == "zip" and M.edits[kz]["piece"] == "BACK", "carried off the seam it is a zip pocket on the back")
         # what the garment came with; the front's closing
         V = designer.Model(copy.deepcopy(raw), m, "vest")
         n_ = len(V.G.pieces)
@@ -599,6 +829,14 @@ def selftest():
         check(a and a[1:] == ("buttons", five + 1) and b and b[1:] == ("closure", "zip"), "on its button row: %s; a zip there: %s" % ((a or "-")[0], (b or "-")[0]))
         k = V.mark_edit(V.piece("FRONT"), "buttons")
         check(V.take_off(k) is None and V.options["buttons"] == five - 1, "one button dragged off: %d" % V.options["buttons"])
+        # the piece's name keeps off the pocket
+        L = designer.Model(copy.deepcopy(raw), m, "tee")
+        was = np.array(L.piece("FRONT").label_at, float)
+        L.add_part(L.new_part("patch", flap=True), "FRONT", was + [0, -60])
+        f = L.piece("FRONT")
+        q, now = np.vstack([np.asarray(f.lines[i][0], float) for i in f.part_marks[0]["lines"]]), np.array(f.label_at, float)
+        lo, hi = q.min(0) - [80, 26], q.max(0) + [80, 26]
+        check(not ((now > lo) & (now < hi)).all() and Ground(f).inside(now[None]) > 60, "a pocket where the front's name stood: the name moves aside (%.0f mm)" % np.hypot(*(now - was)))
         # a body the part does not fit
         r = copy.deepcopy(raw)
         design.store(r, "tee", {}, [new("patch", "FRONT", (235.0, 760.0))])

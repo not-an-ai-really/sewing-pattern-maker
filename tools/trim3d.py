@@ -52,6 +52,8 @@ def _added(pc, g):
         p, r = pc.buttons[g["buttons"][0]]
         return [Shape(pc.name, "button", [p], worn, g["name"], float(r))]
     L = [np.asarray(pc.lines[i][0], float) for i in g["lines"]]
+    if e["part"] == "seam":
+        return [Shape(pc.name, "zip", L[0], None if e["edge"] == "cb" else worn, g["name"])]
     if e["part"] == "patch":
         out = [Shape(pc.name, "patch", L[0] if g["centred"] else L[0][:-1], worn, g["name"])]
         if len(L) > 1:                                        # the flap hangs from its line

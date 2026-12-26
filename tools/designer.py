@@ -392,6 +392,10 @@ class Model:
                                 end = "first" if t <= min(ts) + 1 else ("last" if t >= max(ts) - 1 else None)
                             return pc, g["name"], end
                     continue
+                if g.get("seam"):                             # a zip lies on the line itself: it is what is grabbed there
+                    if parts._along(pc.lines[g["lines"][0]][0], p)[1] <= max(tol, ON_ZIP):
+                        return pc, g["name"], None
+                    continue
                 q = design.mark_points(pc, g, with_texts=False)
                 (x0, y0), (x1, y1) = q.min(axis=0) - tol, q.max(axis=0) + tol
                 if x0 <= p[0] <= x1 and y0 <= p[1] <= y1:
@@ -526,6 +530,13 @@ class Model:
         pc = parts.host_of(self.G, piece)
         if pc is None:
             return e, "nothing can be put on the %s" % piece.lower()
+        if e["part"] in ("zip", "seam"):                      # near a seam a zip goes into it, elsewhere it is a pocket's
+            edges = parts.seams_of(self.G, pc)
+            got, why = parts.in_seam(pc, dict(e, w=max(e["w"], 9 * parts.MM_PER_IN) if e["part"] == "zip" else e["w"]), at, edges, IN_SEAM if e["part"] == "zip" else OFF_SEAM) if edges else (e, "")
+            if why is None:
+                return (dict(got, side="left") if e["part"] == "zip" and got["edge"] != "cb" else got), None
+            if e["part"] == "seam":
+                e = dict(parts.as_pocket(e), piece=piece, at=[float(at[0]), float(at[1])])
         ground = parts.Ground(pc, e["mark"])
         if not free:
             c = self.catch(pc, e)
@@ -589,6 +600,12 @@ class Model:
         new = parts.clean(dict(e, **kw))
         if new == parts.clean(e):
             return None
+        if e["part"] == "seam":
+            if undoable:
+                self.push()
+            pc = self.piece(e["piece"])
+            got, why = parts.in_seam(pc, new, parts.shown(pc, e["mark"]), parts.seams_of(self.G, pc))
+            return why or self._put(k, got)
         at = parts.shown(self.piece(e["piece"]), e["mark"])
         got, why = self.fits(new, e["piece"], at if at is not None else parts.spot(e), free=True, reach=40.0)
         if why is None:
@@ -782,6 +799,11 @@ class Model:
         self.saved_own = self.saved[3]
         self.sel = None
         self.build()
+
+
+ON_ZIP = 9.0               # mm from a zip in a seam within which it is the zip that is grabbed, not the seam
+OFF_SEAM = 60.0            # mm a zip is pulled away from its seam to take it out
+IN_SEAM = 16.0             # mm from a seam within which a zip goes into it
 
 
 def write_json(path, data):

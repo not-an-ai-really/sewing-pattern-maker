@@ -1249,7 +1249,7 @@ class Tray(Part):
                 small = parts.small(self.held)
                 e, why = M.fits(self.held, name, q - [0, 0 if small else 0.5 * self.held.get("h", 0) if self.held["part"] == "patch" else 0], free)
                 w.ghost = dict(e=e, why=why, free=free)
-                w.status("%s on the %s, %.0f mm wide." % (parts.title(e), name.lower(), e["w"]) if why is None else "Not here: %s." % why, warn=why is not None)
+                w.status("%s %s the %s, %s." % (parts.title(e), "in a seam of" if e["part"] == "seam" else "on", name.lower(), parts.size_words(e)) if why is None else "Not here: %s." % why, warn=why is not None)
         w.board.show_ghost()
         if w.shown == "body":
             w.body.repaint()
@@ -1272,7 +1272,9 @@ class Tray(Part):
         if why:
             w.status("Not put on: %s." % why, warn=True)
         elif g is not None:
-            w.status("%s is on the %s. Drag it to move it%s." % (parts.title(held), g["e"]["piece"].lower(), "" if parts.small(held) else ", pull a corner for its size"))
+            e = M.edits[M.sel]
+            w.status("%s is %s the %s. Drag it to move it%s." % (parts.title(e), "in a seam of" if e["part"] == "seam" else "on", e["piece"].lower(),
+                     "" if parts.small(e) else ", pull its lower end for a longer one" if e["part"] == "seam" else ", pull a corner for its size"))
             w.board.show_all()
 
     def middle(self, kind, kw):
@@ -1405,8 +1407,7 @@ class DesignWindow:
         d = np.array(e["d"])
         far = math.hypot(*d)
         if design.is_part(e):
-            return "%s, %.0f%s mm%s" % (parts.title(e), e["w"], " x %.0f" % e["h"] if e["part"] == "patch" else "",
-                                        "" if e["side"] == "both" else ", %s side" % e["side"])
+            return "%s, %s%s" % (parts.title(e), parts.size_words(e), "" if e["side"] == "both" or e.get("edge") == "cb" else ", %s side" % e["side"])
         if design.is_mark(e):
             return "%s %+.0f, %+.0f mm" % (e["mark"].lower(), d[0], d[1])
         pc, i = M._index(e)
@@ -1442,6 +1443,9 @@ class DesignWindow:
         at = parts.shown(pc, e["mark"]) if design.is_part(e) and pc is not None and not parts.small(e) else None
         if at is None:
             return []
+        if e["part"] == "seam":                              # the zip's lower end
+            g = next(g for g in pc.part_marks if g["name"] == e["mark"])
+            return [np.asarray(pc.lines[g["lines"][0]][0][-1], float)]
         y = {"patch": e["h"], "welt": parts.MOUTH / 2, "zip": parts.WINDOW / 2}[e["part"]] if "h" in e else 0
         return [at + [s * e["w"] / 2, y] for s in ((1,) if parts.centred(pc, e) else (-1, 1))]
 
@@ -1470,7 +1474,7 @@ class DesignWindow:
     def resize(self, k, q):
         e = self.M.edits[k]
         at = parts.shown(self.M.piece(e["piece"]), e["mark"])
-        kw = dict(w=round(2 * abs(q[0] - at[0])))
+        kw = dict(w=max(1.0, float(q[1] - at[1])) if e["part"] == "seam" else round(2 * abs(q[0] - at[0])))
         if e["part"] == "patch":
             kw["h"] = round(q[1] - at[1])
         why = self.M.set_part(k, undoable=not self._on_list(), **kw)

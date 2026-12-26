@@ -1086,12 +1086,14 @@ def make_jacket(m):
     b = body_block(m, g)
     opt = design.opts(m, "jacket")
     collar, nbut, lower, chest = opt["collar"], opt["buttons"], opt["lower_pockets"], opt["chest_pocket"]
+    zipped = opt["closure"] == "zip"
     flaps = lower and opt["flaps"]
     words = {4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
     def blurb():
         lp_ = "two flapped lower patch pockets" if flaps else "two lower patch pockets"
-        return "Unlined button-front work jacket: %s, %s buttons, %sone-piece set-in sleeves." % (
-            {"point": "point collar", "stand": "stand-up collar", "none": "no collar"}[collar], words[nbut],
+        return "Unlined %s-front work jacket: %s, %s, %sone-piece set-in sleeves." % (
+            "zip" if zipped else "button", {"point": "point collar", "stand": "stand-up collar", "none": "no collar"}[collar],
+            "a separating zip" if zipped else words[nbut] + " buttons",
             {(True, True): lp_ + " and a chest pocket, ",
              (True, False): lp_ + ", ", (False, True): "a chest pocket, ",
              (False, False): ""}[(lower, chest)])
@@ -1101,7 +1103,8 @@ def make_jacket(m):
     T = G.title.upper()
     SA, NSA, HEM = 15.0, 10.0, 35.0
     hy, wy, sd = b["hy"], b["wy"], b["sd"]
-    ext, fd = 25.0, 20.0
+    ext, fd = 0.0 if zipped else 25.0, 20.0        # button overlap past the CF
+    FE = "cf" if zipped else "front edge"
     fd = max(fd, b["front_drop"])                  # belly: extra front length at CF
     xb, xf = b["xb"], b["xf"]
 
@@ -1126,8 +1129,9 @@ def make_jacket(m):
     sxf = b["side_x"](xf, hy)
     hem_y = lambda x: hy + fd * (1 - (x + ext) / (sxf + ext))
     o = Outline(P(0, b["fnd"]))
-    o.to(P(-ext, b["fnd"]), NSA, "neck")
-    o.to(P(-ext, hem_y(-ext)), SA, "front edge")
+    if ext:
+        o.to(P(-ext, b["fnd"]), NSA, "neck")
+    o.to(P(-ext, hem_y(-ext)), SA, FE)
     o.to(P(sxf, hy), HEM, "hem")
     o.to(b["uf"], SA, "side")
     o.path(list(reversed(b["front_arm"])), SA, "armhole")
@@ -1139,10 +1143,10 @@ def make_jacket(m):
     if collar != "none":
         fr.notch(P(0, b["fnd"]), "N")
     fr.lines.append(([P(0, b["fnd"] + 4), P(0, hem_y(0) - 4)], "cf"))
-    fr.texts.append((P(6, b["fnd"] + 70), "CF", 12, -90))
+    fr.texts.append((P(6, b["fnd"] + 70), "CF / ZIP EDGE" if zipped else "CF", 12, -90))
     fr.lines.append(([P(-ext, hem_y(-ext)), P(sxf, hy)], "fold"))
     by = np.linspace(b["fnd"] + 20, hy - 130, nbut)
-    for y in by:
+    for y in () if zipped else by:
         fr.buttons.append((P(0, y), 11))
         fr.holes.append((P(-3, y), P(22, y)))
     cw, ch, cx, cy = 150.0, 170.0, 60.0, sd - 50
@@ -1177,13 +1181,15 @@ def make_jacket(m):
         fr.texts.append((P(cx + 8, cy + 46), "LEFT FRONT ONLY", 11, 0))
     fr.grain = (P(290, 150), P(290, wy))
     fr.label_at = P(xf * 0.55, b["fnd"] + 120)
-    fr.info = ["buttonholes: wearer's LEFT front", "buttons: RIGHT front on CF"]
+    if not zipped:
+        fr.info = ["buttonholes: wearer's LEFT front", "buttons: RIGHT front on CF"]
 
     s40 = b["hps"] + unit(b["sp"] - b["hps"]) * 40
     inner = catmull([s40, P(105, sd), P(85, hy - 100), P(85, hem_y(85))], 10)
     o = Outline(P(0, b["fnd"]))
-    o.to(P(-ext, b["fnd"]), NSA, "neck")
-    o.to(P(-ext, hem_y(-ext)), SA, "front edge")
+    if ext:
+        o.to(P(-ext, b["fnd"]), NSA, "neck")
+    o.to(P(-ext, hem_y(-ext)), SA, FE)
     o.to(inner[-1], HEM, "hem")
     o.path(list(reversed(inner)), 0, "inner")
     o.to(b["hps"], SA, "shoulder")
@@ -1242,7 +1248,10 @@ def make_jacket(m):
                   ("sleeve length from shoulder", s["SL"]), ("armhole", b["ah"])]
     if collar == "stand":
         G.finished.append(("collar height", stand))
-    G.notions = ["%d buttons 22 mm (7/8 in)" % nbut, "0.7 m fusible interfacing",
+    zl = hem_y(0) - b["fnd"] + ((stand - 10) if collar == "stand" else -10.0)      # a stand-up collar: the zip goes up it
+    zin = stock_zip(zl, [18, 20, 22, 24, 26, 28, 30, 32])
+    G.notions = [("1 separating zip, %d in (needs %s: shorten from the top)" % (zin, inch(zl))) if zipped
+                 else "%d buttons 22 mm (7/8 in)" % nbut, "0.7 m fusible interfacing",
                  "polyester thread + topstitching thread"]
     if flaps:
         G.notions.insert(1, "2 buttons 15 mm (5/8 in) for the pocket flaps (optional)")
@@ -1258,6 +1267,7 @@ def make_jacket(m):
     G.step("Interface and mark",
            ["Fuse interfacing to %s." % fuse,
             "Staystitch the necklines at 8 mm. %s the facings' inner edges." % finish(m, "Seam"),
+            ("Mark the pocket placements." if (lower or chest) else None) if zipped else
             "Mark the %sbuttonholes and buttons." % ("pocket placements, " if (lower or chest) else "")],
            sew=[[(ff, "inner")], [(nf, "inner")]], show=[col] if col is not None else [])
     if lower or chest:
@@ -1299,26 +1309,38 @@ def make_jacket(m):
         G.step("Inner collar to the facings",
                ["Sew the second %s to the joined facings' neckline the same way." % col.ref],
                sew=[[(col, "neck"), (ff, "neck"), (nf, "neck")]])
+    if zipped:
+        G.notes["zip_mm"] = zl
+        G.step("Baste the zip",
+               ["Separate the zip. Lay each half face down on the right side of a front along the CF edge, teeth pointing in, "
+                "tape edge on the raw edge; the bottom stop sits on the HEM LINE and the top stop %s. Fold the tape tops out at "
+                "45 deg. Baste at 6 mm with a zipper foot." % (
+                    "10 mm below the collar's top seam line" if collar == "stand" else "20 mm below the raw neck edge")],
+               sew=[[(fr, "cf")]])
+    faced = "Facings on (zip sandwiched)" if zipped else "Face the fronts"
     if collar == "stand":
-        G.step("Face the fronts",
-               ["Lay the facing unit on the jacket right sides together, collar seams matching. Sew "
-                "from the hem up the front edge at 15 mm, along the neckline to the N notch, up the "
-                "collar end, along the collar top at 10 mm to the CB, and on down the other side.",
+        G.step(faced,
+               ["Lay the facing unit on the jacket right sides together, %scollar seams matching. Sew "
+                "from the hem %s, %sup the "
+                "collar end, along the collar top at 10 mm to the CB, and on down the other side." % (
+                    ("zip in between, ", "up the CF at 15 mm (zipper foot)", "") if zipped else
+                    ("", "up the front edge at 15 mm", "along the neckline to the N notch, ")),
                 "At each front's bottom, sew across the facing on the HEM LINE so the corner turns "
                 "cleanly. Trim, clip the corners, turn, press."],
-               sew=[[(fr, "front edge"), (ff, "front edge")], [(col, "end")], [(col, "top")],
+               sew=[[(fr, FE), (ff, FE)], [(col, "end")], [(col, "top")],
                     [(fr, "hem"), (ff, "hem")]])
     else:
-        G.step("Face the fronts",
-               ["Lay the facing unit on the jacket right sides together, %sshoulder seams%s "
-                "matching. Sew from the hem up the front edge, round "
+        G.step(faced,
+               ["Lay the facing unit on the jacket right sides together, %s%sshoulder seams%s "
+                "matching. Sew from the hem up the front edge%s, round "
                 "the neckline and down the other front at 15 mm (10 mm at the neck)." % (
+                    "zip in between, " if zipped else "",
                     "collar sandwiched, " if col is not None else "",
-                    " and N notches" if col is not None else ""),
+                    " and N notches" if col is not None else "", " (zipper foot)" if zipped else ""),
                 "At each front's bottom, sew across the facing on the HEM LINE so the corner turns "
                 "cleanly. Trim, clip the neckline, turn, understitch the facing where you can, "
                 "press."],
-               sew=[[(fr, "front edge"), (ff, "front edge")], [(fr, "neck"), (ff, "neck")], [(bk, "neck"), (nf, "neck")],
+               sew=[[(fr, FE), (ff, FE)], [(fr, "neck"), (ff, "neck")], [(bk, "neck"), (nf, "neck")],
                     [(fr, "hem"), (ff, "hem")]])
     G.step("Set in the sleeves (flat)",
            ["Run two rows of long stitches in the cap allowance between B and C. Pin %s to the "
@@ -1334,11 +1356,11 @@ def make_jacket(m):
             "Body: press 35 mm up on the HEM LINE, turn the raw edge under 10 mm, stitch from "
             "facing to facing; tack the facings down over the hem."],
            sew=[[(sl, "hem")], [(fr, "hem"), (bk, "hem")]])
-    G.step("Topstitch, buttonholes, buttons",
-           ["Topstitch 6 mm round the front edges and neckline.",
+    G.step("Topstitch" if zipped else "Topstitch, buttonholes, buttons",
+           ["Topstitch 6 mm round the front edges and neckline."] + ([] if zipped else [
             "Work the buttonholes with %s." % finish(m, "buttonhole"),
             "%s 25 mm horizontal buttonholes on the wearer's LEFT front where marked (they start "
-            "3 mm past the CF toward the edge); buttons on the RIGHT front on the CF." % words[nbut].capitalize()],
+            "3 mm past the CF toward the edge); buttons on the RIGHT front on the CF." % words[nbut].capitalize()]),
            show=[fr])
     return G
 

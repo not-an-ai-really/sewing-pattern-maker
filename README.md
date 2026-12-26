@@ -138,7 +138,9 @@ on the person's body.
   other; pull a corner for its size, or type it in the panel; both sides, left or right only. Drag it off
   the garment (or Delete) to remove it: that also takes off a pocket the garment came with. A button
   dropped on a button row adds one, one dragged out of it takes one away; a zip or a button dropped at
-  the vest's front opening changes how it closes. Each part brings its pieces, its marks, a sewing step in
+  the front opening of the vest or the chore jacket changes how it closes. A zip dropped at a side, inside leg,
+  panel or centre back seam goes into the seam: notches on both pieces, a length sold in the shops (pull its
+  lower end), its step before the seam is sewn. Each part brings its pieces, its marks, a sewing step in
   the right place, its notions and seam checks.
 - **Sketch and ease** (the other tab): a flat sketch of the finished garment, front and
   back, built from the pieces as they are now (`tools/preview.py`). It follows every change.
@@ -533,7 +535,8 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 - **2026-12-26** — pockets, buttons and zips by drag and drop in the design window (item 32): from a strip
   onto the flat pieces or the body, moved between pieces and views, resized, dragged off. Kept with the design as
-  one of its edits. The 3D view answers fast on a busy PC too. No default pattern changed.
+  one of its edits. Zips also go into seams, and the chore jacket can close with a separating zip. A
+  piece's name keeps off the parts on it, and a name level with a corner of the outline is no longer printed tiny. The 3D view answers fast on a busy PC too. No default pattern changed.
 
 - **2026-12-25** — the design window shows the garment on the body beside the flat pieces (item 30): sewn
   from the pieces as they are, following every edit, with room and stretch colours; drawn with the graphics

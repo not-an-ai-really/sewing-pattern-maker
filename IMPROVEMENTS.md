@@ -31,7 +31,7 @@ In this order. Each step ends with something to use, and each can be stopped aft
 | 1 | Every garment in 3D in simple form (body, sleeves, legs): **done 2026-12-25** | 3D-13, `IMPROVEMENTS_3D.md` | small for ten garments, medium for the other eight |
 | 2 | The design screen shows the flat pieces and the garment on the body, and the cloth follows an edit: **done 2026-12-25** | 30 | large |
 | 3 | Move a seam on either one: **done 2026-12-25** | 31 | medium |
-| 4 | Pockets, then buttons, then zips by drag and drop, on either one: **pockets, buttons and zip pockets done 2026-12-26**; zips in seams and front openings (all but the vest's) still to do | 32 | large |
+| 4 | Pockets, then buttons, then zips by drag and drop, on either one: **done 2026-12-26**, but for a few leftovers named there | 32 | large |
 | 5 | The details in 3D: darts, waistbands, collars, hoods, cuffs | 3D-13 | large, in parts |
 
 Small is about the size of the seam corrections of 2026-12-25, medium of item 25 (PDF patterns on
@@ -965,10 +965,13 @@ Delete needed nothing new; no builder was touched, the sewing step goes in befor
 piece to another, found by itself; the pockets a garment comes with stay options (point 3), and one dragged off the
 garment switches its option off. Checked: 5 kinds at 3 places on every body piece of 23 garments, 835 builds.
 
-**Still to do.** (a) A zip in a seam, with its length, Z notch and step. (b) Changing how the front closes on the
-jackets, coats and pajama top (the vest can). (c) Buttons with a buttonhole on their own; a button row for garments
-without the *Buttons* option (the shirts). (d) A drop into cloth that only a reshaped outline added is moved back inside
-the piece as drafted.
+A zip goes into a side, inside leg, panel or centre back seam, notched on both pieces, 4 to 24 in long, and stays on the seam
+when that is moved. The chore jacket's front closes with buttons or a separating zip, as the vest's does.
+
+**Still to do.** (a) Changing how the front closes on the zip-front coats, the summer jacket and the pajama top.
+(b) Buttons with a buttonhole on their own; a button row for garments without the *Buttons* option (the shirts).
+(c) A drop into cloth that only a reshaped outline added is moved back inside the piece as drafted. (d) Moving the jeans' side
+seam 12 mm at the hip leaves the yoke seam 3 mm longer than its partner; the window says so (item 31).
 
 **Missing.** Since item 6 the pockets and button rows a garment has can be dragged on the flat pieces.
 They cannot be added where you want one, taken off by dragging, or resized, and there is nothing

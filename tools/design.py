@@ -125,6 +125,7 @@ OPTIONS = {
     ],
     "jacket": [
         ("collar", "Collar", "choice", "point", takes("jacket", "collar")),
+        ("closure", "Front closure", "choice", "buttons", [("buttons", "Buttons"), ("zip", "Separating zip")]),
         ("buttons", "Buttons", "int", 6, (4, 9)),
         ("lower_pockets", "Lower patch pockets", "bool", True, None),
         ("flaps", "Flaps on the lower pockets", "bool", False, None),
@@ -202,7 +203,7 @@ OPTIONS.update({
     ],
 })
 WHEN = {"vest": {"buttons": ("closure", "buttons"), "flaps": ("lower_pockets", True)},
-        "jacket": {"flaps": ("lower_pockets", True)},
+        "jacket": {"flaps": ("lower_pockets", True), "buttons": ("closure", "buttons")},
         "winter_coat": {"flaps": ("lower_pockets", True)},
         "work_coat": {"chest_flaps": ("chest_pockets", True)},
         "work_coat_hood": {"chest_flaps": ("chest_pockets", True)}}
@@ -774,6 +775,8 @@ def _follow(pc, orig, disp, groups, by_hand):
         return disp[j] * 0.5 * (1 + math.cos(math.pi * d[j] / FOLLOW_R))
     in_mark = {"lines": set(), "texts": set()}
     for g in groups:
+        if g.get("seam"):                                     # a zip in a seam lies on the outline: point by point
+            continue
         in_mark["lines"].update(g["lines"])
         in_mark["texts"].update(g["texts"])
         if g["name"] in by_hand:
@@ -1821,6 +1824,8 @@ def apply_edits(G, edits, link=True):
         refit += refit_two_piece(G, before) + refit_strips(G, before)
     for pc in G.pieces:
         for g in groups.get(pc.name, []):
+            if g.get("seam"):
+                continue
             k = (pc.name, g["name"])
             now = mark_points(pc, g, with_texts=False)
             if not len(now) or (np.abs(now - where0[k]).max() < 0.05 and not getattr(pc, "edited", False)):
