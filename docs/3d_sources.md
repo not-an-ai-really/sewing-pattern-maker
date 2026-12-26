@@ -32,6 +32,10 @@ ships inside the .exe and the Mac app and opens from the Help page. After PyInst
 | `tools/pane3d.py` | item 30 | The view in the window: camera, shading (the web page's own), a z-buffer in numpy, the place under the mouse read from a second picture whose colours are places on the flat piece, a grid of cells to find a triangle. Written from scratch. | 2026-12-25 |
 | `tools/trim3d.py` | item 30, 32 | Pockets, flaps, buttons and zips painted on the cloth from the drafts' own marks, and those put on by hand (`tools/parts.py`, our own drafting). | 2026-12-25 |
 
+Our own geometry, added 2026-12-26: a firm band pressing the form in and leaning it (`body3d.Form.pressed`), the bust height
+solved from the measured bust depth, a waistband's way round the trousers (`assemble3d`), gathering a casing by
+shortening both its stretch and its bending springs (`drape.Drape._gathers`).
+
 ## Papers and books
 
 | Citation | What was taken | Used in |

@@ -533,6 +533,12 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-26** — 3D details. Trousers, jeans and shorts show their waistband, and the pocket corner behind the front is
+  filled; elastic waists gather and lie on the body. The body is pressed in where a waistband sits, to the measured
+  pants waist. Women's garments: the form's bust is at the measured bust depth (it was up to 80 mm too low), so the
+  bust darts point where they should. The first change to trousers in the design window answers at once. No pattern
+  changed.
+
 - **2026-12-26** — pockets, buttons and zips by drag and drop in the design window (item 32): from a strip
   onto the flat pieces or the body, moved between pieces and views, resized, dragged off. Kept with the design as
   one of its edits. Zips also go into seams, and the chore jacket can close with a separating zip. A

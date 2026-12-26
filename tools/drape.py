@@ -14,8 +14,8 @@ stretch comes from FABRICS: our own round-number guesses until swatches are meas
 so read the picture for where cloth is tight or loose, not for exact percentages.
 
 Every garment is draped in simple form: body, sleeves, legs, bands and cuffs, open fronts pinned at
-the centre, darts sewn. Not modelled yet (Drape.left_out names them for each garment): collars,
-hoods, waistbands, pockets, facings, linings, interfacing. Cloth rests on cloth only where one layer
+the centre, darts sewn, trouser waistbands folded in half and closed, elastic casings gathered. Not modelled
+yet (Drape.left_out names them for each garment): collars, hoods, pockets, facings, linings, interfacing. Cloth rests on cloth only where one layer
 is worn over another (Over).
 
     python tools\\drape.py tee muslin_pants            (writes out\\3d\\preview.html)
@@ -58,10 +58,11 @@ FABRICS = {"knit": dict(weight=170.0, along=260.0, across=110.0, bend=0.35),
 # front or back is cut at its centre line and pinned there, a jacket's front also at the roll line
 # (the lapel folds back), a casing at its fold, a dart to its tip. belt: an edge drawn in to a girth of the
 # body and held at its height, by elastic or a ribbon; corner: the piece that fills the corner cut
-# off a trouser front at the pocket; over: the kinds of piece worn over the others
+# off a trouser front at the pocket; a waistband is folded in half, its part under the fly left out; over: the kinds of piece worn over the others
 TOP = {"FRONT": "front", "BACK": "back", "SLEEVE": "sleeve"}
 LEGS = {"FRONT": "leg front", "BACK": "leg back"}
-_TROUSERS = dict(fabric="twill", pieces=dict(LEGS, **{"POCKET SIDE PIECE": "leg front"}), belt=("waist", "pant_waist"),
+_TROUSERS = dict(fabric="twill", pieces=dict(LEGS, **{"POCKET SIDE PIECE": "leg front", "WAISTBAND LEFT": "waistband",
+                                                      "WAISTBAND RIGHT": "waistband"}), belt=("waist", "pant_waist"),
                  corner=("POCKET SIDE PIECE", "FRONT", "pocket opening"))
 _COAT = dict(fabric="coating", pieces=TOP)
 RECIPES = {
@@ -489,7 +490,7 @@ def place_band(k, panels, X, seams, form):
     here, there = [], []
     for (ka, ia, kb, ib) in seams:
         for p, i, q, j in ((ka, ia, kb, ib), (kb, ib, ka, ia)):
-            if p == k and q != k and X[q] is not None:
+            if p == k and q != k and X[q] is not None and "WAISTBAND" not in panels[q].inst.piece.name:
                 here.append(pn.xy[i])
                 there.append(X[q][j])
     if not here:
@@ -500,7 +501,7 @@ def place_band(k, panels, X, seams, form):
     base = np.stack([np.interp(pn.xy[:, 0], here[:, 0], there[:, c]) for c in range(3)], 1)
     off = np.abs(pn.xy[:, 1] - np.median(here[:, 1]))
     name = pn.inst.piece.name
-    if "NECK" in name:
+    if "NECK" in name or "WAISTBAND" in name:
         way = np.array([0, 1.0, 0])
     elif there[:, 0].min() * there[:, 0].max() > 0 and "HEM" not in name:        # on a sleeve
         way = form.axis * [np.sign(there[:, 0].mean()), 1, 1]
@@ -619,6 +620,12 @@ class Drape:
         if rec is None:
             raise DrapeError("%s cannot be draped yet" % G.title)
         self.rec = rec
+        if rec.get("belt") and rec["belt"][1]:              # a firm waist presses the body in where it sits
+            h = form.trouser_waist + 6.0
+            band = max((float(np.ptp([q[1] for q in p.seam])) / 2 for p in G.pieces if rec["pieces"].get(p.name) == "waistband"), default=0.0)
+            tops = [min(q[1] for r in p.edge_runs("waist") for q in r) for p in G.pieces if p.name in rec["pieces"] and p.edge_runs("waist")]
+            rise = max(tops, default=0.0) - min(tops, default=0.0)            # the waist is cut higher behind
+            self.form = form.pressed(h - 12.0, h + rise + band, form.m[rec["belt"][1]], rise)
         self._mesh(assemble3d.seam_graph(G))
         self._place()
         self._build()
@@ -677,12 +684,17 @@ class Drape:
         made = {}
         for i in insts:
             sh, pc, kind = shapes[id(i)], i.piece, how[i.piece.name]
-            fold = self._fold_path(i) if kind == "band" or self.rec.get("belt", ("",))[0] == "casing" and kind in (
+            fold = self._fold_path(i) if kind in ("band", "waistband") or self.rec.get("belt", ("",))[0] == "casing" and kind in (
                 "leg front", "leg back", "skirt") else None
             if fold is not None:
-                e = sh.cut("fold", fold, "low" if kind == "band" else "big")
-                if e is not None and kind != "band":
+                e = sh.cut("fold", fold, "low" if kind in ("band", "waistband") else "big")
+                if e is not None and kind not in ("band", "waistband"):
                     casing.append(e)
+            if kind == "waistband":                           # what goes on past the centre front lies under the fly
+                cf = next((on_piece(i, p) for p, l, _ in pc.notches if l == "N"), None)
+                x = i.outline[:, 0]
+                if cf is not None and x.min() + 2 < cf[0] < x.max() - 2:
+                    made[id(i)] = sh.cut("centre front", [(cf[0], cf[1] - 400), (cf[0], cf[1] + 400)], "big")
             path = centre_path(pc) if kind in ("front", "back") and not i.whole else None
             if path is not None:
                 made[id(i)] = sh.cut("centre", [on_piece(i, p) for p in path], "big")
@@ -716,7 +728,15 @@ class Drape:
         closed = {(id(A), id(B)) for A, _, B, _ in sewn} | {(id(B), id(A)) for A, _, B, _ in sewn}
         for i in insts:                                       # openings are shown closed
             j, kind = twin(i), how[i.piece.name]
-            if kind != "band" and j is not None and not i.mirrored:
+            if kind == "waistband" and "RIGHT" in i.piece.name and made.get(id(i)) is not None:      # closed at the front
+                o = next((r for k in insts if how[k.piece.name] == "waistband" and k is not i for r in assemble3d.edge_runs(k, "front end")), None)
+                if o is not None:
+                    e, s = made[id(i)], steps(made[id(i)].length)
+                    ys = [float(e.point_at(v)[1]) for v in s]
+                    x = float(o.pts[0][0])
+                    pairs.append((e, s, o, np.array([o.project((x, y))[0] for y in ys])))
+                continue
+            if kind not in ("band", "waistband") and j is not None and not i.mirrored:
                 if made.get(id(i)) is not None:               # (the lapels part above the centre line)
                     e, o = made[id(i)], made[id(j)]
                     s = float(e.cum[-2]) + steps(float(e.cum[-1] - e.cum[-2]))
@@ -792,7 +812,7 @@ class Drape:
                 raise DrapeError("%s: its cap does not tell front from back" % pn.inst)
             X[n] = place_sleeve(pn, group, form, np.sign(sum(where)), front[0])
         for n, pn in enumerate(panels):
-            if kind[n] == "band":
+            if kind[n] in ("band", "waistband"):
                 X[n] = place_band(n, panels, X, self.seams, form)
         self.skin = np.concatenate([np.full(len(p.xy), SKIN) for p in panels])
         size = np.concatenate([np.full(len(p.xy), k in (self.rec.get("over") or ())) for p, k in zip(panels, kind)])
@@ -819,6 +839,9 @@ class Drape:
         """What stays while the mesh does: the welded points, the springs' ends, the belt."""
         T = self.tri
         self.cloth = [FABRICS["rib" if p.inst.fabric == "rib" else self.rec["fabric"]] for p in self.panels]
+        self.firm = [n for n, p in enumerate(self.panels) if self.rec["pieces"][p.inst.piece.name] == "waistband"]
+        for n in self.firm:                                   # two layers and interfacing
+            self.cloth[n] = {k: v * dict(weight=2.4, bend=12.0).get(k, 2.0) for k, v in self.cloth[n].items()}
         # welded: sewn points become one
         lab = np.arange(len(self.flat))
         while True:
@@ -834,6 +857,7 @@ class Drape:
         E = self.E
         # the belt: rest lengths along that edge drawn in to the body's girth
         self.belted, self.floor, self.hung = None, np.full(len(self.flat), -1e9), None
+        self._gathers()
         self._measure()
         if self.rec.get("belt"):
             edge, girth = self.rec["belt"]
@@ -852,11 +876,45 @@ class Drape:
             self.waist_on_form = float(np.hypot(*np.diff(np.c_[_ring(np.linspace(0, 2 * math.pi, 721), a, d)],
                                                          axis=0).T).sum())
             want = self.form.m[girth] if girth else self.waist_on_form + 2 * math.pi * SKIN      # elastic: as wide as where it sits
-            self.belted = (sel, min(1.0, want / total), total, want)
+            self.belted = (sel, self._draw_in(want, total), total, want)
             # a tied ribbon or elastic stays where it is put: that edge may not drop. (Told apart
             # from cloth because one pass per step cannot carry a whole skirt on one row.)
             on = np.unique(E[sel])
             self.floor[on] = self.start[on, 1] - 8.0
+            if self.gather.any():
+                self._measure()                               # (again, now that it is known how far)
+
+    def _draw_in(self, want, total):
+        """How far a waist is drawn in. A waistband is cut to size: what is sewn on it is not drawn in."""
+        if self.firm:
+            return 1.0
+        return min(1.0, want / total)
+
+    FADE = 45.0                                               # mm below a casing until the cloth is as wide as it was cut
+
+    def _gathers(self):
+        """An elastic casing gathers over its whole width, not only at its edge: for every point how much of the
+        gathering it takes part in (1 in the casing, 0 a little below it), and the direction round the waist."""
+        self.gather, self.round = np.zeros(len(self.flat)), np.tile([1.0, 0.0], (len(self.flat), 1))
+        for p, o in zip(self.panels, self.off):
+            for r in self.casing:
+                if r.inst is not p.inst:
+                    continue
+                a, b = r.pts[0], r.pts[-1]
+                u = (b - a) / np.hypot(*(b - a))
+                top = p.inst.outline[:, 1].min()
+                deep = max(15.0, float(np.mean(r.pts[:, 1])) - top - 10.0)      # (10 mm of it is turned under)
+                far = np.abs((p.xy - a) @ [-u[1], u[0]])
+                s = slice(o, o + len(p.xy))
+                self.gather[s] = 1 - _smooth(far, deep, deep + self.FADE)
+                self.round[s] = u
+
+    def _short(self, pairs, d, k):
+        """The flat lengths (m) of pairs of points, d their flat difference (mm), with the casing drawn in to k."""
+        g = (self.gather[pairs[:, 0]] + self.gather[pairs[:, 1]]) / 2
+        u = self.round[pairs[:, 0]]
+        x = (d * u).sum(1)
+        return np.hypot(x * (1 - g * (1 - k)), d[:, 1] * u[:, 0] - d[:, 0] * u[:, 1]) * 1e-3
 
     def _measure(self):
         """What follows from the flat shape: weights, rest lengths, stiffness along the grain."""
@@ -879,11 +937,15 @@ class Drape:
         if self.belted:
             sel, _, _, want = self.belted
             total = float(self.rest[sel].sum() * 1000)
-            self.belted = (sel, min(1.0, want / total), total, want)
+            self.belted = (sel, self._draw_in(want, total), total, want)
+            if self.gather.any():                             # both, or the cloth would rather bend than gather
+                k = self.belted[1]
+                self.rest = self._short(E, d, k)
+                self.brest = self._short(self.B, f[self.B[:, 1]] - f[self.B[:, 0]], k)
 
     def _drawn(self):
-        """Rest lengths, with the belt's edge drawn in."""
-        if not self.belted:
+        """Rest lengths, with the belt's edge drawn in (a casing's are already)."""
+        if not self.belted or self.gather.any():
             return self.rest
         out = self.rest.copy()
         out[self.belted[0]] *= self.belted[1]
@@ -902,6 +964,9 @@ class Drape:
             across = across[across[:, 0] != across[:, 1]]
             B = np.vstack([Bw, across])
             self.hung = dict(ge=E[:, 0] != E[:, 1], good=B[:, 0] != B[:, 1], across=len(across), nw=nw)
+            g = np.zeros(nw)                                  # (in a casing the seams' bending is drawn in too)
+            np.maximum.at(g, w, self.gather)
+            self.hung["narrow"] = g[across].mean(1) if len(across) else np.zeros(0)
             one = np.ones(nw)
             h = self.hung
             h["spr"] = Springs(E[h["ge"]], np.ones(h["ge"].sum()), np.ones(h["ge"].sum()), one, push=0.02)
@@ -910,21 +975,33 @@ class Drape:
             np.maximum.at(h["floor"], w, self.floor)
             h["skin"] = np.full(nw, SKIN)
             np.maximum.at(h["skin"], w, self.skin)
+            grip = np.ones(nw)                                # a firm band slides round until it is even
+            on = np.isin(self.piece, self.firm)
+            grip[w[on]] = 0.0
+            h["grip"] = grip
+            fe = on[self.E[:, 0]] & on[self.E[:, 1]] & (E[:, 0] != E[:, 1])
+            h["firm"] = (fe, Springs(E[fe], np.ones(fe.sum()), np.ones(fe.sum()), one, push=0.02)) if fe.any() else None
             h["over"] = None if self.over is None else Over(w[self.over], np.setdiff1d(np.arange(nw), w[self.over]))
         h = self.hung
         h["mass"] = np.bincount(w, self.mass, nw)
         iw = 1.0 / h["mass"]
         h["spr"].set(self._drawn()[h["ge"]], 1.0 / self.stiff[h["ge"]], iw)
+        if h["firm"]:
+            fe, spr = h["firm"]
+            spr.set(self._drawn()[fe], 1.0 / self.stiff[fe], iw)
         n = h["across"]
-        h["bend"].set(np.r_[self.brest, np.full(n, 2 * H * 0.866e-3)][h["good"]],
+        k = 1 - h["narrow"] * (1 - self.belted[1]) if self.belted else np.ones(n)
+        h["bend"].set(np.r_[self.brest, 2 * H * 0.866e-3 * k][h["good"]],
                       1.0 / np.r_[self.bstiff, np.full(n, float(np.median(self.bstiff)))][h["good"]], iw)
         return h
+
+    FIRM = 6                                                  # more passes for the springs of a waistband: it hardly stretches
 
     def _stage(self, X, V, h, seconds, gravity, drag, tag, sew=None, tick=None, rest_at=None, dt=1 / 900.0):
         """seconds of cloth time. tick(tag, how far, X) every 30 steps; rest_at: stop once nine tenths
         of the cloth moves slower than this (mm/s)."""
         w, spr, bend, over = 1.0 / h["mass"], h["spr"], h["bend"], h["over"]
-        skin, floor = h["skin"], h["floor"] * 1e-3
+        skin, floor, grip, firm = h["skin"], h["floor"] * 1e-3, h.get("grip"), h.get("firm")
         steps = int(seconds / dt)
         keep, dt2 = math.exp(-drag * dt), dt * dt
         for s in range(steps):
@@ -936,6 +1013,8 @@ class Drape:
             X += V * dt
             spr.solve(X, dt2)
             bend.solve(X, dt2)
+            for _ in range(self.FIRM if firm else 0):
+                firm[1].solve(X, dt2)
             if sew is not None:
                 sew.solve(X, dt2, max(0.0, 1.0 - 1.25 * (s + 1) / steps))
             X[:, 1] = np.maximum(X[:, 1], floor)
@@ -948,7 +1027,8 @@ class Drape:
                 mv = X[hit] - P[hit]
                 tan = mv - (mv * nh).sum(1)[:, None] * nh
                 L = np.linalg.norm(tan, axis=1)
-                X[hit] -= tan * np.minimum(1.0, 0.35 * ph / np.maximum(L, 1e-12))[:, None]
+                hold = 0.35 * ph if grip is None else 0.35 * ph * grip[hit]
+                X[hit] -= tan * np.minimum(1.0, hold / np.maximum(L, 1e-12))[:, None]
             if over is not None:
                 if s % over.EVERY == 0:
                     over.find(X)
@@ -1001,9 +1081,28 @@ class Drape:
         t.panels = [copy.copy(p) for p in self.panels]
         if self.hung is not None:
             t.hung = dict(self.hung, **{k: copy.copy(self.hung[k]) for k in ("spr", "bend", "over")})
+            if t.hung["firm"]:
+                t.hung["firm"] = (t.hung["firm"][0], copy.copy(t.hung["firm"][1]))
         return t
 
     # ---- an edit, on the cloth that hangs already
+    @staticmethod
+    def _fill(pn):
+        """How every inner point of a panel follows its outline (Laplace): worked out once a mesh."""
+        if pn.fill is None:
+            N, E = len(pn.xy), _edges(pn.tri)[0]
+            K = np.zeros((N, N))
+            K[E[:, 0], E[:, 1]] = K[E[:, 1], E[:, 0]] = -1.0
+            K[np.arange(N), np.arange(N)] = -K.sum(1)
+            pn.fill = np.linalg.solve(K[pn.nb:, pn.nb:], -K[pn.nb:, :pn.nb])
+
+    def ready(self, stop=lambda: False):
+        """Work out ahead what the first edit needs (a second or two on trousers), until stop()."""
+        for pn in self.panels:
+            if stop():
+                return
+            self._fill(pn)
+
     def reshape(self, G):
         """This drape for the garment redrafted (an outline moved, some more ease), on the same mesh:
         every outline point at its place on the new outline, the inside carried along smoothly.
@@ -1022,12 +1121,7 @@ class Drape:
             if [r.name for r, _, _ in ring] != [r.name for r, _, _ in pn.shape.ring]:
                 raise DrapeError("%s has other edges" % i.piece.name)
             move = np.array([ring[k][0].point_at(ring[k][1] + u * (ring[k][2] - ring[k][1])) for k, u in pn.where]) - pn.xy[:pn.nb]
-            if pn.fill is None:                               # how every inner point follows the outline (Laplace)
-                N, E = len(pn.xy), _edges(pn.tri)[0]
-                K = np.zeros((N, N))
-                K[E[:, 0], E[:, 1]] = K[E[:, 1], E[:, 0]] = -1.0
-                K[np.arange(N), np.arange(N)] = -K.sum(1)
-                pn.fill = np.linalg.solve(K[pn.nb:, pn.nb:], -K[pn.nb:, :pn.nb])
+            self._fill(pn)
             xy = pn.xy + np.vstack([move, pn.fill @ move])
             side = lambda q: (q[pn.tri[:, 1]] - q[pn.tri[:, 0]], q[pn.tri[:, 2]] - q[pn.tri[:, 0]])
             twice = lambda e: e[0][:, 0] * e[1][:, 1] - e[0][:, 1] * e[1][:, 0]
@@ -1221,6 +1315,12 @@ def selftest():
         print("  [%s] %s" % ("PASS" if ok else "FAIL", what))
         if not ok:
             fails.append(what)
+    from live import one_thread
+    with one_thread():                                      # the whole drapes, beside the checks below
+        ex = concurrent.futures.ProcessPoolExecutor(5)
+        more = [ex.submit(_drapes, k) for k in ("sport_coat", "shirt")]
+        worn = [ex.submit(_waist_and_darts, *a) for a in (("jeans", "mens_sample"), ("skirt", "womens_sample"), ("womens_shirt", "womens_sample"))]
+        chest = [ex.submit(_too_small, c) for c in (0.0, 200.0)]
     # a hanging strip: 20 weights on a line, each spring carries what is below it
     n, m, k, dt = 20, 0.002, 40.0, 1 / 900.0
     X = np.c_[np.zeros(n + 1), -np.arange(n + 1) * 0.02, np.zeros(n + 1)]
@@ -1274,13 +1374,21 @@ def selftest():
     p = [q for q in D.problems() if "settled" not in q]
     check(not p, "the tee sews shut and hangs on the form: seams within %.1f mm, cloth never deeper than %.1f mm %s" % (
         D.open_seams.max(), max(0.0, -D.gap.min()), "; ".join(p)))
-    from live import one_thread
-    with one_thread(), concurrent.futures.ProcessPoolExecutor(5) as ex:
-        more = ex.map(_drapes, ("shirt", "jeans", "sport_coat"))
-        fits, small = ex.map(_too_small, (0.0, 200.0))
-    more = [w for w in more if w]
-    check(not more, "a shirt (yoke, cuffs, a front that laps), jeans (back yoke, darts, pocket corner) and a sport coat "
-          "(side panels, two-piece sleeves, open at the lapels) sew shut and hang %s" % "; ".join(more))
+    with ex:
+        band, elastic, bust = (w.result() for w in worn)
+        fits, small = (c.result() for c in chest)
+        more = [w for w in (f.result() for f in more) if w]
+    check(not more, "a shirt (yoke, cuffs, a front that laps) and a sport coat (side panels, two-piece sleeves, open at the lapels) "
+          "sew shut and hang %s" % "; ".join(more))
+    check(not band["bad"] and abs(band["waist"] - band["cut"]) <= 5.0 and band["sides"] and abs(band["cut"] - band["pattern"]) < 1.0,
+          "jeans (back yoke, darts, pocket corner): the waistband is %.0f mm round the body, cut %.0f, each half on its own leg; the darts' "
+          "legs meet %s" % (band["waist"], band["cut"], band["bad"]))
+    check(not elastic["bad"] and abs(elastic["waist"] / elastic["pattern"] - 1) < 0.05 and elastic["cut"] > 1.25 * elastic["pattern"] and elastic["gap"] < 16,
+          "a skirt's elastic casing gathers from %.0f to %.0f mm round a waist of %.0f, at most %.0f mm off the body %s" % (
+              elastic["cut"], elastic["waist"], elastic["pattern"], elastic["gap"], elastic["bad"]))
+    check(not bust["bad"] and len(bust["tips"]) == 2 and max(abs(a - b) for a, b in bust["tips"]) < 12.0,
+          "a women's shirt: its bust darts end %s mm below the bust point on the body, drafted %.0f %s" % (
+              " and ".join("%.0f" % a for a, _ in bust["tips"]), bust["tips"][0][1] if bust["tips"] else 0, bust["bad"]))
     check(fits[1] < 1.0 and abs(small[1] - small[0]) < 4.0,
           "a T-shirt drafted for a chest 200 mm smaller has to stretch %.1f%% round the chest and does, %.1f%%; the "
           "person's own does not (%.1f%%)" % (small[0], small[1], fits[1]))
@@ -1297,6 +1405,38 @@ def _drapes(key):
     except DrapeError as ex:
         return "%s: %s" % (key, ex)
     return "".join("%s: %s" % (key, q) for q in D.problems() if "settled" not in q)
+
+
+def _waist_and_darts(key, who):
+    """A drape's finished waist and darts, to compare with the pattern."""
+    import wardrobe as W
+    raw, m = W.load_measurements(os.path.join(MODELS, who + ".json"))
+    G = W.build_garment(key, raw, m)
+    form = Form(m)
+    D = Drape(G, form).run()
+    out = dict(bad="; ".join(q for q in D.problems() if "settled" not in q), waist=0.0, cut=0.0, pattern=dict(G.finished).get("waist", 0.0),
+               sides=True, tips=[], gap=0.0)
+    long = lambda X: float(np.linalg.norm(np.diff(X, axis=0), axis=1).sum())
+    for k, p in enumerate(D.panels):
+        band = D.rec["pieces"][p.inst.piece.name] == "waistband"
+        for r, _, _ in p.shape.ring:
+            if r.name == "fold" and (band or any(r is c for c in D.casing)):          # the finished upper edge
+                ids = p.own[id(r)][1]
+                out["waist"] += long(D.pos[ids + D.off[k]])
+                out["cut"] += long(p.xy[ids])
+                out["gap"] = max(out["gap"], float(D.gap[ids + D.off[k]].max()))
+                if band:                                      # (x > 0: the wearer's left)
+                    out["sides"] &= (D.pos[ids + D.off[k], 0].mean() > 0) == ("LEFT" in p.inst.piece.name)
+        for q in dart_paths(p.inst.piece):
+            for half in "ab" if p.inst.whole else "a":
+                tip, a, b = (int(np.argmin(np.hypot(*(p.xy - on_piece(p.inst, v, half)).T))) + D.off[k] for v in (q[1], q[0], q[2]))
+                if np.linalg.norm(D.pos[a] - D.pos[b]) > 1.0:
+                    out["bad"] += "; a dart of %s is open" % p.inst.piece.name
+                if m.get("apex_depth") and abs(q[1][0] - q[0][0]) > abs(q[1][1] - q[0][1]):
+                    out["tips"].append((form.chest - D.pos[tip, 1], q[1][1] - m["apex_depth"]))
+    if not out["pattern"]:
+        out["pattern"] = D.belted[3]
+    return out
 
 
 def _too_small(cut):

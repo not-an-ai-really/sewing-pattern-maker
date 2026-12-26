@@ -32,7 +32,7 @@ In this order. Each step ends with something to use, and each can be stopped aft
 | 2 | The design screen shows the flat pieces and the garment on the body, and the cloth follows an edit: **done 2026-12-25** | 30 | large |
 | 3 | Move a seam on either one: **done 2026-12-25** | 31 | medium |
 | 4 | Pockets, then buttons, then zips by drag and drop, on either one: **done 2026-12-26**, but for a few leftovers named there | 32 | large |
-| 5 | The details in 3D: darts, waistbands, collars, hoods, cuffs | 3D-13 | large, in parts |
+| 5 | The details in 3D: **darts and waistbands done 2026-12-26**; then collars, hoods, cuffs | 3D-13 | large, in parts |
 
 Small is about the size of the seam corrections of 2026-12-25, medium of item 25 (PDF patterns on
 the projector), large of item 13 (the projector viewer).
@@ -44,6 +44,19 @@ with its drape (3D-16). It is still the only real test of the block and of the 3
 2026-11-29 and have none of the work since. New code keeps to what runs on a Mac too, but
 nothing is built or tested there meanwhile. **Put off as before:** calibrating the projector
 from a photo (13.6) and splitting `app.gui()` (23).
+
+## Faults in the patterns, seen in 3D (2026-12-26): to decide
+
+Not corrected yet, because each changes printed pieces. All three are older than the 3D view.
+
+- **Jeans, back pockets**: marked at crotch level on the inner thigh (sample man: 224 mm below the waist, 144 mm below the yoke
+  seam). `garments.make_trousers` takes `xr` from the side seam as if that lay at the larger x; it lies at x = 0. Usual: about
+  40 mm below the yoke seam, in the middle between side seam and seat seam, 130-150 mm wide.
+- **Jeans, coin pocket**: marked on the FRONT, 45 mm toward the centre from the scoop's top; its own words say inside the right
+  front pocket, so it belongs on the POCKET SIDE PIECE, inside the scoop.
+- **Trousers, jeans, shorts, WAISTBAND LEFT**: drawn like the right half, but it goes round the other leg. Cut print side
+  up, its notches (side, centre front) are on the edge that is folded in, not on the one that is sewn on. It should be the
+  mirror image, as the FLY FACING is.
 
 ## Review follow-up, 2026-12-03
 

@@ -405,7 +405,8 @@ class Body(Part):
         for k, s in enumerate(got):
             if s["what"] == "body":
                 self.pane.set_body(s)
-                self.pane.say("Sewing…")
+                if self.pane.cloth is None:
+                    self.pane.say("Sewing…")
             elif s["what"] == "busy":
                 self.pane.say("Sewing it anew…")
             elif s["what"] == "failed":

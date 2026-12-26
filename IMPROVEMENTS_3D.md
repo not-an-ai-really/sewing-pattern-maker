@@ -585,11 +585,20 @@ sweep drape too. New: a layer worn over another (`Over`, the pajama top over its
 | | sport coat | The side panel between front and back; the two-piece sleeve round the arm; the vent held shut. |
 
 **Then the details**, each for every garment that has it:
-- **c.** *Darts* (done): a dart's two legs become edges of the mesh, the cloth between them goes, and they are sewn
+- **c.** *Darts* (**done**, checked on the body 2026-12-26): a dart's two legs become edges of the mesh, the cloth between them goes, and they are sewn
   (the fronts of the blouse, dress, women's shirt and bodice muslin; the backs of the trousers, shorts and
   trouser muslin; the jeans' yoke).
-- **d.** *Waists*: the waistband on front + pocket side piece + back with the dart closed (3D-3's open point), which
-  also fills the hole at the pocket; elastic casings folded and drawn in.
+  Measuring them found the form's bust line 80 mm too low for the sample woman: it came from a men's
+  armhole rule. It now sits where a tape from the shoulder finds the measured bust depth, and the bust darts end
+  21-29 mm below the bust point, where the drafts put them 16-26 mm below it (to clear the armhole).
+- **d.** *Waists* (**done 2026-12-26**): the seam graph takes each waistband half round its own leg, from the centre
+  back over the closed dart, the pocket side piece and the front to the centre front; to the millimetre on all
+  three trousers. In the drape the band is folded, stiffer (two layers and interfacing), slides until its pull is even,
+  and closes at the front. Elastic casings gather over their whole width. The band's upper edge measures within
+  5 mm of the pattern's waist. A trouser waist and a body waist can be measured at almost the same height, so a firm
+  band presses the form in to the measured trouser waist, by 12% at most (`Form.pressed`), leaning as the band is worn;
+  a larger difference is named. Left: the seam of the band is 5 mm open before it is closed (3 mm elsewhere),
+  the fly and the belt loops are not shown, a cuff's and a shirt back's pleats are gathers.
 - **e.** *Collars, stands, hoods, cuffs*: stiffer where interfaced, folded on the roll line, held off the cloth below. This
   needs cloth to collide with cloth at least there.
 - **f.** *Pockets, flaps, buttons, zips* drawn on the cloth (item 32.7).

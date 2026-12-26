@@ -1074,6 +1074,17 @@ def _partial_seams(short_u, long_u, step, mode="sew", label=""):
     return seams
 
 
+def dart_mouths(run):
+    """[(arc, arc)] of the two ends of every dart that is drawn from this edge."""
+    out = []
+    for pts, st in run.inst.piece.lines:
+        if st == "dart" and len(pts) == 3:
+            (a, da), (b, db) = (run.project(_drafted(run.inst, np.asarray(q, float))) for q in (pts[0], pts[2]))
+            if max(da, db) < 3.0 and abs(a - b) > 1.0:
+                out.append((min(a, b), max(a, b)))
+    return out
+
+
 class SeamGraph:
     """The seam graph of one garment: instances (from 3D-2), every edge run with its role,
     the seams with their match points, darts and placements."""
@@ -1503,6 +1514,10 @@ class SeamGraph:
         if any("POCKET SIDE PIECE" in u for u in unames) and any(e == "side" for _, e in mem):
             self._attach_side_pockets(st, mem)
             return
+        band = next((pc for pc, e in mem if e == "waist seam"), None)
+        if band is not None:
+            self._attach_waistband(st, band)
+            return
         if all(e in ("hem", "waist") for _, e in mem) and len({_lining_only(pc) for pc, _ in mem}) == 1:
             return                           # hems finished in one step, not sewn to each other
         # build chain side candidates by slot; simple case: for each slot, all members one
@@ -1543,6 +1558,67 @@ class SeamGraph:
         if not handled:
             # mixed: some members whole merged ab, some pair a/b -> chain all units
             self._attach_mixed(st, mem, slot_units)
+
+    def _attach_waistband(self, st, band):
+        """Half a trouser waistband, LEFT or RIGHT as worn, from the centre back to the centre front (N), the side
+        at W: sewn to the back with its dart closed, to the pocket side piece where the front's corner is cut
+        off for the pocket, and to the front. What is left past N lies under the fly."""
+        step, left = st["n"], "LEFT" in band.name.upper()              # (the pieces are drafted for the wearer's right)
+        run = next((edge_runs(i, "waist seam")[0] for i in self.instances if i.piece is band and i.layer == "shell"), None)
+        if run is None or run.seam_count:
+            return
+        body = [i for i in self.instances if i.layer == "shell" and not i.whole and i.mirrored == left and edge_runs(i, "waist")]
+        back = next((i for i in body if edge_runs(i, "seat seam")), None)
+        front = next((i for i in body if edge_runs(i, "cf") or i.piece.name.upper() == "FRONT"), None)
+        if back is None or front is None:
+            self.errors.append("step %d: %s finds no front and back waist" % (step, band.name))
+            return
+
+        def end(r, *names):
+            """The arc of r's end that a run of one of these edges touches."""
+            for n in names:
+                for q in edge_runs(r.inst, n):
+                    for s in (0.0, r.length):
+                        if min(np.hypot(*(r.point_at(s) - p)) for p in (q.pts[0], q.pts[-1])) < 1.0:
+                            return s
+            return None
+        rb, rf = edge_runs(back, "waist")[0], edge_runs(front, "waist")[0]
+        cb = end(rb, "seat seam")
+        cb = 0.0 if cb is None else cb
+        way = 1.0 if cb < rb.length / 2 else -1.0
+        at, behind = cb, []
+        for a, b in sorted((sorted(d) for d in dart_mouths(rb)), key=lambda d: way * d[0]):
+            a, b = (a, b) if way > 0 else (b, a)
+            behind.append((rb, at, a))
+            at = b
+        behind.append((rb, at, rb.length - cb))
+        mouth = end(rf, "pocket opening")
+        ahead = []
+        fill = next((i for i in body if "POCKET SIDE PIECE" in i.piece.name.upper()), None)
+        if mouth is not None and fill is not None:
+            rp = edge_runs(fill, "waist")[0]
+            side = end(rp, "side")
+            corner = _drafted(fill, _drafted(front, rf.point_at(mouth)))
+            ahead.append((rp, 0.0 if side is None else side, rp.project(corner)[0]))
+        if mouth is None:
+            cf = end(rf, "cf", "crotch")
+            mouth = 0.0 if cf is None else rf.length - cf
+        ahead.append((rf, mouth, rf.length - mouth))
+        b0 = end(run, "cb end")
+        b0 = 0.0 if b0 is None else b0
+        arc = {l: a for a, l, d in run.notches}
+        far = run.length - b0
+        n = arc.get("N", far)
+        w = arc.get("W")
+        if w is None:
+            behind, ahead, w = behind + ahead, [], n
+        for u0, u1, parts in ((b0, w, behind), (w, n, ahead)):
+            total = sum(abs(b - a) for _, a, b in parts)
+            for r, a, b in parts:
+                u = u0 + (u1 - u0) * abs(b - a) / max(total, 1e-9)
+                sides = [SeamSide(run, u0, u), SeamSide(r, a, b)]
+                self.add_seam(Seam(sides, [(0.0, 0.0), (sides[0].length, sides[1].length)], step, "sew"), step)
+                total, u0 = total - abs(b - a), u
 
     def _attach_side_pockets(self, st, mem):
         """The side seam through a slant/scoop pocket: the back side is sewn to a chain of
@@ -1655,6 +1731,8 @@ class SeamGraph:
                 for u, v in ((p, q), (q, p)):
                     if np.hypot(*(u - pa)) < tol and np.hypot(*(v - pb)) < tol:
                         return True
+            if ra is rb and any(abs(a - min(sa, sb)) < tol and abs(b - max(sa, sb)) < tol for a, b in dart_mouths(ra)):
+                return True
         for s in self.seams:
             for x, y in (s.sides, s.sides[::-1]):
                 if x.run.inst is ra.inst and y.run.inst is rb.inst:
@@ -2076,31 +2154,8 @@ class SeamGraph:
             self.darts.append(dict(piece=pc, edge=e, runs=runs))
             return
         if e == "waist seam":
-            # the other waistband half: sew to the trouser waist runs not yet attached
-            shown = [h for h in st.get("show", ()) if h is not pc and any(q is h for q in self.G.pieces)]
-            body = [h for h in shown if sewable(h, ins) and edge_runs(sewable(h, ins)[0], "waist")]
-            if body:
-                us = units_by_slot(pc, e, ins).get("a", [])
-                if us:
-                    band = us[0]["chain"]
-                    for slot in ("a", "b"):
-                        all_u = []
-                        ok = True
-                        for h in body:
-                            d = units_by_slot(h, "waist", ins).get(slot, [])
-                            if not d:
-                                ok = False
-                                break
-                            all_u.append(d[0])
-                        if not ok:
-                            continue
-                        if all(_fully_sewn(u["chain"].segs[0].run) for u in all_u):
-                            continue
-                        cb = _concat_chains([u["chain"] for u in all_u])
-                        seams, sc = match_chains(band, cb, step, "ratio", stretch=True)
-                        for s in seams:
-                            self.add_seam(s, step)
-                        return
+            self._attach_waistband(st, pc)
+            return
         # working notes: if every run is already fully sewn by another group, skip
         if all(_fully_sewn(r) for r in runs):
             return
@@ -2388,11 +2443,6 @@ def _shell_components(g):
     return sorted((sorted(v) for v in comps.values()), key=lambda v: (-len(v), v))
 
 
-# not right yet, and known (IMPROVEMENTS_3D.md, 3D-13, trousers): a waistband goes round the front,
-# the pocket side piece beside it and the back with its dart closed; the graph has only front + back
-NOT_YET = {"waist seam"}
-
-
 def _same_place(ra, sa, rb, sb):
     """Two points drafted on the same spot, that no seam has to join: a pocket side piece fills the
     corner cut off the front (its P notch is the front's own corner); the left and the right copy
@@ -2460,7 +2510,7 @@ def seam_graph_problems(G, g=None):
                      for i, sd in enumerate(s.sides) if sd.run is r), key=lambda t: t[:2])
         for lo, hi, p, p2, step in on:
             nxt = [(q, q2) for lo2, hi2, q, q2, st2 in on if st2 == step and abs(lo2 - hi) <= 0.5 and hi2 > hi + 0.5]
-            if not nxt or NOT_YET & {r.name, p2.run.name}:
+            if not nxt:
                 continue
             e1 = p2.b if p.b > p.a else p2.a
             if not any(g.sewn_at(p2.run, e1, q2.run, q2.a if q.b > q.a else q2.b, 3.0)
@@ -2487,7 +2537,7 @@ def seam_graph_problems(G, g=None):
         key = tuple(sorted(((id(a.run.inst.piece), a.run.name), (id(b.run.inst.piece), b.run.name))))
         band = s.mode == "ratio" and (a.run.closed or b.run.closed)
         pleat = r > 0.85 and "lining" in (a.run.inst.layer, b.run.inst.layer)
-        if r < RATIO - 0.005 and not (band or pleat or key in g.stretch_pairs or NOT_YET & {a.run.name, b.run.name}):
+        if r < RATIO - 0.005 and not (band or pleat or key in g.stretch_pairs):
             probs_.append("step %s: %.0f mm of %s.%s sewn to %.0f mm of %s.%s" % (
                 s.step, a.length, a.run.inst.id, a.run.name, b.length, b.run.inst.id, b.run.name))
     # a band sewn round a closed neckline or hem covers all of it, evenly stretched

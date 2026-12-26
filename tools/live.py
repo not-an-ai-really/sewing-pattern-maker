@@ -98,12 +98,15 @@ class Draper:
         from body3d import Form
         self.m, self.send, self.waiting = m, send, waiting
         self.form = Form(m)
-        self.D, self.asked, self.settled = None, None, True
+        self.D, self.asked, self.settled, self.sent = None, None, True, None
         self.kept = collections.OrderedDict()
 
-    def body(self):
-        V, T, N = self.form.mesh()
-        A, B, C = self.form.mesh(bare=True)
+    def body(self, form=None):
+        """The body to draw: the plain form, or the one a waistband presses in (Form.pressed)."""
+        self.sent = form = form or self.form
+        if form.drawn is None:
+            form.drawn = form.mesh(), form.mesh(bare=True)
+        (V, T, N), (A, B, C) = form.drawn
         return dict(what="body", pos=f4(V), tri=T.astype(np.int32), nor=f4(N), bare=(f4(A), B.astype(np.int32), f4(C)),
                     height=float(V[:, 1].max()), levels=self.form.levels)
 
@@ -121,15 +124,21 @@ class Draper:
                 self.send(moved(D, who, tag, X))
         return tick
 
+    def _worn_on(self, D):
+        if D.form is not self.sent:
+            self.send(self.body(D.form))
+
     def _whole(self, who, G, show):
         """Drape from scratch; show: send pictures on the way."""
         from drape import Drape
         D = Drape(G, self.form)
+        self._worn_on(D)
         if show:
             self.send(scene(D, who, "sewing", D.start * 1e-3))
         D.run(tick=self._tick(who, D if show else None))
         self.D, self.settled = D, True
         self.send(scene(D, who, "settled"))
+        D.ready(self.waiting)
 
     def show(self, req):
         """One request: (id, key, cfg)."""
@@ -142,6 +151,7 @@ class Draper:
             if name in self.kept:                             # seen before: at once
                 self.D, self.settled = self.kept[name], True
                 self.kept.move_to_end(name)
+                self._worn_on(self.D)
                 self.send(scene(self.D, who, "settled"))
                 return
             G = W.build_garment(key, cfg, self.m)
@@ -330,6 +340,17 @@ def selftest():
         n = w.show("tee", design_with(0, opts={"sleeves": "long"}))
         got, t = until(lambda g: g.get("id") == n and g["what"] == "scene", 60)
         check(any(g["what"] == "scene" and len(g["pos"]) != len(first) for g in got), "long sleeves are other pieces: sewn anew")
+        # trousers are worn on the body as their waistband presses it in; a T-shirt after them on the plain one
+        n = w.show("pants", design_with(0, "pants"))
+        got, t = until(lambda g: g.get("id") == n and g["what"] == "scene", 60)
+        worn = [g for g in got if g["what"] == "body"]
+        band = next((g for g in got if g["what"] == "scene" and g["id"] == n), None)
+        n = w.show("tee", design_with(0))
+        got, _ = until(lambda g: g.get("id") == n and g["what"] == "scene", 60)
+        back = [g for g in got if g["what"] == "body"]
+        check(band is not None and any(p["name"] == "WAISTBAND LEFT" for p in band["panels"]) and len(worn) == 1 and len(back) == 1
+              and "waistband" not in band["left_out"] and not np.array_equal(worn[0]["pos"], back[0]["pos"]),
+              "trousers come with their waistband, on a body it presses in; a T-shirt after them on the plain body")
     finally:
         w.close()
     check(not w.process.is_alive(), "closing it ends its process")

@@ -17,6 +17,7 @@ World coordinates, mm: x across the body, y up from the floor, z to the front.
     python tools\\body3d.py --selftest
 """
 import argparse
+import copy
 import math
 import os
 import sys
@@ -115,28 +116,19 @@ class Form:
         self.trouser_waist = self.crotch + m["rise"] - 30.0
         chest = max(m["chest"], m.get("bust", 0.0))
         self.chest = min(self.hps - (m["chest"] / 8 + 125.0) - 10.0, self.shoulder - 150.0)
+        if m.get("apex_depth") and m.get("bust"):           # the bust where the tape from the shoulder finds it
+            for _ in range(20):
+                off = self._shoulder_to_bust(self._torso(k, chest)) - m["apex_depth"]
+                was, self.chest = self.chest, float(np.clip(self.chest + 0.7 * off, self.hps - 420.0, self.shoulder - 90.0))
+                if abs(self.chest - was) < 0.5:
+                    break
         self.girths = {"chest": chest, "waist": m["waist_body"], "seat": m["seat"]}
         self.levels = {"chest": self.chest, "waist": self.waist, "seat": self.seat}
 
-        # ---- torso: (level, girth, width / depth, how far the back is behind the middle)
-        big = max(0.0, m["waist_body"] / chest - 0.85)     # a belly makes the waist deeper
-        rows = [(self.seat, m["seat"], 1.36, 122 * k), (self.waist, m["waist_body"], max(1.05, 1.36 - 0.8 * big), 88 * k),
-                (self.chest, chest, 1.24 if m.get("bust") and m.get("cup") else 1.32, 112 * k)]
-        st = []
-        for y, g, r, back in rows:
-            a, d = half_axes(g, r, 2.3)
-            st.append((y, a, d, 0.0, d - back))
-        seat, chest_ = st[0], st[2]
-        st.append((self.crotch - 40.0, seat[1] * 0.96, seat[2] * 0.80, 0.0, seat[4] - 0.10 * seat[2]))
-        neck_a, neck_d = half_axes(m["neck"], 0.98, 2.0)
-        sh = m["shoulder"] / 2
-        st += [(self.shoulder - 60, max(sh - 32, chest_[1] * 0.92), chest_[2] * 0.80, 0.0, chest_[4] - 10 * k),
-               (self.shoulder - 8, sh - 22, 60 * k, 0.0, -30 * k),
-               (self.shoulder + 22, 0.5 * (sh + neck_a), 58 * k, 0.0, -28 * k),
-               (self.hps, neck_a + 7, neck_d + 6, 0.0, -14 * k), (self.hps + 30, neck_a, neck_d, 0.0, -4 * k),
-               (self.hps + 90, neck_a * 0.95, neck_d * 0.95, 0.0, 10 * k)]
-        self.torso = Tube(st, 2.3)
+        self.torso = self._torso(k, chest)
         self.neck_top = self.hps + 85.0
+        seat = self.torso.s[np.argmin(np.abs(self.torso.s[:, 0] - self.seat))]
+        sh = m["shoulder"] / 2
 
         # ---- legs
         g = {"thigh": 0.58 * m["seat"], "knee": 0.365 * m["seat"], "calf": 0.36 * m["seat"], "ankle": 0.225 * m["seat"]}
@@ -161,7 +153,75 @@ class Form:
               (0.68 * L, 0.80 * r, 0.80 * r, 0, 0), (self.arm_len, aw, dw, 0, 0), (self.arm_len + 70, aw * 1.05, dw * 1.35, 0, 0),
               (self.arm_len + 150, aw * 0.6, dw * 0.8, 0, 0)]
         self.arm = Tube(am, 2.0)
+        self.drawn = None                                 # its surface, kept by who draws it (live.Draper.body)
         self._grid()
+
+    def _shoulder_to_bust(self, torso):
+        """Down the front of the body from the high shoulder point to the bust point, as a tape goes (mm)."""
+        m = self.m
+        h = np.linspace(self.hps, self.chest, 60)
+        a, d, _, cz = (np.asarray(v, float) for v in torso.at(h))
+        x = np.interp(h, [self.chest, self.hps], [m.get("apex_span", m["bust"] / 5.4) / 2, float(a[0]) - 7.0])
+        z = cz + d * np.maximum(0.0, 1 - np.minimum(1.0, x / a) ** torso.n) ** (1 / torso.n)
+        return float(np.sqrt(np.diff(h) ** 2 + np.diff(x) ** 2 + np.diff(z) ** 2).sum())
+
+    def _torso(self, k, chest):
+        """The trunk as a tube, from the crotch to the neck."""
+        m = self.m
+        # (level, girth, width / depth, how far the back is behind the middle)
+        big = max(0.0, m["waist_body"] / chest - 0.85)     # a belly makes the waist deeper
+        rows = [(self.seat, m["seat"], 1.36, 122 * k), (self.waist, m["waist_body"], max(1.05, 1.36 - 0.8 * big), 88 * k),
+                (self.chest, chest, 1.24 if m.get("bust") and m.get("cup") else 1.32, 112 * k)]
+        st = []
+        for y, g, r, back in rows:
+            a, d = half_axes(g, r, 2.3)
+            st.append((y, a, d, 0.0, d - back))
+        seat, chest_ = st[0], st[2]
+        st.append((self.crotch - 40.0, seat[1] * 0.96, seat[2] * 0.80, 0.0, seat[4] - 0.10 * seat[2]))
+        neck_a, neck_d = half_axes(m["neck"], 0.98, 2.0)
+        sh = m["shoulder"] / 2
+        st += [(self.shoulder - 60, max(sh - 32, chest_[1] * 0.92), chest_[2] * 0.80, 0.0, chest_[4] - 10 * k),
+               (self.shoulder - 8, sh - 22, 60 * k, 0.0, -30 * k),
+               (self.shoulder + 22, 0.5 * (sh + neck_a), 58 * k, 0.0, -28 * k),
+               (self.hps, neck_a + 7, neck_d + 6, 0.0, -14 * k), (self.hps + 30, neck_a, neck_d, 0.0, -4 * k),
+               (self.hps + 90, neck_a * 0.95, neck_d * 0.95, 0.0, 10 * k)]
+        return Tube(st, 2.3)
+
+    PRESS = 0.12                                         # a firm band takes a body in by this share at most
+    PRESS_FADE = 55.0                                    # mm above and below it, until the body is as it was
+
+    def girth_at(self, h):
+        """Round the torso at height h (without the arms), mm."""
+        a, d = (float(v) for v in self.torso.at(float(h))[:2])
+        return float(np.hypot(*np.diff(_loop(a, d, self.torso.n), axis=0).T).sum())
+
+    def pressed(self, lo, hi, girth, rise=0.0):
+        """This form where a firm band sits between heights lo and hi and takes it in to girth, as a waistband does:
+        a trouser waist and a body waist can be measured at almost the same height. rise: how much higher the
+        band is worn behind than in front; the tape was round there too, and the flesh leans as the band does.
+        The form itself when it is no wider than the band."""
+        depth = 2 * float(self.torso.at((lo + hi) / 2)[1])
+        lean = rise / depth
+        girth = girth - 2 * (math.hypot(depth, rise) - depth)
+        h = np.arange(lo - self.PRESS_FADE, hi + self.PRESS_FADE + 1, 6.0)
+        round_ = np.array([self.girth_at(y) for y in h])
+        far = np.maximum(np.maximum(lo - h, h - hi), 0.0) / self.PRESS_FADE
+        fade = 0.5 * (1 + np.cos(math.pi * np.minimum(far, 1.0)))
+        take = np.clip(1 - girth / round_, 0.0, self.PRESS) * fade
+        if take.max() < 0.004 and lean * (hi - lo) < 2.0:
+            return self
+        key = (round(lo), round(hi), round(girth), round(rise))
+        if not hasattr(self, "_with_band"):
+            self._with_band = {}
+        if key not in self._with_band:
+            a, d, cu, cv = (np.asarray(v, float) for v in self.torso.at(h))
+            keep = [tuple(s) for s in self.torso.s if not h[0] - 3 <= s[0] <= h[-1] + 3]
+            f = copy.copy(self)
+            f.drawn, f._with_band = None, {}
+            f.torso = Tube(keep + list(zip(h, a * (1 - take), d * (1 - take), cu, cv + lean * fade * (h - (lo + hi) / 2))), self.torso.n)
+            f._grid()
+            self._with_band = {key: f}                   # (the last one: a person has one trouser waist)
+        return self._with_band[key]
 
     # ------------------------------------------------------------ the distance grid
     @staticmethod
@@ -254,7 +314,6 @@ class Form:
         (surface nets: a vertex per cell the skin passes through, a quad per crossed grid edge).
         bare: without arms, like most dress forms."""
         if bare:
-            import copy
             f = copy.copy(self)                          # the same form, read from the field without arms
             f.field = self.bare_field
             g = np.gradient(f.field, CELL)
@@ -314,6 +373,19 @@ def selftest():
         print("  [%s] %s" % ("PASS" if ok else "FAIL", what))
         if not ok:
             fails.append(what)
+    _, m = W.load_measurements(os.path.join(PROJECT, "models", "womens_sample.json"))
+    F = Form(m)
+    check(abs(F._shoulder_to_bust(F.torso) - m["apex_depth"]) < 2.0,
+          "the bust is where a tape from the shoulder finds it: %.0f mm down the front, measured %.0f" % (F._shoulder_to_bust(F.torso), m["apex_depth"]))
+    F = Form(dict(m, waist_body=1000.0, pant_waist=930.0))
+    h = F.trouser_waist
+    Q = F.pressed(h, h + 60, 930.0, 35.0)
+    in_, out_ = [Q.girth_at(h + v) for v in (5, 30, 55)], [abs(Q.girth_at(v) / F.girth_at(v) - 1) for v in (h - 60, h + 120)]
+    lean = float(Q.torso.at(h + 55)[3] - Q.torso.at(h + 5)[3]) - float(F.torso.at(h + 55)[3] - F.torso.at(h + 5)[3])
+    check(max(abs(g - 925) for g in in_) < 4 and max(out_) < 0.002 and 4 < lean < 9 and F.pressed(h, h + 60, 1200.0) is F
+          and Q.distance([[0.0, h + 30, 400.0]])[0][0] > F.distance([[0.0, h + 30, 400.0]])[0][0] + 5,
+          "a waistband of 930 mm presses a waist of %.0f in to %s (worn 35 mm higher behind) and leaves the rest as it was; a looser one does nothing" % (
+              F.girth_at(h + 30), "/".join("%.0f" % g for g in in_)))
     for f in ("measurements", "womens_sample", "mens_sample"):
         _, m = W.load_measurements(os.path.join(PROJECT, "models", f + ".json"))
         F = Form(m)
