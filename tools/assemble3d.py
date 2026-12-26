@@ -1085,6 +1085,21 @@ def dart_mouths(run):
     return out
 
 
+def pleats(run):
+    """[(arc, arc)] of the pleats marked on an edge: a pair of X notches (a box pleat), or pairs of short lines drawn
+    up from it (a cuff's pleats)."""
+    x = sorted(a for a, l, d in run.notches if l == "X")
+    out = [(x[0], x[1])] if len(x) == 2 else []
+    at = []
+    for pts, st in run.inst.piece.lines:
+        if st == "dart" and len(pts) == 2:
+            a, d = run.project(_drafted(run.inst, np.asarray(pts[0], float)))
+            if d < 2.0:
+                at.append(a)
+    at.sort()
+    return out + [(at[i], at[i + 1]) for i in range(0, len(at) - 1, 2)]
+
+
 class SeamGraph:
     """The seam graph of one garment: instances (from 3D-2), every edge run with its role,
     the seams with their match points, darts and placements."""
@@ -1223,6 +1238,7 @@ class SeamGraph:
         for st, (pc, e) in single_groups:
             self._process_single(st, pc, e)
         self._uncross()
+        self._pleats()
         self._connect_shown_helpers()
         # leftovers
         for r in self.runs:
@@ -1234,6 +1250,38 @@ class SeamGraph:
                 else:
                     r.role = "free"
         self._bond_interfacing()
+
+    def _pleats(self):
+        """An edge with pleats is sewn to the other one as it is once they are folded: a pleat's two lines meet. A cuff
+        reaches past the sleeve by its underlap, which lies under its other end."""
+        for s in self.seams:
+            for k in (0, 1):
+                a, b = s.sides[k], s.sides[1 - k]
+                folds = [sorted(((p - a.a) * a.sign, (q - a.a) * a.sign)) for p, q in pleats(a.run)]
+                folds = sorted(f for f in folds if f[0] > -0.5 and f[1] < a.length + 0.5)
+                if not folds:
+                    continue
+                left = a.length - sum(q - p for p, q in folds)
+                if "CUFF" in b.run.inst.piece.name.upper() and b.run.inst.piece.buttons and 3.0 < b.length - left < 45.0:
+                    lap = b.length - left
+                    under = b.run.project(_drafted(b.run.inst, np.asarray(b.run.inst.piece.buttons[0][0], float)))[0]
+                    at_a = abs(b.a - under) < abs(b.b - under)
+                    b = SeamSide(b.run, b.a + b.sign * lap if at_a else b.a, b.b if at_a else b.b - b.sign * lap)
+                    s.sides[1 - k] = b
+                if abs(left / b.length - 1) > 0.03:
+                    continue
+                pts, done, u0 = [(0.0, 0.0)], 0.0, 0.0
+                for p, q in folds:
+                    done += p - u0
+                    pts += [(p, done * b.length / left), (q, done * b.length / left)]
+                    u0 = q
+                pts.append((a.length, b.length))
+                s.points = [t for i, t in enumerate(pts) if i == 0 or t != pts[i - 1]]
+                if k == 1:
+                    s.points = [(v, u) for u, v in s.points]
+                s.stretch = True
+                self.stretch_pairs.add(tuple(sorted(((id(r.inst.piece), r.name) for r in (a.run, b.run)))))
+                break
 
     # ------------------------------------------------------------------ hints
     def _process_explicit_hints(self, hints):

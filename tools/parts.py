@@ -138,10 +138,11 @@ def whole(pc):
         return S
     on = np.abs(S[:, 0] - x0) < 0.6
     n = len(S)
-    i = next((i for i in range(n) if on[i] and on[(i + 1) % n]), None)
+    i = next((i for i in range(n) if on[i] and on[i - 1] and not on[(i + 1) % n]), None)
     if i is None:
         return S
-    ring = np.roll(S, -(i + 1), axis=0)                         # from one end of the fold round to the other
+    ring, on = np.roll(S, -i, axis=0), np.roll(on, -i)          # from one end of the fold round to the other: a reshaped
+    ring = ring[:int(np.argmax(on[1:])) + 2]                    # piece has many points along the fold, all of them inside
     return np.vstack([ring, [2 * x0, 0] + ring[::-1] * [-1, 1]])
 
 
@@ -880,6 +881,16 @@ def selftest():
         out_ = [c for c in E_.G.checks if "pocket a" in c[0]]
         check(why is None and abs(at[0] - edge + 48) < 1.5 and at[0] + 35 > p[0] - 4 and out_ and out_[0][1] >= PLACE_MIN and not any("moved" in n for n in E_.notes),
               "a pocket dropped on cloth the outline was let out by stays there (its edge %.0f mm past the drafted seam)" % (at[0] + 35 - p[0]))
+        # in the middle of a piece on the fold that was reshaped somewhere else
+        F_ = designer.Model(copy.deepcopy(raw), m, "tee")
+        area = lambda S: 0.5 * abs(float(np.sum(S[:, 0] * np.roll(S[:, 1], -1) - np.roll(S[:, 0], -1) * S[:, 1])))
+        plain_ = area(whole(F_.piece("BACK")))
+        k, _ = F_.add_part(F_.new_part("button"), "BACK", (0.0, 420.0))
+        F_.edits.append({"piece": "BACK", "at": [float(p[0]), float(p[1])], "d": [6.0, 0.0], "r": 120.0, "move": "fit"})
+        F_.build()
+        out_ = [c for c in F_.G.checks if "button a" in c[0]]
+        check(centred(F_.piece("BACK"), F_.edits[k]) and out_ and out_[0][1] > 200 and not F_.notes and abs(area(whole(F_.piece("BACK"))) / plain_ - 1) < 0.02,
+              "a button in the middle of a back whose side was reshaped is %.0f mm inside it, not on a line" % (out_[0][1] if out_ else -1))
         # a flap that closes with a button
         B_ = designer.Model(copy.deepcopy(raw), m, "tee")
         k, _ = B_.add_part(B_.new_part("patch", flap=True), "FRONT", (130.0, 420.0))

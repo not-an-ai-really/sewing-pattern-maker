@@ -22,23 +22,24 @@ of the wardrobe has not been sewn yet.** Whatever the next garment teaches (ease
 notch positions) outranks this list. Fixes to `drafting.body_block` carry over to every garment
 built on it.
 
-## What is next (2026-12-25)
+## What is next (2026-12-26)
 
-In this order. Each step ends with something to use, and each can be stopped after.
+The five steps planned on 2026-12-25 are done: every garment in 3D (3D-13), the design screen with the flat pieces and the
+garment on the body (30), moving seams on either (31), pockets, buttons and zips by drag and drop (32), and the visible
+details in 3D: darts, waistbands, collars, lapels, hoods, cuffs, storm flaps, belt loops (3D-13).
 
-| | Step | Item | Size |
+**Now it is the sewing's turn.** The top muslin (`muslin_top`), compared with its drape (3D-16), is the only real test of the
+block and of the 3D view, and it outranks everything below. What it teaches (ease, neckline, shoulder) carries over to
+every garment built on the block.
+
+What is left, none of it urgent:
+
+| | What | Item | Size |
 |---|---|---|---|
-| 1 | Every garment in 3D in simple form (body, sleeves, legs): **done 2026-12-25** | 3D-13, `IMPROVEMENTS_3D.md` | small for ten garments, medium for the other eight |
-| 2 | The design screen shows the flat pieces and the garment on the body, and the cloth follows an edit: **done 2026-12-25** | 30 | large |
-| 3 | Move a seam on either one: **done 2026-12-25** | 31 | medium |
-| 4 | Pockets, then buttons, then zips by drag and drop, on either one: **done 2026-12-26**, but for a few leftovers named there | 32 | large |
-| 5 | The details in 3D: **darts, waistbands, collars, lapels, hoods and cuffs done 2026-12-26**; facings, linings and pockets as cloth are left | 3D-13 | large, in parts |
-
-Small is about the size of the seam corrections of 2026-12-25, medium of item 25 (PDF patterns on
-the projector), large of item 13 (the projector viewer).
-
-**Ahead of all of it, whenever there is time to sew:** the top muslin (`muslin_top`), compared
-with its drape (3D-16). It is still the only real test of the block and of the 3D view.
+| a | The winter coat's and the work coats' fronts with snaps or buttons instead of the zip; a button with its buttonhole on its own | 32 | small to medium |
+| b | A shirt's front band shown lapped in 3D (its pleats are done) | 3D-13 | small |
+| c | Facings, linings and pockets as cloth in 3D (they are named beside the view) | 3D-13 g | large, little to see |
+| d | Moving the jeans' side seam at the hip leaves up to 3 mm at the yoke; the window says so | 31 | small |
 
 **On hold:** the Mac version, until there is feedback from Anika. The Mac disk images are from
 2026-11-29 and have none of the work since. New code keeps to what runs on a Mac too, but

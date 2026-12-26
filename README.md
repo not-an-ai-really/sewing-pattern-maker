@@ -533,8 +533,11 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
-- **2026-12-26** — found by stress tests (about 1800 random moves in the design window, 550 random designs put on the body, 23
-  printed) and corrected: pulling an outline near a PLACE ON FOLD line could take it over the fold; three rare kinds of
+- **2026-12-26** — a shirt's pleats are pleats in 3D: the box pleat at the centre back opens below the yoke, the cuffs' two pleats are
+  folded and the cuff is buttoned over its underlap (before, the extra width was spread as gathers and the cuff was 20 mm too wide).
+- **2026-12-26** — found by stress tests (about 1800 random moves in the design window, 550 random designs put on the body, 69
+  printed) and corrected: a button or pocket in the middle of a piece on the fold could not be printed once that piece was
+  reshaped; pulling an outline near a PLACE ON FOLD line could take it over the fold; three rare kinds of
   design could not be shown in 3D; a pocket that a moved seam runs into is named in plain words.
 
 - **2026-12-26** — the summer jacket's front can close with snaps instead of its zip. Both shirts have a number for their

@@ -43,11 +43,12 @@ Sizes are focused working days with AI help, at least 2x either way. Phase 4 is 
 runs long (stability bugs). Very roughly 5-12M tokens to the end of phase 3, 25-60M to the end
 of phase 5.
 
-## Where it stands (2026-12-25)
+## Where it stands (2026-12-26)
 
-**Does every garment show in 3D? Yes, all 23, in simple form** (since the night of 2026-12-25): body, sleeves,
-legs, bands and cuffs, with their darts sewn and open fronts closed at the centre. What a view leaves
-out (facings, linings, pockets as cloth) is named beside it: see 3D-13.
+**Does every garment show in 3D? Yes, all 23**, with their darts sewn, fronts closed or open as they are worn, waistbands, elastic
+waists, collars and lapels folded over their roll lines, cuffs, storm flaps, belt loops, and hoods worn up. What a view
+leaves out (facings, linings, pockets as cloth) is named beside it: see 3D-13. Round the chest the draped cloth measures
+what the pattern was drafted to within 3.5%. It has not been compared with a sewn garment yet (3D-16).
 
 **The two suspect seams.** Both were real, and neither was a mistake in the shape of a pattern piece:
 - *The jacket's facing on the front neck* (164 mm sewn to 104). The step listed the front, the front
@@ -65,7 +66,7 @@ over the button extension beyond the centre front. All in the 3D graph only, all
 fault was in a pattern: the **jeans' pocket facing** was cut straight across where the front has a
 scoop (153 mm sewn to 165). It follows the scoop now.
 
-*Next:* item 30, the garment on the body in the design screen.
+*Next:* 3D-16, the comparison with a sewn muslin.
 
 ## The first drape, end to end (2026-12-22)
 
@@ -598,7 +599,8 @@ sweep drape too. New: a layer worn over another (`Over`, the pajama top over its
   5 mm of the pattern's waist. A trouser waist and a body waist can be measured at almost the same height, so a firm
   band presses the form in to the measured trouser waist, by 12% at most (`Form.pressed`), leaning as the band is worn;
   a larger difference is named. Left: the seam of the band is 5 mm open before it is closed (3 mm elsewhere),
-  the fly and the belt loops are not shown, a cuff's and a shirt back's pleats are gathers.
+  the fly's facing and shield are not shown. (Belt loops are painted on; a cuff's and a shirt back's pleats are folded in the
+  seam graph, `assemble3d.pleats`, both since 2026-12-26.)
 - **e.** *Collars, stands, hoods, cuffs* (**done 2026-12-26**): two layers and interfacing, folded on the drafted roll line with
   a row of mesh points along it, the fall held off the cloth below (`Over`, now for any pair of layers, outside being
   the lower cloth's own direction). A collar is held down while it is sewn and stays down by itself. The sport coat's lapel

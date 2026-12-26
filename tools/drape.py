@@ -895,6 +895,12 @@ class Drape:
                 x = next((abs(p[0]) for p, l, _ in pc.notches if l == "N"), None)
                 if x is not None and x < np.abs(i.outline[:, 0]).max() - 2:
                     made[id(i)] = [sh.cut("centre front", [(s * x, -400.0), (s * x, 400.0)], "big") for s in (1, -1)]
+            if pc.name == "CUFF" and pc.buttons:              # the underlap lies under the other end
+                x = [p[0] for p in pc.seam]
+                b = float(pc.buttons[0][0][0])
+                end = max(x) if b > (min(x) + max(x)) / 2 else min(x)
+                at = end - 2 * (end - b)
+                made[id(i)] = sh.cut("lap", [on_piece(i, (at, -400.0)), on_piece(i, (at, 400.0))], "big")
             if kind == "waistband":                           # what goes on past the centre front lies under the fly
                 cf = next((on_piece(i, p) for p, l, _ in pc.notches if l == "N"), None)
                 x = i.outline[:, 0]
@@ -962,6 +968,14 @@ class Drape:
                             s = steps(A.length)
                             pairs.append((A, s, B, B.length - s * B.length / A.length))
             ends = assemble3d.edge_runs(i, "end")
+            if i.piece.name == "CUFF" and made.get(id(i)) is not None:
+                e = made[id(i)]
+                o = next((r for r in ends if any(r is q for q, _, _ in shapes[id(i)].ring)), None)
+                if o is not None:
+                    s = steps(e.length)
+                    x = float(o.pts[:, 0].mean())
+                    pairs.append((e, s, o, np.array([o.project((x, float(e.point_at(v)[1])))[0] for v in s])))
+                continue
             if kind == "band" and len(ends) == 2 and (id(ends[0]), id(ends[1])) not in closed:
                 s = steps(ends[0].length)                     # a cuff, buttoned
                 pairs.append((ends[0], s, ends[1], ends[1].length - s))
@@ -1775,6 +1789,11 @@ def _neck_faults(D):
         top, low = float(X[cb, 1].max()), float(X[cb & (lab == 2), 1].min())
         if not (top > nape + 18 and low < nape - 2):
             bad.append("the collar stands %.0f mm above the neck seam and falls to %.0f" % (top - nape, low - nape))
+    for p, X, lab in of("CUFF"):                              # lapped, its pleats folded: as wide as the drafted cuff without its underlap
+        q = p.own[id(next(r for r, _, _ in p.shape.ring if r.name == "sleeve edge"))][1]
+        got, want = float(np.linalg.norm(np.diff(X[q], axis=0), axis=1).sum()), float(np.ptp(p.xy[:, 0]))
+        if abs(got / want - 1) > 0.06 or np.ptp(p.xy[:, 0]) > np.ptp(p.inst.outline[:, 0]) - 10:
+            bad.append("a cuff %.0f mm round where it is sewn on, cut %.0f" % (got, want))
     for p, X, lab in of("COLLAR STAND") + of("STAND COLLAR"):
         cb = np.abs(p.xy[:, 0]) < 12
         if np.ptp(X[cb, 1]) < 0.85 * np.ptp(p.xy[cb, 1]):

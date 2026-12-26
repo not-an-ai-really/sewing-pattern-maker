@@ -195,6 +195,8 @@ def shapes(G):
             else:
                 out.append(Shape(pc.name, "slit" if st == "slit" else "stitch", q, worn, mark))
         row = [pc.buttons[i] for g in design.marks(pc) if g["name"] == "buttons" for i in g["buttons"]]
+        if pc.name == "CUFF" and pc.holes and row:            # buttoned: the underlap lies under the end with the hole
+            row = [((np.asarray(pc.holes[0][0], float) + np.asarray(pc.holes[0][1], float)) / 2, r) for _, r in row[:1]]
         if pc.holes or len(row) > 1:
             out += [Shape(pc.name, "button", [p], None, "buttons", float(r)) for p, r in row]
             out += [Shape(pc.name, "hole", [a, b], None, "buttons") for a, b in pc.holes if not pc.buttons]
@@ -279,6 +281,9 @@ def selftest():
     n = lambda g, kind, worn=0: sum(s.kind == kind and (worn == 0 or s.worn == worn) for s in got[g])
     check(n("vest", "patch") == 2 and n("vest", "patch", "left") == 1 and n("vest", "flap") == 1 and n("vest", "zip") == 1,
           "the vest shows its lower pocket and flap, a chest pocket on the wearer's left and the zip (%s)" % got["vest"])
+    cuff = next(p for p in W.build_garment("shirt", raw, m).pieces if p.name == "CUFF")
+    at = next(s.pts[0] for s in got["shirt"] if s.piece == "CUFF" and s.kind == "button")
+    check(abs(at[0] - np.mean([q[0] for q in cuff.holes[0]])) < 0.1, "a cuff's button shows over its buttonhole, not on the underlap")
     check(n("shirt", "button") >= 7 and n("shirt", "hole") == 0 and n("shirt", "patch", "left") == 1, "the shirt its buttons and chest pocket")
     raw2, m2 = W.load_measurements(os.path.join(HERE, "..", "models", "mens_sample.json"))
     flap = sorted(round(float(np.ptp(s.pts[:, 0]))) for s in shapes(W.build_garment("sport_coat", raw2, m2)) if s.kind == "flap")
