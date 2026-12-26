@@ -138,7 +138,7 @@ on the person's body.
   other; pull a corner for its size, or type it in the panel; both sides, left or right only. Drag it off
   the garment (or Delete) to remove it: that also takes off a pocket the garment came with. A button
   dropped on a button row adds one, one dragged out of it takes one away; a zip or a button dropped at
-  the front opening of the vest or the chore jacket changes how it closes. A zip dropped at a side, inside leg,
+  the front opening of the vest, the chore jacket or the summer jacket changes how it closes. A zip dropped at a side, inside leg,
   panel or centre back seam goes into the seam: notches on both pieces, a length sold in the shops (pull its
   lower end), its step before the seam is sewn. Each part brings its pieces, its marks, a sewing step in
   the right place, its notions and seam checks.
@@ -532,6 +532,11 @@ Last verified: 2026-11-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log
+
+- **2026-12-26** — the summer jacket's front can close with snaps instead of its zip. Both shirts have a number for their
+  front buttons (0: as many as the length needs, as before), so a button can be dropped on their row or dragged off it.
+  The bust point of the women's shirt no longer counts as a button. The words beside the ease bands are not cut off.
+  The standard patterns are unchanged.
 
 - **2026-12-26** — collars and hoods in 3D. Stand collars, shirt collars on their stand, fold-over collars and the sport coat's
   notched collar with its lapel folded back; hoods worn up, on a head sized from the height. The form's neck was corrected:

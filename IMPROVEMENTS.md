@@ -974,8 +974,10 @@ garment switches its option off. Checked: 5 kinds at 3 places on every body piec
 A zip goes into a side, inside leg, panel or centre back seam, notched on both pieces, 4 to 24 in long, and stays on the seam
 when that is moved. The chore jacket's front closes with buttons or a separating zip, as the vest's does.
 
-**Still to do.** (a) Changing how the front closes on the zip-front coats, the summer jacket and the pajama top.
-(b) Buttons with a buttonhole on their own; a button row for garments without the *Buttons* option (the shirts).
+The summer jacket closes with its zip or with snaps, and both shirts have a number of front buttons (2026-12-26).
+
+**Still to do.** (a) Changing how the front closes on the winter coat and the work coats (their storm flap goes with the zip).
+(b) Buttons with a buttonhole on their own.
 (c) A drop into cloth that only a reshaped outline added is moved back inside the piece as drafted. (d) Moving the jeans' side
 seam 12 mm at the hip leaves the yoke seam 3 mm longer than its partner; the window says so (item 31).
 

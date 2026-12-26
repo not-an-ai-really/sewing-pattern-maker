@@ -155,6 +155,7 @@ OPTIONS.update({
         ("collar", "Collar", "choice", "classic", takes("shirt", "collar")),
         ("sleeves", "Sleeves", "choice", "long",
          [("long", "Long sleeves with cuffs"), ("short", "Short sleeves")]),
+        ("buttons", "Front buttons (0 = automatic)", "int", 0, (0, 12)),
         ("chest_pocket", "Chest pocket", "bool", True, None),
     ],
     "pants": list(_TROUSERS),
@@ -171,6 +172,8 @@ OPTIONS.update({
     ],
     "summer_jacket": [
         ("collar", "Collar", "choice", "point", takes("summer_jacket", "collar")),
+        ("closure", "Front closure", "choice", "zip", [("zip", "Separating zip"), ("buttons", "Snaps")]),
+        ("buttons", "Snaps", "int", 6, (4, 9)),
         ("pockets", "Welt pockets", "bool", True, None),
     ],
     "work_coat": list(_WORK_COAT),
@@ -190,6 +193,7 @@ OPTIONS.update({
     "womens_shirt": [
         ("collar", "Collar", "choice", "classic", takes("womens_shirt", "collar")),
         ("sleeves", "Sleeves", "choice", "long_cuff", takes("womens_shirt", "sleeve")),
+        ("buttons", "Front buttons (0 = automatic)", "int", 0, (0, 12)),
     ],
     "sweatshirt": [
         ("sleeves", "Sleeves", "choice", "long_band", takes("sweatshirt", "sleeve")),
@@ -204,6 +208,7 @@ OPTIONS.update({
 })
 WHEN = {"vest": {"buttons": ("closure", "buttons"), "flaps": ("lower_pockets", True)},
         "jacket": {"flaps": ("lower_pockets", True), "buttons": ("closure", "buttons")},
+        "summer_jacket": {"buttons": ("closure", "buttons")},
         "winter_coat": {"flaps": ("lower_pockets", True)},
         "work_coat": {"chest_flaps": ("chest_pockets", True)},
         "work_coat_hood": {"chest_flaps": ("chest_pockets", True)}}
@@ -444,6 +449,11 @@ def delete_version(cfg, garment, name):
     return _write(cfg, garment, None if cur == name else cur, vers)
 
 
+def button_count(n, automatic):
+    """How many buttons a shirt's front has: the number asked for (4 at least), 0: as many as its length needs."""
+    return max(4, int(n)) if n else automatic
+
+
 def opts(m, garment):
     """The design options a builder drafts with (defaults unless build_garment put a
     person's design in m['_design'])."""
@@ -463,7 +473,7 @@ def describe(garment, options):
         if kind == "bool":
             out.append(("with " if v else "no ") + label.lower())
         elif kind == "int":
-            out.append("%d %s" % (v, label.lower()))
+            out.append("%d %s" % (v, label.lower().replace(" (0 = automatic)", "")))
         else:
             out.append("%s: %s" % (label.lower(), dict(extra)[v].lower()))
     return out
@@ -651,6 +661,16 @@ def marks(pc):
         g["name"] = name
         del g["box"]
     bt, ht = ([i for i in range(len(q)) if i not in theirs[k]] for k, q in (("buttons", pc.buttons), ("holes", pc.holes)))
+    if len(bt) > 1 and ht:                   # and a hole away from a row of buttons or snaps (an eyelet)
+        B = np.array([pc.buttons[i][0] for i in bt], float)
+        u = np.linalg.svd(B - B.mean(0))[2][0]
+        ht = [i for i in ht if abs(float(((np.asarray(pc.holes[i][0], float) + np.asarray(pc.holes[i][1], float)) / 2 - B.mean(0))
+                                         @ [-u[1], u[0]])) < 25.0] or ([] if len(bt) > 2 else ht)
+    if len(ht) > 1 and bt:                   # a circle away from the row of buttonholes is a point too (the bust point)
+        H = np.array([(np.asarray(pc.holes[i][0], float) + np.asarray(pc.holes[i][1], float)) / 2 for i in ht])
+        c = H.mean(0)
+        u = np.linalg.svd(H - c)[2][0]
+        bt = [i for i in bt if abs(float((np.asarray(pc.buttons[i][0], float) - c) @ [-u[1], u[0]])) < 25.0]
     if ht or len(bt) >= 2:                   # one circle alone is a point (the bust point)
         out.append({"name": "buttons", "kind": "buttons", "lines": [], "texts": [], "buttons": bt, "holes": ht})
     return out + added
@@ -791,6 +811,9 @@ def _follow(pc, orig, disp, groups, by_hand):
     for i, (p, txt, sz, rot) in enumerate(pc.texts):
         if i not in in_mark["texts"]:
             pc.texts[i] = (np.asarray(p, float) + at(p), txt, sz, rot)
+    mine = {k: {i for g in groups for i in g[k]} for k in ("buttons", "holes")}
+    pc.buttons = [(p, r) if i in mine["buttons"] else (np.asarray(p, float) + at(p), r) for i, (p, r) in enumerate(pc.buttons)]
+    pc.holes = [(a, b) if i in mine["holes"] else (np.asarray(a, float) + at(a), np.asarray(b, float) + at(a)) for i, (a, b) in enumerate(pc.holes)]
     if pc.label_at is not None:
         pc.label_at = np.asarray(pc.label_at, float) + at(pc.label_at)
     if pc.grain is not None:

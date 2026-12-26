@@ -744,7 +744,7 @@ class Sketch(Part):
         gh = max(e[3] - e[1] for e in ext) or 1.0
         side = w > 1.35 * h                            # a wide pane: front and back beside each other
         cw, ch = (w / 2, h) if side else (w, (h - 16) / 2)
-        z = min((cw - 110) / gw, (ch - 40) / gh)
+        z = min(max(cw - 2 * self.S(78), 0.5 * cw) / gw, (ch - 40) / gh)          # (room beside it for the ease in words)
         for n_, key in enumerate(("front", "back")):
             x0, y0, x1, y1 = ext[n_]
             left, top = (n_ * cw, 0) if side else (0, n_ * ch)

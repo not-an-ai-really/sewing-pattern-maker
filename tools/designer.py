@@ -637,10 +637,10 @@ class Model:
         if design.is_part(e):
             del self.edits[k]
         elif e["mark"] == "buttons":
-            lo = next((x[4][0] for x in design.OPTIONS.get(self.key, []) if x[0] == "buttons"), None)
-            if lo is None or self.options["buttons"] <= lo:
+            lo = next((x[4][0] or 4 for x in design.OPTIONS.get(self.key, []) if x[0] == "buttons"), None)
+            if lo is None or self.row(e["piece"]) <= lo:
                 return "this row keeps %s" % ("its buttons" if lo is None else "at least %d buttons" % lo)
-            self.options = dict(self.options, buttons=self.options["buttons"] - 1)
+            self.options = dict(self.options, buttons=self.row(e["piece"]) - 1)
         else:
             key = self.option_behind(e["piece"], e["mark"])
             if key is None:
@@ -659,6 +659,14 @@ class Model:
         lines = [np.asarray(p, float) for p, st in pc.lines if st == "cf"] + [np.asarray(r, float) for r in pc.edge_runs("cf")]
         return any(np.hypot(*(parts._dense(q) - at).T).min() <= tol for q in lines)
 
+    def row(self, piece):
+        """How many buttons the garment's own row on a piece has (a shirt's option can be 0: by its length)."""
+        if self.options.get("buttons"):
+            return self.options["buttons"]
+        pc = self.piece(piece)
+        g = next((g for g in self.marks_of(pc) if g["name"] == "buttons"), None) if pc is not None else None
+        return 0 if g is None else len(g["holes"]) or len(g["buttons"])
+
     def closing(self, kind, piece, at):
         """What a button or zip dropped at the front opening does: (words, option, value), (why not, None, None), or
         None when it is not there."""
@@ -669,12 +677,15 @@ class Model:
         if kind == "zip":
             if now == "buttons":
                 return "close the front with a zip", "closure", "zip"
-            return ("the front has a zip already" if now == "zip" else "this front cannot be changed to a zip yet"), None, None
+            has_zip = now == "zip" or any("separating zip" in n for n in self.G.notions)
+            return ("the front has a zip already" if has_zip else "this front cannot be changed to a zip yet"), None, None
         if now == "zip":
             return "close the front with buttons", "closure", "buttons"
         if "buttons" in has:
-            n, hi = self.options["buttons"], has["buttons"][4][1]
+            n, hi = self.row(piece), has["buttons"][4][1]
             return ("add a button to the row (%d)" % (n + 1), "buttons", n + 1) if n < hi else ("this front takes %d buttons at most" % hi, None, None)
+        if any("separating zip" in n for n in self.G.notions):
+            return "this front closes with a zip only", None, None
         return None
 
     def set_d(self, k, dx, dy, undoable=True):

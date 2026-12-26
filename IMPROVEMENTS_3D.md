@@ -47,7 +47,7 @@ of phase 5.
 
 **Does every garment show in 3D? Yes, all 23, in simple form** (since the night of 2026-12-25): body, sleeves,
 legs, bands and cuffs, with their darts sewn and open fronts closed at the centre. What a view leaves
-out (collars, hoods, waistbands, pockets, facings, linings) is named beside it: see 3D-13.
+out (facings, linings, pockets as cloth) is named beside it: see 3D-13.
 
 **The two suspect seams.** Both were real, and neither was a mistake in the shape of a pattern piece:
 - *The jacket's facing on the front neck* (164 mm sewn to 104). The step listed the front, the front

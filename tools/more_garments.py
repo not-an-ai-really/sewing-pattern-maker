@@ -274,11 +274,16 @@ def make_womens_shirt(m):
     # buttons on the CF, one at the bust point so the front does not gape there
     top_b, bot_b = b["fnd"] + 70.0, cf_hem - 120.0
     apy = w["apex_depth"]
+    want = opt["buttons"]
     if top_b + 40 < apy < bot_b - 40:                 # evenly above it and below it
         n1, n2 = max(1, int(round((apy - top_b) / 85.0))), max(1, int(round((bot_b - apy) / 85.0)))
+        if want:
+            want = design.button_count(want, 0)
+            n1 = min(want - 2, max(1, int(round((want - 1) * (apy - top_b) / (bot_b - top_b)))))
+            n2 = want - 1 - n1
         ys = list(np.linspace(top_b, apy, n1 + 1)) + list(np.linspace(apy, bot_b, n2 + 1))[1:]
     else:
-        ys = list(np.linspace(top_b, bot_b, int(round((bot_b - top_b) / 85.0)) + 1))
+        ys = list(np.linspace(top_b, bot_b, design.button_count(want, int(round((bot_b - top_b) / 85.0)) + 1)))
     n = len(ys)
     for y in ys:
         fr.buttons.append((P(0, y), 5.5))

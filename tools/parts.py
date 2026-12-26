@@ -837,6 +837,19 @@ def selftest():
         q, now = np.vstack([np.asarray(f.lines[i][0], float) for i in f.part_marks[0]["lines"]]), np.array(f.label_at, float)
         lo, hi = q.min(0) - [80, 26], q.max(0) + [80, 26]
         check(not ((now > lo) & (now < hi)).all() and Ground(f).inside(now[None]) > 60, "a pocket where the front's name stood: the name moves aside (%.0f mm)" % np.hypot(*(now - was)))
+        # a shirt's row, whose number follows the length until it is changed
+        for g_ in ("shirt", "womens_shirt"):
+            H = designer.Model(copy.deepcopy(raw), m, g_)
+            n0, plain = H.row("FRONT"), _look(H.G)
+            cf = np.asarray(H.piece("FRONT").buttons[2][0], float)
+            way = H.closing("button", "FRONT", cf)
+            H.set_option(way[1], way[2])
+            up = H.row("FRONT"), len(H.piece("FRONT").holes), any("front %d" % (n0 + 1) in x for x in H.G.notions)
+            k = H.mark_edit(H.piece("FRONT"), "buttons")
+            H.take_off(k)
+            H.set_option("buttons", 0)
+            check(way[1:] == ("buttons", n0 + 1) and up == (n0 + 1, n0 + 1, True) and _look(H.G) == plain,
+                  "%s: a button dropped on the row of %d makes %d; set back to automatic it is the standard pattern" % (g_, n0, up[0]))
         # a body the part does not fit
         r = copy.deepcopy(raw)
         design.store(r, "tee", {}, [new("patch", "FRONT", (235.0, 760.0))])

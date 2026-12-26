@@ -93,7 +93,7 @@ def shapes(G):
     welts = [p for p in G.pieces if "WELT" in p.name and "top" in p.edges and any(st == "fold" for _, st in p.lines)]
     zipped = any("separating zip" in n for n in G.notions)
     seen = {"FRONT", "BACK", "YOKE", "TOP FRONT", "TOP BACK", "SLEEVE", "TOP SLEEVE", "UNDER SLEEVE", "CUFF", "SIDE PANEL", "PANTS FRONT",
-            "PANTS BACK", "FRONT AND BACK", "BACK YOKE", "POCKET SIDE PIECE"}
+            "PANTS BACK", "FRONT AND BACK", "BACK YOKE", "POCKET SIDE PIECE", "COLLAR STAND"}
     for pc in G.pieces:
         if pc.name not in seen:
             continue
@@ -131,7 +131,7 @@ def shapes(G):
                 out.append(Shape(pc.name, "zip", q, worn, mark))
             else:
                 out.append(Shape(pc.name, "slit" if st == "slit" else "stitch", q, worn, mark))
-        row = [b for i, b in enumerate(pc.buttons) if not any(i in g["buttons"] for g in added)]
+        row = [pc.buttons[i] for g in design.marks(pc) if g["name"] == "buttons" for i in g["buttons"]]
         if pc.holes or len(row) > 1:
             out += [Shape(pc.name, "button", [p], None, "buttons", float(r)) for p, r in row]
             out += [Shape(pc.name, "hole", [a, b], None, "buttons") for a, b in pc.holes if not pc.buttons]

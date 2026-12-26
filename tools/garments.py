@@ -494,7 +494,7 @@ def make_shirt(m):
     fr.lines.append(([P(0, b["fnd"] + 4), P(0, hy + fd - 4)], "cf"))
     fr.texts.append((P(6, b["fnd"] + 380), "CF", 11, -90))
     top_b, bot_b = b["fnd"] + 75, hy + fd - 160
-    nbtn = int(round((bot_b - top_b) / 95.0)) + 1
+    nbtn = design.button_count(opt["buttons"], int(round((bot_b - top_b) / 95.0)) + 1)
     for y in np.linspace(top_b, bot_b, nbtn):
         fr.buttons.append((P(0, y), 5.5))
         fr.holes.append((P(0, y - 3), P(0, y + 13)))
