@@ -293,7 +293,7 @@ def prints(job):
     M.commit()
     to = tempfile.mkdtemp(prefix="spm_stress_")
     try:
-        pipeline.build_outputs(g, M.raw, m, to, export_formats=("svg", "dxf", "aama") if R.random() < 0.6 else (), shrink=R.choice([None, "4x1"]),
+        pipeline.build_outputs(g, M.raw, m, to, export_formats=("svg", "dxf", "aama", "g3d") if R.random() < 0.6 else (), shrink=R.choice([None, "4x1"]),
                                paper_kind=R.choice(["letter", "a4"]), log=lambda *a: None)
         files = sum(len(f) for _, _, f in os.walk(to))
         if files < 9 and not (_failing(M.G) and M.notes):

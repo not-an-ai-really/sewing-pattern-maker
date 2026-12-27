@@ -70,6 +70,8 @@ echo === how far a length of muslin goes ===
 python tools\yards.py --selftest || goto fail
 echo === a fabric tested at the kitchen table, in the 3D view ===
 python tools\cloth.py --selftest || goto fail
+echo === the sewn garment as an open file ===
+python tools\g3d.py --selftest || goto fail
 echo === outfits ===
 python tools\outfits.py --selftest || goto fail
 echo === where the app keeps its files ===

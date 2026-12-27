@@ -535,6 +535,7 @@ tools/drape.py             the pieces meshed, sewn and hung on the form ("See in
 tools/view3d.py            the 3D page for the web browser
 tools/preview.py           flat front / back sketch of the garment, built from the pieces
 tools/export.py            SVG + DXF vector pieces
+tools/g3d.py               the sewn garment as an open JSON file (docs/garment3d_format.md)
 tools/aama.py              the apparel pattern DXF (AAMA / ASTM layers) for pattern CAD and 3D programs
 tools/provenance.py        THIRD_PARTY_LICENSES.txt from the installed libraries; checks the 3D sources log
 tools/compare.py           compare a drafted pattern with a garment you own
@@ -586,6 +587,8 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-27** — **the sewn garment as an open file.** *Also export SVG + DXF* also writes `<garment>_garment3d.json`: every piece of fabric, what is sewn to what, where it
+  goes on the body, and the body's measurements (not the name), for a program or a script that wants to sew it. Described in `docs/garment3d_format.md`.
 - **2026-12-27** — **does the 3D view show what you sewed?** *I sewed this...* asks, and every 3D view of that garment says how often it was compared with a sewn
   one and what came of it. How to compare: `docs/3d_validation.md`. Nothing has been compared yet.
 - **2026-12-27** — **your own fabric in 3D.** *How it hangs...* on the Make page: weigh a square, stretch a strip, push a strip over the edge of a table; the garment

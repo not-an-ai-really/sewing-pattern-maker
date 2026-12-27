@@ -277,7 +277,7 @@ def export_garment(G, outdir, formats=("svg", "dxf")):
     os.makedirs(os.path.join(outdir, "pieces"), exist_ok=True)
     # a design can remove pieces: do not leave their old SVGs beside the new ones
     for fn in os.listdir(outdir):
-        if fn in (G.key + ".svg", G.key + ".dxf", G.key + "_aama.dxf"):
+        if fn in (G.key + ".svg", G.key + ".dxf", G.key + "_aama.dxf", G.key + "_garment3d.json"):
             os.remove(os.path.join(outdir, fn))
     pdir = os.path.join(outdir, "pieces")
     for fn in os.listdir(pdir):
@@ -299,6 +299,9 @@ def export_garment(G, outdir, formats=("svg", "dxf")):
         p = os.path.join(outdir, G.key + "_aama.dxf")
         aama.write(G, p)
         files.append(p)
+    if "g3d" in formats:
+        import g3d
+        files.append(g3d.write(G, os.path.join(outdir, G.key + "_garment3d.json")))
     return files
 
 
@@ -410,8 +413,9 @@ def main(argv=None):
     import fit
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", nargs="+", choices=list(BUILDERS), help="garments (default all)")
-    ap.add_argument("--format", nargs="+", choices=["svg", "dxf", "aama"], default=["svg", "dxf"],
-                    help="aama: the apparel pattern DXF for pattern CAD and 3D programs (aama.py)")
+    ap.add_argument("--format", nargs="+", choices=["svg", "dxf", "aama", "g3d"], default=["svg", "dxf"],
+                    help="aama: the apparel pattern DXF for pattern CAD and 3D programs (aama.py); g3d: the sewn garment "
+                         "as an open JSON file, with the measurements in it (g3d.py, docs/garment3d_format.md)")
     ap.add_argument("--measurements", default=W.default_measurements())
     ap.add_argument("--out", default=W.default_out())
     ap.add_argument("--fit", choices=fit.FIT_ORDER)

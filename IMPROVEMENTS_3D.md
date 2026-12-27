@@ -305,7 +305,7 @@ are dart-leg, composite or difference checks); the shell instances form one conn
 (the pyjama set two: top and trousers); and the free edges of every garment are listed. Option
 variants (all 173 combinations of every garment's options) and the sweep (every made-up body,
 with `assemble3d.seam_graph_problems` as a per-build check, in both the regular run and the
-all-details-on pass) pass too. Not yet: 3D-4 (`garment3d.json`).
+all-details-on pass) pass too. 3D-4 (`garment3d.json`) followed on 2026-12-27.
 
 **Corrected 2026-12-25.** What the first drapes could not show, because collars, facings, hoods
 and most garments were not draped:
@@ -360,8 +360,13 @@ can't quietly add an unsewn edge.
 
 ## 3D-4. `garment3d.json`: an open description of the sewn garment
 
-**Later, if anyone asks for it (2026-12-25).** The drape reads the garment directly, so nothing waits for
-this file any more.
+**Done 2026-12-27.** `tools/g3d.py` writes and reads it (`export.py --format g3d`, and the app's export box), `docs/garment3d_format.md` describes it. The document
+contains a whole reader of 36 lines without any library; the selftest takes it **out of the document** and runs it on every garment: 408 pieces of fabric, 589 seams,
+every match point where the seam graph has it. It also has where each piece goes on the body and on which side; that is compared with where the drape
+puts it, for all 23 garments. A drape can tell from `build` that it is out of date.
+- *Found by that comparison:* a drafted trouser leg is the wearer's right one, while every drafted top is the left. Now written down.
+- *Not in the file:* the figure choices (tummy, seat ...): the form does not use them either. No other program has read the file yet.
+- It holds the person's measurements, not the name; the document and the README say so.
 
 **Missing.** A file that another program can read to sew the garment: our phase 3 and 4 code, or
 a Blender script someone writes.

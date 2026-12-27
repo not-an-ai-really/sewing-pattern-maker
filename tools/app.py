@@ -2342,7 +2342,7 @@ def gui():
                     repeat=opts["repeat"], uneven=opts["uneven"], shrink=opts["shrink"],
                     paper_kind=paper_kind, trim=trim_flag, margin=opts["margin"],
                     blanks=opts["blanks"], cols=opts["cols"], unit=opts["unit"],
-                    export_formats=("svg", "dxf", "aama") if opts["export"] else ()),
+                    export_formats=("svg", "dxf", "aama", "g3d") if opts["export"] else ()),
                 begun=lambda n, k: q.put(("progress", (n, total, ("Built " if k else "Building ") + GLABEL[k or keys[0]]))),
                 cancelled=cancel_ev.is_set, log=lambda s: print(s))
             if made and worn:
