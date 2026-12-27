@@ -100,10 +100,8 @@ def open_path(p):
 
 
 def data_dir():
-    docs = os.path.join(os.path.expanduser("~"), "Documents")
-    if not os.path.isdir(docs):
-        docs = os.path.expanduser("~")
-    d = os.path.join(docs, "Sewing Patterns")
+    import folders
+    d = folders.base()
     os.makedirs(os.path.join(d, "people"), exist_ok=True)
     return d
 
@@ -816,8 +814,12 @@ def gui():
     people0 = list_people()
     person = tk.StringVar(value=settings.get("person") if settings.get("person") in people0 else
                           ("Sample woman" if "Sample woman" in people0 else (people0 or [""])[0]))
-    pick = ttk.Combobox(side, textvariable=person, values=people0, state="readonly", font=F(12))
-    pick.pack(fill="x", padx=S(16))
+    prow = tk.Frame(side, bg=C["side"])
+    prow.pack(fill="x", padx=S(16))
+    who_btn = ttk.Button(prow, text="...", width=3, command=lambda: person_menu().tk_popup(who_btn.winfo_rootx(), who_btn.winfo_rooty() + who_btn.winfo_height()))
+    who_btn.pack(side="right", padx=(S(6), 0))
+    pick = ttk.Combobox(prow, textvariable=person, values=people0, state="readonly", font=F(12))
+    pick.pack(side="left", fill="x", expand=True)
     page = tk.StringVar(value="measure")
     nav = tk.Frame(side, bg=C["side"])
     nav.pack(fill="x", padx=S(10), pady=(S(22), 0))
@@ -1310,12 +1312,12 @@ def gui():
         """A new person: from a standard size or from the sample man / woman; every value is marked as
         estimated until it is measured."""
         import fit as fitmod
-        name = simpledialog.askstring(APP_NAME, "Name for the new person (for example: Mary):", parent=root)
-        name = "".join(c for c in (name or "") if c not in '\\/:*?"<>|').strip()
+        name = people.clean_name(simpledialog.askstring(APP_NAME, "Name for the new person (for example: Mary):", parent=root))
         if not name:
             return
-        if os.path.exists(person_path(name)):
-            messagebox.showerror(APP_NAME, "%s already exists." % name)
+        why_ = people.name_problem(data_dir(), name)
+        if why_:
+            messagebox.showerror(APP_NAME, why_)
             return
         dlg = tk.Toplevel(root)
         dlg.title("New person: %s" % name)
@@ -1389,6 +1391,120 @@ def gui():
         person.set(name)
         on_person()
         show("measure")
+
+    # ---- the menu beside the person (people.py)
+    def switch_to(name):
+        pick["values"] = list_people()
+        person.set(name)
+        on_person(ask=False)
+
+    def design_closed(who):
+        """Their windows are closed (the design window asks about what is not saved); False when it stays."""
+        for w_ in root.winfo_children():
+            if isinstance(w_, tk.Toplevel) and hasattr(w_, "form"):              # "I sewed this"
+                w_.destroy()
+        win = designs.get(who)
+        if win is not None and win.winfo_exists():
+            win.window.close()
+        return win is None or not win.winfo_exists()
+
+    def do_rename(new=None):
+        who = person.get()
+        if busy["on"]:
+            messagebox.showinfo(APP_NAME, "Still working on the last job - please wait a moment.")
+            return
+        new = people.clean_name(new or simpledialog.askstring(APP_NAME, "Another name for %s:" % who, initialvalue=who, parent=root))
+        if not new or new == who or not design_closed(who) or not may_leave():
+            return
+        try:
+            people.rename(data_dir(), who, new)
+        except ValueError as ex:
+            messagebox.showerror(APP_NAME, str(ex))
+        except OSError as ex:
+            messagebox.showerror(APP_NAME, "%s keeps the name: one of the files is in use. Close PDFs, pictures and folders of theirs and try again.\n\n%s" % (who, ex))
+        else:
+            switch_to(new)
+
+    def do_copy(new=None):
+        who = person.get()
+        new = people.clean_name(new or simpledialog.askstring(APP_NAME, "Name for the copy of %s (same measurements, corrections and designs):" % who,
+                                                              initialvalue=people.free_name(data_dir(), who), parent=root))
+        if not new or not may_leave():
+            return
+        try:
+            people.copy_person(data_dir(), who, new)
+        except (OSError, ValueError) as ex:
+            messagebox.showerror(APP_NAME, str(ex))
+        else:
+            switch_to(new)
+
+    def do_remove():
+        who = person.get()
+        if busy["on"]:
+            messagebox.showinfo(APP_NAME, "Still working on the last job - please wait a moment.")
+            return
+        has = os.path.isdir(os.path.join(data_dir(), who))
+        bin_ = "Trash" if MAC else "recycle bin"
+        if has:
+            ans = messagebox.askyesnocancel(APP_NAME, "Remove %s? Their measurements, corrections and designs go to the %s.\n\nTheir folder with the patterns "
+                                            "too?\n\nYes: both.   No: keep the patterns." % (who, bin_), icon="warning", default="cancel")
+        else:
+            ans = messagebox.askokcancel(APP_NAME, "Remove %s? Their measurements, corrections and designs go to the %s." % (who, bin_), icon="warning",
+                                         default="cancel") or None
+        if ans is None:
+            return
+        win = designs.pop(who, None)
+        if win is not None and win.winfo_exists():
+            win.destroy()                                 # (what is not saved in there goes with them)
+        design_closed(who)
+        try:
+            people.remove(data_dir(), who, patterns=bool(has and ans))
+        except OSError as ex:
+            messagebox.showerror(APP_NAME, "%s could not be removed: %s." % (who, ex))
+        if os.path.exists(person_path(who)):
+            return
+        if not list_people():
+            seed_people()
+        left = list_people()
+        switch_to("Sample woman" if "Sample woman" in left else left[0])
+
+    def do_export(path=None):
+        who = person.get()
+        if not may_leave():
+            return
+        path = path or filedialog.asksaveasfilename(parent=root, title="Save %s to a file" % who, initialfile=who + people.EXPORT_TYPE,
+                                                    defaultextension=people.EXPORT_TYPE, filetypes=[("A person", "*" + people.EXPORT_TYPE)])
+        if path:
+            try:
+                people.export_person(data_dir(), who, path)
+            except (OSError, ValueError) as ex:
+                messagebox.showerror(APP_NAME, "Could not save it: %s" % ex)
+
+    def do_import(path=None):
+        path = path or filedialog.askopenfilename(parent=root, title="A person from a file", filetypes=[("A person", "*.json")])
+        if not path or not may_leave():
+            return
+        try:
+            name, data = people.import_person(path)
+            name = people.free_name(data_dir(), name)
+            save_person(name, data)
+        except (OSError, ValueError) as ex:
+            messagebox.showerror(APP_NAME, "Could not open it: %s" % ex)
+        else:
+            switch_to(name)
+            show("measure")
+
+    def person_menu():
+        """The menu, not shown yet (on Windows an open menu holds the program until it is closed)."""
+        m_ = tk.Menu(root, tearoff=0, font=F(11))
+        some = "normal" if os.path.exists(person_path(person.get())) else "disabled"
+        for item in (("Rename...", do_rename, some), ("Make a copy...", do_copy, some), ("Remove...", do_remove, some), None,
+                     ("Save to a file...", do_export, some), ("Open from a file...", do_import, "normal")):
+            if item is None:
+                m_.add_separator()
+            else:
+                m_.add_command(label=item[0], command=item[1], state=item[2])
+        return m_
 
     ttk.Button(side, text="+  New person", command=do_new).pack(fill="x", padx=S(16), pady=(S(8), 0))
     back_lbl = lab(side, "Earlier versions...", 11, colour=C["sub"], cursor="hand2", takefocus=True)
@@ -3489,6 +3605,14 @@ def gui():
                 g_.DeleteDC(mem_)
                 u_.ReleaseDC(hwnd_, dc_)
 
+        def nobody_(name):
+            """A question the test does not expect would wait for ever: it is answered with nothing, and the test fails with its words."""
+            def ask(*a_, **_k):
+                res_.append(("no question the test does not expect: %s %s" % (name, a_), False))
+            return ask
+        for name_ in ("showerror", "showwarning", "showinfo", "askokcancel", "askyesno", "askyesnocancel", "askretrycancel", "askquestion"):
+            setattr(messagebox, name_, nobody_(name_))
+
         def step_(what):
             # stderr stays line-buffered when piped: a crash still shows the last step reached
             sys.stderr.write("UITEST step: %s\n" % what)
@@ -3620,6 +3744,40 @@ def gui():
                     and len(told_) == 1 and "neck" in told_[0] and "wrist" in told_[0] and "hips" not in told_[0] and shirt_[1] == GLABEL["shirt"]
                     and {"neck", "wrist", "sleeve"} <= shirt_[0] and "inseam" not in shirt_[0] and len(sk_.pieces) > 0
                     and len(fields_()) == len(FIELDS) - len(WOMENS_ONLY)))
+                # the menu beside the person (42)
+                step_("rename, copy, remove, to a file and back")
+                import folders
+                first_, real_bin_, real_ask3_, real_ok_, bin_ = person.get(), folders.to_bin, messagebox.askyesnocancel, messagebox.askokcancel, []
+
+                def binned_(paths):
+                    for p_ in paths:
+                        bin_.append(os.path.basename(p_))
+                        os.rename(p_, os.path.join(data_dir(), "binned %d" % len(bin_)))
+                try:
+                    folders.to_bin = binned_
+                    messagebox.askyesnocancel = messagebox.askokcancel = lambda *a_, **k_: True
+                    do_copy("Copy of one")
+                    os.makedirs(os.path.join(out_dir(), "vest"), exist_ok=True)
+                    where_ = [person.get(), current["who"]]
+                    do_rename("Another: name")
+                    where_ += [person.get(), os.path.isdir(os.path.join(data_dir(), "Another name", "vest")), "Copy of one" in list_people()]
+                    file_ = os.path.join(data_dir(), "one" + people.EXPORT_TYPE)
+                    do_export(file_)
+                    do_import(file_)
+                    where_ += [person.get(), load_person("Another name") == load_person("Another name (2)")]
+                    do_remove()
+                    there_ = list_people()
+                    person.set("Another name")
+                    on_person(ask=False)
+                    do_remove()
+                    items_ = person_menu().index("end")
+                finally:
+                    folders.to_bin, messagebox.askyesnocancel, messagebox.askokcancel = real_bin_, real_ask3_, real_ok_
+                    person.set(first_)
+                    on_person(ask=False)
+                res_.append(("the menu beside the person: copy, rename, to a file and back, remove (%s)" % bin_, where_ == [
+                    "Copy of one", "Copy of one", "Another name", True, False, "Another name (2)", True] and items_ == 5 and "Another name (2)" not in there_ and
+                    "Another name" not in list_people() and bin_[-1] == "Another name" and "Another name.json" in bin_ and first_ in list_people()))
                 # whose numbers these are (36): a click on the note under one says that it is measured
                 put_text(e_, "25 3/8")
                 n0_ = fitmod_shape.unmeasured(read_form()[0])

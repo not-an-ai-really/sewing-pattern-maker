@@ -167,6 +167,126 @@ def changes(old, new, title=lambda g: g.replace("_", " "), length=lambda mm: "%.
     return out
 
 
+# ------------------------------------------------------------------ the people themselves (IMPROVEMENTS.md, 42)
+# base: the app's folder (folders.base): base/people/<name>.json, base/people/.history/<name>, and base/<name> with their patterns
+
+TAKEN = {"people", "projector", "cache"} | {"con", "prn", "aux", "nul"} | {"%s%d" % (d, n) for d in ("com", "lpt") for n in range(1, 10)}
+FORMAT = "Sewing Pattern Maker person"
+EXPORT_TYPE = ".sewing-person.json"
+MAX_IMPORT = 20 * 1024 * 1024
+
+
+def clean_name(name):
+    """A person's name as a file name can have it ("" when nothing is left)."""
+    return "".join(c for c in str(name or "") if c not in '\\/:*?"<>|' and ord(c) >= 32).strip(" .")[:80].strip(" .")
+
+
+def file_of(base, name):
+    return os.path.join(base, "people", name + ".json")
+
+
+def name_problem(base, name, old=None):
+    """Why a person cannot be called that ("" when they can). old: their name now (another spelling of it is fine)."""
+    if not name:
+        return "Type a name."
+    if name.split(".")[0].strip().lower() in TAKEN:
+        return "%s cannot be used as a name here." % name
+    if old and name.lower() == old.lower():
+        return ""
+    if os.path.exists(file_of(base, name)):
+        return "%s already exists." % name
+    if old and os.path.exists(os.path.join(base, name)):
+        return "There is a folder called %s already, with somebody's patterns." % name
+    return ""
+
+
+def free_name(base, name):
+    """The name, or "name (2)" ... when it is taken."""
+    n, out = 1, name
+    while name_problem(base, out) or os.path.exists(os.path.join(base, out)):
+        n += 1
+        out = "%s (%d)" % (name, n)
+        if n > 999:
+            raise ValueError("no free name for %s" % name)
+    return out
+
+
+def rename(base, old, new):
+    """Everything of a person under another name: file, earlier versions, patterns. All of it or nothing: when a file is open somewhere, what
+    was moved goes back and OSError says so."""
+    why = name_problem(base, new, old)
+    if why:
+        raise ValueError(why)
+    done = []
+    try:
+        for a, b in ((os.path.join(base, old), os.path.join(base, new)), (_folder(file_of(base, old)), _folder(file_of(base, new))),
+                     (file_of(base, old), file_of(base, new))):
+            if os.path.exists(a) and a != b:
+                if os.path.exists(b) and a.lower() != b.lower():
+                    raise OSError("%s is there already" % b)
+                os.rename(a, b)
+                done.append((a, b))
+    except OSError:
+        for a, b in reversed(done):
+            os.rename(b, a)
+        raise
+
+
+def copy_person(base, old, new):
+    """A second person with the same measurements, corrections and designs; patterns and earlier versions stay with the first."""
+    why = name_problem(base, new)
+    if why:
+        raise ValueError(why)
+    write(file_of(base, new), read(file_of(base, old)))
+
+
+def remove(base, name, patterns=False, to_bin=None):
+    """The person into the recycle bin, with their earlier versions; patterns: their folder too."""
+    import folders
+    (to_bin or folders.to_bin)([p for p in (file_of(base, name), _folder(file_of(base, name))) + ((os.path.join(base, name),) if patterns else ()) if os.path.exists(p)])
+
+
+def export_person(base, name, path):
+    """One file with everything about a person but their patterns and photos: for another computer."""
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"format": FORMAT, "version": 1, "name": name, "person": read(file_of(base, name))}, f, indent=2)
+
+
+def import_person(path):
+    """(name, data) from such a file, or from a plain person file. Only what the app itself writes is taken over; ValueError with the reason
+    when it is no such file."""
+    if os.path.getsize(path) > MAX_IMPORT:
+        raise ValueError("that is no person file: it is too large")
+    try:
+        got = read(path)
+    except (ValueError, RecursionError) as ex:
+        raise ValueError("that is no person file (%s)" % str(ex)[:120])
+    name = os.path.basename(path)
+    name = name[:-len(EXPORT_TYPE)] if name.lower().endswith(EXPORT_TYPE) else os.path.splitext(name)[0]
+    if got.get("format") == FORMAT:
+        if got.get("version") != 1:
+            raise ValueError("it was made by a newer version of the app")
+        name, got = got.get("name") or name, got.get("person")
+    mine = {k for ks in OWNS.values() for k in ks}
+    if not isinstance(got, dict) or not any(k in got for k in MEASURES):
+        raise ValueError("that is no person file: there are no measurements in it")
+    out = {}
+    for k, v in got.items():
+        if k in MEASURES:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v < 1e5:
+                raise ValueError("%s is not a length: %s" % (fit.LABEL.get(k, k), str(v)[:40]))
+        elif k not in mine and not (k.startswith("_") and isinstance(v, str)):
+            continue
+        elif k in WANTS and not isinstance(v, WANTS[k]):
+            raise ValueError("\"%s\" is not as the app writes it" % k)
+        out[k] = v
+    return clean_name(name) or "Imported", out
+
+
+WANTS = {k: dict for k in ("_second", "figure", "fit", "adjust", "pattern", "machine", "_checks", "design", "adjust_garment", "outfits", "sewn")}
+WANTS.update({"_estimated": list, "_measured": list, "_block": str, "_size": str, "_note": str})
+
+
 # ------------------------------------------------------------------ selftest
 
 def selftest():
@@ -244,6 +364,61 @@ def selftest():
             said = True
         with open(path) as f:
             check(said and f.read() == "{ broken", "a file that cannot be read is left as it is")
+        # the people themselves: another name, a copy, away, and to another computer
+        app = os.path.join(home, "Sewing Patterns")
+        os.makedirs(os.path.join(app, "people"))
+        full = dict(base, design={"vest": {"current": "short", "versions": {"short": {"options": {"collar": "none"}}}}}, adjust={"rise": 5}, _block="plain",
+                    sewn={"vest": [{"date": "2026-11-28", "fits": True}]})
+        write(file_of(app, "Ann"), base)
+        write(file_of(app, "Ann"), full)
+        os.makedirs(os.path.join(app, "Ann", "vest", "print"))
+        printed = os.path.join("vest", "print", "vest_letter.printed.json")
+        with open(os.path.join(app, "Ann", printed), "w") as f:
+            f.write("{}")
+        rename(app, "Ann", "Anna-Lena")
+        check(read(file_of(app, "Anna-Lena")) == full and len(earlier(file_of(app, "Anna-Lena"))) == 1 and os.path.exists(os.path.join(app, "Anna-Lena", printed))
+              and not os.path.exists(os.path.join(app, "Ann")) and not os.path.exists(file_of(app, "Ann")),
+              "another name: designs, earlier versions and prints go along")
+        rename(app, "Anna-Lena", "anna-lena")
+        check(os.listdir(os.path.join(app, "people")).count("anna-lena.json") == 1, "only another spelling of the same name")
+        write(file_of(app, "Bo"), base)
+        said = [name_problem(app, n, o) != "" for n, o in (("", None), ("Bo", None), ("bo", "anna-lena"), ("cache", None), ("NUL", None), ("anna-lena", None))]
+        check(all(said) and not name_problem(app, "Cy") and clean_name(' A/n:n? .') == "Ann", "names that are taken, or that Windows or the app needs, are refused")
+        if os.name == "nt":
+            with open(os.path.join(app, "anna-lena", printed)):
+                try:
+                    rename(app, "anna-lena", "Dora")
+                    held = False
+                except OSError:
+                    held = os.path.exists(file_of(app, "anna-lena")) and os.path.exists(os.path.join(app, "anna-lena", printed)) and not os.path.exists(file_of(app, "Dora"))
+            check(held, "while one of their files is open somewhere, nothing is moved")
+        copy_person(app, "anna-lena", "Eve")
+        check(read(file_of(app, "Eve")) == full and not earlier(file_of(app, "Eve")), "a copy has the measurements, corrections and designs")
+        out = os.path.join(home, "Eve" + EXPORT_TYPE)
+        export_person(app, "Eve", out)
+        name, got = import_person(out)
+        check((name, got) == ("Eve", full) and free_name(app, name) == "Eve (2)" and import_person(file_of(app, "Eve")) == ("Eve", full),
+              "to a file and back, the same; the name gets a number where it is taken")
+        bad, sly = 0, dict(full, evil={"x": 1}, _height="no shoes")
+        for text in ("{ no", "[1]", '{"a": 1}', '{"chest": "wide"}', '{"chest": -5}', '{"chest": 1000, "design": 7}', '{"chest": 1000, "_estimated": {}}',
+                     json.dumps({"format": FORMAT, "version": 2, "person": base})):
+            with open(os.path.join(home, "x.json"), "w") as f:
+                f.write(text)
+            try:
+                import_person(os.path.join(home, "x.json"))
+            except ValueError:
+                bad += 1
+        with open(os.path.join(home, "x.json"), "w") as f:
+            json.dump({"format": FORMAT, "version": 1, "name": "..\\..\\up", "person": sly}, f)
+        name, got = import_person(os.path.join(home, "x.json"))
+        check(bad == 8 and name == "up" and "evil" not in got and got["_height"] == "no shoes", "a file that is no person is refused (%d of 8), a name cannot lead elsewhere" % bad)
+        binned = []
+        remove(app, "Eve", to_bin=binned.extend)
+        remove(app, "anna-lena", patterns=True, to_bin=binned.extend)
+        check([os.path.relpath(p, app) for p in binned] == [os.path.join("people", "Eve.json"), os.path.join("people", "anna-lena.json"),
+                                                            os.path.join("people", ".history", "anna-lena"), "anna-lena"],
+              "away means the recycle bin; the patterns only when asked")
+
         # and many saves cost little
         write(path, dict(base, design={"g%d" % i: {"edits": [{"piece": "FRONT", "at": [1.0, 2.0], "d": [3.0, 4.0], "r": 100.0}] * 20} for i in range(20)}))
         t0 = time.time()

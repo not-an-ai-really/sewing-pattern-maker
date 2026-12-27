@@ -37,6 +37,7 @@ step "pockets, buttons and zips put on by hand" "$PY" tools/parts.py --selftest
 step "random design work on every garment" "$PY" tools/stress.py --selftest
 step "safe output: index fit/adjust, measurement gate, JPG frames, import order" "$PY" tools/safe_output_selftest.py
 step "a person's file: several windows saving in turn, the versions kept from before" "$PY" tools/people.py --selftest
+step "where the app keeps its files" "$PY" tools/folders.py --selftest
 step "which measurements each garment needs" "$PY" tools/needs.py --selftest
 step "what was sewn, what one sees on it, and the corrections that follow" "$PY" tools/sewn.py --selftest
 step "whole edges and corners: what is sewn to them goes along" "$PY" tools/edges.py --selftest

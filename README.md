@@ -500,6 +500,7 @@ tools/more_garments.py     sweatshirt, hoodie, women's button-up shirt (from the
 tools/coats.py             winter coat, summer jacket, work coat (+ hooded), pajamas
 tools/womens.py            skirt, blouse, dress, pull-on pants (bust-darted block)
 tools/muslin.py            fitting muslins: top, bodice, trousers
+tools/folders.py           where the app keeps its files; the recycle bin
 tools/needs.py             which measurements each garment is drafted from (found by trying, and tested)
 tools/sewn.py              what was sewn, what one sees on it, the corrections that follow; tools/sewn_window.py its window
 tools/fit.py               fit styles, 17 corrections, measurement checks, whose numbers they are
@@ -589,6 +590,8 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 - **2026-12-26** — **the projector.** The screens stay on for as long as something is projected (they went dark over a half-traced piece). The
   key **G** checks the scale without leaving the piece: a square of 100 mm (4 in) to measure, and four marks that stay in one place on
   the floor. Put tape under them at the start, and a knocked projector shows at once.
+- **2026-12-26** — **rename, copy, remove and pass on people.** The "..." beside the person; removing goes to the recycle bin. New installations keep
+  their files in the real Documents folder, also when OneDrive has moved it; where you have files already, they stay.
 - **2026-12-26** — **measure only what a garment needs.** The form may have gaps now. "Show only what I need for" on the Measurements page
   leaves the fields of one garment (a skirt: hips and length); a garment that lacks something names it. New people can start empty.
 - **2026-12-26** — **"I sewed this".** On every garment's card: write down what you made (date, fabric, photo, notes) and how it fits. Click what

@@ -39,11 +39,10 @@ every garment built on the block.
 Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
 corrected.
 
-From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 37, 38, 39, 40, 41, 44.
+From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 44.
 
 | | What | Item | Size |
 |---|---|---|---|
-| 11 | Rename, copy, remove, export people; the real Documents folder | 42 | medium |
 | 12 | Words clear of grain arrows and placements | 43 | medium |
 | 13 | Help and README up to date, form numbers, knee, pocket, build speed | 45 | small each |
 | 14 | Facings, linings and pockets as cloth in 3D (they are named beside the view) | 3D-13 g | large, little to see |
@@ -1280,6 +1279,11 @@ On the Measurements page, "Show only what I need for: [garment]".
 **Done when.** A skirt is made from the hips and the skirt length alone; a shirt then asks for its own measurements by name.
 
 ## 42. Look after the people and their files
+
+**Done 2026-12-26.** The button beside the person: Rename (file, earlier versions, designs and prints together, or nothing when a file is open somewhere), Make a
+copy, Remove (to the recycle bin; the patterns only when asked), Save to a file and Open from a file (measurements, corrections, designs, what was
+sewn; what is opened is checked, and a name cannot lead to another folder). `folders.py` asks Windows where Documents is; a
+folder in use at the old place stays in use. Tested with a stand-in for a moved Documents folder; the recycle bin tried by hand with a file and a folder.
 
 **Missing.** A person can be added, but not renamed, copied or removed, in the app. The files go to `Documents` under the user's
 folder; where Windows keeps Documents in OneDrive (common on new PCs) that folder is another one or missing, so the patterns are not where the Help

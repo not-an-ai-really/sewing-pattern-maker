@@ -59,10 +59,8 @@ DPI = 100.0
 def app_data_home():
     """(folder, last person) of the app's own data, when this is the .exe (or the app has
     been used on this computer): Documents\\Sewing Patterns. None when neither is true."""
-    docs = os.path.join(os.path.expanduser("~"), "Documents")
-    if not os.path.isdir(docs):                              # as app.data_dir does
-        docs = os.path.expanduser("~")
-    base = os.path.join(docs, "Sewing Patterns")
+    import folders
+    base = folders.base()                                    # as app.data_dir does
     if not (getattr(sys, "frozen", False) or os.path.isdir(base)):
         return None, None
     who = None
