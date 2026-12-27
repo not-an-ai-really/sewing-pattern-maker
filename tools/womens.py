@@ -540,7 +540,7 @@ def make_womens_pants(m):
     G.check("pants inseam front vs back", pf.edge_len("inseam"), pb.edge_len("inseam"), 4)
     G.check_min("pants waist (pull-on) vs hip + 60", 2 * (d["Hf"] + d["Hb"] - 25), w["seat"] + 60)
     G.finished = [("waist, relaxed (before elastic)", 2 * (d["Hf"] + d["Hb"] - 25)),
-                  ("hip", d["S"] + d["E"]), ("inseam", w["inseam"]), ("hem width", d["Hmf"] + d["Hmb"])]
+                  ("hip", d["S"] + d["E"]), *d["legs"], ("inseam", w["inseam"]), ("hem width", d["Hmf"] + d["Hmb"])]
     G.notions = ["%.1f m of 32 mm knit elastic (cut to your waist %s minus 50 mm)" % (
         (w["waist_body"] + 100) / 1000, inch(w["waist_body"]))] + [
         "1.5 m drawstring or cord", "a scrap of fusible interfacing for the drawstring holes"] * has_ds + [

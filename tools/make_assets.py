@@ -66,6 +66,8 @@ DIAGRAMS = {   # (key, number, kind, geometry, badge position)
         ("pant_waist", 3, "h", (37, 63, 76), (29, 77)),
         ("waist_hip", 4, "v", ((68, 68), (68, 86)), (67, 93)),
         ("rise", 5, "v", ((84, 68), (84, 102)), (90, 85)),
+        ("thigh", 6, "h", (51, 65, 112), (73, 113)),
+        ("crotch_length", 7, "v", ((50, 76), (50, 104)), (44, 97)),
     ],
     "body_lengths": [
         ("height", 1, "v", ((92, 5), (92, 190)), (97, 100)),
@@ -237,6 +239,12 @@ def draw_icon(path_png, path_ico):
 
 def main():
     os.makedirs(os.path.join(ASSETS, "thumbs"), exist_ok=True)
+    if "--diagrams" in sys.argv:                 # only the measuring diagrams
+        for suf, acc in THEMES.items():
+            _set_accent(acc)
+            for name, items in DIAGRAMS.items():
+                draw_diagram(name, items, os.path.join(ASSETS, name + suf + ".png"))
+        return
     draw_icon(os.path.join(ASSETS, "icon.png"), os.path.join(ASSETS, "icon.ico"))
     import fit
     os.makedirs(os.path.join(ASSETS, "figures"), exist_ok=True)

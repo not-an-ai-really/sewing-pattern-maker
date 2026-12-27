@@ -104,7 +104,7 @@ class Form:
         if missing:
             raise ValueError("the dress form needs these measurements too: %s" % ", ".join(missing))
         self.notes, self.estimated = [], ["how deep the body is for its girth", "the curve of the back",
-                                          "height of the nape", "thigh, knee, calf and ankle", "elbow"]
+                                          "height of the nape", "knee, calf and ankle" if m.get("thigh") else "thigh, knee, calf and ankle", "elbow"]
         H = m["height"]
         self.H, k = H, H / 1750.0
         self.nape = 0.865 * H
@@ -131,7 +131,7 @@ class Form:
         sh = m["shoulder"] / 2
 
         # ---- legs
-        g = {"thigh": 0.58 * m["seat"], "knee": 0.365 * m["seat"], "calf": 0.36 * m["seat"], "ankle": 0.225 * m["seat"]}
+        g = {"thigh": min(m["thigh"], 0.66 * m["seat"]) if m.get("thigh") else 0.58 * m["seat"], "knee": 0.365 * m["seat"], "calf": 0.36 * m["seat"], "ankle": 0.225 * m["seat"]}
         a, d = half_axes(g["thigh"], 0.92, 2.1)
         x0 = a + 4.0
         cz = seat[4] - 4 * k

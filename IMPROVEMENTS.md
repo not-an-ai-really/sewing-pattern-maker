@@ -39,11 +39,10 @@ every garment built on the block.
 Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
 corrected.
 
-From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 38, 39, 40.
+From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 37, 38, 39, 40.
 
 | | What | Item | Size |
 |---|---|---|---|
-| 6 | Thigh and crotch length as optional measurements | 37 | medium |
 | 9 | What was sewn and how it fitted, leading to the corrections | 44 | large |
 | 10 | Ask only for the measurements a garment needs | 41 | medium |
 | 11 | Rename, copy, remove, export people; the real Documents folder | 42 | medium |
@@ -1175,6 +1174,12 @@ sample files `"_estimated"` for every measurement. For files that exist already,
 every untouched number in amber and on the cover.
 
 ## 37. Thigh and crotch length, for trousers that fit
+
+**Done 2026-12-26.** Two measurements on the Measurements page that may stay empty (`drafting.fit_legs`). A crotch length sets the crotch seam itself, shared
+between front and back, for a body of that length (within 3 mm; `p2_selftest`, 96 trousers of four seats); a thigh gets at least 40 mm of room just below the crotch (jeans
+25 mm), a band on the sketch and a finished measurement. *A limit:* on small seats the seam can only be shortened so far (about 17 mm under the
+usual length at a seat of 900 mm, 57 mm at 1020), because the seated rise sets the rest; the finished list then says which crotch length it is
+cut for. The Measurements page asks again about a length more than 70 mm from the usual one. Without the two every pattern is the same.
 
 **Missing.** Trousers are drafted from the seat, the rise and the waist. The crotch depth is worked out from a survey in which people
 of one seat differ by 34 mm either way, and the thigh is not measured at all, although it decides whether jeans go on. Both take

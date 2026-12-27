@@ -279,7 +279,8 @@ checked: measured twice, compared with a garment you own, a fitting muslin.
 Thirteen numbers in a person's file (`Documents\Sewing Patterns\people\<name>.json`), all in mm: height, chest, natural waist,
 seat, neck, shoulder (across the back), nape to waist, sleeve (shoulder bone to wrist
 bone), bicep, wrist, pant waist (where the trousers sit), inseam, rise (sitting, side
-waist to the chair). The `_name` entries beside them are notes for you; the tools
+waist to the chair). Two more may stay out: `thigh` (round the fullest part, just below the crotch) and
+`crotch_length` (waist to waist through the legs). The `_name` entries beside them are notes for you; the tools
 ignore them. Everything with a key starting `_` is ignored.
 
 ## Reading a pattern piece
@@ -584,6 +585,9 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 - **2026-12-26** — **the projector.** The screens stay on for as long as something is projected (they went dark over a half-traced piece). The
   key **G** checks the scale without leaving the piece: a square of 100 mm (4 in) to measure, and four marks that stay in one place on
   the floor. Put tape under them at the start, and a knocked projector shows at once.
+- **2026-12-26** — **thigh and crotch length, if you like.** Two more boxes on the Measurements page. With a crotch length, trousers, jeans, shorts
+  and pull-on pants are cut to yours and not to the average for your hips; with a thigh, the legs have room for it (40 mm at least, jeans 25 mm)
+  and the sketch shows it. Left empty, the patterns are the same as before.
 - **2026-12-26** — **unisex tops go over the hips.** T-shirt, sweatshirt, hoodie, shirt, vest, jackets, coats and pajama top were drafted from the
   chest and the waist alone, so on hips much wider than the chest they came out up to 170 mm smaller than the body, without a word. Now the side seams
   run out wider where that is needed, just enough to go over the hips with room (20 mm on knits to 80 mm on coats), the finished hip is

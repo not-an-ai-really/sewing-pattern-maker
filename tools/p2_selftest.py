@@ -414,9 +414,39 @@ def people_and_shapes():
             room_[g_, s_] = round(float(seam_ - 2 * (r_ - up_) - (201 + 0.397 * (s_ - 1020))))
     check("the crotch seam is as long as people of that seat need, for seats from 900 to 1250 mm (%+d to %+d mm)" % (
         min(room_.values()), max(room_.values())), min(room_.values()) > -34 and max(room_.values()) < 70 and len(room_) == 16, str(room_))
+    # a measured crotch length and thigh (IMPROVEMENTS.md, 37), measured on the pieces
+    import finished
+    import preview
+    off_, moved_, n37_ = [], [], 0
+    for s_, r_, w_ in ((900, 250, 760), (1020, 265, 890), (1143, 292, 1041), (1250, 305, 1180)):
+        base_ = dict(rj_, seat=float(s_), rise=float(r_), pant_waist=float(w_))
+        for g_, up_, cas_, ease_ in (("pants", 40, 0, 40), ("jeans", 40, 0, 25), ("shorts", 40, 0, 40), ("muslin_pants", 40, 0, 40), ("pajamas", 0, 48, 40),
+                                     ("womens_pants", 0, 48, 40)):
+            for more_, thigh_ in ((-68, 0.55), (-34, 0.60), (34, 0.65), (68, 0.72)):
+                usual_ = fit.crotch_usual(base_)
+                own_ = dict(base_, crotch_length=usual_ + more_, thigh=round(thigh_ * s_))
+                G_, G0_ = W.build_garment(g_, own_, fit.numeric(own_)), W.build_garment(g_, base_, fit.numeric(base_))
+                seams_ = [sum(pc_.edge_len(e_) for pc_ in H_.pieces if "inseam" in pc_.edges or "YOKE" in pc_.name
+                              for e_ in ("cf", "crotch", "seat seam") if e_ in pc_.edges) for H_ in (G_, G0_)]
+                n37_ += 1
+                leg_ = next(v_ for k_, v_ in G_.finished if k_.endswith("thigh"))
+                P_ = finished.Pieces(G_, False)
+                cut_ = next(v_ for k_, v_ in G_.finished if k_.endswith("crotch length it is cut for"))
+                fits_ = seams_[0] + 2 * (up_ - cas_) + (5 if up_ else -33)                   # the body this seam is made for, off the pieces
+                want_ = usual_ + more_
+                if abs(fits_ - cut_) > 3 or cut_ < want_ - 3 or cut_ > max(want_ + 3, usual_ - {900: 16, 1020: 56}.get(s_, 999)):
+                    off_.append("%s, seat %d: crotch for %.0f (listed %.0f), measured %.0f" % (g_, s_, fits_, cut_, want_))
+                if leg_ - own_["thigh"] < ease_ - 1 or abs(finished.RULES["thigh"](P_) - leg_) > 2:
+                    off_.append("%s, seat %d: thigh %.0f in a leg of %.0f (%.0f measured)" % (g_, s_, own_["thigh"], leg_, finished.RULES["thigh"](P_)))
+                off_ += ["%s, seat %d, %+d: %s %.1f" % (g_, s_, more_, c_[0], c_[1]) for c_ in G_.checks if (c_[1] < c_[2] if c_[3] is None else abs(c_[1] - c_[2]) > c_[3])]
+                if not any(b_["what"] == "thigh" for b_ in preview.ease_bands(G_)):
+                    off_.append("%s: no thigh band" % g_)
+                fin_, fin0_ = dict(G_.finished), dict(G0_.finished)
+                moved_ += ["%s: %s" % (g_, k_) for k_ in fin0_ if not k_.endswith("thigh") and (g_, k_) != ("shorts", "hem width") and abs(fin_[k_] - fin0_[k_]) > 1.0]
+    check("trousers, jeans, shorts and pull-on pants take a measured crotch length to 3 mm (as far as a crotch curve goes) and give a measured thigh its room; waist, seat, "
+          "inseam and hem stay (%d built)" % n37_, not off_ and not moved_ and n37_ == 96, "; ".join((off_ + sorted(set(moved_)))[:8]))
     # unisex tops go over the hips (IMPROVEMENTS.md, 35), measured on the pieces: the hips themselves, or the garment's end above them
     import drafting
-    import preview
     tight_, odd_, shown_ = [], [], 0
     for who_, mm_ in (("pear 900", fit.woman(900, 1650, "pear")), ("pear 1150", fit.woman(1150, shape="pear")), ("sample woman", json.load(open(os.path.join(PROJECT, "models", "womens_sample.json"))))):
         raw_ = {k: v for k, v in mm_.items() if not k.startswith("_")}

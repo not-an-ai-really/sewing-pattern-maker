@@ -465,14 +465,18 @@ FIELDS = [  # (key, label, how to measure)
     ("pant_waist", "Pants waist", "Where you like your pants to sit."),
     ("inseam", "Inside leg", "Crotch to the floor (or to where pants should end)."),
     ("rise", "Seated rise", "Sitting on a hard chair: side of the waist straight down to the seat."),
+    ("thigh", "Thigh (if you like)", "Around the fullest part of one thigh, just below the crotch. Empty: an average is used."),
+    ("crotch_length", "Crotch length (if you like)", "From the waist in front, between the legs, up to the waist at the back, where your pants "
+     "sit; not pulled tight. Empty: an average is used."),
     ("skirt_length", "Skirt length", "Waist down to where the skirt should end."),
     ("dress_length", "Dress length", "Back neck bone down to where the dress should end."),
 ]
 WOMENS_ONLY = {"high_bust", "apex_depth", "apex_span", "waist_hip", "skirt_length", "dress_length"}
+MAY_BE_EMPTY = WOMENS_ONLY | {"thigh", "crotch_length"}
 SECTIONS = [  # (title, diagram, field keys in diagram-number order: see make_assets.DIAGRAMS)
     ("Upper body", "body_upper", ["chest", "high_bust", "neck", "shoulder", "apex_depth", "apex_span",
                                   "bicep", "wrist"]),
-    ("Waist and hips", "body_lower", ["waist_body", "seat", "pant_waist", "waist_hip", "rise"]),
+    ("Waist, hips and legs", "body_lower", ["waist_body", "seat", "pant_waist", "waist_hip", "rise", "thigh", "crotch_length"]),
     ("Lengths", "body_lengths", ["height", "nape_waist", "sleeve", "inseam", "skirt_length", "dress_length"]),
 ]
 
@@ -1146,7 +1150,7 @@ def gui():
             v = one(boxes[k], e, old.get("bust", old.get("chest")) if k == "chest" else old.get(k), flab[k])
             if v is None:
                 d.pop(k, None)
-                if k not in WOMENS_ONLY:
+                if k not in MAY_BE_EMPTY:
                     missing.append(k)
             else:
                 d[k] = v

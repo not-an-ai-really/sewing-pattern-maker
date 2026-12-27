@@ -20,7 +20,7 @@ Each builder registers itself in garments.BUILDERS.
 """
 import numpy as np
 
-from drafting import (check_hips, hip_depth, P, unit, cubic, plen, point_at, x_at_y, Outline, Piece, Garment, block,
+from drafting import (THIGH_EASE, check_hips, check_legs, hip_depth, P, unit, cubic, plen, point_at, x_at_y, Outline, Piece, Garment, block,
                       body_block, armhole_notch, sleeve_base, one_piece_sleeve)
 import garments
 import womens
@@ -340,7 +340,7 @@ def make_muslin_pants(m):
     G.check("trouser muslin side seam front vs back", fr.edge_len("side"), bk.edge_len("side"), 8)
     G.check("trouser muslin inseam front - back (back 0-10 shorter, stretched)",
             fr.edge_len("inseam") - bk.edge_len("inseam"), 5.0, 6.0)
-    G.finished = [("waist", D["W"]), ("seat", D["S"] + D["SE"]), ("inseam", yhem - ycl),
+    G.finished = [("waist", D["W"]), ("seat", D["S"] + D["SE"]), *check_legs(G, "trouser muslin", D, m, THIGH_EASE), ("inseam", yhem - ycl),
                   ("outseam to the waist seam", yhem)]
     G.notions = ["thread in a contrasting colour", "a felt pen", "pins",
                  "a 25 mm ribbon or elastic to tie round the waist"]

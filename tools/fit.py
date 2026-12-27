@@ -116,7 +116,7 @@ ADJ = {a[0]: a for a in ADJUSTMENTS}
 
 REQUIRED = ["height", "chest", "waist_body", "seat", "neck", "shoulder", "nape_waist", "sleeve",
             "bicep", "wrist", "pant_waist", "inseam", "rise"]
-OPTIONAL = ["bust", "high_bust", "apex_depth", "apex_span", "waist_hip", "skirt_length", "dress_length"]
+OPTIONAL = ["bust", "high_bust", "apex_depth", "apex_span", "waist_hip", "skirt_length", "dress_length", "thigh", "crotch_length"]
 
 LABEL = {
     "height": "Height", "chest": "Bust / chest", "bust": "Bust", "high_bust": "High bust",
@@ -124,7 +124,7 @@ LABEL = {
     "nape_waist": "Back length", "apex_depth": "Bust depth", "apex_span": "Bust point to bust point",
     "waist_hip": "Waist to hip", "sleeve": "Arm length", "bicep": "Upper arm", "wrist": "Wrist",
     "pant_waist": "Pants waist", "inseam": "Inside leg", "rise": "Seated rise",
-    "skirt_length": "Skirt length", "dress_length": "Dress length",
+    "skirt_length": "Skirt length", "dress_length": "Dress length", "thigh": "Thigh", "crotch_length": "Crotch length",
 }
 
 # key: (hard_lo, hard_hi, usual_lo, usual_hi) in mm, adults. Outside hard = an error (the
@@ -150,6 +150,8 @@ RANGES = {
     "rise":         (170, 400, 200, 340),
     "skirt_length": (280, 1150, 380, 1000),
     "dress_length": (550, 1550, 750, 1300),
+    "thigh":        (330, 1100, 460, 860),
+    "crotch_length": (450, 1250, 580, 1000),
 }
 
 # (a, b, lo, hi, what to say): the ratio a / b is usually within lo..hi
@@ -168,13 +170,14 @@ RATIOS = [
     ("apex_depth", "nape_waist", 0.48, 0.85, "Bust depth is usually about 2/3 of the back length."),
     ("skirt_length", "height", 0.18, 0.66, "That skirt length is unusual for the height."),
     ("dress_length", "height", 0.40, 0.86, "That dress length is unusual for the height."),
+    ("thigh", "seat", 0.48, 0.74, "The thigh is usually about 0.6 x the hips."),
 ]
 
 # what a usual ratio predicts (RATIOS): (a, b) -> a / b for most people
 TYPICAL = {("neck", "chest"): 0.40, ("shoulder", "chest"): 0.45, ("bicep", "chest"): 0.33,
            ("wrist", "bicep"): 0.50, ("sleeve", "height"): 0.35, ("inseam", "height"): 0.45,
            ("nape_waist", "height"): 0.26, ("rise", "height"): 0.15, ("apex_span", "chest"): 0.18,
-           ("apex_depth", "nape_waist"): 0.67}
+           ("apex_depth", "nape_waist"): 0.67, ("thigh", "seat"): 0.60}
 
 # the question to ask when a measurement looks off: the usual way it goes wrong
 QUESTIONS = {
@@ -192,7 +195,15 @@ QUESTIONS = {
     "rise": "Were you sitting on a hard chair, measuring from the side of the waist straight down?",
     "pant_waist": "Was it where your trousers actually sit?",
     "height": "Was it standing straight, without shoes?",
+    "thigh": "Was it round the fullest part, just below the crotch, standing with the weight on both legs?",
+    "crotch_length": "Was it from the front of the waist through the legs to the back of the waist, where your trousers sit, not pulled tight?",
 }
+
+
+def crotch_usual(m):
+    """How long the crotch seam is on people of this seat and rise, from waist to waist where their trousers sit (mm): ANSUR II,
+    4082 men; people of one seat differ by 34 mm either way (one standard deviation)."""
+    return 2 * float(m["rise"]) + 201.0 + 0.397 * (float(m["seat"]) - 1020.0)
 
 # ------------------------------------------------------------------ standard sizes
 
@@ -491,6 +502,12 @@ def check_measurements(m, unit="mm", women=None):
         hint = next((h for fac, h in UNIT_HINTS.get(unit, []) if hlo <= f * fac <= hhi), None)
         out.append(("error", k, "%s: %s is not possible for an adult (%s to %s)%s." % (
             LABEL[k], _fmt(f, unit), _fmt(hlo, unit), _fmt(hhi, unit), (": " + hint) if hint else "")))
+    if all(k in vals and k not in bad for k in ("crotch_length", "rise", "seat")):
+        far = vals["crotch_length"] - crotch_usual(vals)
+        if abs(far) > 70.0:
+            out.append(("warning", "crotch_length", "%s: %s is %s %s than usual with your hips and seated rise. %s%s" % (
+                LABEL["crotch_length"], _fmt(vals["crotch_length"], unit), _fmt(abs(far), unit), "longer" if far > 0 else "shorter",
+                QUESTIONS["crotch_length"], " The pattern follows it up to %s." % _fmt(100.0, unit) if abs(far) > 100.0 else "")))
     # ratios only between values that passed the range test (one typo, one message)
     chest = vals.get("bust", vals.get("chest")) if women else vals.get("chest")
     v2 = dict(vals)
@@ -659,6 +676,10 @@ def prepare(m, cfg, garment, style=None):
             fit.setdefault("g", {})[name] = v
         else:
             fit[name] = v
+    # a measured crotch length: how much longer than the usual one the crotch seam is drafted (drafting.crotch_room). From the measurements
+    # themselves: a correction of the crotch depth comes on top of it
+    if m.get("crotch_length") and m.get("seat") and m.get("rise"):
+        fit["crotch_more"] = float(m["crotch_length"]) - crotch_usual(m)
     m2["_fit"] = fit
     m2["_machine"] = machine(cfg)
     return m2

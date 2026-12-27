@@ -21,7 +21,7 @@ import math
 
 import numpy as np
 
-from drafting import (check_hips, crotch_room, hip_level, P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_y, rot,
+from drafting import (THIGH_BELOW, THIGH_EASE, THIGH_EASE_JEANS, check_hips, check_legs, crotch_room, fit_legs, hip_level, leg_width, P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_y, rot,
                       hline_inside, rect, rounded_rect_bottom, mirror_x, Outline, Piece,
                       Garment, GARMENT_BLOCK, body_block, armhole_notch, sleeve_base,
                       one_piece_sleeve, two_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
@@ -1968,7 +1968,12 @@ def square_to(inseam, reach):
     return inseam[0] + P(-math.sqrt(1 - tilt * tilt), tilt) * reach
 
 
-def trouser_draft(m, inseam=None, se0=60.0):
+def trouser_draft(m, inseam=None, se0=60.0, thigh_ease=THIGH_EASE):
+    """_trouser_draft(), its crotch and its legs fitted to the crotch length and the thigh where they are measured (drafting.fit_legs)."""
+    return fit_legs(m, lambda more, wider: _trouser_draft(m, inseam, se0, more, wider), thigh_ease, -85.0)
+
+
+def _trouser_draft(m, inseam, se0, more, wider):
     """The trouser legs, shared by the trousers, the shorts and the trouser muslin: front and
     back side seams, crotch / seat curves and inseams (seam lines, mm, y down from the waist
     seam), the back trued to the front. inseam=<mm> cuts the legs square at that inseam.
@@ -1994,16 +1999,18 @@ def trouser_draft(m, inseam=None, se0=60.0):
     SE0 = float(se0)                           # seat ease as designed (before the fit style): 60, jeans 35
     SE = scaled_ease(m, SE0, floor=min(30.0, SE0 * 0.6), extra_name="seat_ease")   # seat ease
     Hf = (S + SE) / 4 - 15
-    room_f, room_b, room_up = crotch_room(S)
+    room_f, room_b, room_up = crotch_room(S, more)
     ext_f = S / 16 + 5 + room_f
     cf_w = P(Hf - 12, 0)
     xc = (Hf + ext_f) / 2 - 5                # crease
+    w4 = wider / 4                           # a full thigh: each edge of the leg this much further out at the crotch, nothing at seat line and knee
+    ext_f += w4
     Kf, Hmf = 270.0, 210.0
     wf = W / 4 - 10
     side_w = cf_w + P(-wf, 0)
-    side = leg(catmull([side_w, P(-2, yh * 0.55), P(0, yh), P(5, ycl), P(xc - Kf / 2, yk)], 12)
+    side = leg(catmull([side_w, P(-2, yh * 0.55), P(0, yh), P(5 - w4, ycl), P(xc - Kf / 2, yk)], 12)
                + [P(xc - Hmf / 2, yhem_full)])
-    inseam_f = leg(catmull([P(Hf + ext_f, ycl), P(xc + Kf / 2 + 25, ycl + 160), P(xc + Kf / 2, yk)], 12)
+    inseam_f = leg(catmull([P(Hf + ext_f, ycl), P(xc + Kf / 2 + 25 + 0.6 * w4, ycl + 160), P(xc + Kf / 2, yk)], 12)
                    + [P(xc + Hmf / 2, yhem_full)])
     crotch = cubic(P(Hf, yh), P(Hf, yh + 0.6 * (ycl - yh)), square_to(inseam_f, 0.65 * ext_f), P(Hf + ext_f, ycl), 16)
     hem_fx = inseam_f[-1][0]
@@ -2020,15 +2027,16 @@ def trouser_draft(m, inseam=None, se0=60.0):
     dxw = math.sqrt(wb_ ** 2 - lift ** 2)
     side_wb = cb_w + P(-dxw, lift)
     xcb_ = (Hb + ext_b) / 2 - 10
+    ext_b += w4
     Kb, Hmb = 310.0, 240.0
-    sideb = leg(catmull([side_wb, P(-6, yh * 0.55), P(-8, yh), P(0, ycl), P(xcb_ - Kb / 2, yk)], 12)
+    sideb = leg(catmull([side_wb, P(-6, yh * 0.55), P(-8, yh), P(0 - w4, ycl), P(xcb_ - Kb / 2, yk)], 12)
                 + [P(xcb_ - Hmb / 2, yhem_full)])
     slope = (Hb - cb_w[0]) / (yh - cb_w[1])
     ymid = yh + 0.45 * (ycl - yh)
     cbm = P(Hb + slope * (ymid - yh), ymid)
 
     def back_inseam(drop):
-        return leg(catmull([P(Hb + ext_b, ycl + drop), P(xcb_ + Kb / 2 + 45, ycl + 160 + drop),
+        return leg(catmull([P(Hb + ext_b, ycl + drop), P(xcb_ + Kb / 2 + 45 + 0.6 * w4, ycl + 160 + drop),
                             P(xcb_ + Kb / 2, yk)], 12) + [P(xcb_ + Hmb / 2, yhem_full)])
 
     # TRUE the back inseam: it is drafted 10 mm below the crotch line so it comes out a few mm
@@ -2037,11 +2045,14 @@ def trouser_draft(m, inseam=None, se0=60.0):
     # 5 mm longer again.
     drop = 10.0
     fr_in = plen(inseam_f)
-    if not 0.0 <= fr_in - plen(back_inseam(drop)) <= 10.0:
+    aim, less = 5.0, fr_in - plen(back_inseam(drop))
+    if more or wider:                           # searched for (fit_legs): only as far as needed, so that nothing jumps on the way
+        aim = max(0.5, min(9.5, less))
+    if not 0.0 <= less <= 10.0 or aim not in (5.0, less):
         lo, hi = -40.0, 80.0
         for _ in range(50):
             mid = (lo + hi) / 2
-            if fr_in - plen(back_inseam(mid)) < 5.0:
+            if fr_in - plen(back_inseam(mid)) < aim:
                 lo = mid
             else:
                 hi = mid
@@ -2072,7 +2083,8 @@ def trouser_draft(m, inseam=None, se0=60.0):
         dart = max(8.0, min(40.0, 20.0 + float(np.hypot(*(cb_w - side_wb))) - wb_))
     seat = [cb_w, P(Hb, yh), cbm] + cubic(cbm, cbm + P(slope * 40, 40), square_to(inseamb, 70.0),
                                           P(Hb + ext_b, ycl + drop), 16)[1:]
-    return dict(S=S, W=W, R=R, band=band, ycl=ycl, yh=yh, yk=yk, yhem_full=yhem_full, yhem=yhem, SE=SE, SE0=SE0, Hf=Hf, ext_f=ext_f, cf_w=cf_w, xc=xc, Kf=Kf, Hmf=Hmf, wf=wf, side_w=side_w, side=side, crotch=crotch, inseam_f=inseam_f, hem_fx=hem_fx, Hb=Hb, ext_b=ext_b, cb_w=cb_w, wb_=wb_, side_wb=side_wb, xcb_=xcb_, Kb=Kb, Hmb=Hmb, sideb=sideb, slope=slope, cbm=cbm, drop=drop, inseamb=inseamb, dart=dart, seat=seat)
+    yt = min(ycl + THIGH_BELOW, yhem - 5.0)
+    return dict(seam=plen([cf_w, P(Hf, yh)]) + plen(crotch) + plen(seat), thigh=leg_width((side, inseam_f), (sideb, inseamb), yt), ythigh=yt, S=S, W=W, R=R, band=band, ycl=ycl, yh=yh, yk=yk, yhem_full=yhem_full, yhem=yhem, SE=SE, SE0=SE0, Hf=Hf, ext_f=ext_f, cf_w=cf_w, xc=xc, Kf=Kf, Hmf=Hmf, wf=wf, side_w=side_w, side=side, crotch=crotch, inseam_f=inseam_f, hem_fx=hem_fx, Hb=Hb, ext_b=ext_b, cb_w=cb_w, wb_=wb_, side_wb=side_wb, xcb_=xcb_, Kb=Kb, Hmb=Hmb, sideb=sideb, slope=slope, cbm=cbm, drop=drop, inseamb=inseamb, dart=dart, seat=seat)
 
 
 def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=False):
@@ -2100,7 +2112,8 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     if jeans and not has_coin:
         G.blurb = G.blurb.replace("a coin pocket, ", "")
     T = G.title.upper()
-    D = trouser_draft(m, inseam, se0=35.0 if jeans else 60.0)
+    least = THIGH_EASE_JEANS if jeans else THIGH_EASE
+    D = trouser_draft(m, inseam, se0=35.0 if jeans else 60.0, thigh_ease=least)
     G.ease_ref["seat"] = dict(y=D["yh"], ease=D["SE0"])
     (S, W, R, band, ycl, yh, yk, yhem_full, yhem, SE, Hf, ext_f, cf_w, xc, Kf, Hmf, wf, side_w, side,
      crotch, inseam_f, hem_fx) = (D[k] for k in ("S", "W", "R", "band", "ycl", "yh", "yk", "yhem_full",
@@ -2392,7 +2405,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
             fr.edge_len("pocket opening"), pbf.edge_len("pocket opening"), 0.5)
 
     zin = 7 if short else 9
-    G.finished = [("waist", W), ("seat", S + SE), ("inseam", yhem - ycl),
+    G.finished = [("waist", W), ("seat", S + SE), *check_legs(G, title.lower(), D, m, least), ("inseam", yhem - ycl),
                   ("outseam incl. waistband", band + yhem), ("hem width", hem_fx - side[-1][0] + inseamb[-1][0] - sideb[-1][0])]
     G.notions = ["1 trouser zip, %d in metal (shorten from the top)" % zin,
                  "1 trouser hook & bar + 1 15 mm inside button",

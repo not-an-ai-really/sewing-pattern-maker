@@ -750,7 +750,8 @@ def ease_bands(G, V=None):
       the body's, judged against the sleeve as drafted less the upper-arm correction (the fit
       style does not change sleeves; the correction shows as more or less room);
     - the seat of trousers, at their seat line: judged against the seat ease the draft is
-      designed with (G.ease_ref, before the fit style).
+      designed with (G.ease_ref, before the fit style);
+    - the thigh, just below the crotch, where the person's own was measured.
     "y" (where the words go) and "segs" ([(p0, p1)], or None: across the whole sketch at y)
     are in the front view's coordinates. V: the front view (views(G)["front"]) when the
     caller has it already."""
@@ -800,6 +801,15 @@ def ease_bands(G, V=None):
         if w > 0:
             judge("seat", y + dy, now + ((fin - drafted) if fin else 0.0) - body["seat"], seat["ease"],
                   [(P(-w, y + dy), P(w, y + dy))])
+        # the thigh, where it is measured (drafting.check_legs): across each leg just below the crotch
+        th = G.ease_ref.get("thigh")
+        if th and body.get("thigh"):
+            y = th["y"]
+            span = lambda poly: max(hline_inside(poly, y + 0.013, -1e5, 1e5), key=lambda ab: ab[1] - ab[0], default=(0.0, 0.0))
+            a, b = span(h.poly)
+            now = sum(float(np.ptp(span(pc.seam))) for pc in (bf, bb))
+            if b > a:
+                judge("thigh", y + dy, now - body["thigh"], th["ease"], [(P(a, y + dy), P(b, y + dy)), (P(-b, y + dy), P(-a, y + dy))])
     # the chest, waist and hip across the body only (the sleeves have their own band)
     if any(b["segs"] is None for b in out):
         V = V if V is not None else _view(G, False)

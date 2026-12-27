@@ -79,15 +79,66 @@ def cubic(p0, p1, p2, p3, n=24):
     return [np.array(q) for q in pts]
 
 
-def crotch_room(seat):
+CROTCH_LEAST, CROTCH_MOST = -300.0, 700.0            # crotch_room's `more`: beyond these the curve is no trouser's
+CROTCH_FAR = 100.0           # mm: a measured crotch length is followed this far from the usual one (three standard deviations), no further
+THIGH_EASE = 40.0            # the least a trouser leg is wider than the thigh, just below the crotch; jeans THIGH_EASE_JEANS
+THIGH_EASE_JEANS = 25.0
+THIGH_BELOW = 40.0           # mm below the crotch line: where the leg is measured for it
+
+
+def leg_width(front, back, y):
+    """The width of a leg all round at the height y: [(side seam, inseam)] of the front and of the back (point lists, y down)."""
+    return sum(x_at_y(inner, y) - x_at_y(side, y, last=False) for side, inner in (front, back))
+
+
+def fit_legs(m, draft, least, room):
+    """Trousers drafted to a measured crotch length and thigh: draft(more, out) -> dict with "seam" (the crotch seam from waist to waist) and
+    "thigh" (leg_width there); more: crotch_room's, out: how much wider the leg is at the crotch, shared by its four edges. `least`:
+    the smallest thigh ease; `room`: how much longer than the body's crotch length the seam is drafted (at a seat of 1020 mm, where the
+    plain draft is right; the waistband counts against it). Without the two measurements it is draft(0, 0), exactly."""
+    D = draft(0.0, 0.0)
+    longer, thigh = (m.get("_fit") or {}).get("crotch_more"), m.get("thigh")
+    if longer is None and not thigh:
+        return D
+    want, k, w = fit.crotch_usual(m) + max(-CROTCH_FAR, min(CROTCH_FAR, longer or 0.0)) + room, 0.0, 0.0
+    for _ in range(60):
+        off = want - D["seam"] if longer is not None else 0.0
+        short = thigh + least - D["thigh"] if thigh else 0.0
+        done = abs(off) < 0.05 or k == CROTCH_LEAST and off < 0 or k == CROTCH_MOST and off > 0
+        if done and (abs(short) < 0.05 or w == 0.0 and short <= 0):
+            break
+        k = max(CROTCH_LEAST, min(CROTCH_MOST, k + off / 0.32))
+        w = max(0.0, w + short)
+        D = draft(k, w)
+    if longer is not None:
+        D.update(want_seam=want, body_seam=D["seam"] - room, at_limit=k in (CROTCH_LEAST, CROTCH_MOST))
+    return D
+
+
+def check_legs(G, name, D, m, least):
+    """The checks for a measured crotch length and thigh, the finished measurements for them, and what the sketch needs to show the thigh."""
+    own = []
+    if D.get("want_seam") is not None:
+        if not D["at_limit"]:                    # (at the limit it is as near as trousers go: the finished list says how long a body it fits)
+            G.check("%s crotch seam vs the measured crotch length" % name, D["seam"], D["want_seam"], 2.0)
+        own = [("crotch length it is cut for", D["body_seam"])]
+    if m.get("thigh"):
+        G.check_min("%s thigh ease (finished - body)" % name, D["thigh"] - m["thigh"], least - 1)
+        G.ease_ref["thigh"] = dict(y=D["ythigh"], ease=max(20.0, D["thigh"] - m["thigh"]))
+    G.leg_y = D["ythigh"]
+    return [("thigh", D["thigh"])] + own
+
+
+def crotch_room(seat, more=0.0):
     """(front crotch point, back crotch point, back waist): how much further out and higher than the plain rule trousers are
     drafted for this seat, mm. A body gets deeper with its seat faster than seat / 16 and seat / 10 do: from waist to waist
     through the crotch people need about 40 mm (men) or 31 mm (women) more for every 100 mm of seat, beside the height
     of their waist (ANSUR II, 4082 men and 1986 women), the plain rule gives 11. At 1020 mm it is right as it is, and
     smaller seats keep it: there it errs on the long side, which does not bind. With this trousers come out a little under
-    the average; people of one seat differ by 34 mm either way."""
-    e = max(0.0, min(250.0, seat - 1020.0))
-    return 0.05 * e, 0.07 * e, 0.12 * e
+    the average; people of one seat differ by 34 mm either way. more: as if the seat were this much larger (fit_legs: somebody's
+    own crotch length)."""
+    e = max(0.0, min(250.0, seat - 1020.0)) + more
+    return 0.05 * e, 0.07 * e, 0.12 * max(-250.0, e)            # (the back's centre stays a little higher than its side)
 
 
 def catmull(pts, n=14):

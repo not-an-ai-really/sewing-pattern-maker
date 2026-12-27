@@ -17,9 +17,8 @@ import sys
 
 import numpy as np
 
-from drafting import hip_depth
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from drafting import hip_depth  # noqa: E402
 
 UNDER = 15.0                # mm under the end of the armhole: where the chest is measured
 
@@ -139,6 +138,14 @@ def _seat(P):
     return 2 * (P.width(fr, y, False) + P.width(bk, y, False))
 
 
+def _thigh(P):
+    fr, bk = _trousers(P)
+    y = getattr(P.G, "leg_y", None)
+    if fr is None or bk is None or "inseam" not in fr.edges or y is None:
+        return None
+    return P.width(fr, y, False) + P.width(bk, y, False)
+
+
 def _length(P):
     bk, yoke = P.get("BACK", "TOP BACK"), P.get("YOKE")
     if bk is None:
@@ -191,7 +198,7 @@ def _collar(P):
 
 # a finished measurement (without "top " or "pants ") -> how to measure it; None: it does not change with the outlines
 RULES = {
-    "chest": _chest, "bust": _chest, "waist": _waist, "waist, relaxed (before elastic)": _waist, "hip": _hip, "seat": _seat,
+    "chest": _chest, "bust": _chest, "waist": _waist, "waist, relaxed (before elastic)": _waist, "hip": _hip, "seat": _seat, "thigh": _thigh,
     "length, back neck to hem": _length, "length, back neck to hem (CB)": _length,
     "length incl. hem band": lambda P: _length(P) + P.long(P.get("HEM BAND"), "side") / 4,
     "length, waist to hem": _skirt,

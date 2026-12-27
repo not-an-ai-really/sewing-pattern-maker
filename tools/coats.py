@@ -20,7 +20,7 @@ import math
 
 import numpy as np
 
-from drafting import (check_hips, crotch_room, P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rounded_rect_bottom,
+from drafting import (THIGH_BELOW, THIGH_EASE, check_hips, check_legs, crotch_room, fit_legs, leg_width, P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rounded_rect_bottom,
                       Outline, Piece, Garment, GARMENT_BLOCK, body_block, armhole_notch,
                       sleeve_base, one_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
                       sleeve_size, SLEEVE_WORDS, finish)
@@ -790,28 +790,23 @@ def make_work_coat(m, hood=False):
 
 # ================================================================== PAJAMAS
 
-def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRONT", "PANTS BACK")):
-    """Pull-on pants with a grown-on casing for 32 mm elastic + a drawstring (pajamas, and the
-    women's pull-on pants). E = seat ease; Hmf / Hmb = front / back hem widths.
-    Returns (front, back, dims)."""
+def _pull_on_draft(m, E, Hmf, Hmb, more, wider):
+    """The seam lines of pull_on_pants() (drafting.fit_legs: more crotch length, a wider leg at the crotch)."""
     S = m["seat"]
-    E0 = E                                      # seat ease as designed (before the fit style)
     # seat ease under the fit style; an elastic waist must still pull over the hips, which
     # needs E >= 110 (finished waist S + E - 50 >= hip + 60)
     E = max(110.0, scaled_ease(m, E, extra_name="hip_ease"))
     R = m["rise"] + 30.0                        # crotch depth with sitting ease
-    cas, turn = 38.0, 10.0                      # 32 mm elastic casing + turn-under
-    top = cas + turn
     ycl = R
     yh = ycl - R / 4
-    G.ease_ref["seat"] = dict(y=yh, ease=E0)
     yhem = ycl + m["inseam"]
-    PHEM = 30.0
     Hf, Hb = (S + E) / 4 - 10, (S + E) / 4 + 10
     fs = extra(m, "seat_shape")                 # prominent (+) / flat (-) seat, as in trouser_draft
-    room_f, room_b, room_up = crotch_room(S)
+    room_f, room_b, room_up = crotch_room(S, more)
     ext_f, ext_b = S / 16 + 10 + room_f, S / 10 + 25 + 0.6 * fs + room_b
     xc, xcb = (Hf + ext_f) / 2, (Hb + ext_b) / 2
+    ext_f, ext_b = ext_f + wider / 2, ext_b + wider / 2
+
     def inseam_curve(x_top, x_hem, y_end=None):
         """Crotch point to hem: the straight line bowed 8 mm outward 200 mm below the crotch."""
         y_end = yhem if y_end is None else y_end
@@ -820,6 +815,42 @@ def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRON
 
     crotch = cubic(P(Hf, yh), P(Hf, yh + 0.6 * (ycl - yh)), P(Hf + 0.35 * ext_f, ycl), P(Hf + ext_f, ycl), 16)
     inseam = inseam_curve(Hf + ext_f, xc + Hmf / 2)
+    cb_top = P(Hb - 25 - 0.6 * fs, -40 - fs - room_up)
+    seat = [cb_top, P(Hb, yh)] + cubic(P(Hb, yh), P(Hb, yh + 0.6 * (ycl - yh)), P(Hb + 0.4 * ext_b, ycl),
+                                       P(Hb + ext_b, ycl), 16)[1:]
+    # TRUE the back to the front: its leg slants further out (bigger crotch extension), so
+    # its side seam and inseam come out longer, more so the bigger the hips. Each back hem
+    # corner slides along its own seam until that seam is exactly the front's length.
+    side_len = plen([P(0, yh), P(xc - Hmf / 2, yhem)])
+    side_hem_b = P(0, yh) + unit(P(xcb - Hmb / 2, yhem) - P(0, yh)) * side_len
+    lo, hi = yhem - 150.0, yhem + 150.0
+    for _ in range(50):
+        mid = (lo + hi) / 2
+        if plen(inseam_curve(Hb + ext_b, xcb + Hmb / 2, mid)) < plen(inseam):
+            lo = mid
+        else:
+            hi = mid
+    inseamb = inseam_curve(Hb + ext_b, xcb + Hmb / 2, (lo + hi) / 2)
+    yt = ycl + THIGH_BELOW
+    return dict(S=S, E=E, ycl=ycl, yh=yh, yhem=yhem, Hf=Hf, Hb=Hb, fs=fs, room_up=room_up, ext_f=ext_f, ext_b=ext_b, xc=xc, xcb=xcb, crotch=crotch,
+                inseam=inseam, cb_top=cb_top, seat=seat, side_hem_b=side_hem_b, inseamb=inseamb, ythigh=yt,
+                seam=yh + plen(crotch) + plen(seat),
+                thigh=leg_width(([P(0, yh), P(xc - Hmf / 2, yhem)], inseam), ([P(0, yh), side_hem_b], inseamb), yt))
+
+
+def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRONT", "PANTS BACK"), what="pants"):
+    """Pull-on pants with a grown-on casing for 32 mm elastic + a drawstring (pajamas, and the
+    women's pull-on pants). E = seat ease; Hmf / Hmb = front / back hem widths.
+    Returns (front, back, dims)."""
+    E0 = E                                      # seat ease as designed (before the fit style)
+    D = fit_legs(m, lambda more, wider: _pull_on_draft(m, E0, Hmf, Hmb, more, wider), THIGH_EASE, 33.0)
+    S, E, ycl, yh, yhem, Hf, Hb, fs, room_up, ext_f, ext_b, xc, xcb, crotch, inseam, cb_top, seat, side_hem_b, inseamb = (D[k] for k in (
+        "S", "E", "ycl", "yh", "yhem", "Hf", "Hb", "fs", "room_up", "ext_f", "ext_b", "xc", "xcb", "crotch", "inseam", "cb_top", "seat",
+        "side_hem_b", "inseamb"))
+    cas, turn = 38.0, 10.0                      # 32 mm elastic casing + turn-under
+    top = cas + turn
+    G.ease_ref["seat"] = dict(y=yh, ease=E0)
+    PHEM = 30.0
     o = Outline(P(0, -top))
     o.to(P(0, yh), SA, "side")
     o.to(P(xc - Hmf / 2, yhem), SA, "side")
@@ -842,22 +873,6 @@ def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRON
     pf.notch(point_at(inseam, 200.0), "J")
     pf.grain = (P(xc, ycl + 300), P(xc, yhem - 200))
     pf.label_at = P(xc - 20, ycl + 420)
-    cb_top = P(Hb - 25 - 0.6 * fs, -40 - fs - room_up)
-    seat = [cb_top, P(Hb, yh)] + cubic(P(Hb, yh), P(Hb, yh + 0.6 * (ycl - yh)), P(Hb + 0.4 * ext_b, ycl),
-                                       P(Hb + ext_b, ycl), 16)[1:]
-    # TRUE the back to the front: its leg slants further out (bigger crotch extension), so
-    # its side seam and inseam come out longer, more so the bigger the hips. Each back hem
-    # corner slides along its own seam until that seam is exactly the front's length.
-    side_len = plen([P(0, yh), P(xc - Hmf / 2, yhem)])
-    side_hem_b = P(0, yh) + unit(P(xcb - Hmb / 2, yhem) - P(0, yh)) * side_len
-    lo, hi = yhem - 150.0, yhem + 150.0
-    for _ in range(50):
-        mid = (lo + hi) / 2
-        if plen(inseam_curve(Hb + ext_b, xcb + Hmb / 2, mid)) < plen(inseam):
-            lo = mid
-        else:
-            hi = mid
-    inseamb = inseam_curve(Hb + ext_b, xcb + Hmb / 2, (lo + hi) / 2)
     o = Outline(P(0, -top))
     o.to(P(0, yh), SA, "side")
     o.to(side_hem_b, SA, "side")
@@ -881,7 +896,7 @@ def pull_on_pants(G, T, m, SA, E=140.0, Hmf=250.0, Hmb=280.0, names=("PANTS FRON
     # 3D seam-graph hint: the front centre seam is the straight CF edge above the crotch curve
     G.seam3d(pf, "cf", mode="self_seam")
 
-    return pf, pb, dict(S=S, E=E, Hf=Hf, Hb=Hb, Hmf=Hmf, Hmb=Hmb, PHEM=PHEM)
+    return pf, pb, dict(S=S, E=E, Hf=Hf, Hb=Hb, Hmf=Hmf, Hmb=Hmb, PHEM=PHEM, legs=check_legs(G, what, D, m, THIGH_EASE))
 
 
 def make_pajamas(m):
@@ -974,7 +989,7 @@ def make_pajamas(m):
         cp = G.add(patch_pocket(T, "CHEST POCKET", pw, ph, 15, 30, [("self", 1, "single")], info=["left front"]))
 
     # ---- PANTS (pull-on)
-    pf, pb, d = pull_on_pants(G, T, m, SA)
+    pf, pb, d = pull_on_pants(G, T, m, SA, what="pj pants")
     S, E, Hf, Hb, Hmf, Hmb = d["S"], d["E"], d["Hf"], d["Hb"], d["Hmf"], d["Hmb"]
     L = linings.turned(G, "pj top", bk, fr, nf, sl if lined == "full" else None, -ext) if lined != "none" else None
     PL = linings.pull_on(G, "pj pants", pf, pb, m, legs) if legs != "none" else None
@@ -994,7 +1009,7 @@ def make_pajamas(m):
     G.check_min("pj pants waist (pull-on) vs seat + 60", 2 * (Hf + Hb - 25), S + 60)
 
     G.finished = [("top chest", b["Cf"]), *[("top " + l_, v) for l_, v in check_hips(G, "pj top", b, g)], ("top length, back neck to hem", hy - 20),
-                  ("pants waist, relaxed (before elastic)", 2 * (Hf + Hb - 25)), ("pants seat", S + E),
+                  ("pants waist, relaxed (before elastic)", 2 * (Hf + Hb - 25)), ("pants seat", S + E), *[("pants " + l_, v) for l_, v in d["legs"]],
                   ("pants inseam", m["inseam"]), ("pants hem width", Hmf + Hmb)]
     G.notions = ["%d buttons 15 mm" % nbut, "%.1f m of 32 mm knit elastic (cut to %s + 20 mm)" % (
         (m["pant_waist"] + 100) / 1000, inch(m["pant_waist"])), "1.6 m cotton drawstring",
