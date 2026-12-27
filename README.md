@@ -586,6 +586,8 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-27** — **does the 3D view show what you sewed?** *I sewed this...* asks, and every 3D view of that garment says how often it was compared with a sewn
+  one and what came of it. How to compare: `docs/3d_validation.md`. Nothing has been compared yet.
 - **2026-12-27** — **your own fabric in 3D.** *How it hangs...* on the Make page: weigh a square, stretch a strip, push a strip over the edge of a table; the garment
   then hangs in that fabric on the body. Only the 3D view uses it; no pattern changed.
 - **2026-12-26** — **hems as wide as the place they are turned up to.** On a sleeve or leg that gets narrower toward its hem, the hem allowance

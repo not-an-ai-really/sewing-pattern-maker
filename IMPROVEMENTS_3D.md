@@ -700,6 +700,12 @@ strain at the waist than before.
 
 ## 3D-16. Check it against sewn muslins
 
+**The app's side is done (2026-12-27); the sewing is not, and no garment has been compared.** *I sewed this...* asks *Did the 3D view show the same?* (not compared,
+the same, something else). `sewn.checked` turns the answers into the line that stands under every 3D view of that garment, for that person: the design
+window, the Outfit page and the *See in 3D* page. Today it says "3D not compared with a sewn one yet: it shows how it looks, not how it fits" everywhere, and
+only a record changes it. `docs/3d_validation.md` has the way to compare one, place by place, and the (empty) record.
+*To do by hand:* sew the skirt, the T-shirt and the top muslin, and compare them.
+
 **Missing.** Evidence that the maps mean something.
 
 **Where.** New `docs/3d_validation.md`; the muslin garments (`muslin_top`, `muslin_bodice`,

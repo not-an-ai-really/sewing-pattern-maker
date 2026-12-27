@@ -3951,6 +3951,7 @@ def gui():
                 photo_ = os.path.join(ASSETS, "icon.png")
                 fm_.choose_photo(photo_)
                 fm_.fabric.set("calico")
+                fm_.view.set("same")
                 shot_(sw_, "sewn")
                 saved_ = fm_.save()
                 shot_(sw_, "sewn_saved")
@@ -3966,7 +3967,7 @@ def gui():
                 res_.append(("the Fit page's button picks the muslin (%s); a click on what is seen gives %s and %+.0f mm, the card says '%s', the Fit page why; "
                              "removed again, the file is as before" % (only_, asked_[0], got_, card_), only_ == ["muslin_top"] and saved_
                              and asked_ == (["shoulder_slope"], ["shoulder_drag"]) and got_ == 8 and card_.startswith("Sewn 20") and "1 correction" in card_
-                             and "top muslin" in page_ and len(after_["sewn"]["muslin_top"]) == 1 and rec_.get("fabric") == "calico" and len(rec_.get("code", "")) == 6 and kept_photo_
+                             and "top muslin" in page_ and len(after_["sewn"]["muslin_top"]) == 1 and rec_.get("view") == "same" and fm_.view.get() == "" and rec_.get("fabric") == "calico" and len(rec_.get("code", "")) == 6 and kept_photo_
                              and {k_: v_ for k_, v_ in last_.items()} == {k_: v_ for k_, v_ in before_.items()} and sewn_labels["muslin_top"].cget("text") == "I sewed this..."))
                 # only what a garment needs (41): a person with two numbers can have a skirt, and a shirt asks for the rest by name
                 step_("a person with two measurements")

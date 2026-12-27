@@ -609,6 +609,7 @@ class Pane:
         self.cam, self.cloth, self.order, self.tall = Camera(), None, {}, 700.0
         self.mode, self.grid, self.hot, self.arms, self.body = "fabric", False, None, True, None
         self.left_out = None                                  # words for what is not shown, else the cloth's own
+        self.trust = ""                                       # and for how far it was compared with a sewn one (sewn.checked)
         self.handles, self.words = [], ("", False)
         self.on_press = self.on_drag = self.on_release = self.on_hover = self.on_double = self.on_wheel = None
         self.photo, self.item, self._due, self._calm, self._grip = None, self.cv.create_image(0, 0, anchor="nw"), None, None, None
@@ -839,6 +840,8 @@ class Pane:
         c = self.cloth
         y = h - S(10)
         left = [] if c is None else c.left_out if self.left_out is None else self.left_out
+        if c is not None and self.trust:
+            y = words(S(12), y, anchor="sw", text=self.trust, width=max(80, w - S(24)), fill=C["sub"], font=(self.font, 9))[1] - S(4)
         if left:
             y = words(S(12), y, anchor="sw", text="Not shown: " + ", ".join(left) + ".", width=max(80, w - S(24)), fill=C["sub"], font=(self.font, 9))[1] - S(6)
         if c is not None and self.mode in ("gap", "stretch"):

@@ -15,6 +15,7 @@ import cloth
 import design
 import fit
 import outfits
+import sewn
 
 AS_DRAFTED = "as drafted"
 USUAL = "in its usual cloth"
@@ -203,7 +204,8 @@ class Page:
             guessed = []
         words = [fit.LABEL[k].lower() for k in guessed]
         self.about.configure(text=("Worked out from the other measurements: %s. Measure them before you cut." % ", ".join(words) if words else
-                                   "Every measurement of the body is there.") + "\nA preview: how deep the body is for its girth is an estimate, and only a sewn muslin tells how it fits.")
+                                   "Every measurement of the body is there.") + "\nA preview: how deep the body is for its girth is an estimate, and only a sewn muslin tells how it fits." +
+                             "".join("\n%s: %s" % (self.names[k], sewn.checked(data, k)) for k, _ in self.worn if not sewn.checked(data, k).startswith("3D not")))
         self.paint_list()
         self.dress()
 

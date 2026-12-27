@@ -86,6 +86,13 @@ class Form:
             for i, k in enumerate(keys):
                 self.tile(grid, k).grid(row=i // COLUMNS, column=i % COLUMNS, sticky="nsew", padx=(0, S(8)), pady=(0, S(8)))
 
+        self.view_card, c = self.card()
+        lab(c, "Did the 3D view show the same?", 14, "bold", display=True).pack(anchor="w")
+        lab(c, "Look at it on the body, from the front, the side and the back, in Room and in Stretch: is it tight, loose or in folds at the same places? "
+            "Every 3D view of it says what you found here.", 11, colour=C["sub"], wraplength=S(900), justify="left").pack(anchor="w", pady=(S(2), S(6)))
+        self.view = tk.StringVar(value="")
+        kit.segmented(c, self.view, (("", "Not compared"), ("same", "The same"), ("other", "Something else"))).pack(anchor="w")
+
         self.change_card, c = self.card()
         lab(c, "What the next one changes", 14, "bold", display=True).pack(anchor="w")
         lab(c, "These are amounts to start from. If you pinned out a fold or let out a seam, type your own number.", 11, colour=C["sub"],
@@ -236,14 +243,14 @@ class Form:
         if not fits and not self.seen and not self.notes.get().strip():
             return self.say("Click what you see, or write it under Notes.", bad=True)
         data = self.load()
-        if fits and self.wrote == (date, self.fabric.get()) and not self.photo and not self.notes.get().strip():
+        if fits and self.wrote == (date, self.fabric.get()) and not self.photo and not self.notes.get().strip() and not self.view.get():
             return self.say("This one is written down already.")
         try:
             photo = self.keep_photo(date)
         except OSError as ex:
             return self.say("The photo could not be copied: %s" % ex, bad=True)
         entry = dict(date=date, fabric=self.fabric.get().strip(), notes=self.notes.get().strip(), photo=photo, code=self.code(data),
-                     design=self.design(data), fits=fits, seen=[] if fits else list(self.seen))
+                     design=self.design(data), fits=fits, seen=[] if fits else list(self.seen), view=self.view.get())
         n = len(sewn.entries(data, self.garment))
         new = sewn.record(data, self.garment, entry, amounts, self.scope.get())
         self.save_data(new, self.scope.get())
@@ -252,6 +259,7 @@ class Form:
         self.seen, self.photo, self.wrote = [], None, (date, self.fabric.get())
         self.photo_said.configure(text="")
         self.notes.set("")
+        self.view.set("")
         self.fits.set("yes")
         self.still = {}
         self.paint_past()
@@ -286,6 +294,8 @@ class Form:
             changed = ", ".join("%s %s %s" % (fit.ADJ[k][1].lower(), lengths.show(mm, self.unit, 16, plus=True), self.unit)
                                 for k, mm in (e.get("changed") or {}).items() if k in fit.ADJ)
             words = [sewn.SIGN[s][2] for s in e.get("seen") or [] if s in sewn.SIGN] + ([str(e["notes"])] if e.get("notes") else [])
+            if e.get("view") in ("same", "other"):
+                words.append("The 3D view showed %s" % ("the same" if e["view"] == "same" else "something else"))
             if changed:
                 words.append("Changed for %s: %s" % ("every garment" if e.get("for", "all") == "all" else "this garment", changed))
             words.append("Pattern #%s%s" % (e["code"], ", design \"%s\"" % e["design"] if e.get("design") else "") if e.get("code") else "")

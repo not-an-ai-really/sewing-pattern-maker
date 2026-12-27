@@ -1706,7 +1706,8 @@ def drape_garment(job):
     names = [p.name for p in G.pieces]                       # (one colour a piece, the design window's: a left and a right front alike)
     of = np.array([names.index(p.inst.piece.name) for p in D.panels])
     paint, inner, left = _painted(D, names)
-    return dict(key=key, title=G.title, who=label, pos=D.drawn(D.pos, D.normals()), tri=D.tri, normal=D.normals(), flat=D.flat, piece=of[D.piece],
+    import sewn
+    return dict(trust=sewn.checked(raw, key), key=key, title=G.title, who=label, pos=D.drawn(D.pos, D.normals()), tri=D.tri, normal=D.normals(), flat=D.flat, piece=of[D.piece],
                 pieces=[n.title() for n in names], paint=paint, inside=inner, stretch=D.stretch, gap=D.gap,
                 seams=D.seam_lines(), body=form.mesh(), problems=D.problems(), seconds=D.seconds, speed=D.speed,
                 open=float(D.open_seams.max()), knit=D.rec["fabric"] in ("knit", "fleece"),

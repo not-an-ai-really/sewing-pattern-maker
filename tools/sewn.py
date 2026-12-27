@@ -5,10 +5,12 @@ sewn.py — what was sewn and how it fitted (IMPROVEMENTS.md, 44).
 A person's file keeps, for each garment, what was made of it:
 
     "sewn": {"muslin_top": [{"date": "2026-12-28", "fabric": "calico", "code": "3F9A1C", "design": "short", "photo": "...",
-                             "notes": "...", "fits": false, "seen": ["shoulder_drag"], "changed": {"shoulder_slope": 8}, "for": "all"}]}
+                             "notes": "...", "fits": false, "seen": ["shoulder_drag"], "changed": {"shoulder_slope": 8}, "for": "all",
+                             "view": "same"}]}
 
 SIGNS is what one can see on a garment that does not fit, by place, with the correction (fit.ADJUSTMENTS) and the amount to
-start from. propose() turns what was seen into corrections; record() writes the entry and the corrections, for every garment
+start from. view: whether the 3D view showed what the sewn garment does ("same", "other"; nothing when nobody looked); checked() makes the
+line under every 3D view of it (IMPROVEMENTS_3D.md, 3D-16). propose() turns what was seen into corrections; record() writes the entry and the corrections, for every garment
 or for this one alone; reasons() says for each correction in a pattern which garment it was learnt from; take_back() undoes one.
 
     python tools\\sewn.py --selftest
@@ -247,6 +249,15 @@ def status(data, garment):
     return "Sewn %s%s" % (e.get("date", "?"), ", fits" if e.get("fits") else ", %d correction%s" % (n, "" if n == 1 else "s") if n else "")
 
 
+def checked(data, garment):
+    """How far the 3D view of this person's garment can be believed: what was found when it was compared with sewn ones."""
+    seen = [e["view"] for e in entries(data, garment) if e.get("view") in ("same", "other")]
+    if not seen:
+        return "3D not compared with a sewn one yet: it shows how it looks, not how it fits."
+    ok = seen.count("same")
+    return "3D compared with %d sewn: %s." % (len(seen), "it showed the same" if ok == len(seen) else "it showed something else" if not ok else "it showed the same on %d" % ok)
+
+
 def _title(garment):
     return {"muslin_top": "top muslin", "muslin_bodice": "bodice muslin", "muslin_pants": "trouser muslin"}.get(garment, garment.replace("_", " "))
 
@@ -341,6 +352,11 @@ def selftest():
     back = take_back(take_back(take_back(three, "shirt", 0), "vest", 0), "muslin_top", 0)
     check("taking them back leaves the person as before", back == who, str(back))
     check("the stamp code changes with a correction, not with a note", fit.measurement_code(two) == fit.measurement_code(one) != fit.measurement_code(who))
+    looked = record(record(two, "vest", {"date": "2026-12-20", "fits": True, "view": "same"}), "vest", {"date": "2026-12-24", "fits": True, "view": "other"})
+    said = [checked(d, "vest") for d in (two, take_back(looked, "vest", 2), looked, take_back(looked, "vest", 1))]
+    check("the 3D view says how often it was compared with a sewn one, and what came of it", said[0].startswith("3D not compared") and said[1:] == [
+        "3D compared with 1 sewn: it showed the same.", "3D compared with 2 sewn: it showed the same on 1.", "3D compared with 1 sewn: it showed something else."]
+        and checked({"sewn": {"vest": [{"view": 3}, 5]}}, "vest") == said[0] and fit.measurement_code(looked) == fit.measurement_code(two), str(said))
     check("a file that says something else there does no harm", status({"sewn": [1]}, "vest") == "" and reasons({"sewn": {"vest": 5, "tee": ["x"]}}, "vest") == {})
     check("photos do not overwrite each other", photo_name("work_coat", "2026-12-28", ["Work coat 2026-12-28.jpg"], ".JPG") == "work coat 2026-12-28 (2).jpg")
     json.dumps(three)

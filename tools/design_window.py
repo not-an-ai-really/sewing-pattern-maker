@@ -612,6 +612,8 @@ class Body(Part):
         if self.trim_of is not self.M.G and not (pulling and self.trim is not None):
             import trim3d
             self.trim, self.trim_of = trim3d.Trim(self.M.G), self.M.G
+        import sewn
+        self.pane.trust = sewn.checked(self.M.raw, self.M.key)
         c = self.pane.cloth
         if c is not None and self.trim is not None:           # pockets are painted on, linings and facings can be seen under Inside
             c.alias = {n: s for n, s, _ in self.trim.inner}
