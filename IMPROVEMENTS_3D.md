@@ -425,6 +425,10 @@ point. `fit.FIGURES` and `figure_adjust` for shoulder slope, upper back, tummy, 
 
 ## 3D-6. See the form
 
+**Done 2026-12-27** with the Outfit page (item 50 of `IMPROVEMENTS.md`): *See my body* on the Measurements page opens it; with nothing on, it shows the form, to turn
+round, and it changes with every measurement. What was not measured is named. **Left out:** the person's own photos behind it. Without a second
+reading of the depth there is nothing to correct with them; `chest depth` and `seat depth` as measurements would be the honest way (3D-5, step 2).
+
 **Missing.** A way to look at the form, and to correct it by eye.
 
 **Where.** `tools/view3d.py` (3D-9 picks the viewer); the Measure page in `app.py`.
@@ -471,6 +475,9 @@ a crude static assembly.
 5 mm, no cloth is inside the form, and the left and right halves mirror each other within 2 mm.
 
 ## 3D-9. The 3D view
+
+**The `.glb`** is there since 2026-12-27 (`view3d.glb`, our own writer of the open format, tested by reading it back): *Save as a 3D file* on the
+Outfit page, and `drape.py ... --out x.glb`.
 
 **Decided.** A is done (`view3d.py`, 2026-12-22, with no 3D library at all) and stays for "See in 3D". The design
 screen gets B in another form (tested 2026-12-25): moderngl draws off screen and the picture goes into the

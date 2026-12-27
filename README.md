@@ -501,6 +501,7 @@ tools/coats.py             winter coat, summer jacket, work coat (+ hooded), paj
 tools/womens.py            skirt, blouse, dress, pull-on pants (bust-darted block)
 tools/muslin.py            fitting muslins: top, bodice, trousers
 tools/yards.py             how far a length of muslin goes, what to sew first
+tools/outfits.py           garments worn together: what goes over what, the layers, one shopping list; outfit_page.py is its page
 tools/diagrams.py          the measuring pictures, numbered like the form
 tools/folders.py           where the app keeps its files; the recycle bin
 tools/needs.py             which measurements each garment is drafted from (found by trying, and tested)
@@ -592,6 +593,9 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 - **2026-12-26** — **the projector.** The screens stay on for as long as something is projected (they went dark over a half-traced piece). The
   key **G** checks the scale without leaving the piece: a square of 100 mm (4 in) to measure, and four marks that stay in one place on
   the floor. Put tape under them at the start, and a knocked projector shows at once.
+- **2026-12-27** — **outfits.** A new page: your body from your measurements, garments dragged onto it and seen together, all their patterns with one button and one
+  shopping list. Saved with the person; also as a 3D file (`.glb`). In the booklets, interfacing and pocketing are listed once, with the length the layout needs
+  (the notions named a second, often shorter one).
 - **2026-12-27** — **sleeves, collars and linings by drag and drop.** The strip in the design window offers what the garment can have; drop it on, drag a piece off (onto the
   strip, or off the body). *Inside* shows facings and linings on the body, also on the *See in 3D* page. No pattern changed.
 - **2026-12-27** — **how far does my muslin go?** On the Fit page: what to sew first from the muslin you have, laid out for you, and what is left.

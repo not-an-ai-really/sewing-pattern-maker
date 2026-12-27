@@ -30,6 +30,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1089,6 +1090,17 @@ def _bold_ids(text, ids):
     return out
 
 
+def notions_to_buy(G, layouts):
+    """The notions without the cloths that are in the fabric table: there their length is measured from the cutting layout; a round number beside it
+    ("0.6 m pocketing") only contradicts it."""
+    have, out = {L["fabric"] for L in layouts}, []
+    for n in G.notions:
+        parts = [p for p in n.split(", ") if not any(f in have and re.match(r"[\d.]+ m (?:[\w-]+ )*%s\b" % f, p) for f in ("interfacing", "pocketing", "lining"))]
+        if parts:
+            out.append(", ".join(parts))
+    return out
+
+
 def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
     ids = [pc.id for pc in G.pieces]
     rel = lambda p: os.path.relpath(p, gdir).replace("\\", "/")
@@ -1160,7 +1172,7 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
                  "piece's top points the same way" if nap else "for fabric without a nap or one-way print "
                  "(for corduroy, velvet or a directional print, rebuild with the nap option: it needs more)",
                  "".join(" <b>%s</b>" % html.escape(both(n)) for n in getattr(G, "layout_notes", []))))
-    h.append("<p><b>Notions</b></p><ul>%s</ul>" % "".join("<li>%s</li>" % html.escape(both(n)) for n in G.notions))
+    h.append("<p><b>Notions</b></p><ul>%s</ul>" % "".join("<li>%s</li>" % html.escape(both(n)) for n in notions_to_buy(G, layouts)))
 
     h.append("<h2>3. Pattern pieces</h2><p>Every piece is one PNG in <code>pieces/</code>. "
              "<b>Mirror pair</b> = cut through the folded fabric to get a left and a right. "

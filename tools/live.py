@@ -67,7 +67,7 @@ def scene(D, who, state, X=None):
                            fold=[tuple(map(float, q)) for q in i.piece.fold[0]] if i.whole else None,
                            a=int(D.off[k]), b=int(D.off[k + 1]), worn="middle" if i.whole else "left" if mid > 0 else "right"))
     return dict(moved(D, who, state, X), what="scene", key=D.G.key, title=D.G.title, tri=D.tri.astype(np.int32),
-                piece=D.piece.astype(np.int32), seams=D.seam_lines().astype(np.int32), panels=panels, left_out=D.left_out(),
+                piece=D.piece.astype(np.int32), seams=D.seam_lines().astype(np.int32), weld=D.weld.astype(np.int32), panels=panels, left_out=D.left_out(),
                 knit=D.rec["fabric"] in ("knit", "fleece"), belt=bool(D.belted))
 
 
@@ -82,7 +82,7 @@ def moved(D, who, state, X=None):
         D._strain(pos)
     out = dict(what="moved", id=who, state=state, pos=f4(D.drawn(pos, nor)), nor=f4(nor), flat=f4(D.flat), stretch=f4(D.stretch))
     if state == "settled":
-        out.update(gap=f4(D.gap), problems=D.problems())
+        out.update(gap=f4(D.gap), problems=D.problems(), out=f4(D.form.distance(pos)[1]))      # (out: away from the body, for outfits)
     return out
 
 
@@ -358,13 +358,18 @@ def selftest():
     finally:
         w.close()
     check(not w.process.is_alive(), "closing it ends its process")
-    bad = Worker({k: v for k, v in m.items() if k != "neck"})
-    t0, got = time.time(), []
-    while time.time() - t0 < 60 and not got:
-        got += bad.poll()
+    girths = ("chest", "bust", "waist_body", "seat")
+    two = [Worker({k: v for k, v in m.items() if k not in gone}) for gone in (("neck",), girths)]      # one is worked out from the others; no body without a girth
+    t0, first = time.time(), [None, None]
+    while time.time() - t0 < 60 and None in first:
+        for i, x in enumerate(two):
+            for g in x.poll():
+                first[i] = first[i] or g
         time.sleep(0.02)
-    bad.close()
-    check(got and got[0]["what"] == "failed" and "neck" in got[0]["why"], "a missing measurement is named (%s)" % (got[0].get("why") if got else ""))
+    for x in two:
+        x.close()
+    check(first[0] and first[0]["what"] == "body" and first[1] and first[1]["what"] == "failed" and "chest" in first[1]["why"],
+          "a missing neck is worked out; without any girth it says what it needs (%s)" % (first[1] or {}).get("why"))
     print("HEADLESS %s" % ("FAIL" if fails else "PASS"))
     return 1 if fails else 0
 

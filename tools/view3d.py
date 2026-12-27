@@ -11,7 +11,9 @@ Drag to turn, wheel to zoom, right-drag to move. Add #front, #side or #back, and
 """
 import base64
 import json
+import math
 import os
+import struct
 
 import numpy as np
 
@@ -35,7 +37,118 @@ def _scene(r):
                 bpos=_b64(V, "<f4"), bnor=_b64(N, "<f4"), btri=_b64(T, "<u4"), height=float(V[:, 1].max()))
 
 
+def by_colour(items):
+    """[(points, directions, triangles, colour)] with the ones of one colour in one."""
+    groups = {}
+    for V, N, T, rgb in items:
+        if len(T):
+            groups.setdefault(tuple(round(float(v), 3) for v in rgb), []).append((V, N, T))
+    out = []
+    for rgb, q in groups.items():
+        o = np.cumsum([0] + [len(V) for V, _, _ in q])
+        out.append((np.vstack([V for V, _, _ in q]), np.vstack([N for _, N, _ in q]), np.vstack([np.asarray(T) + k for (_, _, T), k in zip(q, o)]), rgb))
+    return out
+
+
+def glb(path, parts):
+    """parts: [(name, points in mm, directions, triangles, colour)] as one binary glTF 2.0 file: metres, Y up, the front to +Z. It opens in 3D Viewer,
+    Blender and anything else that reads the open format (3D-9). Only the points that are used are written."""
+    blob, views, acc, meshes, nodes, mats = bytearray(), [], [], [], [], []
+
+    def put(a, kind, target, comp, **more):
+        while len(blob) % 4:
+            blob.append(0)
+        raw = np.ascontiguousarray(a).astype(kind).tobytes()
+        views.append(dict(buffer=0, byteOffset=len(blob), byteLength=len(raw), target=target))
+        blob.extend(raw)
+        acc.append(dict(bufferView=len(views) - 1, componentType=comp, count=len(a), **more))
+        return len(acc) - 1
+    for name, V, N, T, rgb in parts:
+        used, T = np.unique(np.asarray(T), return_inverse=True)
+        if not len(used):
+            continue
+        V = np.asarray(V, float)[used].astype(np.float32) / np.float32(1000.0)
+        N = np.asarray(N, float)[used]
+        L = np.linalg.norm(N, axis=1)
+        N = np.where(L[:, None] > 1e-9, N / np.maximum(L, 1e-9)[:, None], (0.0, 1.0, 0.0))
+        lin = [round(float(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4), 4) for v in np.clip(np.asarray(rgb, float), 0, 1)]      # (glTF wants linear light)
+        mats.append(dict(name=name, doubleSided=True, pbrMetallicRoughness=dict(baseColorFactor=lin + [1.0], metallicFactor=0.0, roughnessFactor=0.9)))
+        prim = dict(attributes=dict(POSITION=put(V, "<f4", 34962, 5126, type="VEC3", min=[float(v) for v in V.min(0)], max=[float(v) for v in V.max(0)]),
+                                    NORMAL=put(N, "<f4", 34962, 5126, type="VEC3")), indices=put(T.reshape(-1), "<u4", 34963, 5125, type="SCALAR"), material=len(mats) - 1)
+        meshes.append(dict(name=name, primitives=[prim]))
+        nodes.append(dict(name=name, mesh=len(meshes) - 1))
+    while len(blob) % 4:
+        blob.append(0)
+    head = json.dumps(dict(asset=dict(version="2.0", generator="Sewing Pattern Maker"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))], nodes=nodes, meshes=meshes,
+                           materials=mats, accessors=acc, bufferViews=views, buffers=[dict(byteLength=len(blob))]), separators=(",", ":")).encode("utf-8")
+    head += b" " * (-len(head) % 4)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, 28 + len(head) + len(blob)) + struct.pack("<I4s", len(head), b"JSON") + head + struct.pack("<I4s", len(blob), b"BIN\0") + bytes(blob))
+    return path
+
+
+def read_glb(path):
+    """[(name, points in mm, triangles, colour)] of a file glb() wrote: for the tests, from the format's own description."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    magic, version, size = struct.unpack("<4sII", raw[:12])
+    n, kind = struct.unpack("<I4s", raw[12:20])
+    if magic != b"glTF" or version != 2 or size != len(raw) or kind != b"JSON":
+        raise ValueError("not a glTF 2 file")
+    d = json.loads(raw[20:20 + n])
+    data = raw[28 + n:]
+
+    def get(k):
+        a = d["accessors"][k]
+        v = d["bufferViews"][a["bufferView"]]
+        t, w = {5126: "<f4", 5125: "<u4"}[a["componentType"]], {"VEC3": 3, "SCALAR": 1}[a["type"]]
+        return np.frombuffer(data, t, a["count"] * w, v["byteOffset"]).reshape(-1, w)
+    out = []
+    for node in d["nodes"]:
+        p = d["meshes"][node["mesh"]]["primitives"][0]
+        out.append((node["name"], get(p["attributes"]["POSITION"]) * 1000.0, get(p["indices"]).reshape(-1, 3), d["materials"][p["material"]]["pbrMetallicRoughness"]["baseColorFactor"][:3]))
+    return out
+
+
+def picture(path, parts, w=1400, h=900):
+    """The parts of glb() from the front, half from the side and from behind, as a .png."""
+    import pane3d
+    from PIL import Image
+    r, cam = pane3d.renderer(), pane3d.Camera()
+    items = [(np.asarray(V, float), np.asarray(N, float), np.asarray(T), rgb) for _, V, N, T, rgb in parts if len(T)]
+    o = np.cumsum([0] + [len(i[0]) for i in items])
+    V = np.vstack([i[0] for i in items])
+    r.set("body", V, np.vstack([i[1] for i in items]), np.vstack([np.broadcast_to(i[3], (len(i[0]), 3)) for i in items]), np.vstack([i[2] + k for i, k in zip(items, o)]))
+    cam.mid, cam.dist = float(V[:, 1].min() + V[:, 1].max()) / 2, 1.5 * float(np.ptp(V[:, 1]))
+    im = Image.new("RGB", (w, h))
+    for i, yaw in enumerate((0.0, 0.8, math.pi)):
+        cam.yaw = yaw
+        im.paste(r.draw(cam, w // 3, h, (0.98, 0.98, 0.98), grid=False).convert("RGB"), (w // 3 * i, 0))
+    r.close()
+    im.save(path)
+    return path
+
+
+def glb_of(path, results):
+    """What drape.drape_garment returned, as a .glb: the first garment (one file, one garment) with its pieces, details and the body."""
+    import pane3d
+    r = results[0]
+    V, T, N = r["body"]
+    parts = [("body", V, N, T, pane3d.SKIN_RGB)]
+    own = np.asarray(r["piece"])[np.asarray(r["tri"])[:, 0]]
+    parts += [(n, r["pos"], r["normal"], np.asarray(r["tri"])[own == k], pane3d.PALETTE[k % len(pane3d.PALETTE)]) for k, n in enumerate(r["pieces"]) if (own == k).any()]
+    if r.get("paint") is not None:
+        P, D, C, t = r["paint"]
+        first = np.asarray(C)[np.asarray(t)[:, 0]].round(3)
+        for i, rgb in enumerate(np.unique(first, axis=0)):
+            parts.append(("details %d" % i, P, D, np.asarray(t)[(first == rgb).all(1)], tuple(rgb)))
+    return glb(path, parts)
+
+
 def write(path, results):
+    if path.lower().endswith(".glb"):
+        return glb_of(path, results)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     data = json.dumps([_scene(r) for r in results]).replace("</", "<\\/")
     with open(path, "w", encoding="utf-8") as f:

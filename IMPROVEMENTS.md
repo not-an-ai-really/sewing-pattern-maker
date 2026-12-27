@@ -24,7 +24,7 @@ of the wardrobe has not been sewn yet.** Whatever the next garment teaches (ease
 notch positions) outranks this list. Fixes to `drafting.body_block` carry over to every garment
 built on it.
 
-## What is next (2026-12-26)
+## What is next (2026-12-27)
 
 The five steps planned on 2026-12-25 are done: every garment in 3D (3D-13), the design screen with the flat pieces and the
 garment on the body (30), moving seams on either (31), pockets, buttons and zips by drag and drop (32), and the visible
@@ -34,8 +34,7 @@ details in 3D: darts, waistbands, collars, lapels, hoods, cuffs, storm flaps, be
 block and of the 3D view, and it outranks everything below. What it teaches (ease, neckline, shoulder) carries over to
 every garment built on the block.
 
-**In hand since 2026-12-26, asked for by the user: items 46-51** (at the end of this file), in that order; 46 (whole edges), 47
-(pockets and buttons scaled and turned) and 48 (linings) are done.
+**Asked for by the user on 2026-12-26: items 46-51** (at the end of this file). All done on 2026-12-27.
 Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
 corrected.
 
@@ -1438,11 +1437,17 @@ at the hem (46). **Left:** a garment made without sleeves is no option yet (it w
 
 ## 50. A whole outfit from body measurements
 
-**Missing.** The app starts from a list of garments and shows one at a time.
+**Done 2026-12-27.** *Outfit* is a page of its own (`outfit_page.py`, rules and tests in `outfits.py`): the body from the measurements there are, those that are
+missing worked out from the others and named; a rail of the 20 garments, dragged onto the body or clicked; the whole outfit seen together. What it has:
+- *What goes over what* is fixed (trousers, shirt, vest, sweater, jacket, coat); a garment that takes another's place says so (jeans for a skirt).
+- *Layers.* Every garment is draped by itself and kept; worn together the outer one keeps its shape and what is under it is pressed in, and is not drawn deep
+  below. So a jacket comes off without anything being sewn again. Tops hang over the trousers; tucking in is not there.
+- *Details* with a double click (the design window); an outfit remembers which design of each garment it wears, without choosing that design anywhere else.
+- *Make all the patterns* builds them all and writes one *Shopping list* to print, with boxes to tick. *Save as a 3D file* writes a `.glb`.
+- Outfits are saved with the person under their names, and do not date a print.
 
-**Direction.** An outfit page: the body from the measurements there are (missing ones estimated from those, and marked), a rail of garments to
-drag onto it, the whole outfit seen together, each one opened for its details with a double click, all patterns and one shopping list with one
-button. Outfits are saved with the person.
+**Found on the way:** two 3D views open at once drew into each other (each has its own graphics context now); and the booklets named a fixed amount of
+interfacing and pocketing among the notions beside the amount measured from the layout, often less than is needed. Only the measured one is given now.
 
 ## 51. Muslins for ten yards
 

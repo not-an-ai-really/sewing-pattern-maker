@@ -249,6 +249,14 @@ class Cloth:
 
 # ------------------------------------------------------------------ drawing
 
+def _here(f):
+    """A method of GL with its own context current: there are two views when the design window is open beside the Outfit page."""
+    def with_context(self, *a, **kw):
+        with self.ctx:
+            return f(self, *a, **kw)
+    return with_context
+
+
 class GL:
     """The graphics card, off screen. Raises when there is no OpenGL 3.3."""
     name = "OpenGL"
@@ -271,6 +279,10 @@ void main(){o=vec4(K+1.,F,dot(eye-W,look));}"""
         import moderngl
         self.gl = moderngl
         self.ctx = moderngl.create_context(standalone=True, require=330)
+        with self.ctx:
+            self._programs()
+
+    def _programs(self):
         self.prog = self.ctx.program(vertex_shader=self.VERT, fragment_shader=self.FRAG)
         self.pick_prog = self.ctx.program(vertex_shader=self.VERT, fragment_shader=self.PICK)
         self.parts, self.size, self.stale = {}, None, True
@@ -278,6 +290,7 @@ void main(){o=vec4(K+1.,F,dot(eye-W,look));}"""
     def close(self):
         self.ctx.release()
 
+    @_here
     def set(self, name, pos=None, nor=None, rgb=None, idx=None, flat=None, piece=None, lines=False):
         """One thing to draw: points, outward directions, colours, and triangles (or line ends)."""
         old = self.parts.get(name)
@@ -334,6 +347,7 @@ void main(){o=vec4(K+1.,F,dot(eye-W,look));}"""
                 else:
                     prog[k].value = v
 
+    @_here
     def draw(self, cam, w, h, back, hide=(), grid=True, hot=None, fast=False):
         """The picture: (width, height, RGB rows from the bottom up)."""
         from PIL import Image
@@ -367,6 +381,7 @@ void main(){o=vec4(K+1.,F,dot(eye-W,look));}"""
                     self.parts[name][1].render()
             self.stale = False
 
+    @_here
     def under(self, x, y, r=0):
         """(piece, flat x, flat y, depth) for the pixels within r of (x, y): an array (2r+1, 2r+1, 4)."""
         w, h = self.size
@@ -579,8 +594,10 @@ class Pane:
     on_release, on_hover(hit, event), on_double and on_wheel(up, event) (True: it was meant for what is held);
     hit is at()'s answer."""
 
-    def __init__(self, parent, C, S=int, font="Segoe UI", dark=False, which=None):
+    def __init__(self, parent, C, S=int, font="Segoe UI", dark=False, which=None, plain=False):
+        """plain: the whole body in view and only the buttons that turn it (the Outfit page); palette then names the colours."""
         import tkinter as tk
+        self.plain, self.palette = plain, {}
         self.tk, self.C, self.S, self.font, self.dark = tk, C, S, font, dark
         self.frame = tk.Frame(parent, bg=C["card"])
         self.bar = tk.Frame(self.frame, bg=C["card"])
@@ -598,12 +615,13 @@ class Pane:
         self.chips = {}
         for k in VIEWS:
             self._chip("view", k, lambda k=k: self.look(k))
-        self._gap()
-        for k, v in MODES.items():
-            self._chip("mode", k, lambda v=v: self.set_mode(v))
-        self._gap()
-        self._chip("arms", "Arms", lambda: self.set_arms(not self.arms))
-        self._chip("grid", "Grid", lambda: self.set_grid(not self.grid))
+        if not plain:
+            self._gap()
+            for k, v in MODES.items():
+                self._chip("mode", k, lambda v=v: self.set_mode(v))
+            self._gap()
+            self._chip("arms", "Arms", lambda: self.set_arms(not self.arms))
+            self._chip("grid", "Grid", lambda: self.set_grid(not self.grid))
         self._mark()
         cv = self.cv
         cv.bind("<Configure>", lambda e: (self._frame_garment(only_new=True), self.touch()))
@@ -666,8 +684,10 @@ class Pane:
 
     # ---- what is shown
     def set_body(self, s):
-        self.body = s
+        first, self.body = self.body is None, s
         self._limbs()
+        if self.plain and first:
+            self._frame_garment()
         self.touch()
 
     def _limbs(self):
@@ -681,7 +701,7 @@ class Pane:
         if s["what"] == "scene":
             new = self.cloth is None or self.cloth.key != s["key"]
             self.cloth = Cloth(s)
-            if new:
+            if new and not self.plain:
                 self.arms = bool(self.sleeves())              # a garment without sleeves is seen on a form without arms
                 self._mark()
                 self._limbs()
@@ -690,7 +710,7 @@ class Pane:
             self.cloth.move(s)
         else:
             return
-        if s.get("state") == "settled":
+        if s.get("state") == "settled" and not self.plain:
             self._keep_in_view()
         self._dress()
 
@@ -702,6 +722,8 @@ class Pane:
         self.touch()
 
     def colour_of(self, name):
+        if name in self.palette:
+            return self.palette[name]
         i = self.order.get(name)
         if i is None:
             i = self.order[name] = len(self.order)
@@ -744,13 +766,15 @@ class Pane:
         """The camera so the garment fills the view."""
         c = self.cloth
         w, h = self.cv.winfo_width(), self.cv.winfo_height()
-        if c is None or w < 20 or h < 20 or (only_new and getattr(self, "_framed", None) == c.key):
+        what = "body" if self.plain and self.body is not None else c.key if c is not None else None
+        if what is None or w < 20 or h < 20 or (only_new and getattr(self, "_framed", None) == what and not self.plain):
             return
-        lo, hi = c.pos.min(0), c.pos.max(0)
+        P = self.body["pos"] if self.plain else c.pos
+        lo, hi = P.min(0), P.max(0)
         self.cam.mid, self.cam.pan = float(lo[1] + hi[1]) / 2, [0.0, 0.0]
-        wide = 1.8 * float(np.abs(c.pos[:, [0, 2]]).max())       # (the last of the sleeves may leave the view)
+        wide = 1.8 * float(np.abs(P[:, [0, 2]]).max())           # (the last of the sleeves may leave the view)
         self.cam.dist = float(np.clip(1.12 * self.cam.F / 2 * max(hi[1] - lo[1] + 60, (wide + 60) * h / w), 700, 7000))
-        self._framed = c.key
+        self._framed = what
         self._view = (self.cam.mid, self.cam.dist, tuple(self.cam.pan))
 
     def _keep_in_view(self):
@@ -976,6 +1000,21 @@ def selftest():
         check(n > 60 and np.percentile(off, 95) < 6.0, "%s: the pixel where a place of the flat piece is drawn gives that place back "
               "(%d places, 95%% within %.1f mm; a pixel is %.1f mm)" % (r.name, n, np.percentile(off, 95), cam.dist / (cam.F * h / 2)))
         r.close()
+    if _has_gl():                                             # two windows open at once: neither shows, or gives back, what is in the other
+        two, got = [GL(), GL()], []
+        cam2 = Camera()
+        cam2.yaw = cam2.pitch = 0.0
+        for r, x, rgb, k in zip(two, (-300.0, 300.0), ((1, 0, 0), (0, 1, 0)), (0, 4)):
+            r.set("cloth", np.array([[x - 300, 900, 0], [x + 300, 900, 0], [x, 1500, 0]]), np.tile((0.0, 0.0, 1.0), (3, 1)), np.tile(rgb, (3, 1)), np.array([[0, 1, 2]]),
+                  np.array([[0, 0], [1, 0], [0, 1.0]]), np.array([k] * 3))
+        for r in two + two[:1]:
+            got.append(tuple(np.asarray(r.draw(cam2, 300, 300, (0, 0, 0), grid=False).convert("RGB"), int).sum((0, 1)) > 0))
+        ids = [{float(r.under(x, y)[0, 0, 0]) for x in range(0, 300, 10) for y in range(0, 300, 10)} for r in two]
+        two[1].close()
+        ids.append({float(two[0].under(x, y)[0, 0, 0]) for x in range(0, 300, 10) for y in range(0, 300, 10)})
+        two[0].close()
+        check(got == [(True, False, False), (False, True, False), (True, False, False)] and ids == [{0.0, 1.0}, {0.0, 5.0}, {0.0, 1.0}],
+              "two views at once: each draws and finds its own garment, also after the other is closed")
     if len(pics) == 2:
         a, b = pics.values()
         check(np.abs(a - b).mean() < 6.0, "the two ways of drawing agree (%.1f of 255 apart on average)" % np.abs(a - b).mean())

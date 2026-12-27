@@ -296,7 +296,7 @@ def parse_int_opt(text, what):
 
 # the projector's measurements as the settings keep them, in mm. Before 2026-12-27 they were kept as they were typed, in
 # inches ("span_in", "sides", "corners", "check_in"): those are read once more
-UI_PARTS = ("form", "design", "projector", "3d")          # of the window's own test (SPM_UITEST)
+UI_PARTS = ("form", "design", "outfit", "projector", "3d")          # of the window's own test (SPM_UITEST)
 PROJECTOR = {"span_mm": [1219.2], "sides_mm": [1219.2] * 4 + [1727.2], "corners_mm": [0.0, 0.0, 1219.2, 0.0, 1219.2, 685.8, 0.0, 685.8],
              "check_mm": [None, None]}
 PROJECTOR_WAS = {"span_mm": "span_in", "sides_mm": "sides", "corners_mm": "corners", "check_mm": "check_in"}
@@ -618,7 +618,7 @@ def ui_fonts(families):
 def draw_nav_icon(name, n, colour):
     """A sidebar icon drawn in lines (PIL RGBA, n x n): used where the Windows icon font is
     missing (macOS). name: measure (a ruler), fit (a figure), make (scissors), project (a
-    projector), help (a question mark in a circle)."""
+    projector), outfit (a shirt), help (a question mark in a circle)."""
     from PIL import Image, ImageDraw, ImageFont
     k = 4                                    # drawn 4x and scaled down: smooth edges
     big = n * k
@@ -636,6 +636,8 @@ def draw_nav_icon(name, n, colour):
     elif name == "fit":
         ring(12, 5.5, 3)
         d.line(P(5.5, 21.5, 7, 13.5, 9.5, 11, 14.5, 11, 17, 13.5, 18.5, 21.5), fill=colour, width=lw, joint="curve")
+    elif name == "outfit":
+        d.line(P(9, 3.5, 3, 7, 5, 12, 7.5, 11, 7.5, 21, 16.5, 21, 16.5, 11, 19, 12, 21, 7, 15, 3.5, 12, 6.5, 9, 3.5), fill=colour, width=lw, joint="curve")
     elif name == "make":
         ring(7, 18, 3)
         ring(17, 18, 3)
@@ -746,10 +748,10 @@ def gui():
             pass
 
     def glyph(name, code, colour):
-        key = ("g", code, colour)
+        key = ("g", name, colour)
         if key not in imgs:
             n = S(26)
-            if glyph_font:
+            if glyph_font and code:
                 im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
                 ImageDraw.Draw(im).text((n / 2, n / 2), chr(code), font=glyph_font, fill=colour, anchor="mm")
             else:
@@ -824,7 +826,7 @@ def gui():
     page = tk.StringVar(value="measure")
     nav = tk.Frame(side, bg=C["side"])
     nav.pack(fill="x", padx=S(10), pady=(S(22), 0))
-    NAV = [("measure", 0xECC6, "Measurements"), ("fit", 0xE9D9, "Fit and corrections"),
+    NAV = [("measure", 0xECC6, "Measurements"), ("fit", 0xE9D9, "Fit and corrections"), ("outfit", None, "Outfit"),
            ("make", 0xE749, "Make patterns"), ("project", 0xE714, "Projector"),
            ("help", 0xE897, "Help")]
     navrows = {}
@@ -918,7 +920,13 @@ def gui():
         paint()
         return f, tiles
 
+    outfit = {"page": None}                                   # the Outfit page's own part (outfit_page.py), made when it is first looked at
+
     def show(key):
+        if key == "outfit":
+            show_outfit()
+        elif outfit["page"] is not None:
+            outfit["page"].hide()
         page.set(key)
         pages[key][0].tkraise()
         if settings.get("page") != key:
@@ -990,6 +998,8 @@ def gui():
     bseg.pack(side="left", padx=(S(24), 0))
     lab(bseg, "Pattern block", 12, colour=C["sub"]).pack(side="left", padx=(0, S(10)))
     segmented(bseg, block_var, (("plain", "No bust darts"), ("darts", "Bust darts"))).pack(side="left")
+    form_btn = ttk.Button(bar, text="See my body", command=lambda: save_typed() and show("outfit"))
+    form_btn.pack(side="left", padx=(S(24), 0))
     vbar = tk.Frame(pm, bg=C["bg"])
     vbar.pack(side="bottom", fill="x", padx=S(32), pady=(0, S(4)))
     msg_val = lab(vbar, "", 11, colour=C["sub"], wraplength=S(980), justify="left")
@@ -1086,6 +1096,8 @@ def gui():
         win = designs.get(who)
         if win is not None and win.winfo_exists():
             win.window.take_over(data)
+        if owner != "outfits" and outfit["page"] is not None and who == person.get():
+            outfit["page"].refresh()
         return data
 
     def paint_block(*_):
@@ -2198,11 +2210,13 @@ def gui():
 
         work(job, done)
 
-    def do_make():
+    def do_make(worn=None):
+        """The patterns of the selected garments, or of an outfit ([garment, design], outfits.py) with one shopping list for all of it."""
+        import outfits
         if busy["on"]:
             messagebox.showinfo(APP_NAME, "Still working on the last job - please wait a moment.")
             return
-        keys = selected()
+        keys = [g_ for g_, _ in worn] if worn else selected()
         if not keys:
             messagebox.showinfo(APP_NAME, "Click at least one garment first.")
             return
@@ -2235,10 +2249,12 @@ def gui():
         opts = option_values()
         if opts is None:
             return
+        if worn:
+            show("make")                                      # (where the progress and the files are shown)
         paper_kind = opts["paper"]
         trim_flag = opts["trim"]
         person_out = out_dir(who)
-        settings.update(person=who, garments=keys, paper=paper_kind, trim=trim_flag,
+        settings.update(person=who, garments=selected() if worn else keys, paper=paper_kind, trim=trim_flag,
                         margin=margin.get(), blanks=opts["blanks"], cols=cols.get(),
                         width=opts["width"], nap=opts["nap"], export=opts["export"],
                         repeat=opts["repeat"], uneven=opts["uneven"], shrink=opts["shrink"])
@@ -2257,6 +2273,8 @@ def gui():
             import wardrobe as W
             total = len(keys)
             raw, m = W.load_measurements(person_path(who))
+            if worn:
+                raw = outfits.dressed(raw, worn)              # each garment in the design it has in this outfit
             try:
                 issues = fit_mod.validate_measurements(
                     raw, "mm", women=W.has_womens(keys) or None, path=person_path(who), needed=needs.needed(raw, keys))
@@ -2268,7 +2286,7 @@ def gui():
                 print("  [MEASUREMENTS] " + line)
             width_mm = W.parse_width(opts["width"]) if opts["width"] else None
             # one draft feeds pieces, PDF and SVG/DXF: they cannot disagree
-            return pipeline.build_many(
+            made = pipeline.build_many(
                 keys, raw, m, person_out, dict(
                     name=who, nap=opts["nap"], width=width_mm,
                     repeat=opts["repeat"], uneven=opts["uneven"], shrink=opts["shrink"],
@@ -2277,6 +2295,9 @@ def gui():
                     export_formats=("svg", "dxf", "aama") if opts["export"] else ()),
                 begun=lambda n, k: q.put(("progress", (n, total, ("Built " if k else "Building ") + GLABEL[k or keys[0]]))),
                 cancelled=cancel_ev.is_set, log=lambda s: print(s))
+            if made and worn:
+                write_list(who, raw, m, worn, opts)
+            return made
 
         def done(ok):
             prog.pack_forget()
@@ -2307,6 +2328,9 @@ def gui():
                 return
             import design
             pdata = load_person(person.get()) if os.path.exists(person_path(person.get())) else {}
+            if worn:
+                pdata = outfits.dressed(pdata, worn)
+                ttk.Button(top, text="Shopping list", style="Accent.TButton", command=lambda: open_path(list_path(who))).pack(side="right")
             for k in keys:
                 kdir = os.path.join(person_out, *design.folder(pdata, k).split("/"))
                 pdf = os.path.join(kdir, "print", "%s_%s.pdf" % (k, paper_kind))
@@ -2489,6 +2513,40 @@ def gui():
     preview_btn.configure(command=open_preview)
     see3d_btn.configure(command=do_3d)
 
+    # ---- the Outfit page (outfit_page.py)
+    def list_path(who):
+        return os.path.join(out_dir(who), "Shopping list.html")
+
+    def write_list(who, raw, m, worn, opts):
+        import outfits
+        import wardrobe as W
+        return outfits.list_for(raw, m, worn, list_path(who), who, opts["unit"], names=GLABEL, nap=opts["nap"], width=W.parse_width(opts["width"]) if opts["width"] else None,
+                                stripes=W.parse_repeat(opts["repeat"]), uneven=opts["uneven"], shrink=W.parse_shrink(opts["shrink"]))
+
+    def do_list(worn):
+        """Only the shopping list of an outfit, opened in the web browser."""
+        who, opts = person.get(), option_values()
+        if opts is None or not ready([g_ for g_, _ in worn]):
+            return
+
+        def job():
+            import outfits
+            import wardrobe as W
+            raw, m = W.load_measurements(person_path(who))
+            write_list(who, outfits.dressed(raw, worn), m, worn, opts)
+            return True
+        work(job, lambda ok: open_path(list_path(who)) if ok else messagebox.showerror(APP_NAME, "The shopping list could not be written."))
+
+    def show_outfit():
+        if outfit["page"] is None:
+            import outfit_page
+            import outfits
+            kit = types.SimpleNamespace(root=root, tk=tk, ttk=ttk, C=C, S=S, F=F, lab=lab, Scroll=Scroll, asset=asset, dark=dark)
+            order = sorted((g_ for g_ in ALL_GARMENTS if g_[0] in outfits.WORN), key=lambda g_: g_[3] != ("Women's" if block_var.get() == "darts" else "Men's & unisex"))
+            outfit["page"] = outfit_page.Page(kit, outfit_frame, [(g_[0], GLABEL[g_[0]]) for g_ in order], lambda: load_person(person.get()),
+                                              lambda data: keep("outfits", data, person.get()), open_design, do_make, do_list, lambda: out_dir(person.get()))
+        outfit["page"].show()
+
     def printed_manifest(key, pdata):
         """The manifest of the print this person has of a garment's selected version
         (paper.py), for the designer's 'changed since your print' marks; None if none."""
@@ -2498,16 +2556,21 @@ def gui():
                            "%s_%s.pdf" % (key, settings.get("paper", "letter")))
         return paper.read_json(paper.printed_path(pdf))
 
-    def open_design():
-        """The design editor (designer.py) for the first selected garment: details such as
-        collar, pockets and buttons, and the outlines, dragged with the mouse."""
+    def open_design(key=None, version=None):
+        """The design editor (designer.py) for a garment (the first selected one): details such as
+        collar, pockets and buttons, and the outlines, dragged with the mouse. version: the design to open ("" as drafted)."""
+        import design
         import designer
-        who, sel = person.get(), selected()
+        who, sel = person.get(), [key] if key else selected()
         if not os.path.exists(person_path(who)):
             messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
             return None
         if not ready(sel[:1]):                              # what is typed counts, saved or not
             return None
+        if key and version is not None:
+            data = load_person(who)
+            if (design.current_version(data, key) or "") != version and version in [""] + design.versions(data, key):
+                keep("design", design.select_version(data, key, version or None), who, key)
         win = designs.get(who)
         if win is not None and win.winfo_exists():        # one window a person: two would undo each other
             win.deiconify()
@@ -2522,8 +2585,8 @@ def gui():
                 garments=list(GLABEL.items()), dark=dark, name=who,
                 save=lambda _path, raw, garment: keep("design", raw, who, garment), scale=kdpi, printed=printed_manifest,
                 prefs=settings.setdefault("design_window", {}), on_closed=lambda: save_settings(settings), unit=unit.get(),
-                on_saved=lambda k: (paint_versions(), status.configure(text="Design of the %s saved for %s." % (
-                    GLABEL[k].lower(), who))))
+                on_saved=lambda k: (paint_versions(), outfit["page"] and who == person.get() and outfit["page"].redesigned(k), status.configure(
+                    text="Design of the %s saved for %s." % (GLABEL[k].lower(), who))))
         except Exception as ex:
             log_exception("opening the designer", ex)
             messagebox.showerror(APP_NAME, "Could not open the designer:\n%s" % ex)
@@ -3014,6 +3077,10 @@ def gui():
         return ans is not None and (not ans or save_typed())
 
     target_box.bind("<<ComboboxSelected>>", lambda e: fill_fit(style_only=True))
+
+    # ================================================================ page: outfit
+    outfit_frame = make_page("outfit", "Outfit", "Your body from your measurements, and what you would like to wear on it. Drag garments onto the body: all of it is seen "
+                             "together, and all its patterns come with one shopping list.")
 
     # ================================================================ page: projector
     pp = make_page("project", "Projector", "Optional: trace the pieces straight onto fabric with a "
@@ -3556,6 +3623,10 @@ def gui():
          "one garment at a time and a Cancel button. Say what your machine can do beside the fabric "
          "fields (overlocker, coverstitch, one-step or four-step buttonholes) and the steps name one "
          "method instead of 'zigzag or a serger'."),
+        ("Wear it first: outfits", "The 'Outfit' page shows your body from your measurements; what you have not measured is worked out from the "
+         "rest, and named. Drag garments from the left onto it, or click them: a coat goes over the shirt by itself, and jeans take the place of a skirt. "
+         "Double-click a garment for its details; drag it off the body to take it off. Give the outfit a name to keep it. 'Make all the patterns' makes "
+         "them all, with one shopping list to print."),
         ("Design your own version", "'Design a garment...' on the Make page opens the pattern "
          "pieces of the selected garment on a drawing board and, beside them, the garment sewn on your body. "
          "On the right, switch its details: "
@@ -3643,6 +3714,8 @@ def gui():
         paint_machine()
         settings["person"] = person.get()
         save_settings(settings)
+        if outfit["page"] is not None:
+            outfit["page"].refresh()
 
     pick.bind("<<ComboboxSelected>>", on_person)
 
@@ -3654,6 +3727,8 @@ def gui():
                 if win.winfo_exists():
                     return
         if may_leave():
+            if outfit["page"] is not None:
+                outfit["page"].close()
             root.destroy()
     root.protocol("WM_DELETE_WINDOW", on_close)
 
@@ -4387,6 +4462,124 @@ def gui():
                 width.set("")
                 nap.set(False)
                 shrink.set("")
+            if "outfit" in parts_:
+                step_("outfit page")
+                import tempfile
+                import time
+                import types
+
+                import numpy as np_
+
+                import design as design_
+                import fit as fit__
+                import needs as needs_
+                import view3d as v3_
+                opened_, real_open = [], globals()["open_path"]
+                globals()["open_path"] = opened_.append
+                show("outfit")
+                pg = outfit["page"]
+
+                def till(done, limit=90):
+                    t0_ = time.time()
+                    while not done() and time.time() - t0_ < limit:
+                        root.update()
+                        time.sleep(0.02)
+                    return done()
+
+                def dressed_():
+                    c_ = pg.pane.cloth
+                    return not pg.dresser.working() and pg.shown and [x_.partition(":")[0] for x_ in pg.shown[0]] == [g_ for g_, _ in pg.worn] and pg.last is not None and (
+                        ({p_["name"] for p_ in c_.panels} if c_ else set()) == {g_ for g_, _ in pg.worn})
+
+                def mouse_(w_, how, x_, y_):
+                    ev_ = types.SimpleNamespace(x=x_, y=y_, x_root=w_.winfo_rootx() + x_, y_root=w_.winfo_rooty() + y_, widget=w_, state=0, num=1)
+                    return ev_ if how is None else w_.event_generate(how, x=x_, y=y_, rootx=ev_.x_root, rooty=ev_.y_root)
+
+                def spot_(key):
+                    """The middle of what is seen of a garment."""
+                    cv_ = pg.pane.cv
+                    pg.pane.draw()
+                    got_ = [(x_, y_) for y_ in range(4, cv_.winfo_height(), 8) for x_ in range(4, cv_.winfo_width(), 8)
+                            for h_ in [pg.pane.at(x_, y_)] if h_ is not None and pg.under(h_) == key]
+                    return min(got_, key=lambda q_: abs(q_[0] - sum(g_[0] for g_ in got_) / len(got_)) + abs(q_[1] - sum(g_[1] for g_ in got_) / len(got_))) if got_ else None
+                women_ = "shirt" if needs_.missing(load_person(person.get()), "blouse") else "blouse"
+                body_ = till(lambda: pg.pane.body is not None, 30)
+                cv_ = pg.pane.cv
+                f_ = pg.tiles["skirt"][0]                              # dragged from the rail onto the body
+                a_, b_ = mouse_(f_, None, 20, 20), mouse_(cv_, None, cv_.winfo_width() // 2, cv_.winfo_height() // 2)
+                f_.event_generate("<ButtonPress-1>", x=20, y=20, rootx=a_.x_root, rooty=a_.y_root)
+                for t_ in (0.3, 0.7, 1.0):
+                    X_, Y_ = int(a_.x_root + (b_.x_root - a_.x_root) * t_), int(a_.y_root + (b_.y_root - a_.y_root) * t_)
+                    f_.event_generate("<B1-Motion>", x=X_ - f_.winfo_rootx(), y=Y_ - f_.winfo_rooty(), rootx=X_, rooty=Y_)
+                    root.update()
+                held_ = pg.ghost.winfo_ismapped(), pg.said.cget("text")
+                f_.event_generate("<ButtonRelease-1>", x=b_.x_root - f_.winfo_rootx(), y=b_.y_root - f_.winfo_rooty(), rootx=b_.x_root, rooty=b_.y_root)
+                g_ = pg.tiles[women_][0]                               # the next ones by a click
+                for w__ in (g_, pg.tiles["jacket"][0]):
+                    mouse_(w__, "<ButtonPress-1>", 20, 20)
+                    mouse_(w__, "<ButtonRelease-1>", 20, 20)
+                all_ = till(dressed_)
+                shot_(root, "outfit")
+                res_.append(("Outfit: the body of %s, a skirt dragged onto it, a %s and a jacket clicked on (%s; \"%s\")" % (
+                    person.get(), women_, [k_ for k_, _ in pg.worn], held_[1]), bool(body_ and all_ and held_[0] and "skirt on" in held_[1] and [
+                        k_ for k_, _ in pg.worn] == ["skirt", women_, "jacket"] and load_person(person.get())["outfits"]["on"] == pg.worn)))
+                pg.keep("Town")
+                n0_ = len(pg.dresser.done)
+                pg.toggle("jeans")
+                instead_ = [k_ for k_, _ in pg.worn], pg.said.cget("text")
+                pg.choose("Town")
+                back_ = [k_ for k_, _ in pg.worn] == ["skirt", women_, "jacket"]
+                again_ = till(dressed_)
+                res_.append(("... jeans take the skirt's place (%s); the saved outfit is put on again without sewing it anew" % instead_[1],
+                             "skirt" not in instead_[0] and "instead of the" in instead_[1] and back_ and again_ and pg.pick.get() == "Town" and n0_ == 3))
+                x_, y_ = spot_("jacket")
+                pg.pane.on_double(pg.pane.at(x_, y_), None)
+                root.update()
+                dw_ = designs.get(person.get())
+                key_ = dw_ is not None and dw_.winfo_exists() and dw_.window.M.key
+                if key_:
+                    dw_.window.close()
+                x_, y_ = spot_("jacket")
+                mouse_(cv_, "<ButtonPress-1>", x_, y_)
+                for t_ in (0.4, 1.0):
+                    mouse_(cv_, "<B1-Motion>", int(x_ + (8 - x_) * t_), int(y_ + (cv_.winfo_height() - 8 - y_) * t_))
+                    root.update()
+                mouse_(cv_, "<ButtonRelease-1>", 8, cv_.winfo_height() - 8)
+                res_.append(("... a double click opens the jacket's details; dragged off the body it is off (%s)" % pg.said.cget("text"),
+                             key_ == "jacket" and [k_ for k_, _ in pg.worn] == ["skirt", women_] and till(dressed_)))
+                glb_ = pg.save_glb(os.path.join(tempfile.mkdtemp(), "o.glb"))
+                parts__ = v3_.read_glb(glb_)
+                size_ = np_.vstack([q_[1] for q_ in parts__ if q_[0] == GLABEL["skirt"]])
+                res_.append(("... saved as a 3D file and read back: %s" % sorted({q_[0].partition(" ")[0] for q_ in parts__}), "body" in {q_[0] for q_ in parts__} and len(size_) > 300 and (
+                    np_.abs(np_.ptp(size_, axis=0) - np_.ptp(pg.last[0]["pos"][np_.unique(pg.last[0]["tri"][np_.array([pg.last[0]["panels"][i_]["name"] == "skirt" for i_ in pg.last[0]["piece"][
+                        pg.last[0]["tri"][:, 0]]])])], axis=0)).max() < 0.1)))
+                data_ = load_person(person.get())
+                keep_ = {k_: data_[k_] for k_ in ("sleeve",) if k_ in data_}
+                part_ = {k_: v_ for k_, v_ in data_.items() if k_ not in keep_}
+                real_load, pg.load = pg.load, lambda: part_
+                pg.refresh()
+                res_.append(("... a measurement that is not there is worked out and named (%s)" % pg.about.cget("text").partition(".")[0],
+                             fit__.LABEL["sleeve"].lower() in pg.about.cget("text") and pg.cfg.get("sleeve")))
+                pg.load = real_load
+                pg.refresh()
+                till(dressed_)
+                asked_, real_ask = [], messagebox.askyesnocancel
+                messagebox.askyesnocancel = lambda *a__, **k__: (asked_.append(a__), False)[1]
+                pg.make.invoke()
+                till(lambda: not busy["on"], 170)
+                messagebox.askyesnocancel = real_ask
+                ask_btns = [w__.cget("text") for r_ in results.winfo_children() for c_ in r_.winfo_children() for t_ in c_.winfo_children() for w__ in t_.winfo_children() if isinstance(w__, ttk.Button)]
+                shot_(root, "outfit made")
+                lst_ = open(list_path(person.get()), encoding="utf-8").read() if os.path.exists(list_path(person.get())) else ""
+                pdfs_ = [k_ for k_, _ in pg.worn if os.path.exists(os.path.join(out_dir(), *design_.folder(load_person(person.get()), k_).split("/"), "print", "%s_%s.pdf" % (k_, paper.get())))]
+                res_.append(("... all its patterns with one button (%s) and one shopping list (%d lines of cloth)" % (pdfs_, lst_.count("<tr>") - 1),
+                             page.get() == "make" and pdfs_ == ["skirt", women_] and "Shopping list" in ask_btns and GLABEL["skirt"] in lst_ and GLABEL[women_] in lst_ and lst_.count("<tr>") >= 3))
+                show("outfit")
+                do_list([list(q_) for q_ in pg.worn])
+                till(lambda: not busy["on"], 60)
+                res_.append(("... the shopping list alone opens", opened_[-1:] == [list_path(person.get())]))
+                pg.close()
+                globals()["open_path"] = real_open
             if "projector" in parts_:
                 step_("mat calibration")
                 # the picture's width typed in cm or in inches: the same light on the floor (40)
