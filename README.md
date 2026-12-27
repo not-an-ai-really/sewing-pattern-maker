@@ -590,6 +590,8 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 - **2026-12-26** — **the projector.** The screens stay on for as long as something is projected (they went dark over a half-traced piece). The
   key **G** checks the scale without leaving the piece: a square of 100 mm (4 in) to measure, and four marks that stay in one place on
   the floor. Put tape under them at the start, and a knocked projector shows at once.
+- **2026-12-27** — **words clear of the lines.** Titles and notes are no longer printed or projected across the grain arrow, a pocket's place or a dart.
+  On a few small pieces the grain arrow stands somewhere else than before, in the same direction.
 - **2026-12-26** — **rename, copy, remove and pass on people.** The "..." beside the person; removing goes to the recycle bin. New installations keep
   their files in the real Documents folder, also when OneDrive has moved it; where you have files already, they stay.
 - **2026-12-26** — **measure only what a garment needs.** The form may have gaps now. "Show only what I need for" on the Measurements page

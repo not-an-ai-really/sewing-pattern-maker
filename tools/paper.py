@@ -273,7 +273,7 @@ def draw_tile_page(pdf, g, placed, c, r, cols, rows, G, pid_set, lay=None):
         bx0, bx1, by0, by1 = pc.bbox
         if bx0 + dx > view[2] or bx1 + dx < view[0] or by0 + dy > view[3] or by1 + dy < view[1]:
             continue
-        W.draw_piece(ax, pc, dx + ox, dy + oy, paper=True, texts=lay is None)
+        W.draw_piece(ax, pc, dx + ox, dy + oy, paper=True, texts=lay is None, lay=lay)
     if lay is not None:
         lay.draw(ax, ox, oy, view)
     grey = (0.35, 0.35, 0.35)
@@ -789,9 +789,10 @@ def make_roll_pdf(G, out_pdf, roll_w, pieces=None):
             ax.plot([ROLL_MARGIN, roll_w - ROLL_MARGIN], [oy - 6, oy - 6], color=(0.6, 0.6, 0.6), lw=0.5)
             lay = labels.Layout()
             for pc, dx, dy in placed:
-                W.draw_piece(ax, pc, dx + ROLL_MARGIN, dy + oy, paper=True, texts=False)
                 lay.add_piece(pc, dx, dy)
             lay.solve()
+            for pc, dx, dy in placed:
+                W.draw_piece(ax, pc, dx + ROLL_MARGIN, dy + oy, paper=True, texts=False, lay=lay)
             lay.draw(ax, ROLL_MARGIN, oy)
             d = pdf.infodict()
             d["Title"] = "%s 1:1 pattern sheet (%.0f in roll)" % (G.title, roll_w / MM_PER_IN)

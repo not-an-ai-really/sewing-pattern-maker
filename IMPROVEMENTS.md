@@ -39,11 +39,10 @@ every garment built on the block.
 Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
 corrected.
 
-From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 44.
+From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44.
 
 | | What | Item | Size |
 |---|---|---|---|
-| 12 | Words clear of grain arrows and placements | 43 | medium |
 | 13 | Help and README up to date, form numbers, knee, pocket, build speed | 45 | small each |
 | 14 | Facings, linings and pockets as cloth in 3D (they are named beside the view) | 3D-13 g | large, little to see |
 
@@ -1299,6 +1298,11 @@ use at the old place already, stay there.
 (tested with a stand-in) new files go to the real one and old ones are still found.
 
 ## 43. Words clear of the lines on a piece
+
+**Done 2026-12-27.** `labels.py`: no word across the grain arrow, a placement, a dart or a slit; fold and reference lines are kept clear too where a place at
+nearly full size is left. Where a title would have to shrink much, the arrow is drawn somewhere else on the piece in the same direction (eight pieces;
+the piece itself does not change). Before: 176 words across an arrow projected and 73 on paper; now none on pieces over 150 mm wide, 13 on small
+ones, counted by the selftest in every garment. Places are tried in blocks, so it is also faster than before.
 
 **Missing.** Words keep off each other, buttons and notches now, but not off lines. On the four pieces looked at closely, the title of the shirt's
 sleeve and of its chest pocket is printed across the grain arrow (its arrowhead is hidden in the pocket's title), the trousers' back pocket

@@ -150,13 +150,13 @@ def _pt_lw(px):
     return px * 72.0 / DPI
 
 
-def draw_piece(ax, pc, ox, oy, paper=False, texts=True, window=None):
+def draw_piece(ax, pc, ox, oy, paper=False, texts=True, window=None, lay=None):
     """Draw one piece at offset (ox, oy) in mm. Default: projector style (white piece on a
     black ground, big text). paper=True: heavy black cut line on white paper, the other
     lines at 0.7x, the stitching line thin and grey so the cut line is the one that stands
     out. texts=False leaves every word out: paper.py places them itself, page by page. Otherwise
     labels.py places them here, inside window (x0, y0, x1, y1) when that is given, and the placed labels
-    are returned."""
+    are returned. lay: the labels placed already, for where the grain arrow goes."""
     T = lambda p: (p[0] + ox, p[1] + oy)
     ink = "black" if paper else "white"           # cut line
     lk = 0.55 if paper else 1.0                   # line scale
@@ -188,16 +188,17 @@ def draw_piece(ax, pc, ox, oy, paper=False, texts=True, window=None):
         n_in = -sgn * np.array([d[1], -d[0]])
         ax.plot(*zip(T(np.asarray(a) + n_in * 3), T(np.asarray(b_) + n_in * 3)),
                 color="black", lw=_pt_lw(4 * lk), zorder=4)
+    if texts:
+        lay = label_layout.Layout([window] if window else None, up=1.0 if paper else label_layout.PROJECT, ground="white" if paper else "black")
+        lay.add_piece(pc, ox, oy)
+        lay.solve()
     if pc.grain is not None:
-        g0, g1 = pc.grain
+        g0, g1 = lay.grain(pc) if lay is not None else pc.grain
         ax.annotate("", xy=T(g1), xytext=T(g0),
                     arrowprops=dict(arrowstyle="<->,head_width=0.5,head_length=0.9", color="black",
                                     lw=1.1 if paper else 2.6), zorder=5)
     if not texts:
         return None
-    lay = label_layout.Layout([window] if window else None, up=1.0 if paper else label_layout.PROJECT, ground="white" if paper else "black")
-    lay.add_piece(pc, ox, oy)
-    lay.solve()
     lay.draw(ax)
     return lay
 
