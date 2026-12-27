@@ -3288,7 +3288,7 @@ def gui():
         ("Design your own version", "'Design a garment...' on the Make page opens the pattern "
          "pieces of the selected garment on a drawing board and, beside them, the garment sewn on your body. "
          "On the right, switch its details: "
-         "collars, pockets and flaps, zip or buttons and how many, sleeve length, belt loops and more, "
+         "collars, pockets and flaps, zip or buttons and how many, sleeve length, a lining, belt loops and more, "
          "depending on the garment. To change its shape, pull an edge, on the flat pieces or on the body: it lights up "
          "under the mouse, and all of it moves, a hem, a side seam, a neckline. What it is sewn to goes along, and a "
          "sleeve, collar, hood or waistband is re-drafted to fit. Pull a corner to swing both its edges; hold "

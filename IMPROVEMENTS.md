@@ -34,8 +34,8 @@ details in 3D: darts, waistbands, collars, lapels, hoods, cuffs, storm flaps, be
 block and of the 3D view, and it outranks everything below. What it teaches (ease, neckline, shoulder) carries over to
 every garment built on the block.
 
-**In hand since 2026-12-26, asked for by the user: items 46-51** (at the end of this file), in that order; 46 (whole edges) and 47
-(pockets and buttons scaled and turned) are done.
+**In hand since 2026-12-26, asked for by the user: items 46-51** (at the end of this file), in that order; 46 (whole edges), 47
+(pockets and buttons scaled and turned) and 48 (linings) are done.
 Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
 corrected.
 
@@ -1361,9 +1361,21 @@ pockets are edges (pull them). Snaps of a storm flap cannot be seen on the body,
 every standard pattern stays the same to the last point. Drafted from the shell's own pieces: cut to the facings, a pleat at the centre back
 where the shoulders move, shorter at the hem, sewn in by steps in the booklet, its fabric on the shopping list. A tile "Lining" to drop on the garment.
 
+**Done 2026-12-26** (`tools/linings.py`; the tile belongs to 49). Eighteen garments; the winter coat and the sport coat keep the linings they
+had, the fitting muslins have none. A lining piece is its shell piece's outline in the same coordinates, cut and filled in where it differs
+(`pc.behind`, `pc.twins`), so a pull can lay it on its shell again (`edges.Pull.lay`): 1900 pulls of 15 mm on 15 lined garments leave no seam that
+does not fit. A lining to below the knee stays there when the hem moves, and goes along when the legs are cut off above it.
+The pajama front's facing now reaches the shoulder (that one cut line changed). Left: a lining is not shown on the body (49), a bagged-out hem
+(turned through a gap in a seam) and a separate winter lining with buttons are not offered, no lining has been sewn yet.
+
+## 48b. Open fault found by the stress round
+
+`python tools/stress.py work 110`: IndexError in designer.py `edge_under` (`pc.seam0` has fewer points than `pc.seam`) on lined or unlined pajamas after a corner
+of TOP BACK is pulled -138, -156 mm, undone, and a button grip is pulled on TOP FRONT. Not yet looked into; whether it is older than item 48 is not checked.
+
 ## 49. Everything by hand, in both views
 
-**Missing.** Sleeves, collars, closures and lengths are chosen in lists only; the flat pieces cannot be moved on the board.
+**Missing.** Sleeves, collars, closures and lengths are chosen in lists only; linings and facings cannot be reached on the body.
 
 **Direction.** The strip shows what this garment can take (sleeves, collar, closure, lining, pockets, buttons); a tile dropped on the garment
 puts it on, dragged off takes it off. Pieces are moved by their inside. Every gesture works on the board and on the body.

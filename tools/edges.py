@@ -55,10 +55,12 @@ SLIDE = {"pocket opening", "yoke seam"}                    # these end somewhere
 WITH = {("FRONT", "waist"): (("FLY FACING", "waist"), ("FLY SHIELD", "top"))}
 BAND_EDGES = {"sleeve edge", "long edge"}
 VENTED = {"back seam", "cb"}                               # a vent hangs on these
-ALIAS = {"inner": "facing seam"}                           # a facing's inner edge is what the lining calls its facing seam
+ALIAS = {"inner": "facing seam", "outer edge": "facing seam"}      # a facing's own edge is what the lining calls its facing seam
 OWN = {"inner", "outer edge"}                              # a facing's edge that is not on its shell's
+TURNED = {"neck": "facing neck", "shoulder": "facing shoulder"}      # on a front whose facing is grown on: the front's edge, the facing's
 RUN_OUT = 80.0         # mm: over which a small correction runs out along an edge
-BEHIND = 40.0          # mm: a lining's edge lies at most this far from the shell's it belongs to
+LEAST = 20.0           # mm: a lining that ends far above the hem stays at least this far above it when that is pulled up
+BEHIND = 40.0          # mm: a lining's edge lies at most this far from the shell's it belongs to (or as far as its `reach` says)
 
 
 def unit(v):
@@ -249,7 +251,8 @@ class Pull:
         for f, t in self.shells:
             if f not in twins:
                 self.facings.setdefault(t, []).append(f)
-        self.liner = set(twins)
+        self.over = {pc.name: pc for pc in G.pieces if "facing neck" in pc.edges and getattr(pc, "over", None) is not None}      # a facing grown on
+        self.liner, self.beneath, self.lies = set(twins), {}, {}
         self.laps = [(a, b) for a, b in POCKET_TWINS if a in self.pcs and b in self.pcs]
         self.line = e.get("move") == "line"
         self.bands = {}                                      # sleeve's hem <-> the cuff or band sewn along it alone
@@ -301,6 +304,14 @@ class Pull:
             return None
         name, at, d = e["piece"], np.array(e["at"], float), np.array(e["d"], float)
         name = shell(self.G, self.shells, name, at)
+        if getattr(self.pcs[name], "over", None) is not None and name in self.liner:      # it lies on the edge of the facing that is folded in: that moves
+            from design import FOLDED_OVER, turned_over
+            if self.names(name, self.rim(name).edge_at(at)) & FOLDED_OVER:
+                pc = self.pcs[name]
+                name, at, d = pc.behind, turned_over(pc, at), turned_over(pc, d, True)
+        if name in self.over and self.names(name, self.rim(name).edge_at(at)) & set(TURNED.values()):      # its neckline is the front's, turned over
+            from design import turned_over
+            at, d = turned_over(self.over[name], at), turned_over(self.over[name], d, True)
         R = self.rim(name)
         if R.nearest(at)[1] > STALE or not R.spans:
             return None
@@ -342,6 +353,8 @@ class Pull:
         self.true()
         if self.flush():
             self.true()
+        self.fold_back()
+        self.lay()
         out = {}
         for (n, k), f in self.F.items():
             out.setdefault(n, np.zeros((len(self.X[n]), 2)))[self.rim(n).spans[k]] = f
@@ -537,6 +550,7 @@ class Pull:
         if max(math.hypot(*v) for v in off) > 1e-9:
             f += self.bent(name, k, *off)
         self.fresh.append((name, k))
+        self.turned(name, k, whole)
         self.faced(name, k, whole)
         self.lined(name, k, whole)
         if whole:
@@ -761,6 +775,22 @@ class Pull:
             out.append((v, None if w is None else t2[end] * one * float(w @ t[e]) + n2[end] * turn * float(w @ n[e])))
         return out
 
+    def turned(self, name, k, whole):
+        """A facing grown on to the front is the front turned over at its edge: its neckline and shoulder go as the front's do."""
+        if name not in self.over:
+            return
+        from design import turned_over
+        R, f, pc = self.rim(name), self.F[(name, k)], self.over[name]
+        for a, b in TURNED.items():
+            if a not in R.names[k]:
+                continue
+            Q = turned_over(pc, R.S[R.spans[k]])
+            cq = arcs(Q)
+            for m, ns in enumerate(R.names):
+                if b in ns and (name, m) not in self.F:
+                    s = np.array([foot(Q, cq, p)[0] for p in R.S[R.spans[m]]])
+                    self.put(name, m, turned_over(pc, np.c_[np.interp(s, cq, f[:, 0]), np.interp(s, cq, f[:, 1])], True), whole, shaped=True)
+
     def faced(self, name, k, whole):
         """A facing is drawn on its shell's own line, all of an edge or part of it: there it moves as the shell does."""
         R, f = self.rim(name), self.F[(name, k)]
@@ -821,24 +851,38 @@ class Pull:
         """The lining's corner behind a corner of its shell, or None: between the same two edges, close by."""
         O, p, want = self.rim(ln), self.rim(name).S[int(i)], self.called(name, i)
         near = [(math.hypot(*(O.S[j] - p)), j) for j in O.corners if self.called(ln, j) == want]
-        return min(near)[1] if near and min(near)[0] < BEHIND else None
+        return min(near)[1] if near and min(near)[0] < self.reach(ln) else None
+
+    def reach(self, ln):
+        return max(BEHIND, getattr(self.pcs[ln], "reach", 0.0))
 
     def lined(self, name, k, whole):
         """The lining behind an edge that moves as a whole goes the same way."""
         if not whole:
             return
+        from design import FOLDED_OVER, turned_over
         R, f = self.rim(name), self.F[(name, k)]
         Q = R.S[R.spans[k]]
         cq = arcs(Q)
         mine = {ALIAS.get(e, e) for e in R.names[k]}
         for ln in self.linings.get(name, ()):
             O = self.rim(ln)
+            if "facing edge" in R.names[k] and getattr(self.pcs[ln], "over", None) is not None:      # a band or facing folded in: turned over
+                for m, ns in enumerate(O.names):
+                    if ns & FOLDED_OVER and (ln, m) not in self.F:
+                        T = turned_over(self.pcs[ln], Q)
+                        s = np.array([foot(T, cq, p)[0] for p in O.S[O.spans[m]]])
+                        g = turned_over(self.pcs[ln], np.c_[np.interp(s, cq, f[:, 0]), np.interp(s, cq, f[:, 1])], True)
+                        d = turned_over(self.pcs[ln], self.rigid[(name, k)][len(f) // 2], True)
+                        D = [self.slid(ln, m, q, d) for q in (0, 1)]
+                        self.put(ln, m, self.fitted(ln, m, d, *D) if math.hypot(*d) > 1e-9 else g, True, d)
+                continue
             for m, ns in enumerate(O.names):
                 if not mine & ns or (ln, m) in self.F or O.on_fold(m):
                     continue
                 S = O.S[O.spans[m]]
                 hit = [foot(Q, cq, p) for p in S]
-                if np.median([h[1] for h in hit]) > BEHIND:
+                if np.median([h[1] for h in hit]) > self.reach(ln):
                     continue
                 s = np.array([h[0] for h in hit])
                 g = np.c_[np.interp(s, cq, f[:, 0]), np.interp(s, cq, f[:, 1])]
@@ -981,6 +1025,8 @@ class Pull:
                         m = max(O.spans_of(O.run(L.oedge, L.kb)), key=lambda q: first.get((L.other, q), -1))
                         if first.get((L.other, m), -1) <= i:          # (each pair once, from the one that came first)
                             continue
+                        if self.laid(name, k) or self.laid(L.other, m):       # (that follows from what it lies on: lay)
+                            continue
                         off = self.change(name, edge, L.ka, L.a) - self.change(L.other, L.oedge, L.kb, L.b) - \
                             self.slides.get(link_key(L), 0.0) + self.slides.get(link_key(L, True), 0.0)
                         if abs(off) < 0.1 or abs(off) > (3 * most if name in self.behind and L.other in self.behind else most):
@@ -1056,6 +1102,203 @@ class Pull:
                             g = self.F.get((o, j), np.zeros_like(P))
                             self.F[(o, j)] = g + falling(x / max(min(RUN_OUT, x.max()), 1e-9))[:, None] * v
         return some
+
+    def fold_back(self):
+        """A facing grown on to the front, turned over, lies on the front's neckline and shoulder again: those may have been put
+        right after it went along with them. It stays as wide at the shoulder as it got."""
+        from design import turned_over
+        for name, pc in self.over.items():
+            if name not in {n for n, _ in self.F}:
+                continue
+            R = self.rim(name)
+            now = self.X[name] + self.moved(name)
+            new = now.copy()
+            for a, b in TURNED.items():
+                for k, ns in enumerate(R.names):
+                    for m, nt in enumerate(R.names):
+                        if a not in ns or b not in nt:
+                            continue
+                        Q0, Q = turned_over(pc, self.X[name][R.spans[k]]), turned_over(pc, now[R.spans[k]])
+                        c0, c, idx = arcs(Q0), arcs(Q), R.spans[m]
+                        s = np.array([foot(Q0, c0, p)[0] for p in self.X[name][idx]])
+                        if a == "neck":
+                            to = np.interp(s, c0, c)
+                        else:                                 # from the neck out, as far as it is long now
+                            L, at = arcs(now[idx])[-1], 0.0 if min(s) < c0[-1] - max(s) else c0[-1]
+                            u = np.abs(s - at) / max(np.abs(s - at).max(), 1e-9) * min(L, c[-1])
+                            to = u if at == 0.0 else c[-1] - u
+                        new[idx] = along(Q, c, to)
+            for m, ns in enumerate(R.names):
+                if "facing edge" in ns:
+                    idx = R.spans[m]
+                    c = arcs(R.S[idx])
+                    for q, far in ((0, c), (-1, c[-1] - c)):
+                        v = new[idx[q]] - now[idx[q]]
+                        if math.hypot(*v) > 1e-6:
+                            new[idx[1:-1]] += (falling(far / max(min(RUN_OUT, c[-1]), 1e-9))[:, None] * v)[1:-1]
+            for k in range(len(R.spans)):
+                f = new[R.spans[k]] - self.X[name][R.spans[k]]
+                if (name, k) in self.F or np.abs(f).max() > 1e-6:
+                    self.F[(name, k)] = f
+
+    # ---- linings
+    def course(self, key, now):
+        """An edge of a shell or facing before this pull, or as it is now. key: (piece, edge, turned over?)."""
+        t, k, over = key
+        X = self.X[t] if not now else self.X[t] + self.moved(t)
+        return over(X[self.rim(t).spans[k]]) if over else X[self.rim(t).spans[k]]
+
+    def under(self, ln):
+        """For every point of a lining's outline before this pull: the lines of its shell and of the facing it is sewn to that it
+        lies on, [(key, how far along, how far from that edge's nearer end)]."""
+        if ln not in self.beneath:
+            from design import FOLDED_OVER, turned_over
+            O, pc, keys = self.rim(ln), self.pcs[ln], []
+            for t in [t for t, lns in self.linings.items() if ln in lns]:
+                for k, ns in enumerate(self.rim(t).names):
+                    keys.append(((t, k, None), {ALIAS.get(e, e) for e in ns}))
+                    if "facing edge" in ns and getattr(pc, "over", None) is not None:      # (a facing grown on to the front, folded in)
+                        keys.append(((t, k, lambda q, pc=pc: turned_over(pc, q)), FOLDED_OVER))
+            lines = [(key, ns, self.course(key, False)) for key, ns in keys]
+            lines = [(key, ns, Q, arcs(Q)) for key, ns, Q in lines]
+            out = []
+            for i, p in enumerate(self.X[ln]):
+                want, hits = self.called(ln, i), []
+                for key, ns, Q, c in lines:
+                    if ns & want:
+                        s, d = foot(Q, c, p)
+                        if d < 1.0:
+                            hits.append((key, s, min(s, c[-1] - s), ns))
+                out.append(sorted(hits, key=lambda h: -h[2]))
+            self.beneath[ln] = out
+        return self.beneath[ln]
+
+    def laid(self, name, k):
+        """Does all of a lining's edge lie on lines of the pieces it lies behind? (Those of linings.py: the two tailored
+        coats have a lining with panels and sleeves of its own.)"""
+        if name not in self.liner or getattr(self.pcs[name], "behind", None) is None:
+            return False
+        if (name, k) not in self.lies:
+            ns = self.called_edge(name, k)
+            self.lies[(name, k)] = all(any(ns & h[3] for h in self.under(name)[int(i)]) for i in self.rim(name).spans[k])
+        return self.lies[(name, k)]
+
+    def called_edge(self, name, k):
+        return {ALIAS.get(e, e) for e in self.rim(name).names[k]}
+
+    def lay(self):
+        """A lining's edges that are drawn on a line of its shell, or of the facing it is sewn to, lie on that line
+        afterwards too, corner on corner, whatever was done to that piece last; its hem stays as far above the shell's."""
+        gone = {n for n, _ in self.F}
+        done = [ln for ln in dict.fromkeys(o for os_ in self.linings.values() for o in os_) if getattr(self.pcs[ln], "behind", None) and
+                (ln in gone or any(t in gone for t, os_ in self.linings.items() if ln in os_))]
+        for ln in done:
+            O, on, new = self.rim(ln), self.under(ln), self.X[ln] + self.moved(ln)
+            was = new.copy()
+            for i in O.corners:
+                end = next((h for h in on[i] if h[2] < 1.0), None)
+                if end is not None:                          # corner on corner; a facing's too, where it ends on the shell's shoulder
+                    new[i] = self.course(end[0], True)[0 if end[1] < 1.0 else -1]
+                elif self.name0 not in self.liner:           # as far from the shell's corner as before
+                    for t in [t for t, os_ in self.linings.items() if ln in os_ and t in self.rims]:
+                        j = [j for j in self.rims[t].corners if self.behind_corner(t, j, ln) == i]
+                        if j:
+                            new[i] = self.X[ln][i] + self.moved(t)[j[0]]
+                            break
+                    else:
+                        if "hem" in self.called(ln, i) and on[i]:
+                            new[i] = self.short_hem(on[i][0], self.X[ln][i])
+            self.lay_edges(ln, new, was)
+        for _ in range(2):
+            self.even_hems(done)
+
+    def short_hem(self, hit, p):
+        """The end of a lining's hem, at p on one of its shell's seams (hit, see under): as far above the shell's hem as before. One
+        far above it (trousers lined to below the knee) stays, unless the shell's hem was pulled up past it."""
+        key, s = hit[:2]
+        idx = self.rim(key[0]).spans[key[1]]
+        Q0, Q = self.course(key, False), self.course(key, True)
+        c0, c = arcs(Q0), arcs(Q)
+        at = foot(Q, c, p)[0]
+        for end in (0, 1):
+            if "hem" in self.called(key[0], idx[-1 if end else 0]):
+                room = c0[-1] - s if end else s
+                if room < BEHIND:
+                    at = c[-1] - room if end else room
+                else:
+                    at = min(at, c[-1] - LEAST) if end else max(at, LEAST)
+        return along(Q, c, at)[0]
+
+    def lay_edges(self, ln, new, was):
+        """The laid edges of a lining between where its corners are now (new, changed in place), then the others up to them."""
+        O, on = self.rim(ln), self.under(ln)
+        for k in range(len(O.spans)):
+            if not self.laid(ln, k):
+                continue
+            idx, ns = O.spans[k], self.called_edge(ln, k)
+            mine = [next(h for h in on[int(i)] if ns & h[3]) for i in idx]
+            marks = [i for i, v in enumerate(idx) if any(math.hypot(*(p - O.S[v])) < 0.6 for p, _, _ in self.pcs[ln].notches)]
+            a = 0
+            while a < len(idx) - 1:                           # stretch by stretch, each on one edge of one piece
+                key = mine[a + 1][0] if a + 1 < len(idx) - 1 else mine[a][0]
+                b = a + 1
+                while b < len(idx) - 1 and mine[b][0] == key:
+                    b += 1
+                Q0, Q = self.course(key, False), self.course(key, True)
+                c0, c = arcs(Q0), arcs(Q)
+                s = np.interp([foot(Q0, c0, self.X[ln][i])[0] for i in idx[a:b + 1]], c0, c)
+                to, lo, hi = s.copy(), 0.0, c[-1]
+                for end, i in ((0, idx[a]), (-1, idx[b])):
+                    if i in (idx[0], idx[-1]):                # its own corner is somewhere else on that line: what is near it makes room
+                        at = foot(Q, c, new[i])[0]
+                        if "hem" in self.called(ln, i):       # (a lining may be pulled out below the hem)
+                            if at < 1e-6:
+                                at = lo = min(0.0, float((new[i] - Q[0]) @ way(Q)))
+                            elif at > c[-1] - 1e-6:
+                                at = hi = c[-1] + max(0.0, -float((new[i] - Q[-1]) @ way(Q[::-1])))
+                        by = at - s[end]
+                        far = np.abs(s - s[end])
+                        near = [abs(s[q - a] - s[end]) - 2.0 for q in marks if a <= q <= b and abs(s[q - a] - s[end]) > 1.0]
+                        r = max(1.3 * abs(by) + 2.0, min([3.0 * abs(by) + 60.0, abs(s[-1] - s[0])] + near))
+                        if abs(by) > 1e-6:
+                            to = to + by * np.clip(1 - far / r, 0.0, 1.0)
+                new[idx[a:b + 1]] = along(Q, c, np.clip(to, lo, hi))
+                a = b
+        for k in range(len(O.spans)):
+            idx = O.spans[k]
+            if not self.laid(ln, k):
+                D = [new[idx[q]] - was[idx[q]] for q in (0, -1)]
+                if max(math.hypot(*d) for d in D) > 1e-6:
+                    c = arcs(O.S[idx])
+                    u = (c / max(c[-1], 1e-9))[:, None]
+                    new[idx] = was[idx] + D[0] * (1 - u) + D[1] * u
+        for k in range(len(O.spans)):
+            f = new[O.spans[k]] - self.X[ln][O.spans[k]]
+            if (ln, k) in self.F or np.abs(f).max() > 1e-6:
+                self.F[(ln, k)] = f
+
+    def even_hems(self, done):
+        """Two linings sewn to each other that end somewhere on their shells' seams (a lining to below the knee): the later one's
+        hem goes a hair up or down until the two seams are as long as each other."""
+        for n, ln in enumerate(done):
+            O = self.rim(ln)
+            for k in range(len(O.spans)):
+                if not self.laid(ln, k):
+                    continue
+                for edge in O.names[k]:
+                    for L in self.links.get((ln, edge), []):
+                        if L.same or L.cap or L.other not in done[:n] or k not in O.spans_of(O.run(edge, L.ka)):
+                            continue
+                        off = self.change(ln, edge, L.ka, L.a) - self.change(L.other, L.oedge, L.kb, L.b)
+                        for end in (0, 1):
+                            i = int(O.spans[k][-1 if end else 0])
+                            if 0.05 < abs(off) < 12.0 and "hem" in self.called(ln, i) and not any(h[2] < 1.0 for h in self.under(ln)[i]):
+                                new = self.X[ln] + self.moved(ln)
+                                was = new.copy()
+                                Q = new[O.spans[k]]
+                                new[i] = new[i] + way(Q[::-1] if end else Q) * off
+                                self.lay_edges(ln, new, was)
+                                off = 0.0
 
     def moved(self, name):
         out = np.zeros((len(self.X[name]), 2))

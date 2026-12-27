@@ -20,6 +20,7 @@ so the cutting layouts and the cut tables are generated from the same data.
 """
 import contextlib
 import math
+import re
 
 import numpy as np
 
@@ -202,6 +203,20 @@ def offset_outline(pts, sas):
     return out
 
 
+def to_fold(cut, seam, fold):
+    """A cut line without the points that an edge running into the fold at a slant leaves beyond the fold."""
+    for a, b in fold or ():
+        a, u = np.asarray(a, float), unit(np.asarray(b, float) - np.asarray(a, float))
+        off = lambda q: (np.asarray(q, float) - a) @ np.array([-u[1], u[0]])
+        d = off(seam)
+        if d.max() > 1.0 and d.min() < -1.0:                  # (cloth on both sides: not this piece's edge)
+            continue
+        e = off(cut) * (1.0 if d.max() > -d.min() else -1.0)
+        if e.min() < -0.5:
+            cut = [q for q, x in zip(cut, e) if x >= -0.05]
+    return cut
+
+
 def _square_tip(p, pb, pu, ca, cu, far):
     """The two corners of the cut line round a sharp tip p: both offset edges (ending at pb, starting at
     ca) run on to a cut square across the tip, `far` outside it."""
@@ -344,7 +359,7 @@ class Piece:
         self.buttons = []
         self.holes = []                 # buttonholes as (p0, p1)
         self.joins = {}                 # edge name -> "STEP n: sew to V1 BACK"
-        self.cutline = offset_outline(self.seam, self.sa)
+        self.cutline = to_fold(offset_outline(self.seam, self.sa), self.seam, self.fold)
 
     @classmethod
     def build(cls, garment, name, outline, close_sa, cuts, close_edge=None, **kw):
@@ -438,10 +453,10 @@ class Piece:
             self.grain = (fn(self.grain[0]), fn(self.grain[1]))
         if self.label_at is not None:
             self.label_at = fn(self.label_at)
-        self.cutline = offset_outline(self.seam, self.sa)
+        self.cutline = to_fold(offset_outline(self.seam, self.sa), self.seam, self.fold)
 
     def refresh(self):
-        self.cutline = offset_outline(self.seam, self.sa)
+        self.cutline = to_fold(offset_outline(self.seam, self.sa), self.seam, self.fold)
 
     def fingerprint(self):
         """12 hex digits that change when anything printed on the piece changes (cut and
@@ -552,6 +567,9 @@ def cut_text(cuts, short=False):
 
 # ------------------------------------------------------------------ garment container
 
+AN = re.compile(r"\b([Aa]) (?=[AEFHILMNORSX]\d)")      # "a" before a piece's number that is said with a vowel: an E4
+
+
 class Garment:
     """Pieces + seam checks + instructions for one garment. Pieces get IDs in the order
     they are added (prefix + number). Steps are numbered in order; a step's `sew` groups
@@ -633,6 +651,7 @@ class Garment:
         groups = [g for g in groups if g]
         show = [pc for pc in show if has(pc)]
         body = [body] if isinstance(body, str) else [t for t in body if t]
+        body = [AN.sub(r"\1n ", t) for t in body]
         for g in groups:
             for pc, e in g:
                 assert e in pc.edges, "%s has no edge %r (has %s)" % (pc.ref, e, pc.edge_names())

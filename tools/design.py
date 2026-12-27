@@ -132,6 +132,17 @@ OPTIONS = {
         ("chest_pocket", "Chest pocket", "bool", True, None),
     ],
 }
+# which lining (linings.py). "none" is how these garments are drafted; winter coat and sport coat always have one
+LINED_BODY = [("none", "No lining"), ("body", "Lined")]
+LINED_TOP = [("none", "No lining"), ("body", "Lined body"), ("full", "Lined body and sleeves")]
+LINED_LEGS = [("none", "No lining"), ("knee", "Lined to below the knee"), ("full", "Lined to the hem")]
+LINED_ALL = [("none", "No lining"), ("full", "Lined")]
+
+
+def _lining(kinds, key="lining", label="Lining"):
+    return (key, label, "choice", "none", kinds)
+
+
 _TROUSERS = [
     ("back_pockets", "Back pockets", "bool", True, None),
     ("belt_loops", "Belt loops", "bool", True, None),
@@ -144,7 +155,10 @@ _WORK_COAT = [
     ("closure", "Front closure", "choice", "zip", [("zip", "Separating zip"), ("buttons", "Snaps")]),
     ("buttons", "Snaps", "int", 7, (4, 10)),
     ("storm_flap", "Storm flap over the zip", "bool", True, None),
+    _lining(LINED_TOP),
 ]
+OPTIONS["vest"].append(_lining(LINED_BODY))
+OPTIONS["jacket"].append(_lining(LINED_TOP))
 OPTIONS.update({
     "tee": [
         ("sleeves", "Sleeves", "choice", "short", takes("tee", "sleeve")),
@@ -152,6 +166,7 @@ OPTIONS.update({
         # how far the knit stretches: 100 mm pulled comfortably across the width becomes
         # 100 + this many mm (35 = 35%); below 20 a knit is too firm for a pull-on T-shirt
         ("stretch", "Knit stretch (%)", "int", 35, (20, 100)),
+        _lining(LINED_TOP),
     ],
     "shirt": [
         ("collar", "Collar", "choice", "classic", takes("shirt", "collar")),
@@ -159,10 +174,11 @@ OPTIONS.update({
          [("long", "Long sleeves with cuffs"), ("short", "Short sleeves")]),
         ("buttons", "Front buttons (0 = automatic)", "int", 0, (0, 12)),
         ("chest_pocket", "Chest pocket", "bool", True, None),
+        _lining(LINED_TOP),
     ],
-    "pants": list(_TROUSERS),
-    "shorts": list(_TROUSERS),
-    "jeans": list(_JEANS),
+    "pants": list(_TROUSERS) + [_lining(LINED_LEGS)],
+    "shorts": list(_TROUSERS) + [_lining(LINED_ALL)],
+    "jeans": list(_JEANS) + [_lining(LINED_LEGS)],
     "sport_coat": [
         ("chest_pocket", "Chest welt pocket", "bool", True, None),
         ("flaps", "Flaps on the hip pockets", "bool", True, None),
@@ -179,6 +195,7 @@ OPTIONS.update({
         ("closure", "Front closure", "choice", "zip", [("zip", "Separating zip"), ("buttons", "Snaps")]),
         ("buttons", "Snaps", "int", 6, (4, 9)),
         ("pockets", "Welt pockets", "bool", True, None),
+        _lining(LINED_TOP),
     ],
     "work_coat": list(_WORK_COAT),
     "work_coat_hood": list(_WORK_COAT),
@@ -186,28 +203,34 @@ OPTIONS.update({
         ("sleeves", "Sleeves", "choice", "long", takes("pajamas", "sleeve")),
         ("buttons", "Buttons", "int", 5, (4, 7)),
         ("chest_pocket", "Chest pocket", "bool", True, None),
+        _lining(LINED_TOP, label="Lining of the top"),
+        _lining(LINED_LEGS, "pants_lining", "Lining of the pants"),
     ],
-    "skirt": [("pockets", "In-seam pockets", "bool", True, None)],
-    "blouse": [("sleeves", "Sleeves", "choice", "short", takes("blouse", "sleeve"))],
+    "skirt": [("pockets", "In-seam pockets", "bool", True, None), _lining(LINED_ALL)],
+    "blouse": [("sleeves", "Sleeves", "choice", "short", takes("blouse", "sleeve")), _lining(LINED_TOP)],
     "dress": [
         ("sleeves", "Sleeves", "choice", "short", takes("dress", "sleeve")),
         ("patch_pockets", "Patch pockets at the hip", "bool", False, None),
+        _lining(LINED_TOP),
     ],
-    "womens_pants": [("drawstring", "Drawstring (with the elastic)", "bool", True, None)],
+    "womens_pants": [("drawstring", "Drawstring (with the elastic)", "bool", True, None), _lining(LINED_LEGS)],
     "womens_shirt": [
         ("collar", "Collar", "choice", "classic", takes("womens_shirt", "collar")),
         ("sleeves", "Sleeves", "choice", "long_cuff", takes("womens_shirt", "sleeve")),
         ("buttons", "Front buttons (0 = automatic)", "int", 0, (0, 12)),
+        _lining(LINED_TOP),
     ],
     "sweatshirt": [
         ("sleeves", "Sleeves", "choice", "long_band", takes("sweatshirt", "sleeve")),
         ("pocket", "Kangaroo pocket", "bool", False, None),
         ("stretch", "Knit stretch (%)", "int", 25, (15, 100)),
+        _lining(LINED_TOP),
     ],
     "hoodie": [
         ("sleeves", "Sleeves", "choice", "long_band", takes("hoodie", "sleeve")),
         ("pocket", "Kangaroo pocket", "bool", True, None),
         ("stretch", "Knit stretch (%)", "int", 25, (15, 100)),
+        _lining(LINED_TOP),
     ],
 })
 _ZIP_OR_SNAPS = {"buttons": ("closure", "buttons"), "storm_flap": ("closure", "zip")}
@@ -1057,7 +1080,9 @@ def _sync_layers(G, table, user, layers):
 
 
 LINING_REACH = 30.0                       # mm: how far a lining seam may sit from the shell's
-LINING_ALIAS = {"facing seam": ("inner",)}  # the front lining is sewn to the facing's inner edge
+LINING_ALIAS = {"facing seam": ("inner", "outer edge"),   # the lining is sewn to the facing's inner edge (a dress: outer edge),
+                "band seam": ("facing edge",)}            # a shirt's lies under the edge of its folded button band
+FOLDED_OVER = {"facing seam", "band seam"}                # these two lie where a facing grown on to the front comes to lie
 
 
 def lining_twins(G):
@@ -1069,18 +1094,25 @@ def lining_twins(G):
     for pc in G.pieces:
         if pc.name.endswith(" LINING") and {c[0] for c in pc.cuts} == {"lining"}:
             base = pc.name[:-len(" LINING")]
-            tw = [n for n in (base, base + " FACING") if n in names]
+            tw = [n for n in getattr(pc, "twins", (base, base + " FACING")) if n in names]      # (linings.py says which)
             if tw:
                 out[pc.name] = tw
     return out
 
 
+def turned_over(L, q, move=False):
+    """Places on a front (or moves of them) as its grown-on facing folds them in: turned over at the line x = L.over. L: the
+    lining whose front edge lies there."""
+    return np.asarray(q, float) * [-1.0, 1.0] + ([0.0, 0.0] if move else [2.0 * L.over, 0.0])
+
+
 def _lining_match(L, lo, twins):
     """For every vertex of lining L (drafted points lo): (twin name, segment j, t) of the
     nearest point of a twin's seam on an edge of the same name (LINING_ALIAS), within
-    LINING_REACH, or None. twins: [(name, piece, drafted points)]."""
+    LINING_REACH (L.reach), or None. twins: [(name, piece, drafted points)]."""
     out = []
     n = len(lo)
+    reach = getattr(L, "reach", LINING_REACH)
     for i in range(n):
         want = set()
         for e in (L.edges[i - 1], L.edges[i]):
@@ -1098,20 +1130,21 @@ def _lining_match(L, lo, twins):
             t = np.clip(((lo[i] - A) * AB).sum(axis=1) / np.maximum((AB * AB).sum(axis=1), 1e-12), 0.0, 1.0)
             d = np.hypot(*(A + AB * t[:, None] - lo[i]).T)
             k = int(np.argmin(d))
-            if d[k] <= LINING_REACH and (best is None or d[k] < best[0]):
+            if d[k] <= reach and (best is None or d[k] < best[0]):
                 best = (float(d[k]), tn, js[k], float(t[k]))
         out.append(None if best is None else best[1:])
     return out
 
 
 def facing_twins(G):
-    """[(facing, shell)]: "<X> FACING" and "<X> NECK FACING" are drafted on <X>'s outline."""
+    """[(facing, shell)]: "<X> FACING" and "<X> NECK FACING" are drafted on <X>'s outline (a set's on "TOP <X>")."""
     names = {pc.name for pc in G.pieces}
     out = []
     for n in names:
         for suffix in (" NECK FACING", " FACING"):
-            if n.endswith(suffix) and n[:-len(suffix)] in names:
-                out.append((n, n[:-len(suffix)]))
+            shell = next((x for x in (n[:-len(suffix)], "TOP " + n[:-len(suffix)]) if x in names), None)
+            if n.endswith(suffix) and shell:
+                out.append((n, shell))
                 break
     return sorted(out)
 
@@ -1231,6 +1264,19 @@ def _sync_linings(G, table, user):
                 table[t] = [np.array(names[t].seam), np.zeros((len(names[t].seam), 2))]
             twins.append((t, names[t], table[t][0]))
         across = {}
+        if getattr(L, "over", None) is not None:                 # its front edge: the edge of the facing that is folded in
+            t = tws[0]
+            S, so, sd_ = names[t], table[t][0], table[t][1]
+            js = [j for j in range(len(so)) if S.edges[j] == "facing edge"]
+            to = turned_over(L, so)
+            for i in range(len(lo)):
+                if js and {L.edges[i - 1], L.edges[i]} & FOLDED_OVER:
+                    A, B = to[js], to[[(j + 1) % len(to) for j in js]]
+                    AB = B - A
+                    u = np.clip(((lo[i] - A) * AB).sum(axis=1) / np.maximum((AB * AB).sum(axis=1), 1e-12), 0.0, 1.0)
+                    k = int(np.argmin(np.hypot(*(A + AB * u[:, None] - lo[i]).T)))
+                    j = js[k]
+                    ld[i] = turned_over(L, (1 - u[k]) * sd_[j] + u[k] * sd_[(j + 1) % len(sd_)], True)
         for i, hit in enumerate(_lining_match(L, lo, twins)):
             if hit is None:
                 continue
@@ -2237,6 +2283,8 @@ def apply_edits(G, edits, link=True):
                 notes.append("%s on %s is now %.0f mm from the stitching line: keep it at least %.0f mm "
                              "inside." % (what, pc.ref, c1, MARK_CLEAR))
     notes += pockets.bags_out(G)
+    import linings
+    notes += linings.hanging_out(G)
     for name, was in drawn.items():
         _drop_outside(names[name], groups.get(name, []), was)
     after = {(pc.name, e): pc.edge_len(e) for pc in G.pieces for e in pc.edge_names()}

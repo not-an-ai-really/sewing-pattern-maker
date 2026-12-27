@@ -837,7 +837,8 @@ def add_adjust_lines(G):
     # bodies: pieces with an armhole, a hem and a side (or panel) seam; distances from the
     # bottom of that seam
     seam_of = lambda pc: next((e for e in ("side", "panel seam", "back seam") if e in pc.edges), None)
-    body = [pc for pc in G.pieces if "armhole" in pc.edges and "hem" in pc.edges and seam_of(pc)]
+    behind = lambda pc: getattr(pc, "behind", None)              # (linings.py: its shell piece has the say)
+    body = [pc for pc in G.pieces if "armhole" in pc.edges and "hem" in pc.edges and seam_of(pc) and not behind(pc)]
     if body:
         ref = body[0]
         side_bot, side_top = _run_y(ref, seam_of(ref), "max"), _run_y(ref, seam_of(ref), "min")
@@ -858,7 +859,7 @@ def add_adjust_lines(G):
     upper = dict(got)
     got.clear()
     sk = [pc for pc in G.pieces if "hem" in pc.edges and "side" in pc.edges and "inseam" not in pc.edges
-          and "cap" not in pc.edges]
+          and "cap" not in pc.edges and not behind(pc)]
     # the waist: notch A on a bodice; a skirt's side seam starts there (a lining without the
     # notch follows its shell piece below)
     waist_of = lambda pc: next((p_[1] for p_, l_, _ in pc.notches if l_ == "A"),
@@ -868,7 +869,7 @@ def add_adjust_lines(G):
         L = min(_run_y(pc, "side", "max") - waist_of(pc) for pc in sk)
         sk += [pc for pc in G.pieces if pc not in sk and "hem" in pc.edges and any(
             pc.name.startswith(b.name + " ") and pc.name.endswith(("FACING", "LINING")) for b in sk)]
-        base_of = {pc.name: _run_y(pc, "side", "max") for pc in sk if "side" in pc.edges}
+        base_of = {pc.name: _run_y(pc, "side", "max") for pc in sk if "side" in pc.edges and not behind(pc)}
         for pc in sk:
             if pc.name not in base_of:
                 base_of[pc.name] = base_of[next(b for b in sk if pc.name.startswith(b.name + " ")).name]
@@ -877,18 +878,24 @@ def add_adjust_lines(G):
     got.clear()
     got.update(upper)
     # legs: pieces with an inseam; distances from the hem end of the inseam
-    legs = [pc for pc in G.pieces if "inseam" in pc.edges]
+    legs = [pc for pc in G.pieces if "inseam" in pc.edges and not behind(pc)]
     if legs:
         L = min(_run_y(pc, "inseam", "max") - _run_y(pc, "inseam", "min") for pc in legs)
         if L > 250:
             place(legs, legs[0], 0.15 * L, 0.45 * L, lambda pc: _run_y(pc, "inseam", "max"))
     # sleeves: pieces with a cap; distances from the bottom of the piece
-    sl = [pc for pc in G.pieces if "cap" in pc.edges and "hem" in pc.edges]
+    sl = [pc for pc in G.pieces if "cap" in pc.edges and "hem" in pc.edges and not behind(pc)]
     if sl:
         bottom = lambda pc: pc.bbox[3]
         span = min(bottom(pc) - _run_y(pc, "cap", "max") for pc in sl)
         if span > 200:
             place(sl, sl[0], 0.55 * span, 0.85 * span, bottom)
+    for pc in G.pieces:
+        y = got.get(behind(pc))
+        if y is not None and pc.name not in got and _draw_adjust(pc, y):
+            got[pc.name] = y
+            if pc.label_at is not None and abs(pc.label_at[1] - y) < 80:          # (its words would lie on the line)
+                pc.label_at = np.array([pc.label_at[0], y - 80.0])
     G.adjust_lines = got
     return got
 

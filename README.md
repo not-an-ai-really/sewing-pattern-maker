@@ -90,8 +90,8 @@ or constant, rebuild. Do not cut from a failing build.
 | `jeans` | Jeans | 13 | five-pocket: scoop and coin pockets, back yoke, patch back pockets, flat-felled seams |
 | `shorts` | Shorts | 13 | the trouser draft cut at a 9″ inseam |
 | `vest` | Zip vest | 8 | stand collar, flapped patch pockets |
-| `summer_jacket` | Summer jacket | 9 | unlined coach jacket: collar, zip, welt pockets, drawcord hem |
-| `jacket` | Chore jacket | 8 | unlined, buttons, patch pockets |
+| `summer_jacket` | Summer jacket | 9 | coach jacket: collar, zip, welt pockets, drawcord hem; a lining if you want one |
+| `jacket` | Chore jacket | 8 | buttons, patch pockets; a lining if you want one |
 | `work_coat` | Work coat | 10 | Dickies style: zip + snapped storm flap, corduroy collar, 4 pockets |
 | `work_coat_hood` | Work coat, hooded | 10 | the same with a drawcord hood instead of the collar |
 | `winter_coat` | Winter coat | 13 | hip length, hood, zip + storm flap, fully lined |
@@ -185,6 +185,15 @@ on the person's body.
   | Blouse | short / three-quarter / long sleeves, long with buttoned cuffs or a band |
   | Dress | short / three-quarter / long sleeves, long with buttoned cuffs or a band; add hip patch pockets |
   | Pull-on pants | drawstring |
+  | **Lining:** jackets, work coats, shirts, blouse, dress, pajama top, T-shirt, sweatshirt, hoodie | none / the body / body and sleeves (vest: the body) |
+  | **Lining:** trousers, jeans, pull-on pants, pajama pants | none / to below the knee / to the hem (skirt, shorts: all of it) |
+- **Linings** (`tools/linings.py`): none in the standard patterns, but for the two coats that have always had one. Chosen in the panel, a
+  lining is cut from the garment's own pieces: to the facings, with room for the arms at the centre back, shorter at the
+  hem, under a shirt's button band, inside a yoke, round a pocket's corner. It brings its seam allowances on the facings, its
+  steps, its cloth on the shopping list and in the layouts, and match letters. A knit top gets a knit lining, sewn as one with it or as
+  an inner garment. An edge pulled on the garment takes the lining along, one pulled on the lining the garment. A lining's own hem can be pulled
+  by itself; one that comes out below the garment's is said. The patterns have room for a thin lining: choose the relaxed
+  fit for a quilted or fleece one. In 3D it is not shown.
 - **Outlines** (every garment): a pull moves a whole edge or a corner in 1 mm steps (Alt: free; arrow keys nudge).
   With *Only a part of it* it adds a point to the stitching line; *Reach* sets how much of the seam follows,
   so a pulled point makes a fair curve. A PLACE ON FOLD edge stays straight, and what lies on it only slides along the
@@ -501,6 +510,7 @@ tools/live.py              the process that drapes it while it is edited
 tools/trim3d.py            pockets, buttons and zips as they show on the cloth
 tools/parts.py             pockets, buttons and zips put on by hand: where they fit, their pieces and steps
 tools/pockets.py           the pockets and buttons a garment comes with, in another size or turned: their pieces, words and checks
+tools/linings.py           linings for the garments that are drafted without one, cut from their own pieces
 tools/stress.py            random design work on every garment (a long round: stress.py work / drape / print / seams / edges SEED)
 tools/assemble3d.py        every piece of fabric as cut, and the graph of what is sewn to what
 tools/body3d.py            the dress form from the measurements
@@ -557,6 +567,14 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-26** — **linings** for eighteen garments: jackets, work coats, vest, shirts, blouse, dress, skirt, trousers, shorts, jeans, pull-on
+  pants, pajamas, T-shirt, sweatshirt and hoodie. In the design window: *Lining*, the body only or the sleeves too, trousers to below the knee or
+  to the hem. The lining's pieces, steps, cloth and layouts come with it, and a pulled edge takes it along. Without the choice every pattern is as before
+  but one. **The pajama top's front**: the facing grown on to it was cut off straight and stopped short of the shoulder, so part of
+  the front neckline had none. It is now the front turned over at its edge, 40 mm wide at the shoulder where it meets the back neck facing. If you have
+  printed the pajamas, print this piece (TOP FRONT) again. Words put right: the **winter coat**'s front facing is laid over the lining's
+  seam and edgestitched down (the step said to sew the two right sides together, and the facing has no allowance there); the
+  **work coats**' armhole seams are pressed toward the body and topstitched there.
 - **2026-12-26** — **pockets and buttons in any size and at any angle**, on the flat pieces and on the body: corners to pull, a
   knob to turn, numbers in the panel. That holds for those you drag on and for those a garment comes with, whose pieces, flap, words, steps
   and shopping list change with them. A hem pulled up past the bag of a pocket is said. All standard patterns are the same but one:

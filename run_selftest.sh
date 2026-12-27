@@ -39,6 +39,7 @@ step "a person's file: several windows saving in turn, the versions kept from be
 step "whole edges and corners: what is sewn to them goes along" "$PY" tools/edges.py --selftest
 step "finished measurements that follow the pulled edges" "$PY" tools/finished.py --selftest
 step "the garments' own pockets and buttons, larger, smaller and turned" "$PY" tools/pockets.py --selftest
+step "linings: every garment that can have one, and its edges pulled" "$PY" tools/linings.py --selftest
 step "app helpers: output options, fit merge, preview, projector geometry, start page" "$PY" tools/p2_selftest.py
 step "design options + outline edits" "$PY" tools/design.py
 step "the designer's editing model" "$PY" tools/designer.py --selftest

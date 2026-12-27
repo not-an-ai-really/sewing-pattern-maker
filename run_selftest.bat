@@ -16,6 +16,7 @@ rem   9b. people: several windows saving one person's file, the versions kept fr
 rem   9c. edges: whole edges and corners pulled out and in on six garments: what is sewn to them goes along
 rem   9d. finished: the finished measurements follow a pulled hem or side seam
 rem   9e. pockets: the garments' own pockets and buttons in other sizes and turned: pieces, words, body and sketch
+rem   9f. linings: every lining of every garment on five bodies: seams, steps, the shell as without; pulled edges take it along
 rem  10. design: every option combination of every garment drafts, outline edits, linked seams,
 rem      the editor's model (no window), the front/back garment sketch
 cd /d "%~dp0"
@@ -69,6 +70,8 @@ echo === finished measurements that follow the pulled edges ===
 python tools\finished.py --selftest || goto fail
 echo === the garments' own pockets and buttons, larger, smaller and turned ===
 python tools\pockets.py --selftest || goto fail
+echo === linings: every garment that can have one, and its edges pulled ===
+python tools\linings.py --selftest || goto fail
 echo === app helpers: output options, fit merge, preview, projector geometry, start page ===
 python tools\p2_selftest.py || goto fail
 echo === design options + outline edits, and the designer's editing model ===
