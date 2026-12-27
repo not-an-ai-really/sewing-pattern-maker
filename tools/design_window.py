@@ -25,7 +25,9 @@ import numpy as np
 
 import design
 import designer
+import fit
 import parts
+import people
 import preview
 from designer import ALT, DARK, DASH, DEFAULT_REACH, LIGHT, MAC, PICK_PX, UIF
 
@@ -381,6 +383,15 @@ class Body(Part):
         if c is None or c.key != self.M.key or not any(p["name"] == name for p in c.panels):
             return None
         return self.pane.colour_of(name)
+
+    def new_person(self):
+        """Other measurements: another body, and the garment is sewn anew on it."""
+        if self.worker is not None:
+            import live
+            self.worker.close()
+            self.worker, self.asked = live.Worker(self.M.m), None
+            self.pane.clear()
+            self.pane.say("Getting the body ready…")
 
     # ---- the drape
     def ask(self):
@@ -1073,8 +1084,7 @@ class Panel(Part):
             if ans is None:
                 self.gbox.set(w.titles[M.key])
                 return
-            if ans:
-                w.save()
+            w.save() if ans else w.forget()
         M.load(new)
         w.all_new()
 
@@ -1334,7 +1344,8 @@ class DesignWindow:
         from garments import BUILDERS
         self.tk, self.ttk, self.messagebox, self.simpledialog = tk, ttk, messagebox, simpledialog
         self.C, self.dark, self.scale, self.S = DARK if dark else LIGHT, dark, scale, lambda px: int(px * scale)
-        self.path, self.on_saved, self.write, self.prefs = path, on_saved, save or designer.write_json, prefs if prefs is not None else {}
+        self.path, self.on_saved, self.prefs = path, on_saved, prefs if prefs is not None else {}
+        self.write = save or (lambda path_, raw_, garment: people.update(path_, "design", raw_, garment))
         self.on_closed = on_closed
         C, S = self.C, self.S
         raw, m = W.load_measurements(path)
@@ -1615,9 +1626,32 @@ class DesignWindow:
             self.panel.build_options()
             self.update()
 
+    def take_over(self, data):
+        """The person's file was changed by another window: go on with the new data. What is not saved here
+        stays as it is."""
+        if self.M.take_over(data, fit.numeric(data)):
+            self.body.new_person()
+        self.panel.build_options()
+        self.update()
+
+    def forget(self):
+        """The changes shown are not wanted: the person's data is what the file holds."""
+        try:
+            self.M.raw = people.read(self.path)
+        except (OSError, ValueError):
+            pass
+
+    def show_garment(self, key):
+        """Another garment, as if it was chosen in the list."""
+        if key in self.titles and key != self.M.key:
+            self.panel.gbox.set(self.titles[key])
+            self.panel.on_garment()
+
     def save(self, *_):
         self.M.commit()
-        self.write(self.path, self.M.raw)
+        data = self.write(self.path, self.M.raw, self.M.key)      # (only this garment's design: people.py)
+        if data is not None:
+            self.M.take_over(data, fit.numeric(data))
         self.update()
         self.status("Saved. The next 'Make my patterns' uses this design.")
         if self.on_saved:
@@ -1711,7 +1745,8 @@ class DesignWindow:
 
 def open_designer(parent, path, key="vest", **kw):
     """The design window (a Toplevel of `parent`). path: the person's JSON file. garments: [(key, title)]
-    offered in the garment list. save(path, data) replaces the default atomic JSON write. prefs: a dict
+    offered in the garment list. save(path, data, garment) replaces people.update: it saves that garment's
+    design and returns the person's data as it is now (or None). prefs: a dict
     that keeps what the window remembers (its divider, which view). Returns the window; win.model is the
     Model, win.window the DesignWindow."""
     return DesignWindow(parent, path, key, **kw).win

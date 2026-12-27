@@ -12,6 +12,7 @@ rem      the AAMA / ASTM pattern DXF of three garments read back: layers, notche
 rem   7b. provenance: every bundled library's licence text, the 3D sources log
 rem   8. safe output: index fit/adjust, shared measurement gate, JPG frames, import order
 rem   9. app helpers: output options, fit merge/clamp, preview, projector geometry, start page
+rem   9b. people: several windows saving one person's file, the versions kept from before
 rem  10. design: every option combination of every garment drafts, outline edits, linked seams,
 rem      the editor's model (no window), the front/back garment sketch
 cd /d "%~dp0"
@@ -57,6 +58,8 @@ echo === random design work on every garment ===
 python tools\stress.py --selftest || goto fail
 echo === safe output: index fit/adjust, measurement gate, JPG frames, import order ===
 python tools\safe_output_selftest.py || goto fail
+echo === a person's file: several windows saving in turn, the versions kept from before ===
+python tools\people.py --selftest || goto fail
 echo === app helpers: output options, fit merge, preview, projector geometry, start page ===
 python tools\p2_selftest.py || goto fail
 echo === design options + outline edits, and the designer's editing model ===

@@ -15,7 +15,9 @@ Items 25-28 were added 2026-11-28 (PDF patterns on the projector, shrinkage and 
 fabrics, four more garments, steps for the machine you have). Item 29 (a 3D fit preview,
 2026-12-12) has its own file, `IMPROVEMENTS_3D.md`. Items 30-32 were added 2026-12-25: the
 design screen with the flat pieces and the garment on the body side by side, moving seams on
-either, and pockets, buttons and zips by drag and drop.
+either, and pockets, buttons and zips by drag and drop. Items 33-45 were added 2026-12-26 after a
+review of the whole app. Items 46-51 are what the user asked for on 2026-12-26: whole edges, scaling and turning,
+linings, more drag and drop in both views, a whole outfit from body measurements alone, muslins for ten yards.
 
 A note that applies to all of them: **the vest has been sewn and worked (2026-11-28); the rest
 of the wardrobe has not been sewn yet.** Whatever the next garment teaches (ease, step order,
@@ -32,11 +34,26 @@ details in 3D: darts, waistbands, collars, lapels, hoods, cuffs, storm flaps, be
 block and of the 3D view, and it outranks everything below. What it teaches (ease, neckline, shoulder) carries over to
 every garment built on the block.
 
-What is left, none of it urgent:
+**In hand since 2026-12-26, asked for by the user: items 46-51** (at the end of this file), in that order. Ten yards of muslin are
+on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is corrected.
+
+From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested:
 
 | | What | Item | Size |
 |---|---|---|---|
-| a | Facings, linings and pockets as cloth in 3D (they are named beside the view) | 3D-13 g | large, little to see |
+| 2 | Turned-up hems are too narrow on tapered sleeves and legs, up to 30 mm on the coats; changes cut lines | 34 | medium |
+| 3 | Unit changes alter measurements and drop "estimated" marks; sample numbers are not marked | 36 | small |
+| 4 | Keep the computer awake while projecting, check the scale without leaving the viewer, centimetres | 39 | small |
+| 5 | Cut lines that turn back on themselves (pocket bags, trouser fronts, sport coat) | 38 | small |
+| 6 | Thigh and crotch length as optional measurements | 37 | medium |
+| 7 | Unisex tops too small for the hips of a pear shape, with no warning (the user's own body is fine) | 35 | medium |
+| 8 | Fractions in every field, inches in the sewing steps | 40 | medium |
+| 9 | What was sewn and how it fitted, leading to the corrections | 44 | large |
+| 10 | Ask only for the measurements a garment needs | 41 | medium |
+| 11 | Rename, copy, remove, export people; the real Documents folder | 42 | medium |
+| 12 | Words clear of grain arrows and placements | 43 | medium |
+| 13 | Help and README up to date, form numbers, knee, pocket, build speed | 45 | small each |
+| 14 | Facings, linings and pockets as cloth in 3D (they are named beside the view) | 3D-13 g | large, little to see |
 
 **Decided by the user and done 2026-12-26:** the women's fitting bodice's side seam runs straight to the hem; the sport coat's
 side panel and its lining have the full 15 mm at the sharp tip (`drafting._square_tip`, which holds for tips that a pull
@@ -651,7 +668,8 @@ shows none of them; the fit ranges read in inches in inch mode.
 `out/xxl wardrob/` was untracked, not deleted); `wardrobe.py` takes its ruler helpers from the
 new `tools/rulers.py`, so `pattern_tool.py` stays only for its own selftest and is not in the
 .exe; the viewer exists once (item 13); the .exe builds (47.6 MB), runs a tool and opens its
-window. Still to do: splitting `app.gui()` into page classes.
+window. Still to do: splitting `app.gui()` into page classes. (2026-12-26: it is 2,900 lines by now, and
+item 33 is a fault of the kind this invites: pages sharing one dict of the person's data. Correct 33 first, on its own.)
 
 **Missing.**
 - `app.py`: `gui()` is one 1,500-line function of closures (406-1933), so `p2_selftest`
@@ -1036,3 +1054,305 @@ seam checks passing, its piece, step and notions there, or is refused with the r
 body and one on the board at the same place give the same part within 1 mm. Added and dragged off
 again, the pattern is the standard one (hash). A design file from before opens and builds the same.
 Zip lengths are ones in the shops. The UI test drags a pocket from the tray onto the T-shirt in both views.
+
+# Added 2026-12-26: a review of the whole app
+
+The suite passes (29 tests, 0 failed), so none of what follows is caught by a test. Everything under **Missing** was seen
+happening: the real window driven in a throwaway Documents folder, the 23 garments drafted for the user's body, the reference
+body and the sample woman, and the pieces, the booklet and the PDF looked at.
+
+## 33. A saved design must not be lost (do this first)
+
+**Done 2026-12-26** (`people.py`: `update` changes only what the caller owns, in the file as it is now). The pages, the comparison and
+the design window all save through it, and an open design window goes on with what the others save (a new body too), keeping its own
+unsaved work. One design window a person. Asked before another person is shown or the window closes; what is typed on the Fit page counts
+at Make as well. The last 20 versions are under "Earlier versions..." on the left. Found on the way and corrected: changing the units and
+back altered lengths that are no round eighth of an inch. The window test does all of it with the real buttons.
+
+**Missing.** Each window keeps its own copy of the person's file from when it was opened, and saves all of it.
+- Save a design in the design window, then press *Make my patterns* (or *Preview*, *See in 3D*, *Save measurements*, *Save fit*):
+  the main window writes its older copy first, and the design is gone from the file. The standard pattern is made, without a
+  word. Driven for a vest with buttons: `"design"` in the file after Save, not there after the save that Make starts with.
+  Choosing the person again, or starting the app again, before Make avoids it.
+- The other way round: a chest typed and saved while the design window is open (1117.6 mm) is put back to the old one (1020 mm)
+  by the next Save in the design window.
+- Numbers typed but not saved are dropped without a question when another person is chosen; the main window has no close
+  handler either, so closing it drops them, and an unsaved design with them.
+- `people\<name>.json` is replaced at every save and no earlier copy is kept.
+
+**Where.** `app.gui`: `current["data"]`, `read_form`, `do_save`, `save_fit`, `on_person`, `open_design` (its `on_saved` only
+repaints the cards); `design_window.Window.save` (writes `M.raw`); `app.save_person`.
+
+**Direction.** One function changes a person's file: read it fresh, change only what the caller owns, write it. The Measurements
+page owns the measurements, `_second`, `_block`, `figure`, `_estimated` and `_size`; the Fit page `fit` and `adjust`; the design
+window `design[garment]` and `adjust_garment[garment]`; the Make page `pattern`, `machine` and `_checks`. After any save the other
+windows take over the new data. Ask "Save / Don't save / Cancel" when a person is changed or the window closed with something unsaved.
+Keep the last 20 versions of each file in `people\.history`, with "Go back to an earlier version..." in the app.
+
+**Done when.** `ui_selftest` saves a design, makes the garment and finds the design in the file and in the pieces; saves a
+measurement with the design window open and finds both after a design Save; changes person with a typed number and is asked.
+
+## 34. Hems that are as wide as the place they are turned up to
+
+**Missing.** The cut line runs straight on past the hem line (`drafting.offset_outline`), so on a sleeve or leg that gets
+narrower toward the hem the allowance is narrower still, while the garment it is folded up against is wider. On the user's body
+this touches 28 pieces (linings and muslins included), and the raw edge of one piece is too short by:
+
+| Piece | Hem | Too narrow by |
+|---|---|---|
+| winter coat sleeve | 40 mm | 30 mm of 375 |
+| work coat sleeve (canvas) | 40 mm | 29 mm of 365 |
+| chore jacket sleeve | 40 mm | 28 mm of 354 |
+| shorts, front + back | 30 mm | 35 mm of 748 |
+| trousers, front + back | 50 mm | 27 mm of 523 |
+| T-shirt, blouse, pajama sleeve | 25 mm | 18-19 mm |
+| blouse sleeve, sample woman | 25 mm | 37 mm of 416 |
+
+A knit stretches that far. Canvas, denim and poplin do not: the hem puckers or the seam has to be opened.
+
+**Where.** `drafting.offset_outline` / `Piece.refresh`; the hem edges of `one_piece_sleeve`, `two_piece_sleeve`,
+`trouser_draft`, `coats.pull_on_pants`, `muslin.py`.
+
+**Direction.** Beyond the hem line the cut line of the two neighbouring edges is mirrored about the hem line (what a commercial
+pattern does: fold the hem up, cut the side, unfold). Only for turned-up hems of 15 mm and more on a straight hem line; rib bands,
+narrow curved hems and vents stay. The stitching line does not change, so seams, checks and 3D stay as they are; layouts, the ruler
+table and the DXF follow the cut line. **It changes the cut line of printed pieces**, so name them in the change log.
+
+**Done when.** For every such hem in the sweep, the piece at the raw edge is within 2 mm of its width where that edge lands, and the
+stitching lines are the same to the last point as before (hashes).
+
+## 35. Unisex tops that go over the hips
+
+**Missing.** `drafting.body_block` uses the chest and the waist and never the hips. On the user's body every top has at
+least 89 mm to spare at the hips. On a pear shape (`fit.woman(900, 1650, "pear")`: bust 900, hips 1125 mm; the second number
+is for bust 1030) the finished garment is smaller than the hips: T-shirt by 98 / 131 mm, sweatshirt and hoodie by 65 / 98, shirt by 35 / 68
+with its pleat let out, chore jacket by 25 / 58, sport coat by 137 / 170, vest by 93 / 126. Nothing warns: no check, no note, and
+the hip band on the sketch is only for the women's garments. The T-shirt, sweatshirt and hoodie have no women's version, so this
+is what a woman gets.
+
+**Where.** `drafting.body_block` (`belly`, `side_x` do this for the waist); `GARMENT_BLOCK`; `preview.ease_bands`; `sweep.py`.
+
+**Direction.** A smallest hip ease per garment (say 20 mm for knits, 60 to 80 for wovens and jackets) at the hip line, or at the
+hem when the garment ends above it. Where the chest and waist do not give it, the side seams flare from the waist down, as for a
+belly. Everyone who has the room now keeps the pattern they have. Show the hip band on every top that reaches the hips, and
+list the finished hip.
+
+**Done when.** The sweep's pear shapes have the smallest hip ease in every top, checked in each build; the three sample files' patterns
+are unchanged (hashes).
+
+## 36. Know which measurements are real
+
+**Missing.**
+- *Changing the units changes the numbers.* Inches are shown to the nearest eighth, and pressing *Centimetres* converts what is
+  shown, not what is stored. After Save, values have moved by up to 2 mm, so the stamp code changes and prints count as out of
+  date. For a person started from a standard size the moved values also lose their "estimated" mark: of 13 estimates 7 are left for
+  a men's L, 1 for an XXL. The cover then trusts numbers nobody measured.
+- *The sample people's numbers are not marked at all.* Someone who types over some of the Sample man's numbers cannot see which are
+  still the sample's. In the user's own file the shoulder width (460.0 mm) is still exactly the sample's, and the arm
+  length (640.1) is within 0.1 mm of it.
+
+**Where.** `app.gui`: `on_unit`, `read_form`; `app.update_estimated`; `models/*_sample.json`, `app.sample_person`, `seed_people`.
+
+**Direction.** Keep each field's exact mm beside its text; a unit change only shows it differently, and only typing changes it. Give the
+sample files `"_estimated"` for every measurement. For files that exist already, count a value equal to the stock sample's as
+"still the sample's?" (amber, a question), not as an error.
+
+**Done when.** Any number of unit changes and a Save leave the file as it was; a new person made from the sample shows
+every untouched number in amber and on the cover.
+
+## 37. Thigh and crotch length, for trousers that fit
+
+**Missing.** Trousers are drafted from the seat, the rise and the waist. The crotch depth is worked out from a survey in which people
+of one seat differ by 34 mm either way, and the thigh is not measured at all, although it decides whether jeans go on. Both take
+one minute with a tape.
+
+**Where.** `fit.OPTIONAL`, `RANGES`, `RATIOS`; `app.FIELDS` / `SECTIONS`; `make_assets.DIAGRAMS`; `drafting.crotch_room`;
+`garments.trouser_draft`; `coats.pull_on_pants`; `preview.ease_bands`.
+
+**Direction.** Two optional measurements. *Crotch length*: from the front of the waist through the legs to the back, at the height
+the trousers are worn. When given, the front and back crotch seams are drafted to it (plus ease) instead of to the survey. *Thigh*: round
+the fullest part, just below the crotch; a smallest thigh ease per garment, the inseam and side seam moved out where it is missing, and a
+thigh band on the sketch. Left empty, everything stays as it is.
+
+**Done when.** A crotch length 30 mm over the survey's gives a crotch seam 30 mm longer (within 2), shared between front and back; a
+thigh of 680 mm gives jeans at least the smallest thigh ease; without them every pattern is the same (hashes).
+
+## 38. Cut lines that do not turn back on themselves
+
+**Missing.** Where the allowance changes at a shallow corner, the cut line runs past the corner and comes back over itself for
+1 to 11 mm: the front of the trousers and shorts below the pocket opening (15 mm allowance to 10), both pocket bags of trousers, jeans and
+shorts, the sport coat's front and facing at the neck, and on some bodies its sleeves at the vent. On paper it is a thicker line.
+In the SVG / DXF / AAMA files it is a loop, which a cutting machine follows and pattern CAD may refuse, and the
+booklet's ruler table lists points out of order: "(11, 296) (9, 285) (23, 332)".
+
+**Where.** `drafting.offset_outline` (the mitre between two different allowances); the ruler points in `wardrobe._curved_outline`.
+
+**Direction.** After offsetting, take out points where the line turns by more than 150 degrees within 15 mm, and cut off loops at
+their crossing. Then a check on every piece of every build.
+
+**Done when.** No cut line in the sweep crosses itself or turns back, stitching lines unchanged, no allowance under its drafted
+width by more than 0.5 mm.
+
+## 39. A steadier projector session
+
+**Missing.**
+- Nothing keeps the computer awake. Tracing and cutting take many minutes without a key press, and Windows then switches the
+  screens off or locks: the light goes out over half-traced fabric.
+- A knocked projector goes unseen. The README says to put the gauge up again, which means leaving the viewer.
+- Picture width, tape lengths and corners are in inches only, also for someone who works in centimetres.
+
+**Where.** `keystone.Viewer`, `LiveModel.render`; the Projector page.
+
+**Direction.** While the viewer is open, `SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)`, undone on
+closing (`caffeinate` on a Mac). A key, **G**, lays the gauge over the piece: a 100 mm / 4 in square and the four corner
+marks, to compare with tape stuck on the floor when calibrating. The page's fields in the unit chosen for the app.
+
+**Done when.** The request is made on opening and dropped on closing, also after an error (tested with a stand-in); G shows a square
+that measures 100 mm through a tilted calibration and hides it again at the same place; a width typed in cm gives the same frames as in inches.
+
+## 40. One unit, and fractions everywhere
+
+**Missing.** "1 3/8" is accepted on the Measurements page only. The Fit page shows its ranges as "-3 1/8..+5 7/8 in" and refuses "1 3/8";
+so do the Compare window, the finished measurement in Preview, the height of a new person and the projector's lengths. The
+design window is in mm only. The booklet gives finished measurements in both units, but every sewing step in mm ("at 15 mm", "fold the top
+30 mm"), while a machine sold with inches has its seam guide in eighths.
+
+**Where.** `app.parse_length` / `format_length` (they do it right already); the `float(...)` calls in `app.gui` and
+`design_window.py`; `wardrobe.write_booklet`, the steps' texts.
+
+**Direction.** Every length goes through `parse_length`, with minus signs allowed for the corrections. The unit is passed to the build. The
+booklet writes mm in the steps as "15 mm (5/8 in)" for someone who uses inches, by one rule over the text when it is written, as
+`set_seam_allowance` does, so no builder changes.
+
+**Done when.** "1 3/8" and "-1/2" are accepted in every length field; with inches chosen, no step has a length in mm without its inches.
+
+## 41. Ask only for the measurements a garment needs
+
+**Missing.** Save refuses until all 13 measurements are filled in, and Make saves first. Tried on the sample woman, each measurement
+changed by 25 mm: the skirt's pattern depends on one of the 13 (the hips, and on the skirt length), the pull-on pants on 3, trousers on 4,
+the T-shirt on 6, the shirt on 8. Someone who wants to try one simple garment has to measure neck, wrist and arm first, or invent them.
+
+**Where.** `fit.REQUIRED`; `do_save`; `fit.check_measurements`; `wardrobe.load_measurements`.
+
+**Direction.** Find out what each garment depends on (change each measurement, up and down, on several bodies and with every option, and
+compare the pieces' fingerprints: the builders copy the measurements, so recording what is read misses some), keep it as a table and test
+that it stays true. Save takes a form with gaps. Make names what the chosen garments still miss, and fills in the rest as estimates.
+On the Measurements page, "Show only what I need for: [garment]".
+
+**Done when.** A skirt is made from the hips and the skirt length alone; a shirt then asks for its own measurements by name.
+
+## 42. Look after the people and their files
+
+**Missing.** A person can be added, but not renamed, copied or removed, in the app. The files go to `Documents` under the user's
+folder; where Windows keeps Documents in OneDrive (common on new PCs) that folder is another one or missing, so the patterns are not where the Help
+page says. Nothing moves a person to another computer.
+
+**Where.** `app.data_dir`, `list_people`, `do_new`.
+
+**Direction.** A menu beside the person: Rename, Copy, Remove (to the recycle bin, with their folder only if asked), Export and
+Import (one file with measurements, corrections and designs). Ask Windows for the Documents folder (`SHGetKnownFolderPath`); where a folder is in
+use at the old place already, stay there.
+
+**Done when.** A renamed person keeps their designs, prints and "changed since your print" marks; with a moved Documents folder
+(tested with a stand-in) new files go to the real one and old ones are still found.
+
+## 43. Words clear of the lines on a piece
+
+**Missing.** Words keep off each other, buttons and notches now, but not off lines. On the four pieces looked at closely, the title of the shirt's
+sleeve and of its chest pocket is printed across the grain arrow (its arrowhead is hidden in the pocket's title), the trousers' back pocket
+bag the same, and "ARMHOLE: step 12 to ..." runs through the chest pocket's outline on the shirt front.
+
+**Where.** `labels.py`; `wardrobe.draw_piece`.
+
+**Direction.** Lines count as something in the way, at a lower price than words: first the grain arrow and placements, then fold and reference
+lines. Where a title has no room beside the grain arrow, move the arrow (any place on the piece does).
+
+**Done when.** `labels.py --selftest` counts words across a grain arrow or a placement in every garment, projected and on paper, and finds
+none on pieces over 150 mm wide.
+
+## 44. What was sewn, and how it fitted
+
+**Missing.** What a sewn garment teaches outranks this list, but the app has no place for it. That the vest was sewn and
+worked is only written in this file. Turning "it pulls here" into a correction is a matter of reading 17 descriptions on the Fit
+page.
+
+**Where.** The person's file; the Make page's cards; the Fit page; `fit.ADJUSTMENTS` (its texts already say what one sees);
+the muslins' `G.fitting` tables.
+
+**Direction.** "I sewed this" on a garment's card: date, fabric, version, stamp code, a photo, notes. Then "How does it fit?": pictures of
+drag lines and folds by place (neck, shoulder, armhole, back, waist, seat, crotch); a click on what one sees proposes the
+correction and an amount, for all garments or this one. The card then says "sewn 2026-11-28, fits". Start with the three muslins.
+The answers are also what 3D-16 needs.
+
+**Done when.** A muslin's fitting can be recorded without typing a correction by hand, and the next build has it and says why.
+
+## 45. Small things
+
+- **Help and README behind the app.** Help says that 3D leaves out collars and pockets, and describes the design window with a sketch
+  beside the pieces; the body view, moving seams and drag and drop are not in it. The licence line leaves out moderngl. The README says 15
+  corrections; there are 17. `version.py` still says 2026.12.03, so logs cannot tell builds apart: set it when the .exe is built.
+- **The men's form is numbered 1, 3, 4, 7, 8,** and the picture shows arrows 2, 5 and 6 with no field. Number what is shown, and
+  draw the picture for the block chosen.
+- **The knee.** The trousers' back has a corner of 8 degrees in the inseam and 5 in the side seam at the knee line. A short curve there
+  presses flatter; seam lengths and the J and K notches have to stay.
+- **The shirt's chest pocket** is 75 mm from the centre front and 20 mm from the armhole's stitching on the user's body. Shop shirts usually
+  leave more at the armhole. To be decided by the user, on the muslin.
+- **Building is slow for no good reason.** A shirt takes 12 s on this PC, half of it finding places for the cutting layout
+  (`wardrobe._pack_once`, 192 convolutions). Garments are built one after another; side by side in processes, as the test suite does,
+  would make a wardrobe several times faster. The layouts must stay the same.
+
+# Added 2026-12-26: asked for by the user
+
+"Make it easier to grab a seam and move the whole edge, not just a single point. More drag and drop. Pockets and buttons can be
+scaled and rotated. Inner linings for most garments. Everything on the 2D or the 3D picture. Someone with only body measurements and a
+vision can design a complete outfit." And: ten yards of muslin are on the way.
+
+## 46. Take hold of a whole edge
+
+**Missing.** A pull on the stitching line makes a point and moves a bump around it; a hem is lengthened by dragging points one by one.
+
+**Direction.** An outline edit can be of the whole edge (`"whole": true`): the outline between two real corners, runs that go on
+smoothly taken together. Its corners slide along the lines that meet it (a side seam pulled out takes the hem with it, a hem pulled down
+goes on along the side seams), on a fold they stay on the fold. A corner can be pulled as well: its two edges swing. The seam sewn to the edge
+goes with it, and a hem pulled takes the hem on the other side of the side seams along. "The whole edge" is what a pull does; Ctrl (or the
+switch in the panel) moves a part of it, by its reach, as before. The edge under the mouse is lit in both views before it is taken.
+
+**Done when.** Every edge of every garment pulled out and in: no outline crosses itself, sewn edges still match, nothing else moves; the
+same pull on the body and on the board gives the same pattern.
+
+## 47. Scale and turn everything that is put on
+
+**Missing.** Added parts have a size but stand upright; the pockets a garment comes with can only be moved.
+
+**Direction.** `rot` in degrees for parts and for the garment's own pocket marks, `scale` for the latter, applied to the placement and to the
+pocket's pieces together. A round handle above the part turns it, corners size it, in both views; numbers in the panel. A button's size is its
+diameter, a buttonhole's its length.
+
+## 48. Linings
+
+**Missing.** Only the sport coat and the winter coat have one.
+
+**Direction.** An option "Lining" on most garments (none, body, body and sleeves / to the knee / full), off by default so that
+every standard pattern stays the same to the last point. Drafted from the shell's own pieces: cut to the facings, a pleat at the centre back
+where the shoulders move, shorter at the hem, sewn in by steps in the booklet, its fabric on the shopping list. A tile "Lining" to drop on the garment.
+
+## 49. Everything by hand, in both views
+
+**Missing.** Sleeves, collars, closures and lengths are chosen in lists only; the flat pieces cannot be moved on the board.
+
+**Direction.** The strip shows what this garment can take (sleeves, collar, closure, lining, pockets, buttons); a tile dropped on the garment
+puts it on, dragged off takes it off. Pieces are moved by their inside. Every gesture works on the board and on the body.
+
+## 50. A whole outfit from body measurements
+
+**Missing.** The app starts from a list of garments and shows one at a time.
+
+**Direction.** An outfit page: the body from the measurements there are (missing ones estimated from those, and marked), a rail of garments to
+drag onto it, the whole outfit seen together, each one opened for its details with a double click, all patterns and one shopping list with one
+button. Outfits are saved with the person.
+
+## 51. Muslins for ten yards
+
+**Missing.** Nothing says how much muslin the test garments take together, or what they test first.
+
+**Direction.** Lay the muslins out for this person on muslin of the width there is; say what fits and in which order to sew.

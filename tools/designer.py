@@ -39,7 +39,6 @@ into the person's file ("design": see design.py); the next "Make my patterns" us
 """
 import argparse
 import copy
-import json
 import math
 import os
 import sys
@@ -74,12 +73,39 @@ class Model:
         self.pos = {}
         self.move = "fit"               # what a pull on a seam does: "fit" (in / out) or "line" (moves the seam)
         self.load(key)
-        self.saved_own = self.state()[3]      # set_finished's corrections as in the file
+
+    def take_over(self, raw, m):
+        """The person's data as another window has just saved it. What is not saved here stays: this
+        garment's design as shown. Returns True when the measurements are others."""
+        raw, body = copy.deepcopy(raw), m != self.m
+        if raw == self.raw and not body:
+            return False
+        own = {k: (self.raw.get(k) or {}).get(self.key) for k in ("design", "adjust_garment")}
+        same, dirty = all((raw.get(k) or {}).get(self.key) == v for k, v in own.items()), self.dirty
+        if dirty and not same:
+            for k, v in own.items():
+                sub = dict(raw.get(k) or {})
+                sub.pop(self.key, None)
+                raw[k] = dict(sub, **({self.key: v} if v else {}))
+                if not raw[k]:
+                    del raw[k]
+        rest = lambda d: {k: v for k, v in d.items() if k not in ("design", "adjust_garment", "_checks", "outfits")}
+        other = body or rest(raw) != rest(self.raw)
+        self.raw, self.m = raw, m
+        if not dirty and not same:                            # (a finished size typed in the preview, say)
+            key, self.key = self.key, None
+            self.load(key)
+        elif other:
+            self.build()
+        return body
 
     # ---- state
     def load(self, key, version=design.CURRENT):
         """Open a garment's design: its selected version (or the named one; None = the
         standard design)."""
+        if getattr(self, "key", None) != key:                 # another garment: nothing of it is changed yet
+            self.saved_own = copy.deepcopy((self.raw.get("adjust_garment") or {}).get(key) or {})
+            self._renamed = False
         self.key = key
         D = design.for_garment(self.raw, key, version)
         self.options, self.edits, self.link = D["options"], D["edits"], D["link"]
@@ -818,18 +844,6 @@ class Model:
 ON_ZIP = 9.0               # mm from a zip in a seam within which it is the zip that is grabbed, not the seam
 OFF_SEAM = 60.0            # mm a zip is pulled away from its seam to take it out
 IN_SEAM = 16.0             # mm from a seam within which a zip goes into it
-
-
-def write_json(path, data):
-    folder = os.path.dirname(os.path.abspath(path))
-    fd, tmp = tempfile.mkstemp(prefix=".design-", suffix=".json", dir=folder)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
 
 
 LIGHT = dict(bg="#f3f3f3", card="#ffffff", border="#d0d0d0", text="#1a1a1a", sub="#5f5f5f",

@@ -35,6 +35,7 @@ step "pockets, buttons and zips on the cloth" "$PY" tools/trim3d.py --selftest
 step "pockets, buttons and zips put on by hand" "$PY" tools/parts.py --selftest
 step "random design work on every garment" "$PY" tools/stress.py --selftest
 step "safe output: index fit/adjust, measurement gate, JPG frames, import order" "$PY" tools/safe_output_selftest.py
+step "a person's file: several windows saving in turn, the versions kept from before" "$PY" tools/people.py --selftest
 step "app helpers: output options, fit merge, preview, projector geometry, start page" "$PY" tools/p2_selftest.py
 step "design options + outline edits" "$PY" tools/design.py
 step "the designer's editing model" "$PY" tools/designer.py --selftest

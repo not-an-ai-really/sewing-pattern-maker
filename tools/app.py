@@ -44,6 +44,7 @@ sys.path.insert(0, HERE)
 BUNDLED_MODELS = os.path.join(HERE, "models") if FROZEN else os.path.join(HERE, "..", "models")
 ASSETS = os.path.join(HERE, "assets") if FROZEN else os.path.join(HERE, "..", "assets")
 
+import people
 from output_safety import replace_dir as _replace_dir_impl
 from version import APP_VERSION
 
@@ -576,15 +577,20 @@ def person_path(name):
 
 
 def load_person(name):
-    with open(person_path(name), encoding="utf-8") as f:
-        data = json.load(f)
-    if not isinstance(data, dict):
-        raise ValueError("a person file must contain a JSON object")
-    return data
+    return people.read(person_path(name))
 
 
 def save_person(name, data):
-    _write_json(person_path(name), data)
+    """A whole person's file: a new person. What a page or window changes goes through people.update."""
+    people.write(person_path(name), data)
+
+
+def restated(text, stored, old, new):
+    """What a length box shows after the units change: the stored length where the box still shows that
+    (rounded to an eighth of an inch it would otherwise come back a millimetre off), else what was typed."""
+    if stored is not None and text.strip() == format_length(float(stored), old):
+        return format_length(float(stored), new)
+    return format_length(parse_length(text, old), new)
 
 
 def _write_json(path, data):
@@ -1111,7 +1117,20 @@ def gui():
         w_, figure_tiles[fkey] = picture_choice(row, figure_vars[fkey], [
             (v, t, asset("figures/%s_%s%s.png" % (fkey, v, "_dark" if dark else ""), 0.9)) for v, t, _ in fopts])
         w_.pack(side="left")
-    current = {"data": {}, "unit": unit.get()}
+    current = {"data": {}, "unit": unit.get(), "who": None, "form": None, "fit": None}
+    designs = {}                # person -> their design window, while it is open
+
+    def keep(owner, mine, who=None, garment=None):
+        """Save what one page or window has to say of a person (people.py: only its own keys go into the
+        file) and let the others go on with the data as it is now."""
+        who = who or current["who"]
+        data = people.update(person_path(who), owner, mine, garment)
+        if who == current["who"]:
+            current["data"] = data
+        win = designs.get(who)
+        if win is not None and win.winfo_exists():
+            win.window.take_over(data)
+        return data
 
     def paint_block(*_):
         """Show only the fields this person's block uses (the women's ones with the darts)."""
@@ -1142,7 +1161,7 @@ def gui():
                 person.get(), (" and was moved to " + kept) if kept else "", ex))
             log_exception("reading " + path, ex)
             d = {}
-        current["data"] = d
+        current["data"], current["who"] = d, person.get()
         current["unit"] = unit.get()
         block_var.set("darts" if has_bust_block(d) else "plain")
         for k, (e, u) in entries.items():
@@ -1161,6 +1180,15 @@ def gui():
             var.set((d.get("figure") or {}).get(fkey, fitmod_shape.FIG[fkey][3]))
         pages["measure"][1].configure(text="Measurements for %s" % person.get())
         validate_form()
+        current["form"] = form_now()
+
+    def form_now():
+        """The form as typed (None: something in it is no length), to see whether it was changed."""
+        try:
+            d, _ = read_form()
+        except ValueError:
+            return None
+        return {k: d.get(k) for k in people.OWNS["measurements"] if k != "_estimated"}
 
     def read_form():
         d = dict(current["data"])
@@ -1253,22 +1281,22 @@ def gui():
 
     def on_unit(*_):
         f_old = MM_PER_IN if current["unit"] == "in" else 10.0
+        kept, fit_same = current["data"] or {}, not fit_typed()
         for k, (e, u) in entries.items():
+            u.configure(text=unit.get())
             try:
-                mm = parse_length(e.get(), current["unit"])
+                t = restated(e.get(), kept.get("bust", kept.get("chest")) if k == "chest" else kept.get(k), current["unit"], unit.get())
             except ValueError:
-                u.configure(text=unit.get())
                 continue
             e.delete(0, "end")
-            e.insert(0, format_length(mm, unit.get()))
-            u.configure(text=unit.get())
+            e.insert(0, t)
         for k, e2 in entries2.items():
             try:
-                mm = parse_length(e2.get(), current["unit"])
+                t = restated(e2.get(), (kept.get("_second") or {}).get(k), current["unit"], unit.get())
             except ValueError:
                 continue
             e2.delete(0, "end")
-            e2.insert(0, format_length(mm, unit.get()))
+            e2.insert(0, t)
         for k, (e, u, rng_) in fit_entries.items():
             rng_.configure(text=range_text(fitmod.ADJ[k][5], fitmod.ADJ[k][6], unit.get()))
         for k, (e, u, _rng) in fit_entries.items():
@@ -1280,6 +1308,8 @@ def gui():
             e.delete(0, "end")
             e.insert(0, ("%.2f" % to_unit(mm)).rstrip("0").rstrip("."))
             u.configure(text=unit.get())
+        if fit_same:
+            current["fit"] = fit_now()
         current["unit"] = unit.get()
         settings["unit"] = unit.get()
         save_settings(settings)
@@ -1307,8 +1337,8 @@ def gui():
                                  "\n".join("•  " + msg for msg in errors))
             return False
         d.setdefault("_note", "Measurements in mm, made with %s." % APP_NAME)
-        save_person(person.get(), d)
-        current["data"] = d
+        keep("measurements", d)
+        current["form"] = form_now()
         if not quiet:
             msg_m.configure(text="Saved")
             root.after(3000, lambda: msg_m.configure(text=""))
@@ -1396,6 +1426,66 @@ def gui():
         show("measure")
 
     ttk.Button(side, text="+  New person", command=do_new).pack(fill="x", padx=S(16), pady=(S(8), 0))
+    back_lbl = lab(side, "Earlier versions...", 11, colour=C["sub"], cursor="hand2", takefocus=True)
+    back_lbl.pack(anchor="w", padx=S(20), pady=(S(6), 0))
+    for ev_ in ("<Button-1>", "<Return>", "<space>"):
+        back_lbl.bind(ev_, lambda e: open_earlier())
+
+    def open_earlier():
+        """The person's file as it was before each of the last saves (people.py), and back to one of them."""
+        who = current["who"]
+        path = person_path(who)
+        win = tk.Toplevel(root)
+        win.title("Earlier versions of %s" % who)
+        win.configure(bg=C["bg"])
+        win.transient(root)
+        win.geometry("%dx%d" % (S(760), S(460)))
+        lab(win, "Go back to an earlier version", 16, "bold", display=True).pack(anchor="w", padx=S(20), pady=(S(16), S(2)))
+        lab(win, "%s as it was before each of the last %d saves: measurements, fit and designs. What there is now is kept "
+            "in this list too, so you can come back to it." % (who, people.KEEP), 11, colour=C["sub"], wraplength=S(700),
+            justify="left").pack(anchor="w", padx=S(20), pady=(0, S(8)))
+        btns = tk.Frame(win, bg=C["bg"])
+        btns.pack(side="bottom", fill="x", padx=S(20), pady=S(14))
+        box = tk.Listbox(win, font=F(11), bg=C["card"], fg=C["text"], selectbackground=C["accent"], selectforeground=C["on_accent"],
+                         highlightthickness=1, highlightbackground=C["border"], relief="flat", activestyle="none")
+        box.pack(fill="both", expand=True, padx=S(20))
+        rows = []
+
+        def paint():
+            rows[:] = people.earlier(path)
+            box.delete(0, "end")
+            later = people.read(path) if os.path.exists(path) else {}
+            for when, file in rows:
+                try:
+                    data = people.read(file)
+                except (OSError, ValueError):
+                    data = {}
+                what = people.changes(data, later, title=lambda g: GLABEL.get(g, g), length=lambda mm: "%s %s" % (
+                    format_length(mm, unit.get()), unit.get()))
+                box.insert("end", "%s     before: %s" % (when.strftime("%d %b %Y, %H:%M"), "; ".join(what[:4]) + (
+                    " and %d more" % (len(what) - 4) if len(what) > 4 else "") if what else "a small change"))
+                later = data
+            if not rows:
+                box.insert("end", "None yet: one is kept every time something changes.")
+
+        def back():
+            k = box.curselection()
+            if not k or not rows or not may_leave():
+                return
+            data = people.go_back(path, rows[k[0]][1])
+            if who == current["who"]:
+                on_person(ask=False)
+            told = designs.get(who)
+            if told is not None and told.winfo_exists():
+                told.window.take_over(data)
+            paint()
+            msg_m.configure(text="%s is as it was." % who)
+            root.after(4000, lambda: msg_m.configure(text=""))
+        ttk.Button(btns, text="Go back to this one", style="Accent.TButton", command=back).pack(side="right")
+        ttk.Button(btns, text="Close", command=win.destroy).pack(side="right", padx=S(8))
+        paint()
+        win.box, win.rows, win.back = box, rows, back
+        return win
 
     # ================================================================ page: make patterns
     pk = make_page("make", "Make patterns", "Pick the garments. You get a print-at-home PDF and "
@@ -1497,12 +1587,7 @@ def gui():
             pdata["pattern"] = pat
         else:
             pdata.pop("pattern", None)
-        save_person(who, pdata)
-        if person.get() == who:
-            if pat:
-                current["data"]["pattern"] = pat
-            else:
-                current["data"].pop("pattern", None)
+        keep("make", pdata, who)
 
     # the machine the steps are written for (IMPROVEMENTS.md 28), saved with the person
     import fit as W_mc
@@ -1522,9 +1607,7 @@ def gui():
         if (pdata.get("machine") or {}) == mc:
             return
         pdata["machine"] = mc
-        save_person(who, pdata)
-        if person.get() == who:
-            current["data"]["machine"] = mc
+        keep("make", pdata, who)
 
     def paint_machine():
         """Show the chosen person's machine (switching person reloads it)."""
@@ -1899,7 +1982,7 @@ def gui():
         if not os.path.exists(person_path(who)):
             messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
             return
-        if not do_save(quiet=True):
+        if not save_typed():
             return
         store_sa(who)
         store_machine(who)
@@ -1965,10 +2048,7 @@ def gui():
                 return
             finally:
                 win.configure(cursor="")
-            save_person(who, fresh)
-            current["data"]["adjust_garment"] = fresh.get("adjust_garment", {})
-            if not current["data"]["adjust_garment"]:
-                current["data"].pop("adjust_garment", None)
+            keep("design", fresh, who, garment=k_)
             pstatus.configure(text="%s %s is now %s (%s %+.0f mm for this garment only)%s." % (
                 GLABEL[k_], l_box.get(), format_mm(now, unit.get()), fitmod_f.ADJ[key_][1].lower(), val_,
                 ("; " + note_) if note_ else ""), fg=C["accent"])
@@ -2021,7 +2101,7 @@ def gui():
         if not os.path.exists(person_path(who)):
             messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
             return
-        if not do_save(quiet=True):
+        if not save_typed():
             return
         store_sa(who)
         store_machine(who)
@@ -2042,8 +2122,7 @@ def gui():
                 open_compare()
                 return
             pdata.setdefault("_checks", {}).setdefault("skipped_compare", []).extend(first)
-            save_person(who, pdata)
-            current["data"]["_checks"] = pdata["_checks"]
+            keep("make", pdata, who)
         opts = option_values()
         if opts is None:
             return
@@ -2196,7 +2275,7 @@ def gui():
         if not os.path.exists(person_path(who)):
             messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
             return
-        if not do_save(quiet=True):
+        if not save_typed():
             return
         page = os.path.join(out_dir(who), "3D preview.html")
         for w_ in results.winfo_children():
@@ -2322,17 +2401,32 @@ def gui():
         """The design editor (designer.py) for the first selected garment: details such as
         collar, pockets and buttons, and the outlines, dragged with the mouse."""
         import designer
-        sel = selected()
+        who, sel = person.get(), selected()
+        if not os.path.exists(person_path(who)):
+            messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
+            return None
+        if not save_typed():                              # what is typed counts, saved or not
+            return None
+        win = designs.get(who)
+        if win is not None and win.winfo_exists():        # one window a person: two would undo each other
+            win.deiconify()
+            win.lift()
+            win.focus_force()
+            if sel:
+                win.window.show_garment(sel[0])
+            return win
         try:
-            designer.open_designer(
-                root, person_path(person.get()), sel[0] if sel else "vest",
-                garments=[(k, t) for k, t, _, _ in ALL_GARMENTS], dark=dark, name=person.get(),
-                save=_write_json, scale=kdpi, printed=printed_manifest,
+            designs[who] = designer.open_designer(
+                root, person_path(who), sel[0] if sel else "vest",
+                garments=[(k, t) for k, t, _, _ in ALL_GARMENTS], dark=dark, name=who,
+                save=lambda _path, raw, garment: keep("design", raw, who, garment), scale=kdpi, printed=printed_manifest,
                 prefs=settings.setdefault("design_window", {}), on_closed=lambda: save_settings(settings),
                 on_saved=lambda k: (paint_versions(), status.configure(text="Design of the %s saved for %s." % (
-                    GLABEL[k].lower(), person.get()))))
+                    GLABEL[k].lower(), who))))
         except Exception as ex:
+            log_exception("opening the designer", ex)
             messagebox.showerror(APP_NAME, "Could not open the designer:\n%s" % ex)
+        return designs.get(who)
 
     design_btn.configure(command=open_design)
 
@@ -2482,9 +2576,7 @@ def gui():
                     ck = fresh.setdefault("_checks", {}).setdefault("compared", [])
                     if res["key"] not in ck:
                         ck.append(res["key"])
-                        save_person(res["who"], fresh)
-                    if person.get() == res["who"]:
-                        current["data"]["_checks"] = fresh["_checks"]
+                        keep("make", fresh, res["who"])
                 except Exception:
                     pass
 
@@ -2496,9 +2588,9 @@ def gui():
             who = res["who"]
             fresh = load_person(who)
             cmp.apply(fresh, res["key"], res["data"])
-            save_person(who, fresh)
-            current["data"] = fresh
-            fill_fit()
+            keep("fit", fresh, who)
+            if who == current["who"]:
+                fill_fit()
             statusc.configure(text="Applied to %s. Every garment after this uses the corrections."
                               % who, fg=C["accent"])
 
@@ -2599,8 +2691,17 @@ def gui():
             if v:
                 e.insert(0, ("%.2f" % (v / factor)).rstrip("0").rstrip("."))
             u.configure(text=unit.get())
+        current["fit"] = fit_now()
         paint_fig_notes()
         fit_msg.configure(text="")
+
+    def fit_now():
+        return {key: e.get().strip() for key, (e, _u, _rng) in fit_entries.items()}
+
+    def fit_typed():
+        """True when the Fit page holds something that is not saved."""
+        return current["fit"] is not None and (fit_now() != current["fit"] or style_var.get() != fitmod.style_for(
+            current["data"] or {}, FIT_TARGET_KEY.get(fit_target.get(), "all")))
 
     def paint_fig_notes(*_):
         pre = fitmod.figure_adjust({"figure": {k_: v_.get() for k_, v_ in figure_vars.items()}})
@@ -2613,10 +2714,7 @@ def gui():
 
     def save_fit():
         target = FIT_TARGET_KEY.get(fit_target.get(), "all")
-        try:
-            raw = dict(current["data"] or load_person(person.get()))
-        except Exception:
-            raw = {}
+        raw = dict(current["data"] or {})
         factor = MM_PER_IN if unit.get() == "in" else 10.0
         adj = {}
         for key, (e, u, _rng) in fit_entries.items():
@@ -2628,18 +2726,33 @@ def gui():
             except ValueError:
                 messagebox.showerror(APP_NAME, "'%s' is not a number (%s)." %
                                      (t, fitmod.ADJ[key][1]))
-                return
+                return False
         new, notes = fit_write(raw, target, style_var.get(), adj)
-        save_person(person.get(), new)
-        current["data"] = new
+        keep("fit", new)
         settings["fit_target"] = fit_target.get()
         save_settings(settings)
         fill_fit()
-        fit_msg.configure(text="Saved for %s" % person.get())
+        fit_msg.configure(text="Saved for %s" % current["who"])
         root.after(4000, lambda: fit_msg.configure(text=""))
         if notes:
             messagebox.showinfo(APP_NAME, "Some corrections were limited to keep the draft sane:\n\n" +
                                 "\n".join("•  " + n for n in notes))
+        return True
+
+    def save_typed():
+        """Save what is typed on the Measurements and Fit pages: before anything is made from it, it counts,
+        saved or not. False when it cannot be saved (the reason has been shown)."""
+        return bool(do_save(quiet=True) and (not fit_typed() or save_fit()))
+
+    def may_leave():
+        """Before another person is shown or the window closes: ask about what is typed and not saved.
+        False = stay."""
+        what = (["measurements"] if form_now() != current["form"] else []) + (["fit corrections"] if fit_typed() else [])
+        if not what or not current["who"] or not os.path.exists(person_path(current["who"])):
+            return True
+        ans = messagebox.askyesnocancel(APP_NAME, "The %s typed for %s are not saved yet. Save them first?" % (
+            " and ".join(what), current["who"]), icon="question")
+        return ans is not None and (not ans or save_typed())
 
     target_box.bind("<<ComboboxSelected>>", lambda e: fill_fit(style_only=True))
 
@@ -3240,7 +3353,13 @@ def gui():
             messagebox.showerror(APP_NAME, "Cannot show the licences:\n%s" % ex)
 
     # ================================================================ wiring
-    def on_person(*_):
+    def on_person(*_, ask=True):
+        new, old = person.get(), current["who"]
+        if ask and old and new != old:
+            person.set(old)                               # (until it is decided, the page is still theirs)
+            if not may_leave():
+                return
+            person.set(new)
         fill_form()
         fill_fit()
         paint_versions()
@@ -3250,6 +3369,17 @@ def gui():
         save_settings(settings)
 
     pick.bind("<<ComboboxSelected>>", on_person)
+
+    def on_close():
+        """The window's cross: designs and typed numbers that are not saved are asked about first."""
+        for win in list(designs.values()):
+            if win.winfo_exists():
+                win.window.close()
+                if win.winfo_exists():
+                    return
+        if may_leave():
+            root.destroy()
+    root.protocol("WM_DELETE_WINDOW", on_close)
 
     def pump():
         try:
@@ -3352,10 +3482,112 @@ def gui():
             figure_vars["back"].set(was_back)
             res_.append(("your shape: every choice is a picture tile (%d rows), a click on one chooses it"
                          % len(figure_tiles), pics and clicked))
+            step_("saving: nobody undoes the other")
+            # one person open in several windows, each saving in turn (IMPROVEMENTS.md 33)
+            import time as time0_
+
+            def until0(limit):
+                t0_ = time0_.time()
+                while busy["on"] and time0_.time() - t0_ < limit:
+                    root.update()
+                    time0_.sleep(0.03)
+                return not busy["on"]
+            asked_, answer_, real_ask = [], {"a": None}, messagebox.askyesnocancel
+            messagebox.askyesnocancel = lambda t_, q_, **kw: (asked_.append(q_), answer_["a"])[1]
+            picked0_, who_ = dict(chosen), person.get()
+            try:
+                for k_ in chosen:
+                    chosen[k_] = k_ == "vest"
+                dw = open_design()
+                dw.model.set_option("collar", "none")
+                dw.window.save()
+                in_file = lambda: people.read(person_path(who_))
+                saved_ = ((in_file().get("design") or {}).get("vest") or {}).get("options") == {"collar": "none"}
+                # a measurement typed on the form while the design window is open, then a design saved again
+                e_ = entries["chest"][0]
+                e_.delete(0, "end")
+                e_.insert(0, "42")
+                do_save()
+                took_ = dw.model.m["chest"] == 1066.8 and not dw.model.dirty
+                dw.model.set_option("chest_pocket", False)
+                dw.window.save()
+                d_ = in_file()
+                both_ = d_["chest"] == 1066.8 and d_["design"]["vest"]["options"] == {"chest_pocket": False, "collar": "none"}
+                same_ = open_design() is dw
+                # unsaved work in the design window stays when the form saves
+                dw.model.set_option("back_seam" if "back_seam" in dw.model.options else "lower_pockets", False)
+                live_ = dict(dw.model.options)
+                e_.delete(0, "end")
+                e_.insert(0, "43 1/2")
+                do_save()
+                stays_ = dw.model.options == live_ and dw.model.dirty and dw.model.m["chest"] == 1104.9
+                dw.model.step(True)
+                dw.window.save()
+                dw.destroy()
+                root.update()
+                res_.append(("a design saved, then a measurement, then a design again: all of it is in the file (%s); the open design "
+                             "window goes on with the new measurement and keeps what it has not saved" % d_["design"]["vest"]["options"],
+                             saved_ and took_ and both_ and same_ and stays_))
+                answer_["a"] = False                                    # ("compare with a garment you own first?" no)
+                do_make()
+                done_ = until0(120)
+                import design as design_
+                folder_ = os.path.join(out_dir(), *design_.folder(in_file(), "vest").split("/"), "pieces")
+                made_ = sorted(os.listdir(folder_)) if os.path.isdir(folder_) else []
+                res_.append(("... and the pieces made from it have no collar and no chest pocket (%d files)" % len(made_),
+                             done_ and in_file()["design"]["vest"]["options"] == {"chest_pocket": False, "collar": "none"} and made_ and
+                             not any("COLLAR" in f_.upper() or "CHEST" in f_.upper() for f_ in made_)))
+                # typed and not saved: asked before another person is shown
+                save_person("Second person", fitmod.standard_body("men", "M", 1750))
+                pick["values"] = list_people()
+                del asked_[:]
+
+                def switch(ans):
+                    e_.delete(0, "end")
+                    e_.insert(0, "45")
+                    answer_["a"] = ans
+                    person.set("Second person")
+                    on_person()
+                    return person.get(), e_.get(), in_file()["chest"]
+                got_ = [switch(None)]
+                got_.append(switch(False))
+                person.set(who_)
+                on_person()
+                n_free = len(asked_)
+                got_.append(switch(True))
+                person.set(who_)
+                on_person()
+                res_.append(("a typed chest and another person chosen: asked each time (cancel stays, no drops it, yes saves it): %s" % got_,
+                             [g_[0] for g_ in got_] == [who_, "Second person", "Second person"] and got_[0][1] == "45" and
+                             [g_[2] for g_ in got_] == [1104.9, 1104.9, 1143.0] and len(asked_) == 3 and n_free == 2))
+                # back to an earlier version
+                ew_ = open_earlier()
+                rows_ = [ew_.box.get(i_) for i_ in range(ew_.box.size())]
+                ew_.box.selection_set(0)
+                ew_.back()
+                res_.append(("the versions from before are kept (%d) and one can be gone back to: %s" % (len(ew_.rows), rows_[0]),
+                             "chest 45 in, was 43 1/2 in" in rows_[0] and in_file()["chest"] == 1104.9 and e_.get() == "43 1/2" and
+                             any("design of the" in r_ for r_ in rows_)))
+                ew_.destroy()
+                # the units there and back change nothing, whatever the eighths of an inch do
+                b4_ = {k: read_form()[0].get(k) for k in entries}
+                keep("measurements", dict(in_file(), shoulder=460.0, sleeve=641.0))
+                fill_form()
+                for u_ in ("cm", "in", "cm", "in"):
+                    unit.set(u_)
+                res_.append(("the units switched there and back twice: every measurement is exactly as it was, nothing to save",
+                             read_form()[0]["sleeve"] == 641.0 and form_now() == current["form"] and may_leave() and b4_["chest"] == 1104.9))
+                keep("design", {}, who_, garment="vest")
+                paint_versions()
+            finally:
+                messagebox.askyesnocancel = real_ask
+                chosen.update(picked0_)
+                for k_ in cards:
+                    paint(k_)
             step_("design window: finished chest")
             # a finished measurement typed in the design window (IMPROVEMENTS.md 16)
             import designer as dz_
-            dw = dz_.open_designer(root, person_path(person.get()), key="shirt", save=lambda p_, d_: None)
+            dw = dz_.open_designer(root, person_path(person.get()), key="shirt", save=lambda *a_: None)
             dw.update_idletasks()
             e_ = dw.fin_entries.get("chest")
             c_ = dict(dw.model.G.finished)["chest"]
@@ -3370,7 +3602,7 @@ def gui():
             dw.destroy()
             step_("design window: compare")
             # one option across its values in the design window (IMPROVEMENTS.md 20)
-            dw = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda p_, d_: None)
+            dw = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda *a_: None)
             cw_ = dw.open_compare()
             cw_.compare_box.set("Sleeves")
             cw_.compare_now()
@@ -3387,7 +3619,7 @@ def gui():
             import types
             import numpy as np_
             kept_ = {}
-            dw = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda p_, d_: None, prefs=kept_)
+            dw = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda *a_: None, prefs=kept_)
             w_, t0_ = dw.window, time_.time()
             pane_, M_ = w_.body.pane, dw.model
             while time_.time() - t0_ < 60 and not (pane_.cloth is not None and pane_.cloth.state == "settled") and not w_.body.failed:
