@@ -74,6 +74,12 @@ CATCH = 3.0                                     # degrees: so close to level, up
 SMALL = ("button", "snap", "hole", "row", "eyelet")          # sized by how far from its middle its grip is pulled
 
 
+TILE_WORDS = {("closure", "zip"): "Zip in front", ("closure", "buttons"): "Buttons in front", ("sleeves", "long_cuff"): "Long, with cuffs", ("sleeves", "long_band"): "Long, with a band",
+              ("sleeves", "short"): "Short sleeves", ("sleeves", "three_quarter"): "3/4 sleeves", ("sleeves", "long"): "Long sleeves", ("collar", "point"): "Point collar",
+              ("collar", "classic"): "Collar on a stand", ("collar", "band"): "Band collar", ("lining", "body"): "Lined body", ("lining", "full"): "Fully lined",
+              ("lining", "knee"): "Lined to the knee", ("pants_lining", "knee"): "Pants lined to the knee", ("pants_lining", "full"): "Pants lined"}
+
+
 class Model:
     """Everything the window edits, without the window: options + outline points of one
     garment for one person, redrafted on every change."""
@@ -82,6 +88,7 @@ class Model:
         self.raw, self.m, self.name = raw, m, name
         self.printed = printed          # (garment, person data) -> manifest of the print, or None
         self.pos = {}
+        self._names = {}                # (garment, options) -> its pieces' names (_with)
         self.move = "fit"               # what a pull on a seam does: "fit" (in / out) or "line" (moves the seam)
         self.whole = True               # a pull takes the whole edge, corner to corner; else the outline round one point
         self.load(key)
@@ -104,6 +111,7 @@ class Model:
         rest = lambda d: {k: v for k, v in d.items() if k not in ("design", "adjust_garment", "_checks", "outfits")}
         other = body or rest(raw) != rest(self.raw)
         self.raw, self.m = raw, m
+        self._names.clear()
         if not dirty and not same:                            # (a finished size typed in the preview, say)
             key, self.key = self.key, None
             self.load(key)
@@ -1223,6 +1231,54 @@ class Model:
                 if pc is not None and not any(g["name"] == mark for g in self.marks_of(pc)):
                     return key
         return None
+
+    # ---- the garment's own details by hand (49): what the strip offers, and what goes when a piece is dragged away
+    def details(self):
+        """What this garment can have and has not now: [(option, value, words)] for the strip."""
+        out = []
+        when = design.WHEN.get(self.key, {})
+        for key, label, kind, _, extra in design.OPTIONS.get(self.key, []):
+            if key in when and self.options.get(when[key][0]) != when[key][1]:
+                continue
+            now = self.options.get(key)
+            if kind == "bool" and not now:
+                out.append((key, True, label))
+            elif kind == "choice":
+                out += [(key, v, TILE_WORDS.get((key, v), words)) for v, words in extra if v != now and v != "none"]
+        return out
+
+    def _with(self, key, value):
+        """The names of the garment's pieces with one detail changed (without its edits), or None when it does not draft."""
+        import wardrobe as W
+        opts = design.clean_options(self.key, dict(self.options, **{key: value}))
+        sig = (self.key, tuple(sorted((k, str(v)) for k, v in opts.items())))
+        if sig not in self._names:
+            cfg = self.live_cfg()
+            v = cfg["design"][self.key]["versions"][self.version or design.OLD_NAME]
+            v["options"], v["edits"] = opts, []
+            try:
+                self._names[sig] = {p.name for p in W.build_garment(self.key, cfg, self.m).pieces}
+            except Exception:                        # noqa: BLE001 - a combination that does not draft is no way to take it off
+                self._names[sig] = None
+        return self._names[sig]
+
+    def without(self, piece):
+        """What takes this piece off the garment: (option, value, words of what is left), or (None, None, why not). Of several ways the one that
+        changes least: a cuff leaves the long sleeve, a collar its stand, a sleeve's lining the lined body."""
+        has = {p.name for p in self.G.pieces}
+        best = None
+        for key, label, kind, _, extra in design.OPTIONS.get(self.key, []) if piece in has and "FACING" not in piece else ():
+            values = [False] if kind == "bool" and self.options.get(key) else [v for v, _ in extra if v != self.options.get(key)] if kind == "choice" else []
+            order = [v for v, _ in extra] if kind == "choice" else []
+            for v in values:
+                left = self._with(key, v)
+                if left is None or piece in left:
+                    continue
+                far = abs(order.index(v) - order.index(self.options[key])) if order else 0
+                score = (len(has - left) + len(left - has), far)
+                if best is None or score < best[0]:
+                    best = (score, key, v, "without %s" % label.lower() if kind == "bool" else dict(extra)[v].lower())
+        return best[1:] if best else (None, None, "%s belongs to this garment" % piece.capitalize())
 
     def take_off(self, k):
         """What was dragged off the garment goes: a part, a pocket the garment comes with (its detail is

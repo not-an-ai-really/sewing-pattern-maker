@@ -430,7 +430,7 @@ class Board(Part):
             if at is None:
                 self.pan = (e.x, e.y, self.px, self.py)
             else:                                             # the inside of a piece: it is moved about on the board
-                self.hold = (at[0].name, np.array([wx, wy]) - M.pos[at[0].name])
+                self.hold = (at[0].name, np.array([wx, wy]) - M.pos[at[0].name], np.array(M.pos[at[0].name]))
                 self.cv.configure(cursor="fleur")
             self.w.update()
             return
@@ -461,7 +461,9 @@ class Board(Part):
                 self.follow(e)
             self.w.soon(lambda: self.dragged(e))
         elif self.hold is not None and self.M.piece(self.hold[0]) is not None:
+            X, Y = self.cv.winfo_rootx() + e.x, self.cv.winfo_rooty() + e.y
             self.M.pos[self.hold[0]] = np.array([self.WX(e.x), self.WY(e.y)]) - self.hold[1]
+            self.w.away(self.hold[0], self.w.tray.under(X, Y))
             self.redraw()
         elif self.pan is not None:
             x0, y0, px, py = self.pan
@@ -483,8 +485,14 @@ class Board(Part):
 
     def on_release(self, e):
         self.w.now()
+        held = self.hold
         k, self.drag, self.pan, self.grip, self.hold, self.reins = self.drag, None, None, None, None, None
         self.cv.configure(cursor="crosshair")
+        if held is not None and self.w.tray.under(self.cv.winfo_rootx() + e.x, self.cv.winfo_rooty() + e.y):
+            if not self.w.left() and held[0] in self.M.pos:
+                self.M.pos[held[0]] = held[2]                 # it belongs to the garment: back to its place on the board
+                self.redraw()
+            return
         if not self.w.let_go(k):
             self.w.settle(k)
 
@@ -899,7 +907,11 @@ class Body(Part):
             seam = M.is_seam(pc, s[0])
             k = M.add_point(pc, s[0], s[1], self.w.panel.reach(), move=self.w.panel.pull if seam else "fit")
         if k is None:
-            return False
+            if M.without(name)[0] is None:
+                return False                                  # the drag turns the body
+            self.grab = dict(piece_off=name, piece=name, edge=None, k=None, mark=False, fresh=False)
+            self.w.status("%s: drag it off the garment to remove it." % name.capitalize())
+            return True
         M.sel = k
         self.w.light(None)
         e0 = M.edits[k]
@@ -940,6 +952,8 @@ class Body(Part):
         g, M = self.grab, self.M
         if g is None:
             return
+        if g.get("piece_off"):
+            return self.w.away(g["piece_off"], self.w.spot_under(self.pane.cv, e.x, e.y) is None)
         if g.get("grip"):
             return self.w.pull_grip(g["k"], self.grip_place(e), e)
         if design.is_part(M.edits[g["k"]]):
@@ -992,6 +1006,9 @@ class Body(Part):
     def release(self, e):
         self.w.now()
         g, self.grab = self.grab, None
+        if g is not None and g.get("piece_off"):
+            self.w.left()
+            return
         if g is not None and g["mark"] and self.w.let_go(g["k"]):
             return
         if g is not None and g["fresh"] and not design.is_whole(self.M.edits[g["k"]]) and not g["mark"]:
@@ -1570,7 +1587,8 @@ class Panel(Part):
 # ------------------------------------------------------------------ the window
 
 class Tray(Part):
-    """The strip of parts to drag onto the flat pieces or the body."""
+    """The strip above both views: parts to drag onto the flat pieces or the body, and after them what this garment can have and has not now
+    (sleeves, collars, linings ...). A piece that is dragged onto the strip, or off the body, comes off the garment."""
     TILES = (("patch", "Patch pocket", {}), ("patch", "With a flap", {"flap": True}), ("welt", "Welt pocket", {}), ("zip", "Zip", {}),
              ("button", "Button", {}), ("hole", "Buttonhole", {}), ("snap", "Snap", {}))
 
@@ -1578,42 +1596,128 @@ class Tray(Part):
         super().__init__(w)
         tk, C, S = self.tk, self.C, self.S
         self.frame = tk.Frame(parent, bg=C["card"], highlightthickness=1, highlightbackground=C["border"])
-        self.held, self.tiles, self.cut = None, [], None
-        self.lines = [tk.Frame(self.frame, bg=C["card"]) for _ in range(2)]
+        self.held, self.tiles, self.cut, self.extra, self.offered = None, [], None, [], None
+        self.lines = [tk.Frame(self.frame, bg=C["card"]) for _ in range(5)]
         self.said = tk.Label(self.frame, text="Drag onto the garment:", bg=C["card"], fg=C["sub"], font=(UIF, 10), padx=S(10))
+        self.bar = tk.Frame(self.frame, bg=C["border"], width=max(1, S(1)), height=S(24))      # between the parts and the garment's own details
         for kind, words, kw in self.TILES:
-            t = tk.Frame(self.frame, bg=C["card"], cursor="hand2", takefocus=1, highlightthickness=1, highlightbackground=C["card"],
-                         highlightcolor=C["accent"])
-            pic = tk.Canvas(t, width=S(30), height=S(30), bg=C["card"], highlightthickness=0)
-            pic.pack(side="left", padx=(S(4), 0), pady=S(2))
-            self.picture(pic, kind, kw)
-            lab = tk.Label(t, text=words, bg=C["card"], fg=C["text"], font=(UIF, 10), padx=S(6))
-            lab.pack(side="left")
-            for x in (t, pic, lab):
-                x.bind("<ButtonPress-1>", lambda e, k=kind, kw=kw: self.take(k, kw))
-                x.bind("<B1-Motion>", lambda e, x=x: w.soon(lambda: self.over(x.winfo_rootx() + e.x, x.winfo_rooty() + e.y, bool(e.state & ALT))))
-                x.bind("<ButtonRelease-1>", lambda e: (w.now(), self.drop()))
+            t = self.tile(kind, words, kw)
             t.bind("<Return>", lambda e, k=kind, kw=kw: self.middle(k, kw))
             self.tiles.append(t)
-        self.flow()
+        self.offer()
         self.frame.bind("<Configure>", lambda e: self.flow(e.width))
 
-    def flow(self, wide=None):
-        """The tiles on one line, or on two where the window is too narrow for one."""
-        all_ = [self.said] + self.tiles
+    def tile(self, kind, words, kw):
+        tk, C, S, w = self.tk, self.C, self.S, self.w
+        t = tk.Frame(self.frame, bg=C["card"], cursor="hand2", takefocus=1, highlightthickness=1, highlightbackground=C["card"], highlightcolor=C["accent"])
+        pic = tk.Canvas(t, width=S(30), height=S(30), bg=C["card"], highlightthickness=0)
+        pic.pack(side="left", padx=(S(4), 0), pady=S(2))
+        self.picture(pic, kind, kw)
+        lab = tk.Label(t, text=words, bg=C["card"], fg=C["text"], font=(UIF, 10), padx=S(6))
+        lab.pack(side="left")
+        for x in (t, pic, lab):
+            x.bind("<ButtonPress-1>", lambda e: self.take(kind, kw))
+            x.bind("<B1-Motion>", lambda e, x=x: w.soon(lambda: self.over(x.winfo_rootx() + e.x, x.winfo_rooty() + e.y, bool(e.state & ALT))))
+            x.bind("<ButtonRelease-1>", lambda e: (w.now(), self.drop()))
+        return t
+
+    def offer(self):
+        """The tiles of the garment's own details: the ones it does not have now."""
+        want = self.M.details()
+        if want == self.offered:
+            return
+        self.offered = want
+        for t in self.extra:
+            t.destroy()
+        self.extra = []
+        for key, value, words in want:
+            t = self.tile("detail", words, dict(key=key, value=value, words=words))
+            t.bind("<Return>", lambda e, k=key, v=value: self.w.panel.change(k, v))
+            t.detail = (key, value)
+            self.extra.append(t)
+        self.cut = None
         self.frame.update_idletasks()
-        ends = np.cumsum([x.winfo_reqwidth() + (2 * self.S(3) if x is not self.said else 0) for x in all_])
-        cut = len(all_) if wide is None or ends[-1] + 2 <= wide else max(2, int(np.searchsorted(ends, wide - 2, side="right")))
+        self.flow(self.frame.winfo_width() if self.frame.winfo_width() > 1 else None)
+
+    def flow(self, wide=None):
+        """The tiles on one line, or on more where the window is too narrow."""
+        all_ = [self.said] + self.tiles + ([self.bar] if self.extra else []) + self.extra
+        self.frame.update_idletasks()
+        size = [x.winfo_reqwidth() + (2 * self.S(3) if x is not self.said else 0) for x in all_]
+        rows, room = [[]], 0
+        for x, a in zip(all_, size):
+            if wide is not None and rows[-1] and room + a > wide - 4 and len(rows) < len(self.lines):
+                rows.append([])
+                room = 0
+            rows[-1].append(x)
+            room += a
+        cut = [len(r) for r in rows]
         if cut == self.cut:
             return
         self.cut = cut
-        for k, x in enumerate(all_):
+        for x in all_:
             x.pack_forget()
-            x.pack(in_=self.lines[k >= cut], side="left", **({} if x is self.said else dict(padx=self.S(3), pady=self.S(3))))
-        self.lines[0].pack(fill="x")
-        self.lines[1].pack(fill="x") if cut < len(all_) else self.lines[1].pack_forget()
+        for line in self.lines:
+            line.pack_forget()
+        for line, row in zip(self.lines, rows):
+            for x in row:
+                x.pack(in_=line, side="left", **({} if x is self.said else dict(padx=self.S(3), pady=self.S(3))))
+            line.pack(fill="x")
+
+    def under(self, X, Y):
+        """Is this place of the screen on the strip?"""
+        f = self.frame
+        return 0 <= X - f.winfo_rootx() < f.winfo_width() and 0 <= Y - f.winfo_rooty() < f.winfo_height()
+
+    def detail(self, cv, kw):
+        """The picture of a sleeve, a collar, a lining ... (in a square of 30)."""
+        s, ink = self.S(30) / 30.0, self.C["text"]
+        wide = max(1, int(1.6 * s))
+        line = lambda *q, **k: cv.create_line([v * s for v in q], fill=ink, width=k.pop("width", wide), **k)
+        key, v = kw["key"], kw["value"]
+        if key == "sleeves":
+            long_ = {"short": 13, "three_quarter": 19}.get(v, 25)
+            at = lambda y: (y - 5) * 0.14
+            line(7 + at(long_), long_, 7, 7, 15, 3, 23, 7, 23 - at(long_), long_, 7 + at(long_), long_)
+            if v in ("long_cuff", "long_band"):
+                line(9, 21, 21, 21)
+            if v == "long_cuff":
+                cv.create_oval(18 * s, 22 * s, 20 * s, 24 * s, outline=ink)
+        elif key == "collar":
+            if v == "point":
+                line(5, 9, 15, 13, 25, 9, 28, 19, 21, 21, 15, 13, 9, 21, 2, 19, 5, 9)
+            elif v == "classic":
+                line(6, 7, 15, 11, 24, 7, 27, 18, 20, 20, 15, 14, 10, 20, 3, 18, 6, 7)
+                line(6, 7, 6, 4, 15, 8, 24, 4, 24, 7)
+            else:
+                line(5, 10, 9, 16, 15, 18, 21, 16, 25, 10)
+                line(5, 10, 6, 5, 15, 12, 24, 5, 25, 10) if v == "stand" else line(6, 6, 10, 12, 15, 14, 20, 12, 24, 6, 25, 10)
+        elif "lining" in key:
+            legs = v == "knee" or key == "pants_lining" or not any(k == "sleeves" or "collar" in k or v_ == "body" for k, v_, _ in self.M.details() + [(key, v, "")])
+            shape = (8, 4, 22, 4, 25, 27, 17, 27, 15, 13, 13, 27, 5, 27, 8, 4) if legs else (10, 4, 20, 4, 27, 10, 24, 15, 21, 13, 21, 27, 9, 27, 9, 13, 6, 15, 3, 10, 10, 4)
+            line(*shape)
+            low = 18 if v == "knee" else 26
+            for x in range(-6, 26, 5):
+                line(max(9, x), max(6, 9 - x + 6) if x < 9 else 6, min(21, x + low - 6), min(low, 6 + 21 - x) if x > -6 else low, width=1)
+        elif key == "belt_loops":
+            line(3, 11, 27, 11)
+            line(3, 19, 27, 19)
+            for x in (8, 15, 22):
+                line(x, 8, x, 22, width=2 * wide)
+        elif key == "storm_flap":
+            line(11, 3, 19, 3, 19, 27, 11, 27, 11, 3)
+        elif key == "drawstring":
+            line(3, 9, 27, 9)
+            line(12, 9, 9, 24)
+            line(18, 9, 21, 24)
+        elif key == "closure":
+            return self.picture(cv, "zip" if v == "zip" else "button", {})
+        else:
+            return self.picture(cv, "patch", {"flap": "flap" in key})
 
     def picture(self, cv, kind, kw):
+        if kind == "detail":
+            return self.detail(cv, kw)
         s, ink = self.S(30) / 30.0, self.C["text"]
         line = lambda *q, **k: cv.create_line([v * s for v in q], fill=ink, width=max(1, int(1.6 * s)), **k)
         if kind == "patch":
@@ -1638,6 +1742,10 @@ class Tray(Part):
                 cv.create_oval((x - r) * s, (y - r) * s, (x + r) * s, (y + r) * s, outline=ink)
 
     def take(self, kind, kw):
+        if kind == "detail":
+            self.held = dict(detail=(kw["key"], kw["value"]), words=kw["words"])
+            self.w.status("%s: drag it onto the garment, on the board or on the body." % kw["words"])
+            return
         self.held = self.M.new_part(kind, **kw)
         self.w.status("%s: drag it onto a flat piece or onto the body." % parts.KINDS[kind][0])
 
@@ -1648,6 +1756,10 @@ class Tray(Part):
         w, M = self.w, self.M
         at = w.spot_on(X, Y)
         w.ghost = w.does = None
+        if "detail" in self.held:                             # it has one place on the garment: anywhere will do
+            words = self.held["words"]
+            w.does = ("",) + self.held["detail"] if at is not None else None
+            return w.status("Let go: %s." % words if at is not None else "%s: let go over the garment to put it on." % words)
         if at is None:
             w.status("%s: let go over the garment to put it there." % parts.KINDS[self.held["part"]][0])
         else:
@@ -1667,12 +1779,14 @@ class Tray(Part):
     def drop(self):
         w, M, g, does = self.w, self.M, self.w.ghost, self.w.does
         held, self.held, w.ghost, w.does = self.held, None, None, None
-        if held is None:
+        if held is None or ("detail" in held and does is None):
             return
         why = None
         if does is not None:
             if does[1]:
                 w.panel.change(does[1], does[2])
+                if "detail" in held:
+                    w.win.after_idle(lambda: w.status("%s: on. Drag it off, or Undo, to take it off again." % held["words"]))
                 return
             why = does[0]
         elif g is not None:
@@ -1927,6 +2041,28 @@ class DesignWindow:
                      "room": "%s: that is as far as it goes." % self.words(k),
                      "fold": "%s: that is as far as it goes, further on a piece would fold over itself." % self.words(k)}[why], warn=why == "held")
 
+    # ---- a piece of its own taken off: a collar, a cuff, a lining
+    def away(self, name, off):
+        """While a piece is dragged: over the strip, or off the body (off), it comes off when it is let go."""
+        self.leaves = None
+        if not off:
+            return
+        key, value, words = self.M.without(name)
+        if key is None:
+            return self.status("%s." % words, warn=True)
+        self.leaves = (name, key, value, words)
+        self.status("Let go to take off the %s: %s." % (name.lower(), words))
+
+    def left(self):
+        """After such a drag. True when the piece came off."""
+        got, self.leaves = getattr(self, "leaves", None), None
+        if got is None:
+            return False
+        name, key, value, words = got
+        self.panel.change(key, value)
+        self.win.after_idle(lambda: self.status("%s taken off: %s. Undo puts it back." % (name.capitalize(), words)))
+        return True
+
     # ---- parts: on the garment, off it, from one view to the other
     def spot_on(self, X, Y):
         """What is under a place of the screen, on the board or on the body: (piece, place, side) or None."""
@@ -2053,6 +2189,7 @@ class DesignWindow:
         self.board.redraw()
         if self.shown == "sketch":
             self.sketch.draw()
+        self.tray.offer()
         self.panel.refresh()
         self.finished.paint()
         self.body.ask()

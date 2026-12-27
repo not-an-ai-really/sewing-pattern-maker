@@ -4273,6 +4273,63 @@ def gui():
                 res_.append(("... its own chest pocket %s, a corner pulled on the flat front: %s, its knob pulled round by 20 degrees on the body: %s" % (
                     size_(own0_), size_(own1_), size_(own2_)), abs(own1_["w"] - own0_["w"] - 20) <= 3 and abs(own1_["h"] - own0_["h"] + 15) <= 3
                     and len(knobs_) > 0 and 12 <= own2_["rot"] <= 30 and abs(own2_["w"] - own1_["w"]) < 0.1 and not M_.edits))
+                # sleeves and linings from the strip, on either view; a piece dragged onto the strip or off the body comes off (49)
+                step_("details by hand")
+
+                def give_(detail_, cv_):
+                    root.update()                             # (the strip may have been filled anew)
+                    t_ = next(t_ for t_ in w_.tray.extra if t_.detail == detail_)
+                    t_.event_generate("<ButtonPress-1>", x=3, y=3)
+                    x_, y_ = next((x_, y_) for y_ in range(30, cv_.winfo_height() - 20, 12) for x_ in range(20, cv_.winfo_width() - 20, 12)
+                                  if w_.spot_on(cv_.winfo_rootx() + x_, cv_.winfo_rooty() + y_) is not None)
+                    w_.tray.over(cv_.winfo_rootx() + x_, cv_.winfo_rooty() + y_)
+                    w_.tray.drop()
+                    root.update()
+
+                def settled_():
+                    t_ = time_.time()
+                    while time_.time() - t_ < 40 and not (pane_.cloth is not None and pane_.cloth.key == M_.key and pane_.cloth.state == "settled" and
+                                                          pane_.cloth.id == w_.body.id):
+                        root.update()
+                        time_.sleep(0.01)
+                    pane_.draw()
+                    root.update()
+                opts0_, offers_ = dict(M_.options), [t_.detail for t_ in w_.tray.extra]
+                give_(("sleeves", "long"), b_.cv)
+                give_(("lining", "full"), pane_.cv)
+                b_.fit()
+                got1_ = (M_.options["sleeves"], M_.options["lining"], [t_.detail for t_ in w_.tray.extra])
+                c_ = np_.asarray(M_.piece("SLEEVE LINING").seam).mean(axis=0) + M_.pos["SLEEVE LINING"]
+                f_ = w_.tray.frame
+                pull_(b_.cv, b_.SX(c_[0]), b_.SY(c_[1]), 60, f_.winfo_rooty() + 12 - b_.cv.winfo_rooty())
+                got2_ = (M_.options["sleeves"], M_.options["lining"])
+                c_ = np_.asarray(M_.piece("SLEEVE").seam).mean(axis=0) + M_.pos["SLEEVE"]
+                was_ = np_.array(M_.pos["SLEEVE"])
+                pull_(b_.cv, b_.SX(c_[0]), b_.SY(c_[1]), 60, f_.winfo_rooty() + 12 - b_.cv.winfo_rooty())
+                stays_ = np_.allclose(M_.pos["SLEEVE"], was_) and M_.options["sleeves"] == "long"
+                while M_.undo:
+                    w_.undo()
+                back_ = M_.options == opts0_
+                w_.show_garment("vest")
+                settled_()
+                hits_ = [(x_, y_) for y_ in range(6, pane_.cv.winfo_height() - 6, 5) for x_ in range(6, pane_.cv.winfo_width() - 6, 5)
+                         for h_ in [pane_.at(x_, y_)] if h_ is not None and w_.body.place(h_)[0] == "STAND COLLAR"]
+                for x_, y_ in sorted(hits_, key=lambda q_: abs(q_[0] - np_.mean([p_[0] for p_ in hits_])) + abs(q_[1] - np_.mean([p_[1] for p_ in hits_]))):
+                    pull_(pane_.cv, x_, y_, 8, pane_.cv.winfo_height() - 8)
+                    if M_.options["collar"] == "none":
+                        break
+                    while M_.undo:                            # (its edge was taken there, not its inside)
+                        w_.undo()
+                got3_ = M_.options["collar"]
+                shot_(dw, "design strip")
+                while M_.undo:
+                    w_.undo()
+                w_.show_garment("tee")
+                settled_()
+                res_.append(("... from the strip: long sleeves put on on the board, a lining on the body (%s), the strip offers what is not on; the sleeve's lining "
+                             "dragged onto the strip leaves %s, a sleeve goes back to its place; the vest's collar dragged off the body: %s" % (got1_[:2], got2_, got3_),
+                             got1_[:2] == ("long", "full") and ("sleeves", "long") in offers_ and ("sleeves", "long") not in got1_[2] and ("sleeves", "short") in got1_[2]
+                             and got2_ == ("long", "body") and stays_ and back_ and len(hits_) > 0 and got3_ == "none" and M_.key == "tee" and not M_.dirty))
                 w_.tab("sketch")
                 proc_ = w_.body.worker.process
                 dw.destroy()
