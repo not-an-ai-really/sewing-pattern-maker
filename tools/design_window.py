@@ -26,6 +26,7 @@ import numpy as np
 import design
 import designer
 import fit
+import lengths
 import parts
 import people
 import pockets
@@ -343,7 +344,7 @@ class Board(Part):
             return self.over_edge(e)
         self.w.light(None)
         hv = M.nearest(wx, wy)
-        txt = "x %.0f  y %.0f mm" % (wx, wy)
+        txt = self.w.at(wx, wy)
         if hv[0] <= self.tol():
             pc, i = hv[1], hv[2]
             en = pc.edges[i]
@@ -373,7 +374,7 @@ class Board(Part):
         old, self.hover = (self.hover, self.hover_mark), None
         self.hover_mark, k = M.mark_at(wx, wy, alone=bool(e.state & CTRL)), M.pick(wx, wy, self.tol())
         hit = None if self.hover_mark is not None or k is not None else self.edge_at(e.x, e.y)
-        txt = "x %.0f  y %.0f mm" % (wx, wy)
+        txt = self.w.at(wx, wy)
         if k is not None:
             txt = self.w.say_edit(k)
         elif self.hover_mark is not None:
@@ -1089,36 +1090,38 @@ class Finished(Part):
     def paint(self):
         tk, C, S, M = self.tk, self.C, self.S, self.M
         cols = max(1, min(3, self.frame.winfo_width() // S(240)))
-        now = [(M.key, cols)] + [(l_, "%.0f" % v, c) for l_, v, c in M.finished()]
+        now = [(M.key, cols, self.w.unit)] + [(l_, "%.0f" % v, c) for l_, v, c in M.finished()]
         if now == self.now:
             return
         self.now = now
         for ch in self.frame.winfo_children():
             ch.destroy()
         self.entries.clear()
-        tk.Label(self.frame, text="Finished, mm (type a number and press Enter to change it for this garment only)", bg=C["card"],
+        num, unit = (lambda v: lengths.show(v, self.w.unit)), self.w.unit
+        tk.Label(self.frame, text="Finished, %s (type a number and press Enter to change it for this garment only)" % unit, bg=C["card"],
                  fg=C["sub"], anchor="w", font=(UIF, 9)).grid(row=0, column=0, columnspan=6, sticky="w", pady=(S(4), 0))
         body = getattr(M.G, "body", None) or {}
         for n, (label, mm, can) in enumerate(M.finished()):
             row, col = 1 + n // cols, (n % cols) * 2
             ref = body.get("bust", body.get("chest")) if label in ("chest", "top chest", "bust") else None
-            tk.Label(self.frame, text=label + (" (ease %+.0f)" % (mm - ref) if ref else ""), bg=C["card"], fg=C["text"] if can else C["sub"],
+            tk.Label(self.frame, text=label + (" (ease %s)" % lengths.show(mm - ref, unit, plus=True) if ref else ""), bg=C["card"], fg=C["text"] if can else C["sub"],
                      anchor="e", font=(UIF, 9)).grid(row=row, column=col, sticky="e", padx=(S(10) if col else 0, S(4)), pady=S(1))
             if can:
                 e = self.ttk.Entry(self.frame, width=6, justify="right", font=(UIF, 10))
-                e.insert(0, "%.0f" % mm)
+                e.insert(0, num(mm))
                 e.grid(row=row, column=col + 1, sticky="w", pady=S(1))
                 e.bind("<Return>", lambda ev, l_=label, e=e: self.set(l_, e))
                 self.entries[label] = e
             else:
-                tk.Label(self.frame, text="%.0f" % mm, bg=C["card"], fg=C["sub"], font=(UIF, 10)).grid(row=row, column=col + 1, sticky="w")
+                tk.Label(self.frame, text=num(mm), bg=C["card"], fg=C["sub"], font=(UIF, 10)).grid(row=row, column=col + 1, sticky="w")
 
     def set(self, label, e):
         w = self.w
+        was = dict((l_, v) for l_, v, _ in self.M.finished()).get(label)
         try:
-            v = float(e.get().replace(",", "."))
-        except ValueError:
-            w.status("'%s' is not a number of mm." % e.get(), warn=True)
+            v = lengths.typed(e.get(), was, w.unit)
+        except ValueError as ex:
+            w.status("%s." % ex, warn=True)
             return "break"
         self.now = None                                       # (the box shows what was typed: paint it again)
         w.win.configure(cursor="watch")
@@ -1207,7 +1210,7 @@ class Panel(Part):
         self.ly.pack(side="left")
         self.edy = ttk.Entry(selrow, textvariable=self.vdy, width=6, justify="right", font=FS)
         self.edy.pack(side="left", padx=(S(4), S(4)))
-        self.lmm = self.L(selrow, "mm", colour=C["sub"])
+        self.lmm = self.L(selrow, w.unit, colour=C["sub"])
         self.lmm.pack(side="left")
         self.rrow = rrow = tk.Frame(side, bg=C["card"])
         rrow.pack(fill="x", pady=(S(4), 0), **pad)
@@ -1236,7 +1239,7 @@ class Panel(Part):
         self.L(rrow, "reach").pack(side="left")
         self.rscale = ttk.Scale(rrow, from_=10, to=400, variable=self.vr, orient="horizontal")
         self.rscale.pack(side="left", fill="x", expand=True, padx=S(6))
-        self.rlab = self.L(rrow, "120 mm", colour=C["sub"], width=7)
+        self.rlab = self.L(rrow, w.length(DEFAULT_REACH), colour=C["sub"], width=7)
         self.rlab.pack(side="left")
         self.brow = brow = tk.Frame(side, bg=C["card"])
         brow.pack(fill="x", pady=(S(8), 0), **pad)
@@ -1422,16 +1425,22 @@ class Panel(Part):
 
     # ---- the selected point and the notes
     def typed(self, *_):
-        M = self.M
+        M, w = self.M, self.w
         if M.sel is None:
             return
+        e = M.edits[M.sel]
+        far = M.across(M.sel) if design.is_whole(e) else None
         try:
-            if design.is_whole(M.edits[M.sel]) and M.across(M.sel) is not None:
-                M.set_out(M.sel, float(self.vdx.get().replace(",", ".")))
+            if far is not None:
+                was = float(np.array(e["d"]) @ far)
+                v = w.read(self.vdx.get(), was)
+                if v != was:
+                    M.set_out(M.sel, v)
             else:
-                M.set_d(M.sel, float(self.vdx.get().replace(",", ".")), float(self.vdy.get().replace(",", ".")))
-        except ValueError:
-            pass
+                M.set_d(M.sel, w.read(self.vdx.get(), e["d"][0]), w.read(self.vdy.get(), e["d"][1]))
+        except ValueError as ex:
+            w.update()
+            return w.status("%s." % ex, warn=True)
         self.w.settle(M.sel)
 
     def part_typed(self, *_):
@@ -1446,10 +1455,16 @@ class Panel(Part):
             if s["part"] == "patch":
                 kw["flap"] = bool(self.vflap.get())
                 kw["button"] = bool(self.vbutton.get()) and kw["flap"]
-        for key, v, least in (("w", self.vw, 0.05), ("h", self.vh, 0.05), ("rot", self.vturn, 0.05)):
+        for key, v in (("w", self.vw), ("h", self.vh), ("rot", self.vturn)):
             try:
-                if (key in s or key == "rot" and M.turns(k)) and abs(float(v.get().replace(",", ".")) - float("%g" % round(s.get(key, 0.0), 1))) >= least:
-                    kw[key] = float(v.get().replace(",", "."))
+                if key == "rot" and M.turns(k):
+                    got, was = float(v.get().replace(",", ".")), float("%g" % round(s.get(key, 0.0), 1))
+                elif key in s and key != "rot":
+                    got, was = self.w.read(v.get(), s[key]), round(s[key], 1)
+                else:
+                    continue
+                if abs(got - was) >= 0.05 and got != s.get(key):
+                    kw[key] = got
             except ValueError:
                 pass
         why = M.set_part(k, **kw) if kw else None
@@ -1458,7 +1473,7 @@ class Panel(Part):
             self.w.status("Not changed: %s." % why, warn=True)
 
     def reach_moved(self, *_):
-        self.rlab.configure(text="%.0f mm" % self.vr.get())
+        self.rlab.configure(text=self.w.length(self.vr.get()))
         if self.M.sel is not None:
             self.M.set_reach(self.M.sel, round(self.vr.get() / 5) * 5, undoable=False)
             self.w.board.redraw()
@@ -1481,7 +1496,7 @@ class Panel(Part):
                 wdg.pack_forget() if far is not None else wdg.pack(side="left", padx=(self.S(4), self.S(4)) if wdg is self.edy else 0, before=self.lmm)
         if s is not None:
             for v, key in ((self.vw, "w"), (self.vh, "h")):
-                v.set("%g" % round(s[key], 1) if key in s else "")
+                v.set(w.number(s[key]) if key in s else "")
             self.eh.state(["!disabled"] if "h" in s else ["disabled"])
             self.vside.set(SIDE_WORDS[s["side"]])
             self.vturn.set("%g" % (round(s.get("rot", 0.0), 1) + 0.0))
@@ -1498,7 +1513,7 @@ class Panel(Part):
             where = pc.ref if pc else e["piece"]
             if wh:
                 also = [M.piece(n).ref for n in dict.fromkeys(q[0] for q in M.moved_lines(k)) if n != e["piece"] and M.piece(n) is not None]
-                self.selinfo.configure(text="on %s: %s%s" % (where, M.say_whole(k), ". Goes along: %s" % ", ".join(also) if also else ""))
+                self.selinfo.configure(text="on %s: %s%s" % (where, w.both(M.say_whole(k)), ". Goes along: %s" % ", ".join(also) if also else ""))
                 got = M.edge_of(k)
                 if got is not None and w.on_seam(dict(piece=e["piece"], names=(), k=got[2])):
                     self.vpull.set(e["move"])
@@ -1511,17 +1526,17 @@ class Panel(Part):
                 self.selinfo.configure(text="on %s%s" % (where, ": it " + MOVES[e.get("move", "fit")] if seam else ""))
                 if seam and e.get("move"):
                     self.vpull.set(e["move"])
-            self.vdx.set("%g" % round(float(np.array(e["d"]) @ far) if far is not None else e["d"][0], 1))
-            self.vdy.set("%g" % round(e["d"][1], 1))
+            self.vdx.set(w.number(float(np.array(e["d"]) @ far) if far is not None else e["d"][0]))
+            self.vdy.set(w.number(e["d"][1]))
             if not mk and not wh:
                 self.vr.set(e["r"])
-                self.rlab.configure(text="%.0f mm" % e["r"])
+                self.rlab.configure(text=w.length(e["r"]))
         else:
             self.vpull.set(self.pull)
             self.selinfo.configure(text="nothing — pull an edge of a piece or a seam on the body, or drag a pocket")
             self.vdx.set("")
             self.vdy.set("")
-            self.rlab.configure(text="%.0f mm" % self.vr.get())
+            self.rlab.configure(text=w.length(self.vr.get()))
         if on and k != getattr(self, "_seen", None):           # (another one was selected: its numbers are in sight)
             self.see(self.brow)
         self._seen = k if on else None
@@ -1541,12 +1556,12 @@ class Panel(Part):
         elif M.changed is not None:
             lines.append("Every piece still matches your print.")
         for n in M.notes:
-            notes.insert("end", "• " + n + "\n\n", "warn")
+            notes.insert("end", "• " + w.both(n) + "\n\n", "warn")
         if M.G.design_info:
             lines.append("Changed edges: " + "; ".join(M.G.design_info) + ".")
         if M.G.notions:
             lines.append("Notions: " + "; ".join(M.G.notions) + ".")
-        notes.insert("end", "\n\n".join(lines))
+        notes.insert("end", w.both("\n\n".join(lines)))
         notes.configure(state="disabled")
         w.win.title("Design — %s%s%s" % (w.titles[M.key], (" — " + M.version) if M.version else "", " *" if M.dirty else ""))
         self.paint_versions()
@@ -1687,7 +1702,7 @@ class Tray(Part):
 
 class DesignWindow:
     def __init__(self, parent, path, key="vest", garments=None, dark=False, on_saved=None, name=None, save=None, scale=1.0,
-                 printed=None, prefs=None, on_closed=None, live=True):
+                 printed=None, prefs=None, on_closed=None, live=True, unit="mm"):
         import tkinter as tk
         from tkinter import messagebox, simpledialog, ttk
         import wardrobe as W
@@ -1695,6 +1710,7 @@ class DesignWindow:
         self.tk, self.ttk, self.messagebox, self.simpledialog = tk, ttk, messagebox, simpledialog
         self.C, self.dark, self.scale, self.S = DARK if dark else LIGHT, dark, scale, lambda px: int(px * scale)
         self.path, self.on_saved, self.prefs = path, on_saved, prefs if prefs is not None else {}
+        self.unit = unit if unit in lengths.PER else "mm"
         self.write = save or (lambda path_, raw_, garment: people.update(path_, "design", raw_, garment))
         self.on_closed = on_closed
         C, S = self.C, self.S
@@ -1797,8 +1813,34 @@ class DesignWindow:
         cv.bind("<bracketleft>", lambda e: self.turn(-SPIN))
         cv.bind("<bracketright>", lambda e: self.turn(SPIN))
 
+    # lengths, in the units of the app (lengths.py); the model works in mm
+    def number(self, mm):
+        """A length as its box shows it: mm to a tenth, inches in sixteenths, cm to a tenth."""
+        return "%g" % (round(mm, 1) + 0.0) if self.unit == "mm" else lengths.show(mm, self.unit, 16)
+
+    def read(self, text, was):
+        """What a box says -> mm: `was` as long as it still shows that. ValueError when it is no length."""
+        return float(was) if text.strip() == self.number(was) else round(lengths.parse(text, self.unit, signed=True), 1)
+
+    def length(self, mm):
+        return "%s %s" % (lengths.show(mm, self.unit), self.unit)
+
+    def at(self, x, y):
+        return "x %s  y %s %s" % (lengths.show(x, self.unit), lengths.show(y, self.unit), self.unit)
+
+    def both(self, text):
+        """Words with lengths in mm, with their inches for somebody who uses those."""
+        return lengths.in_inches(text) if self.unit == "in" else text
+
+    def set_unit(self, unit):
+        if unit != self.unit and unit in lengths.PER:
+            self.unit = unit
+            self.panel.lmm.configure(text=unit)
+            self.update()
+            self.finished.paint()
+
     def status(self, text, warn=False):
-        self.bar.configure(text=text, fg=self.C["warn"] if warn else self.C["sub"])
+        self.bar.configure(text=self.both(text), fg=self.C["warn"] if warn else self.C["sub"])
 
     def words(self, k):
         """What an edit does, in a few words."""
@@ -1834,7 +1876,7 @@ class DesignWindow:
         s, held = M.shape(k), (b.drag == k and b.grip is None) or (g is not None and g["k"] == k and not g.get("grip"))
         if s is None or e.get("end") or (held and not design.is_part(e) and math.hypot(*e["d"]) >= 0.05):
             return "%+.0f, %+.0f mm" % tuple(e["d"])
-        return parts.size_words(e) if design.is_part(e) else pockets.size_words(s)
+        return self.both(parts.size_words(e) if design.is_part(e) else pockets.size_words(s))
 
     # ---- whole edges
     def takes_whole(self, e):

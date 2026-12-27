@@ -44,6 +44,7 @@ sys.path.insert(0, HERE)
 BUNDLED_MODELS = os.path.join(HERE, "models") if FROZEN else os.path.join(HERE, "..", "models")
 ASSETS = os.path.join(HERE, "assets") if FROZEN else os.path.join(HERE, "..", "assets")
 
+import lengths
 import people
 from output_safety import replace_dir as _replace_dir_impl
 from version import APP_VERSION
@@ -189,8 +190,10 @@ def _shrink_argv(shrink):
     return ["--shrink", str(shrink).strip()] if str(shrink or "").strip() else []
 
 
-def wardrobe_argv(keys, measurements, out, nap=False, width="", repeat="", uneven=False, shrink=""):
+def wardrobe_argv(keys, measurements, out, nap=False, width="", repeat="", uneven=False, shrink="", unit=None):
     argv = ["--only"] + list(keys) + ["--measurements", measurements, "--out", out]
+    if unit:
+        argv += ["--unit", unit]
     if nap:
         argv.append("--nap")
     if str(width).strip():
@@ -285,32 +288,26 @@ def parse_int_opt(text, what):
     return n
 
 
-def parse_sides_in(text):
-    """Five tape lengths (s12 s23 s34 s41 d13) in inches -> mm, as keystone wants."""
-    parts = str(text).replace(",", " ").split()
-    if len(parts) != 5:
-        raise ValueError("Tilted projector: enter the 5 tape lengths — s12 s23 s34 s41 d13 — "
-                         "in inches.")
+# the projector's measurements as the settings keep them, in mm. Before 2026-12-27 they were kept as they were typed, in
+# inches ("span_in", "sides", "corners", "check_in"): those are read once more
+UI_PARTS = ("form", "design", "projector", "3d")          # of the window's own test (SPM_UITEST)
+PROJECTOR = {"span_mm": [1219.2], "sides_mm": [1219.2] * 4 + [1727.2], "corners_mm": [0.0, 0.0, 1219.2, 0.0, 1219.2, 685.8, 0.0, 685.8],
+             "check_mm": [None, None]}
+PROJECTOR_WAS = {"span_mm": "span_in", "sides_mm": "sides", "corners_mm": "corners", "check_mm": "check_in"}
+
+
+def projector_mm(settings, key):
+    """The stored lengths of one kind (mm; None = left empty), from the settings of any age."""
+    want = PROJECTOR[key]
     try:
-        vals = [float(p) for p in parts]
-    except ValueError:
-        raise ValueError("The 5 tape lengths must be numbers in inches.")
-    if any(v <= 0 for v in vals):
-        raise ValueError("The tape lengths must be positive.")
-    return [v * MM_PER_IN for v in vals]
-
-
-def parse_corners_in(pairs):
-    """Four (x, y) text pairs in inches -> [(mm, mm), ...]."""
-    out = []
-    for i, (xs, ys) in enumerate(pairs, 1):
-        try:
-            x = float(str(xs).replace(",", ".")) * MM_PER_IN
-            y = float(str(ys).replace(",", ".")) * MM_PER_IN
-        except ValueError:
-            raise ValueError("Corner %d needs two numbers, in inches." % i)
-        out.append((x, y))
-    return out
+        have = settings.get(key)
+        if have is not None:
+            have = [None if v is None else float(v) for v in have]
+        elif settings.get(PROJECTOR_WAS[key]) is not None:
+            have = [parse_length(t, "in") for t in str(settings[PROJECTOR_WAS[key]]).replace(",", " ").split()]
+    except (TypeError, ValueError):
+        have = None
+    return list(have) if have is not None and len(have) == len(want) else list(want)
 
 
 def geom_tag(argv):
@@ -370,68 +367,8 @@ def fit_write(raw, target, style, adjust):
     return out, notes
 
 
-FRACTIONS = {"\u215b": 0.125, "\u00bc": 0.25, "\u215c": 0.375, "\u00bd": 0.5, "\u215d": 0.625,
-             "\u00be": 0.75, "\u215e": 0.875}
-
-
-def parse_length(text, unit):
-    """A length typed in the form -> mm. Inches take fractions: '18 1/8', '18-1/8', '18 1/8"',
-    '1/2', '18\u215b'; a comma works as a decimal point. Raises ValueError."""
-    import math
-    t = str(text).strip().replace(",", ".").rstrip('"').strip()
-    if unit != "in":
-        value = float(t) * 10.0
-        if not math.isfinite(value):
-            raise ValueError("'%s' is not a finite length" % text)
-        return value
-    whole, frac = 0.0, 0.0
-    for ch, v in FRACTIONS.items():
-        if t.endswith(ch):
-            frac, t = v, t[:-1].strip()
-    import re
-    mo = re.fullmatch(r"(?:(\d+(?:\.\d+)?)[ -]+)?(\d+)/(\d+)", t)
-    if mo:
-        whole = float(mo.group(1) or 0)
-        den = float(mo.group(3))
-        if den == 0:
-            raise ValueError("'%s': a fraction needs a number under the line" % text)
-        frac += float(mo.group(2)) / den
-    elif t:
-        whole = float(t)
-    elif not frac:
-        raise ValueError("'%s' is not a length" % text)
-    value = (whole + frac) * MM_PER_IN
-    if not math.isfinite(value):
-        raise ValueError("'%s' is not a finite length" % text)
-    return value
-
-
-def format_length(mm, unit):
-    """mm -> what the form shows: inches to the nearest eighth ('18 1/8'), cm to 0.1."""
-    import math
-    try:
-        if not math.isfinite(float(mm)):
-            return str(mm)
-    except (TypeError, ValueError):
-        return str(mm)
-    if unit != "in":
-        return ("%.1f" % (mm / 10.0)).rstrip("0").rstrip(".")
-    eighths = int(round(mm / MM_PER_IN * 8))
-    sign, eighths = ("-" if eighths < 0 else ""), abs(eighths)
-    w, f = divmod(eighths, 8)
-    if not f:
-        return "%s%d" % (sign, w)
-    from math import gcd
-    g = gcd(f, 8)
-    return "%s%s%d/%d" % (sign, ("%d " % w) if w else "", f // g, 8 // g)
-
-
-def range_text(lo, hi, unit):
-    """A correction's allowed range in the unit shown: '-80..+150 mm' -> '-3 1/8..+5 7/8 in'."""
-    if unit == "mm":
-        return "%+d..%+d mm" % (lo, hi)
-    f = lambda v: ("+" if v > 0 else "") + format_length(v, unit)
-    return "%s..%s %s" % (f(lo), f(hi), unit)
+# what is typed and shown as a length, everywhere in the window (lengths.py: fractions, signs, units)
+parse_length, format_length, range_text = lengths.parse, lengths.show, lengths.limits
 
 
 def has_bust_block(data):
@@ -453,9 +390,9 @@ def update_estimated(old, new):
     """The "_estimated" list after an edit: a value you typed yourself (it differs from the
     estimate by more than 0.3 mm) or measured a second time is no longer an estimate."""
     est = list((old or {}).get("_estimated") or [])
-    sec = (new or {}).get("_second") or {}
+    sec, mine = (new or {}).get("_second") or {}, (new or {}).get("_measured") or []
     keep = [k for k in est
-            if k in new and k in old and abs(float(new[k]) - float(old[k])) <= 0.3 and k not in sec]
+            if k in new and k in old and abs(float(new[k]) - float(old[k])) <= 0.3 and k not in sec and k not in mine]
     return keep
 
 
@@ -554,7 +491,7 @@ def sample_person(women):
     """-> (name, data): the app's Sample woman / Sample man as typed in now, to start a new person
     from; the stock sample when that person was deleted or can't be read. Only the measurements
     and shape: fit corrections, designs and what has been checked belong to the one they were
-    made for."""
+    made for. For the new person every number is an estimate until it is measured."""
     name = "Sample woman" if women else "Sample man"
     try:
         data = load_person(name)
@@ -562,8 +499,10 @@ def sample_person(women):
         with open(os.path.join(BUNDLED_MODELS, "womens_sample.json" if women else "mens_sample.json"),
                   encoding="utf-8") as f:
             data = json.load(f)
-    for k in ("fit", "adjust", "adjust_garment", "design", "_checks", "_person", "_name"):
-        data.pop(k, None)
+    for k in list(data):
+        if k in ("fit", "adjust", "adjust_garment", "design", "outfits", "sewn", "_checks", "_person", "_name", "_second", "_measured"):
+            data.pop(k)
+    data["_size"], data["_estimated"] = "the " + name, [k for k, _, _ in FIELDS if data.get(k) is not None]
     return name, data
 
 
@@ -583,14 +522,6 @@ def load_person(name):
 def save_person(name, data):
     """A whole person's file: a new person. What a page or window changes goes through people.update."""
     people.write(person_path(name), data)
-
-
-def restated(text, stored, old, new):
-    """What a length box shows after the units change: the stored length where the box still shows that
-    (rounded to an eighth of an inch it would otherwise come back a millimetre off), else what was typed."""
-    if stored is not None and text.strip() == format_length(float(stored), old):
-        return format_length(float(stored), new)
-    return format_length(parse_length(text, old), new)
 
 
 def _write_json(path, data):
@@ -1028,7 +959,7 @@ def gui():
         import wardrobe
         who = who or person.get()
         return wardrobe.main(wardrobe_argv(keys, person_path(who), out_dir(who), nap=nap, width=width,
-                                           repeat=repeat, uneven=uneven, shrink=shrink)) == 0
+                                           repeat=repeat, uneven=uneven, shrink=shrink, unit=unit.get())) == 0
 
     # ================================================================ page: measurements
     pm = make_page("measure", "Measurements", "Measure over light clothing, tape snug but not tight. "
@@ -1059,6 +990,8 @@ def gui():
     sc.pack(fill="both", expand=True, padx=(S(32), S(12)))
     entries = {}
     entries2 = {}           # second readings (fit.numeric averages them in)
+    boxes, boxes2 = {}, {}  # the exact mm beside each of those (lengths.Field): the units only show it differently
+    fit_boxes = {}
     field_rows = {}         # section title -> [(key, row frame)] in order
     warn_labels = {}
     fit_entries = {}
@@ -1086,6 +1019,7 @@ def gui():
             lab(txt, fhow[k], 11, colour=C["sub"], wraplength=S(430), justify="left").pack(anchor="w")
             wl = lab(txt, "", 10, colour="#d93025", wraplength=S(430), justify="left")
             wl.pack(anchor="w")
+            wl.bind("<Button-1>", lambda e, k=k: is_mine(k))
             warn_labels[k] = wl
             u = lab(row, "in", 12, colour=C["sub"], width=3)
             u.pack(side="right", anchor="n", pady=S(4))
@@ -1093,6 +1027,7 @@ def gui():
             e2.pack(side="right", anchor="n", padx=(0, S(6)), pady=(S(2), 0))
             e2.bind("<KeyRelease>", lambda e: schedule_validation())
             entries2[k] = e2
+            boxes[k], boxes2[k] = lengths.Field(), lengths.Field()
             lab(row, "2nd", 10, colour=C["sub"]).pack(side="right", anchor="n", padx=(S(8), S(3)), pady=S(6))
             e = ttk.Entry(row, width=7, font=F(13), justify="right")
             e.pack(side="right", anchor="n")
@@ -1117,7 +1052,7 @@ def gui():
         w_, figure_tiles[fkey] = picture_choice(row, figure_vars[fkey], [
             (v, t, asset("figures/%s_%s%s.png" % (fkey, v, "_dark" if dark else ""), 0.9)) for v, t, _ in fopts])
         w_.pack(side="left")
-    current = {"data": {}, "unit": unit.get(), "who": None, "form": None, "fit": None}
+    current = {"data": {}, "unit": unit.get(), "who": None, "form": None, "fit": None, "measured": set()}
     designs = {}                # person -> their design window, while it is open
 
     def keep(owner, mine, who=None, garment=None):
@@ -1146,9 +1081,6 @@ def gui():
     globals_ = {}
     block_var.trace_add("write", paint_block)
 
-    def to_unit(mm):
-        return mm / (MM_PER_IN if unit.get() == "in" else 10.0)
-
     def fill_form():
         try:
             d = load_person(person.get())
@@ -1163,18 +1095,12 @@ def gui():
             d = {}
         current["data"], current["who"] = d, person.get()
         current["unit"] = unit.get()
+        current["measured"] = set(d.get("_measured") or [])
         block_var.set("darts" if has_bust_block(d) else "plain")
         for k, (e, u) in entries.items():
-            e.delete(0, "end")
-            v = d.get("bust", d.get("chest")) if k == "chest" else d.get(k)
-            if v is not None:
-                e.insert(0, format_length(float(v), unit.get()))
+            put_text(e, boxes[k].put(d.get("bust", d.get("chest")) if k == "chest" else d.get(k), unit.get()))
             u.configure(text=unit.get())
-            e2 = entries2[k]
-            e2.delete(0, "end")
-            v2 = (d.get("_second") or {}).get(k)
-            if v2 is not None:
-                e2.insert(0, format_length(float(v2), unit.get()))
+            put_text(entries2[k], boxes2[k].put((d.get("_second") or {}).get(k), unit.get()))
         msg_m.configure(text="")
         for fkey, var in figure_vars.items():
             var.set((d.get("figure") or {}).get(fkey, fitmod_shape.FIG[fkey][3]))
@@ -1190,42 +1116,51 @@ def gui():
             return None
         return {k: d.get(k) for k in people.OWNS["measurements"] if k != "_estimated"}
 
+    def put_text(entry, text):
+        entry.delete(0, "end")
+        entry.insert(0, text)
+
+    def is_mine(k):
+        """A click on the note under a number that is an estimate or still the sample's: it is their own."""
+        try:
+            d, _ = read_form()
+        except ValueError:
+            return
+        if k in fitmod_shape.unmeasured(d):
+            current["measured"].add(k)
+            validate_form()
+
     def read_form():
         d = dict(current["data"])
-        f = MM_PER_IN if unit.get() == "in" else 10.0
         missing = []
         old = current["data"] or {}
+
+        def one(box, entry, stored, what):
+            """The mm in a box: as stored where it still shows that, else to a tenth (None: empty)."""
+            try:
+                v = box.read(entry.get(), unit.get())
+            except ValueError:
+                raise ValueError("'%s' is not a length (%s)" % (entry.get().strip(), what))
+            return stored if v is not None and stored is not None and v == float(stored) else None if v is None else round(v, 1)
         for k, (e, u) in entries.items():
-            t = e.get().strip()
-            if not t:
+            v = one(boxes[k], e, old.get("bust", old.get("chest")) if k == "chest" else old.get(k), flab[k])
+            if v is None:
                 d.pop(k, None)
                 if k not in WOMENS_ONLY:
                     missing.append(k)
-                continue
-            stored = old.get("bust", old.get("chest")) if k == "chest" else old.get(k)
-            if stored is not None and t == format_length(float(stored), unit.get()):
-                d[k] = stored                     # shown rounded, kept exact
-                continue
-            try:
-                d[k] = round(parse_length(t, unit.get()), 1)
-            except ValueError:
-                raise ValueError("'%s' is not a length (%s)" % (t, flab[k]))
-        second = {}
-        for k, e2 in entries2.items():
-            t = e2.get().strip()
-            if t:
-                stored2 = (old.get("_second") or {}).get(k)
-                if stored2 is not None and t == format_length(float(stored2), unit.get()):
-                    second[k] = stored2
-                    continue
-                try:
-                    second[k] = round(parse_length(t, unit.get()), 1)
-                except ValueError:
-                    raise ValueError("'%s' is not a length (%s, second reading)" % (t, flab[k]))
+            else:
+                d[k] = v
+        second = {k: one(boxes2[k], e2, (old.get("_second") or {}).get(k), flab[k] + ", second reading") for k, e2 in entries2.items()}
+        second = {k: v for k, v in second.items() if v is not None}
         if second:
             d["_second"] = second
         else:
             d.pop("_second", None)
+        mine = sorted(k for k in current["measured"] if k in d)
+        if mine:
+            d["_measured"] = mine
+        else:
+            d.pop("_measured", None)
         d["_block"] = block_var.get()
         fig = {k_: v_.get() for k_, v_ in figure_vars.items() if v_.get() != fitmod_shape.FIG[k_][3]}
         if fig:
@@ -1243,6 +1178,7 @@ def gui():
         return d, missing
 
     val_job = {"id": None}
+    unit_told = []            # what else shows lengths (the Projector page): called with the old and the new units
 
     def schedule_validation():
         if val_job["id"]:
@@ -1262,54 +1198,45 @@ def gui():
         bykey = {}
         for level, key, message in issues:
             bykey.setdefault(key, []).append((level, message))
-        for key, items in bykey.items():
-            wl = warn_labels.get(key)
-            if wl is not None:
-                wl.configure(text="\n".join(m for _, m in items),
-                             fg="#d93025" if any(lv == "error" for lv, _ in items) else "#a15c00")
+        unsure = set(fitmod_shape.unmeasured(d))
+        for key, wl in warn_labels.items():
+            items = bykey.get(key) or []
+            wl.configure(text="\n".join([m for _, m in items] + (["Click here if you measured it: it is your own number."] if key in unsure else [])),
+                         fg="#d93025" if any(lv == "error" for lv, _ in items) else "#a15c00", cursor="hand2" if key in unsure else "")
         errors = sum(1 for level, _, _ in issues if level == "error")
         warnings = sum(1 for level, _, _ in issues if level == "warning")
         if errors:
             msg_val.configure(text="%d check%s needs fixing before Save: see the red notes." %
                               (errors, "" if errors == 1 else "s"), fg="#d93025")
         elif warnings:
-            msg_val.configure(text="%d measurement%s worth checking with the tape (amber notes); "
-                              "Save is allowed." % (warnings, "" if warnings == 1 else "s"),
-                              fg="#a15c00")
+            left = "%d not measured yet" % len(unsure) if unsure else ""
+            other = len([1 for level, key, _ in issues if level == "warning" and key not in unsure])
+            msg_val.configure(text="%s (amber notes); Save is allowed." % "; ".join(t_ for t_ in (left, (
+                "%d worth checking with the tape" % other) if other else "") if t_), fg="#a15c00")
         else:
             msg_val.configure(text="", fg=C["sub"])
 
     def on_unit(*_):
-        f_old = MM_PER_IN if current["unit"] == "in" else 10.0
-        kept, fit_same = current["data"] or {}, not fit_typed()
-        for k, (e, u) in entries.items():
+        """The same lengths in the other units: every box has its exact mm beside it (lengths.Field)."""
+        fit_same = not fit_typed()
+        for box, e in ([(boxes[k], entries[k][0]) for k in entries] + [(boxes2[k], e2) for k, e2 in entries2.items()] +
+                       [(fit_boxes[k], fit_entries[k][0]) for k in fit_entries]):
+            try:
+                put_text(e, box.turn(e.get(), current["unit"], unit.get()))
+            except ValueError:
+                pass                                          # (no length: it stays as typed)
+        for _k, (_e, u) in entries.items():
             u.configure(text=unit.get())
-            try:
-                t = restated(e.get(), kept.get("bust", kept.get("chest")) if k == "chest" else kept.get(k), current["unit"], unit.get())
-            except ValueError:
-                continue
-            e.delete(0, "end")
-            e.insert(0, t)
-        for k, e2 in entries2.items():
-            try:
-                t = restated(e2.get(), (kept.get("_second") or {}).get(k), current["unit"], unit.get())
-            except ValueError:
-                continue
-            e2.delete(0, "end")
-            e2.insert(0, t)
-        for k, (e, u, rng_) in fit_entries.items():
+        for k, (_e, u, rng_) in fit_entries.items():
             rng_.configure(text=range_text(fitmod.ADJ[k][5], fitmod.ADJ[k][6], unit.get()))
-        for k, (e, u, _rng) in fit_entries.items():
-            try:
-                mm = float(e.get().strip().replace(",", ".")) * f_old
-            except ValueError:
-                u.configure(text=unit.get())
-                continue
-            e.delete(0, "end")
-            e.insert(0, ("%.2f" % to_unit(mm)).rstrip("0").rstrip("."))
             u.configure(text=unit.get())
         if fit_same:
             current["fit"] = fit_now()
+        for tell in unit_told:
+            tell(current["unit"], unit.get())
+        for win in designs.values():
+            if win.winfo_exists():
+                win.window.set_unit(unit.get())
         current["unit"] = unit.get()
         settings["unit"] = unit.get()
         save_settings(settings)
@@ -1345,8 +1272,8 @@ def gui():
         return True
 
     def do_new():
-        """A new person: from a standard size (every value marked as estimated until it is
-        measured) or from the sample man / woman."""
+        """A new person: from a standard size or from the sample man / woman; every value is marked as
+        estimated until it is measured."""
         import fit as fitmod
         name = simpledialog.askstring(APP_NAME, "Name for the new person (for example: Mary):", parent=root)
         name = "".join(c for c in (name or "") if c not in '\\/:*?"<>|').strip()
@@ -1399,9 +1326,9 @@ def gui():
                 save_person(name, sample_person(women)[1])
             else:
                 try:
-                    h_mm = float(hgt.get().replace(",", ".")) * (MM_PER_IN if unit.get() == "in" else 10.0)
-                except ValueError:
-                    messagebox.showerror(APP_NAME, "Height: type a number.", parent=dlg)
+                    h_mm = parse_length(hgt.get(), unit.get())
+                except ValueError as ex:
+                    messagebox.showerror(APP_NAME, "Height: %s." % ex, parent=dlg)
                     return
                 if not 1400 <= h_mm <= 2150:
                     messagebox.showerror(APP_NAME, "Height: %s %s is not a usual adult height." % (
@@ -1968,7 +1895,7 @@ def gui():
             return None
         return dict(paper=paper.get(), trim=trim.get(), margin=margin_mm, blanks=blanks.get(),
                     cols=cols_n, width=width_s, nap=nap.get(), export=export_vec.get(),
-                    repeat=repeat.get().strip(), uneven=uneven.get(), shrink=shrink.get().strip())
+                    repeat=repeat.get().strip(), uneven=uneven.get(), shrink=shrink.get().strip(), unit=unit.get())
 
     def open_preview():
         if busy["on"]:
@@ -2034,7 +1961,7 @@ def gui():
             if not k_ or not l_box.get():
                 return
             try:
-                target = float(v_ent.get().replace(",", ".")) * (MM_PER_IN if unit.get() == "in" else 10.0)
+                target = parse_length(v_ent.get(), unit.get())
             except ValueError:
                 pstatus.configure(text="Type the finished measurement you want, in %s." % unit.get(), fg="#d93025")
                 return
@@ -2166,7 +2093,7 @@ def gui():
                     k, raw, m, person_out, name=who, nap=opts["nap"], width=width_mm,
                     repeat=opts["repeat"], uneven=opts["uneven"], shrink=opts["shrink"],
                     paper_kind=paper_kind, trim=trim_flag, margin=opts["margin"],
-                    blanks=opts["blanks"], cols=opts["cols"],
+                    blanks=opts["blanks"], cols=opts["cols"], unit=opts["unit"],
                     export_formats=("svg", "dxf", "aama") if opts["export"] else (),
                     log=lambda s: print(s))
                 if not res["ok"]:
@@ -2420,7 +2347,7 @@ def gui():
                 root, person_path(who), sel[0] if sel else "vest",
                 garments=[(k, t) for k, t, _, _ in ALL_GARMENTS], dark=dark, name=who,
                 save=lambda _path, raw, garment: keep("design", raw, who, garment), scale=kdpi, printed=printed_manifest,
-                prefs=settings.setdefault("design_window", {}), on_closed=lambda: save_settings(settings),
+                prefs=settings.setdefault("design_window", {}), on_closed=lambda: save_settings(settings), unit=unit.get(),
                 on_saved=lambda k: (paint_versions(), status.configure(text="Design of the %s saved for %s." % (
                     GLABEL[k].lower(), who))))
         except Exception as ex:
@@ -2464,6 +2391,7 @@ def gui():
         flat = tk.BooleanVar(value=True)
         ttk.Checkbutton(top, text="Measured flat", variable=flat).pack(side="left")
         fields = {}
+        own_boxes = {k_: lengths.Field() for k_, _, _, _ in cmp.FIELDS}
         comp_units = []
         prev_unit = {"u": uvar.get()}
         for k, label, how, circ in cmp.FIELDS:
@@ -2484,18 +2412,11 @@ def gui():
             old = prev_unit["u"]
             if new == old:
                 return
-            fo = MM_PER_IN if old == "in" else 10.0
-            fn = MM_PER_IN if new == "in" else 10.0
-            for e, _circ in fields.values():
-                t = e.get().strip().replace(",", ".")
-                if not t:
-                    continue
+            for k_, (e, _circ) in fields.items():
                 try:
-                    mm = float(t) * fo
+                    put_text(e, own_boxes[k_].turn(e.get(), old, new))
                 except ValueError:
                     continue
-                e.delete(0, "end")
-                e.insert(0, ("%.2f" % (mm / fn)).rstrip("0").rstrip("."))
             for ul in comp_units:
                 ul.configure(text=new)
             prev_unit["u"] = new
@@ -2514,22 +2435,15 @@ def gui():
         res = {}
 
         def do_it():
-            try:
-                factor = MM_PER_IN if uvar.get() == "in" else 10.0
-            except ValueError:
-                factor = MM_PER_IN
             fav = {}
             for k, (e, circ) in fields.items():
-                t = e.get().strip().replace(",", ".")
-                if not t:
-                    continue
                 try:
-                    v = float(t) * factor
-                except ValueError:
-                    messagebox.showerror(APP_NAME, "'%s' is not a number (%s)." % (t, cmp.FLABEL[k]),
-                                         parent=win)
+                    v = own_boxes[k].read(e.get(), uvar.get())
+                except ValueError as ex:
+                    messagebox.showerror(APP_NAME, "%s (%s)." % (ex, cmp.FLABEL[k]), parent=win)
                     return
-                fav[k] = v * (2 if flat.get() and circ else 1)
+                if v is not None:
+                    fav[k] = v * (2 if flat.get() and circ else 1)
             if not fav:
                 messagebox.showwarning(APP_NAME, "Enter at least one measurement of the garment.",
                                         parent=win)
@@ -2635,8 +2549,8 @@ def gui():
     of2, cf2 = card(scf.inner)
     of2.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
     lab(cf2, "Corrections", 16, "bold", display=True).pack(anchor="w")
-    lab(cf2, "Positive numbers add room or length. Leave a field blank for no correction. A "
-        "correction is limited to its safe range and saved in millimetres.", 11, colour=C["sub"],
+    lab(cf2, "Positive numbers add room or length, numbers with a minus take away. Fractions are fine (-1 3/8). Leave a field "
+        "blank for no correction. A correction is limited to its safe range and saved in whole millimetres.", 11, colour=C["sub"],
         wraplength=S(820), justify="left").pack(anchor="w", pady=(S(2), S(10)))
     fig_notes = {}
     for key, label, help_text, direction, tgt, lo, hi in fitmod.ADJUSTMENTS:
@@ -2656,6 +2570,7 @@ def gui():
         e = ttk.Entry(row, width=7, font=F(13), justify="right")
         e.pack(side="right")
         fit_entries[key] = (e, u, rng)
+        fit_boxes[key] = lengths.Field(parts=16, signed=True)
 
     of3, cf3 = card(scf.inner)
     of3.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
@@ -2684,12 +2599,8 @@ def gui():
         if style_only:
             return
         vals = fit_values(raw)
-        factor = MM_PER_IN if unit.get() == "in" else 10.0
         for key, (e, u, _rng) in fit_entries.items():
-            e.delete(0, "end")
-            v = vals.get(key, 0.0)
-            if v:
-                e.insert(0, ("%.2f" % (v / factor)).rstrip("0").rstrip("."))
+            put_text(e, fit_boxes[key].put(vals.get(key) or None, unit.get()))
             u.configure(text=unit.get())
         current["fit"] = fit_now()
         paint_fig_notes()
@@ -2707,26 +2618,24 @@ def gui():
         pre = fitmod.figure_adjust({"figure": {k_: v_.get() for k_, v_ in figure_vars.items()}})
         for key, l_ in fig_notes.items():
             v = pre.get(key)
-            l_.configure(text=("%+.0f mm from your shape (Measurements page); what you type here adds on top"
-                               % v) if v else "")
+            l_.configure(text=("%s %s from your shape (Measurements page); what you type here adds on top"
+                               % (format_length(v, unit.get(), 16, plus=True), unit.get())) if v else "")
     for v_ in figure_vars.values():
         v_.trace_add("write", paint_fig_notes)
+    unit_told.append(paint_fig_notes)
 
     def save_fit():
         target = FIT_TARGET_KEY.get(fit_target.get(), "all")
         raw = dict(current["data"] or {})
-        factor = MM_PER_IN if unit.get() == "in" else 10.0
         adj = {}
         for key, (e, u, _rng) in fit_entries.items():
-            t = e.get().strip().replace(",", ".")
-            if not t:
-                continue
             try:
-                adj[key] = float(t) * factor
-            except ValueError:
-                messagebox.showerror(APP_NAME, "'%s' is not a number (%s)." %
-                                     (t, fitmod.ADJ[key][1]))
+                v = fit_boxes[key].read(e.get(), unit.get())
+            except ValueError as ex:
+                messagebox.showerror(APP_NAME, "%s (%s)." % (ex, fitmod.ADJ[key][1]))
                 return False
+            if v is not None:
+                adj[key] = v
         new, notes = fit_write(raw, target, style_var.get(), adj)
         keep("fit", new)
         settings["fit_target"] = fit_target.get()
@@ -2797,65 +2706,75 @@ def gui():
     wrow = tk.Frame(straight_f, bg=C["card"])
     wrow.pack(fill="x", pady=S(3))
     lab(wrow, "Picture width", 12, "bold", width=18, anchor="w").pack(side="left")
-    span = tk.StringVar(value=str(settings.get("span_in", 48)))
-    ttk.Entry(wrow, textvariable=span, width=6, font=F(13), justify="right").pack(side="left")
-    lab(wrow, "inches across the light on the floor (40 to 50 is typical)", 11,
-        colour=C["sub"]).pack(side="left", padx=S(10))
+    # every length of this page: a text variable and its exact mm (lengths.Field), in the units of the app
+    proj_boxes, proj_words = {}, []
+
+    def proj_field(master, key, n, width=7, size=12):
+        """One entry for the n-th length of the kind `key` (PROJECTOR)."""
+        box, v = lengths.Field(signed=key == "corners_mm"), tk.StringVar()
+        v.set(box.put(projector_mm(settings, key)[n], unit.get()))
+        proj_boxes.setdefault(key, []).append((v, box))
+        e_ = ttk.Entry(master, textvariable=v, width=width, font=F(size), justify="right")
+        e_.pack(side="left")
+        return e_
+
+    def proj_text(master, size, text, **kw):
+        """Words that name the units: text(unit)."""
+        l_ = lab(master, text(unit.get()), size, colour=C["sub"], **kw)
+        proj_words.append((l_, text))
+        return l_
+
+    def proj_units(old, new):
+        for v, box in (f_ for fs_ in proj_boxes.values() for f_ in fs_):
+            try:
+                v.set(box.turn(v.get(), old, new))
+            except ValueError:
+                pass
+        for l_, text in proj_words:
+            l_.configure(text=text(new))
+    unit_told.append(proj_units)
+
+    def proj_read(key, what):
+        """The lengths of one kind in mm (None: empty)."""
+        try:
+            return [box.read(v.get(), unit.get()) for v, box in proj_boxes[key]]
+        except ValueError as ex:
+            raise ValueError("%s: %s." % (what, ex))
+    proj_field(wrow, "span_mm", 0, 8, 13)
+    proj_text(wrow, 11, lambda u: "in across the light on the floor (40 to 50 is typical)" if u == "in" else
+              "cm across the light on the floor (100 to 130 is typical)").pack(side="left", padx=S(10))
     sides_f = tk.Frame(geo, bg=C["card"])
-    lab(sides_f, "Tape lengths between the calibration sheet's numbered corner brackets, in inches.",
-        11, colour=C["sub"]).pack(anchor="w", pady=(0, S(4)))
+    proj_text(sides_f, 11, lambda u: "Tape lengths between the calibration sheet's numbered corner brackets, in %s." % (
+        "inches (fractions are fine: 48 3/8)" if u == "in" else "centimetres")).pack(anchor="w", pady=(0, S(4)))
     srow2 = tk.Frame(sides_f, bg=C["card"])
     srow2.pack(fill="x")
-    side_vals = str(settings.get("sides", "")).split()
-    if len(side_vals) != 5:
-        side_vals = ["48", "48", "48", "48", "68"]
-    side_vars = []
-    for label_, val_ in zip(("s12", "s23", "s34", "s41", "d13"), side_vals):
-        lab(srow2, label_, 11, colour=C["sub"]).pack(side="left", padx=(0, S(3)))
-        v = tk.StringVar(value=val_)
-        ttk.Entry(srow2, textvariable=v, width=5, font=F(12), justify="right").pack(
-            side="left", padx=(0, S(10)))
-        side_vars.append(v)
+    for n_, label_ in enumerate(("s12", "s23", "s34", "s41", "d13")):
+        lab(srow2, label_, 11, colour=C["sub"]).pack(side="left", padx=(0 if n_ == 0 else S(10), S(3)))
+        proj_field(srow2, "sides_mm", n_)
     corners_f = tk.Frame(geo, bg=C["card"])
-    lab(corners_f, "Four fabric corners in inches from a fixed origin, in order 1 top-left, "
-        "2 top-right, 3 bottom-right, 4 bottom-left.", 11, colour=C["sub"], wraplength=S(760),
-        justify="left").pack(anchor="w", pady=(0, S(4)))
+    proj_text(corners_f, 11, lambda u: "Four fabric corners in %s from a fixed origin, in order 1 top-left, 2 top-right, "
+              "3 bottom-right, 4 bottom-left." % ("inches" if u == "in" else "centimetres"), wraplength=S(760),
+              justify="left").pack(anchor="w", pady=(0, S(4)))
     crow = tk.Frame(corners_f, bg=C["card"])
     crow.pack(fill="x")
-    corner_text = str(settings.get("corners", "0,0 48,0 48,27 0,27")).split()
-    if len(corner_text) != 4 or any("," not in p for p in corner_text):
-        corner_text = ["0,0", "48,0", "48,27", "0,27"]
-    corner_vars = []
-    for i_, pair in enumerate(corner_text, 1):
-        x0, y0 = pair.split(",", 1)
-        lab(crow, "%d" % i_, 11, colour=C["sub"]).pack(side="left", padx=(0, S(3)))
-        xv = tk.StringVar(value=x0)
-        yv = tk.StringVar(value=y0)
-        ttk.Entry(crow, textvariable=xv, width=5, font=F(12), justify="right").pack(side="left")
+    for i_ in range(4):
+        lab(crow, "%d" % (i_ + 1), 11, colour=C["sub"]).pack(side="left", padx=(0 if i_ == 0 else S(12), S(3)))
+        proj_field(crow, "corners_mm", 2 * i_)
         lab(crow, ",", 11, colour=C["sub"]).pack(side="left")
-        ttk.Entry(crow, textvariable=yv, width=5, font=F(12), justify="right").pack(side="left")
-        lab(crow, "in", 10, colour=C["sub"]).pack(side="left", padx=(0, S(12)))
-        corner_vars.append((xv, yv))
+        proj_field(crow, "corners_mm", 2 * i_ + 1)
 
     # optional independent calibration check (the 4 corners / 5 tape lengths fit exactly,
     # so their residual cannot reveal a bad measurement): where the sheet's centre lands
     check_f = tk.Frame(geo, bg=C["card"])
-    lab(check_f, "Independent check (recommended): where the calibration sheet's centre lands, "
-        "in inches from the same origin. Leave blank to skip.", 11, colour=C["sub"],
-        wraplength=S(760), justify="left").pack(anchor="w", pady=(0, S(4)))
+    proj_text(check_f, 11, lambda u: "Independent check (recommended): where the calibration sheet's centre lands, "
+              "in %s from the same origin. Leave blank to skip." % ("inches" if u == "in" else "centimetres"),
+              wraplength=S(760), justify="left").pack(anchor="w", pady=(0, S(4)))
     check_row = tk.Frame(check_f, bg=C["card"])
     check_row.pack(fill="x")
-    check_vals = str(settings.get("check_in", "")).split()
-    if len(check_vals) != 2:
-        check_vals = ["", ""]
     lab(check_row, "centre x, y", 11, colour=C["sub"]).pack(side="left", padx=(0, S(3)))
-    check_vars = []
-    for val_ in check_vals:
-        v = tk.StringVar(value=val_)
-        ttk.Entry(check_row, textvariable=v, width=6, font=F(12), justify="right").pack(
-            side="left", padx=(0, S(4)))
-        lab(check_row, "in", 10, colour=C["sub"]).pack(side="left", padx=(0, S(10)))
-        check_vars.append(v)
+    for n_ in (0, 1):
+        proj_field(check_row, "check_mm", n_)
+        lab(check_row, "," if n_ == 0 else "", 11, colour=C["sub"]).pack(side="left")
 
     # on a cutting mat (IMPROVEMENTS.md 13.2): a grid projected through four corners that
     # are nudged until it lies on the mat's printed lines; no tape, no typing
@@ -2970,18 +2889,12 @@ def gui():
 
     def with_check(geom):
         """Append --check when the optional independent centre was measured."""
-        x, y = (v.get().strip().replace(",", ".") for v in check_vars)
-        if not x and not y:
+        x, y = proj_read("check_mm", "The independent centre check")
+        if x is None and y is None:
             return geom
-        if not x or not y:
+        if x is None or y is None:
             raise ValueError("The independent centre check needs both x and y, or leave both blank.")
-        try:
-            xf, yf = float(x), float(y)
-        except ValueError:
-            raise ValueError("The independent centre check must be two numbers in inches.")
-        if xf < 0 or yf < 0:
-            raise ValueError("The independent centre check must be on the measured floor (positive).")
-        return geom + ["--check", "%.1f,%.1f" % (xf * MM_PER_IN, yf * MM_PER_IN)]
+        return geom + ["--check", "%.1f,%.1f" % (x, y)]
 
     def geom_args(w=None, h=None):
         if aim.get() == "mat":
@@ -2991,29 +2904,30 @@ def gui():
                                  "screen (%d x %d)." % (w, h))
             return ["--calib", p_]
         if aim.get() == "straight":
-            try:
-                sp = float(span.get().replace(",", "."))
-            except ValueError:
-                raise ValueError("Picture width must be a number of inches.")
-            if sp <= 0:
-                raise ValueError("Picture width must be positive.")
-            return ["--span", "%.1f" % (sp * MM_PER_IN)]
+            sp = proj_read("span_mm", "Picture width")[0]
+            if not sp:
+                raise ValueError("Type how wide the picture is on the floor.")
+            return ["--span", "%.1f" % sp]
         if aim.get() == "sides":
-            vals = parse_sides_in(" ".join(v.get() for v in side_vars))
+            vals = proj_read("sides_mm", "The tape lengths")
+            if not all(vals):
+                raise ValueError("Tilted projector: enter all 5 tape lengths (s12 s23 s34 s41 d13).")
             return with_check(["--sides", " ".join("%.1f" % v for v in vals)])
-        pts = parse_corners_in([(x.get(), y.get()) for x, y in corner_vars])
-        return with_check(["--corners", " ".join("%.1f,%.1f" % p for p in pts)])
+        c_ = proj_read("corners_mm", "The corners")
+        if None in c_:
+            raise ValueError("Each of the 4 corners needs two numbers.")
+        return with_check(["--corners", " ".join("%.1f,%.1f" % p for p in zip(c_[::2], c_[1::2]))])
 
     def proj_params():
         i, w, h = screen_params()
         geom = geom_args(w, h)
-        settings.update(span_in=span.get(), pstyle=pstyle.get(),
-                        pgarment=next(k for k, t, _, _ in ALL_GARMENTS if t == pg.get()),
-                        aim=aim.get(), sides=" ".join(v.get() for v in side_vars),
-                        corners=" ".join("%s,%s" % (x.get().strip(), y.get().strip())
-                                         for x, y in corner_vars),
-                         check_in=" ".join(v.get().strip() for v in check_vars),
-                         mat=mat_size.get().strip())
+        settings.update(pstyle=pstyle.get(), pgarment=next(k for k, t, _, _ in ALL_GARMENTS if t == pg.get()),
+                        aim=aim.get(), mat=mat_size.get().strip())
+        for key_ in proj_boxes:
+            try:
+                settings[key_] = proj_read(key_, "")
+            except ValueError:
+                pass                                          # (of a way of aiming that is not in use)
         save_settings(settings)
         return i, geom, w, h
 
@@ -3076,7 +2990,7 @@ def gui():
                 plog.configure(text="Nothing to show for %s." % what)
                 return
             try:
-                model = keystone.LiveModel(res["items"], quad, w, h)
+                model = keystone.LiveModel(res["items"], quad, w, h, unit=unit.get())
             except (ValueError, SystemExit) as ex:
                 messagebox.showerror(APP_NAME, str(ex))
                 return
@@ -3249,7 +3163,8 @@ def gui():
             ("Show the pattern pieces", "Trace each piece with chalk. A big piece comes in parts: Space shows "
              "the next part; slide the fabric as the light says, until your chalk sits on the dashed line. "
              "Arrows move the pattern, R turns it, M mirrors it (the other piece of a pair cut from one "
-             "layer), C puts it back, +/- line weight.", do_frames),
+             "layer), C puts it back, +/- line weight. G lays a square to measure over it, and four marks: stick tape "
+             "under those, and you see later whether the projector has moved.", do_frames),
             ("Show the cutting layout", "Every piece where it goes on the folded fabric, step by step along "
              "it (Space), so you can chalk the whole layout and cut.", do_layout),
             ("Show a PDF pattern...", "A pattern you bought, at true size: choose its projector (A0) file, "
@@ -3316,9 +3231,12 @@ def gui():
           "calibration sheet's centre. Check the scale with the yardstick gauge, then show "
          "the pieces or the cutting layout. The viewer fills the chosen screen and takes the keyboard: "
          "Space shows the next part of a big piece (slide the fabric as it says, until your chalk sits on "
-         "the dashed line), Backspace goes back, the arrows move the pattern 50 mm on the floor (Shift: "
-         "10 mm), R turns it, M mirrors it for the second piece of a pair cut from one layer, C puts it "
-         "back, +/- changes the line weight, L the room light, B blanks the light, Esc closes. With the "
+         "the dashed line), Backspace goes back, the arrows move the pattern 50 mm (2 in) on the floor (Shift: "
+         "10 mm, 3/8 in), R turns it, M mirrors it for the second piece of a pair cut from one layer, C puts it "
+         "back, +/- changes the line weight, L the room light, B blanks the light, Esc closes. G checks the scale without "
+         "leaving the piece: it lays a square of 100 mm (4 in) over it to measure, and four marks that stay in one "
+         "place on the floor. Stick a bit of tape under each mark when you start; when they are off the tape later, "
+         "somebody has knocked the projector. The screens stay on for as long as something is projected. With the "
          "room lights on, choose 'Lights on': thick yellow lines on black stay visible where a white "
          "picture washes out. In a dim room choose 'Dim room' so you can still see the fabric and your hands."),
         ("Where are my files?", "Everything is in  %s.  The 'Open my files' button opens it. The app "
@@ -3432,492 +3350,567 @@ def gui():
     def ui_test():
         """Test hook (SPM_UITEST): the form reads back exactly, also after switching units;
         the bust-dart block shows and hides the women's fields; the options fold and the
-        advanced switch work. Prints UITEST PASS / FAIL and closes."""
+        advanced switch work. Prints UITEST PASS / FAIL and closes.
+        SPM_UITEST: the parts to test (UI_PARTS), or 1 for all of them; tools/ui_selftest.py runs each in a window of its own."""
         res_ = []
+        parts_ = [k_ for k_ in UI_PARTS if os.environ["SPM_UITEST"] == "1" or k_ in os.environ["SPM_UITEST"].split(",")]
 
         def step_(what):
             # stderr stays line-buffered when piped: a crash still shows the last step reached
             sys.stderr.write("UITEST step: %s\n" % what)
             sys.stderr.flush()
         try:
-            step_("form")
-            d0 = dict(current["data"])
-            d1, _ = read_form()
-            keys_ = [k for k, _, _ in FIELDS if d0.get(k) is not None]
-            res_.append(("form reads back exactly", all(d1.get(k) == d0.get(k) for k in keys_)))
-            other = "cm" if unit.get() == "in" else "in"
-            back_ = unit.get()
-            unit.set(other)
-            unit.set(back_)
-            d2, _ = read_form()
-            res_.append(("after a unit round trip too", all(abs(float(d2[k]) - float(d0[k])) < 0.2 for k in keys_)))
-            block_var.set("darts")
-            root.update_idletasks()
-            n_d = sum(1 for rows_ in field_rows.values() for _k, r_ in rows_ if r_.winfo_manager() == "pack")
-            block_var.set("plain")
-            root.update_idletasks()
-            n_p = sum(1 for rows_ in field_rows.values() for _k, r_ in rows_ if r_.winfo_manager() == "pack")
-            res_.append(("the darted block shows %d fields, without %d" % (n_d, n_p), n_d == len(FIELDS) and
-                         n_p == len(FIELDS) - len(WOMENS_ONLY)))
-            was = out_open.get()
-            toggle_out()
-            toggle_out()
-            res_.append(("the options fold opens and closes", out_open.get() == was))
-            if not out_open.get():
+            if "form" in parts_:
+                step_("form")
+                d0 = dict(current["data"])
+                d1, _ = read_form()
+                keys_ = [k for k, _, _ in FIELDS if d0.get(k) is not None]
+                res_.append(("form reads back exactly", all(d1.get(k) == d0.get(k) for k in keys_)))
+                other = "cm" if unit.get() == "in" else "in"
+                back_ = unit.get()
+                unit.set(other)
+                unit.set(back_)
+                d2, _ = read_form()
+                res_.append(("after a unit round trip too", all(abs(float(d2[k]) - float(d0[k])) < 0.2 for k in keys_)))
+                block_var.set("darts")
+                root.update_idletasks()
+                n_d = sum(1 for rows_ in field_rows.values() for _k, r_ in rows_ if r_.winfo_manager() == "pack")
+                block_var.set("plain")
+                root.update_idletasks()
+                n_p = sum(1 for rows_ in field_rows.values() for _k, r_ in rows_ if r_.winfo_manager() == "pack")
+                res_.append(("the darted block shows %d fields, without %d" % (n_d, n_p), n_d == len(FIELDS) and
+                             n_p == len(FIELDS) - len(WOMENS_ONLY)))
+                was = out_open.get()
                 toggle_out()
-            adv.set(True)
-            paint_adv()
-            shown_adv = radv.winfo_manager() == "pack"
-            adv.set(False)
-            paint_adv()
-            res_.append(("the advanced switch shows the expert options", shown_adv and radv.winfo_manager() != "pack"))
-            step_("your shape")
-            # your shape as pictures (IMPROVEMENTS.md 15): a tile per choice, a click chooses it
-            pics = all(len(figure_tiles.get(k_, {})) == len(opts_) and
-                       all(t_[1][0].cget("image") for t_ in figure_tiles[k_].values())
-                       for k_, _l, opts_, _d in fitmod_shape.FIGURES)
-            was_back = figure_vars["back"].get()
-            figure_tiles["back"]["rounded"][1][0].event_generate("<Button-1>")
-            root.update_idletasks()
-            clicked = figure_vars["back"].get() == "rounded"
-            figure_vars["back"].set(was_back)
-            res_.append(("your shape: every choice is a picture tile (%d rows), a click on one chooses it"
-                         % len(figure_tiles), pics and clicked))
-            step_("saving: nobody undoes the other")
-            # one person open in several windows, each saving in turn (IMPROVEMENTS.md 33)
-            import time as time0_
+                toggle_out()
+                res_.append(("the options fold opens and closes", out_open.get() == was))
+                if not out_open.get():
+                    toggle_out()
+                adv.set(True)
+                paint_adv()
+                shown_adv = radv.winfo_manager() == "pack"
+                adv.set(False)
+                paint_adv()
+                res_.append(("the advanced switch shows the expert options", shown_adv and radv.winfo_manager() != "pack"))
+                # the units (IMPROVEMENTS.md 40): what is typed as a fraction is kept as typed, and a length may come in other units
+                step_("lengths as typed")
+                e_ = entries["sleeve"][0]
+                said_ = []
+                for t_ in ("25 3/8", "25⅜", "64.5 cm"):
+                    put_text(e_, t_)
+                    said_.append(read_form()[0]["sleeve"])
+                put_text(e_, "25 3/8")
+                unit.set("cm")
+                cm_ = e_.get()
+                unit.set("in")
+                kept_ = e_.get(), read_form()[0]["sleeve"]
+                fit_key = next(iter(fit_entries))
+                f_ = fit_entries[fit_key][0]
+                f_was = f_.get()
+                put_text(f_, "-3/8")
+                unit.set("cm")
+                f_cm = f_.get()
+                unit.set("in")
+                f_in, f_mm = f_.get(), fit_boxes[fit_key].read(f_.get(), "in")
+                put_text(f_, f_was)
+                res_.append(("an arm of 25 3/8 in typed in three ways: %s mm; in cm %s and back %s; a correction of -3/8 in: %s cm, back %s"
+                             % (said_, cm_, kept_, f_cm, f_in), said_ == [644.5, 644.5, 645.0] and cm_ == "64.5" and kept_ == ("25 3/8", 644.5)
+                             and f_cm in ("-1", "-1.0") and f_in == "-3/8" and abs(f_mm + 9.525) < 0.01))
+                # whose numbers these are (36): a click on the note under one says that it is measured
+                put_text(e_, "25 3/8")
+                n0_ = fitmod_shape.unmeasured(read_form()[0])
+                is_mine("neck")
+                n1_ = fitmod_shape.unmeasured(read_form()[0])
+                current["measured"].discard("neck")
+                fill_form()
+                res_.append(("the sample's numbers are marked until measured: %d of them; a new arm and a click on the neck's note leave %d"
+                             % (len(d0.get("_estimated") or []), len(n1_)), "neck" in n0_ and [k_ for k_ in n0_ if k_ not in n1_] == ["neck"]))
+                step_("your shape")
+                # your shape as pictures (IMPROVEMENTS.md 15): a tile per choice, a click chooses it
+                pics = all(len(figure_tiles.get(k_, {})) == len(opts_) and
+                           all(t_[1][0].cget("image") for t_ in figure_tiles[k_].values())
+                           for k_, _l, opts_, _d in fitmod_shape.FIGURES)
+                was_back = figure_vars["back"].get()
+                figure_tiles["back"]["rounded"][1][0].event_generate("<Button-1>")
+                root.update_idletasks()
+                clicked = figure_vars["back"].get() == "rounded"
+                figure_vars["back"].set(was_back)
+                res_.append(("your shape: every choice is a picture tile (%d rows), a click on one chooses it"
+                             % len(figure_tiles), pics and clicked))
+                step_("saving: nobody undoes the other")
+                # one person open in several windows, each saving in turn (IMPROVEMENTS.md 33)
+                import time as time0_
 
-            def until0(limit):
-                t0_ = time0_.time()
-                while busy["on"] and time0_.time() - t0_ < limit:
+                def until0(limit):
+                    t0_ = time0_.time()
+                    while busy["on"] and time0_.time() - t0_ < limit:
+                        root.update()
+                        time0_.sleep(0.03)
+                    return not busy["on"]
+                asked_, answer_, real_ask = [], {"a": None}, messagebox.askyesnocancel
+                messagebox.askyesnocancel = lambda t_, q_, **kw: (asked_.append(q_), answer_["a"])[1]
+                picked0_, who_ = dict(chosen), person.get()
+                try:
+                    for k_ in chosen:
+                        chosen[k_] = k_ == "vest"
+                    dw = open_design()
+                    dw.model.set_option("collar", "none")
+                    dw.window.save()
+                    in_file = lambda: people.read(person_path(who_))
+                    saved_ = ((in_file().get("design") or {}).get("vest") or {}).get("options") == {"collar": "none"}
+                    # a measurement typed on the form while the design window is open, then a design saved again
+                    e_ = entries["chest"][0]
+                    e_.delete(0, "end")
+                    e_.insert(0, "42")
+                    do_save()
+                    took_ = dw.model.m["chest"] == 1066.8 and not dw.model.dirty
+                    dw.model.set_option("chest_pocket", False)
+                    dw.window.save()
+                    d_ = in_file()
+                    both_ = d_["chest"] == 1066.8 and d_["design"]["vest"]["options"] == {"chest_pocket": False, "collar": "none"}
+                    same_ = open_design() is dw
+                    # unsaved work in the design window stays when the form saves
+                    dw.model.set_option("back_seam" if "back_seam" in dw.model.options else "lower_pockets", False)
+                    live_ = dict(dw.model.options)
+                    e_.delete(0, "end")
+                    e_.insert(0, "43 1/2")
+                    do_save()
+                    stays_ = dw.model.options == live_ and dw.model.dirty and dw.model.m["chest"] == 1104.9
+                    dw.model.step(True)
+                    dw.window.save()
+                    dw.destroy()
                     root.update()
-                    time0_.sleep(0.03)
-                return not busy["on"]
-            asked_, answer_, real_ask = [], {"a": None}, messagebox.askyesnocancel
-            messagebox.askyesnocancel = lambda t_, q_, **kw: (asked_.append(q_), answer_["a"])[1]
-            picked0_, who_ = dict(chosen), person.get()
-            try:
-                for k_ in chosen:
-                    chosen[k_] = k_ == "vest"
-                dw = open_design()
-                dw.model.set_option("collar", "none")
-                dw.window.save()
-                in_file = lambda: people.read(person_path(who_))
-                saved_ = ((in_file().get("design") or {}).get("vest") or {}).get("options") == {"collar": "none"}
-                # a measurement typed on the form while the design window is open, then a design saved again
-                e_ = entries["chest"][0]
+                    res_.append(("a design saved, then a measurement, then a design again: all of it is in the file (%s); the open design "
+                                 "window goes on with the new measurement and keeps what it has not saved" % d_["design"]["vest"]["options"],
+                                 saved_ and took_ and both_ and same_ and stays_))
+                    answer_["a"] = False                                    # ("compare with a garment you own first?" no)
+                    do_make()
+                    done_ = until0(120)
+                    import design as design_
+                    folder_ = os.path.join(out_dir(), *design_.folder(in_file(), "vest").split("/"), "pieces")
+                    made_ = sorted(os.listdir(folder_)) if os.path.isdir(folder_) else []
+                    res_.append(("... and the pieces made from it have no collar and no chest pocket (%d files)" % len(made_),
+                                 done_ and in_file()["design"]["vest"]["options"] == {"chest_pocket": False, "collar": "none"} and made_ and
+                                 not any("COLLAR" in f_.upper() or "CHEST" in f_.upper() for f_ in made_)))
+                    # typed and not saved: asked before another person is shown
+                    save_person("Second person", fitmod.standard_body("men", "M", 1750))
+                    pick["values"] = list_people()
+                    del asked_[:]
+
+                    def switch(ans):
+                        e_.delete(0, "end")
+                        e_.insert(0, "45")
+                        answer_["a"] = ans
+                        person.set("Second person")
+                        on_person()
+                        return person.get(), e_.get(), in_file()["chest"]
+                    got_ = [switch(None)]
+                    got_.append(switch(False))
+                    person.set(who_)
+                    on_person()
+                    n_free = len(asked_)
+                    got_.append(switch(True))
+                    person.set(who_)
+                    on_person()
+                    res_.append(("a typed chest and another person chosen: asked each time (cancel stays, no drops it, yes saves it): %s" % got_,
+                                 [g_[0] for g_ in got_] == [who_, "Second person", "Second person"] and got_[0][1] == "45" and
+                                 [g_[2] for g_ in got_] == [1104.9, 1104.9, 1143.0] and len(asked_) == 3 and n_free == 2))
+                    # back to an earlier version
+                    ew_ = open_earlier()
+                    rows_ = [ew_.box.get(i_) for i_ in range(ew_.box.size())]
+                    ew_.box.selection_set(0)
+                    ew_.back()
+                    res_.append(("the versions from before are kept (%d) and one can be gone back to: %s" % (len(ew_.rows), rows_[0]),
+                                 "chest 45 in, was 43 1/2 in" in rows_[0] and in_file()["chest"] == 1104.9 and e_.get() == "43 1/2" and
+                                 any("design of the" in r_ for r_ in rows_)))
+                    ew_.destroy()
+                    # the units there and back change nothing, whatever the eighths of an inch do
+                    b4_ = {k: read_form()[0].get(k) for k in entries}
+                    keep("measurements", dict(in_file(), shoulder=460.0, sleeve=641.0))
+                    fill_form()
+                    for u_ in ("cm", "in", "cm", "in"):
+                        unit.set(u_)
+                    res_.append(("the units switched there and back twice: every measurement is exactly as it was, nothing to save",
+                                 read_form()[0]["sleeve"] == 641.0 and form_now() == current["form"] and may_leave() and b4_["chest"] == 1104.9))
+                    keep("design", {}, who_, garment="vest")
+                    paint_versions()
+                finally:
+                    messagebox.askyesnocancel = real_ask
+                    chosen.update(picked0_)
+                    for k_ in cards:
+                        paint(k_)
+            if "design" in parts_:
+                step_("design window: finished chest")
+                # a finished measurement typed in the design window (IMPROVEMENTS.md 16)
+                import designer as dz_
+                dw = dz_.open_designer(root, person_path(person.get()), key="shirt", save=lambda *a_: None)
+                dw.update_idletasks()
+                e_ = dw.fin_entries.get("chest")
+                c_ = dict(dw.model.G.finished)["chest"]
+                if e_ is not None:
+                    e_.delete(0, "end")
+                    e_.insert(0, "%.0f" % (c_ + 30))
+                    dw.set_finished("chest", e_)          # what Enter in that box does
+                    dw.update_idletasks()
+                c2_ = dict(dw.model.G.finished)["chest"]
+                res_.append(("the design window: the shirt's finished chest typed 30 mm larger (%.0f -> %.0f mm)"
+                             % (c_, c2_), e_ is not None and abs(c2_ - (c_ + 30)) <= 2 and dw.model.dirty))
+                dw.window.set_unit("in")
+                dw.update_idletasks()
+                e_ = dw.fin_entries.get("chest")
+                in_ = e_.get()
                 e_.delete(0, "end")
-                e_.insert(0, "42")
-                do_save()
-                took_ = dw.model.m["chest"] == 1066.8 and not dw.model.dirty
-                dw.model.set_option("chest_pocket", False)
-                dw.window.save()
-                d_ = in_file()
-                both_ = d_["chest"] == 1066.8 and d_["design"]["vest"]["options"] == {"chest_pocket": False, "collar": "none"}
-                same_ = open_design() is dw
-                # unsaved work in the design window stays when the form saves
-                dw.model.set_option("back_seam" if "back_seam" in dw.model.options else "lower_pockets", False)
-                live_ = dict(dw.model.options)
-                e_.delete(0, "end")
-                e_.insert(0, "43 1/2")
-                do_save()
-                stays_ = dw.model.options == live_ and dw.model.dirty and dw.model.m["chest"] == 1104.9
-                dw.model.step(True)
-                dw.window.save()
+                e_.insert(0, "50 1/2")
+                dw.set_finished("chest", e_)
+                c3_ = dict(dw.model.G.finished)["chest"]
+                res_.append(("... in inches it says %s; 50 1/2 typed there gives %.0f mm" % (in_, c3_), in_ == format_length(c2_, "in") and abs(c3_ - 1282.7) <= 2))
+                dw.destroy()
+                step_("design window: compare")
+                # one option across its values in the design window (IMPROVEMENTS.md 20)
+                dw = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda *a_: None)
+                cw_ = dw.open_compare()
+                cw_.compare_box.set("Sleeves")
+                cw_.compare_now()
+                rows_ = cw_.compare_data.get("rows") or []
+                res_.append(("the design window compares the tee's four sleeves (%s)" % ", ".join(n for n, _ in rows_),
+                             [n for n, _ in rows_] == ["SLEEVE", "SLEEVE BAND"] and len(rows_[0][1]) == 4 and
+                             len(cw_.winfo_children()) >= 3))
+                cw_.destroy()
+                dw.destroy()
+                step_("design window: the garment on the body")
+                # the flat pieces and the garment on the body side by side (IMPROVEMENTS.md 30, 31): it is sewn while
+                # the window is open, a seam pulled on the body moves both pieces, closing ends its process
+                import time as time_
+                import types
+                import numpy as np_
+                kept_ = {}
+                dw = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda *a_: None, prefs=kept_)
+                w_, t0_ = dw.window, time_.time()
+                pane_, M_ = w_.body.pane, dw.model
+                while time_.time() - t0_ < 60 and not (pane_.cloth is not None and pane_.cloth.state == "settled") and not w_.body.failed:
+                    root.update()
+                    time_.sleep(0.01)
+                took_ = time_.time() - t0_
+                pane_.set_arms(False)
+                pane_.look("Side")
+                pane_.draw()
+                run_ = np_.array(max(M_.piece("FRONT").edge_runs("side"), key=len))
+                spots_ = [(pane_.cloth.on_body(k_, h_)[0][0], k_) for u_ in (0.4, 0.5, 0.6)
+                          for k_, h_ in pane_.cloth.from_draft("FRONT", [run_[0] + (run_[-1] - run_[0]) * u_])]
+                wh_ = pane_.cv.winfo_width(), pane_.cv.winfo_height()
+                seen_ = [xy_[0] for xy_, z_ in (pane_.cam.project(X_, *wh_) for X_, _ in spots_) if pane_.seen(xy_[0, 0], xy_[0, 1], z_[0])]
+                ev_ = lambda x_, y_: types.SimpleNamespace(x=int(x_), y=int(y_), state=0, delta=0, num=0)
+                got_, moved_ = None, {}
+                if seen_:
+                    x_, y_ = seen_[len(seen_) // 2]
+                    pane_._press(ev_(x_, y_))
+                    got_ = w_.body.grab and (M_.edits[w_.body.grab["k"]].get("grab"), w_.body.grab["seam"])
+                    for i_ in range(1, 7):
+                        pane_._drag(ev_(x_ + 6 * i_, y_))
+                        root.update()
+                    pane_._release(ev_(x_ + 36, y_))
+                    far_ = lambda pc_: np_.hypot(*(np_.asarray(pc_.seam, float) - np_.asarray(pc_.seam0, float)).T)
+                    moved_ = {p_.name: round(float(np_.median(far_(p_)[[i_ for i_, n_ in enumerate(p_.edges) if n_ == "side"]])), 1)
+                              for p_ in M_.G.pieces if "side" in p_.edges}
+                n_ = len(M_.edits)
+                w_.undo()
+                res_.append(("the design window: the T-shirt sewn on the body beside its pieces (%.0f s, %s), its side seam pulled there: %s "
+                             "%s, one step to undo" % (took_, pane_.r.name, got_, moved_),
+                             got_ == ("edge", True) and set(moved_) == {"FRONT", "BACK"} and min(moved_.values()) > 4 and
+                             max(moved_.values()) - min(moved_.values()) < 1.0 and n_ == 1 and not M_.edits and M_.notes == []))
+                # whole edges on the flat pieces (IMPROVEMENTS.md 46): one lights up under the mouse in both views, all of it is pulled
+                step_("design window: whole edges")
+                b_ = w_.board
+                b_.fit()
+
+                def pull_(name_, edge_, dx_, dy_, state_=0):
+                    """Drag the middle of an edge of a flat piece by (dx, dy) mm. -> (what lit up, the line under the board)"""
+                    run_ = np_.array(max(M_.piece(name_).edge_runs(edge_), key=len))
+                    p_ = (run_[0] + run_[-1]) / 2 + M_.pos[name_]
+                    at_ = lambda s_: types.SimpleNamespace(x=int(round(b_.SX(p_[0] + dx_ * s_))), y=int(round(b_.SY(p_[1] + dy_ * s_))), state=state_, delta=0, num=0)
+                    b_.on_move(at_(0))
+                    lit_ = w_.lit and (w_.lit["kind"], sorted(w_.lit["names"]))
+                    b_.on_press(at_(0))
+                    for i_ in range(1, 5):
+                        b_.on_drag(at_(i_ / 4))
+                        root.update()
+                    b_.on_release(at_(1))
+                    return lit_, w_.bar.cget("text")
+                long_ = lambda: dict(M_.G.finished)["length, back neck to hem"]
+                l0_ = long_()
+                hem_ = pull_("FRONT", "hem", 0, 50)
+                l1_, field_ = long_(), w_.panel.vdx.get()
+                band_ = pull_("NECKBAND", "cb end", 20, 0)
+                part_ = pull_("BACK", "side", 12, 0, 0x8 if sys.platform == "darwin" else 0x4)
+                kinds_ = [e_.get("grab") for e_ in M_.edits if e_["d"] != [0.0, 0.0]]
+                o_ = M_.pos["SLEEVE"].copy()
+                x_, y_ = b_.SX(np_.mean(M_.piece("SLEEVE").bbox[:2]) + o_[0]), b_.SY(np_.mean(M_.piece("SLEEVE").bbox[2:]) + o_[1])
+                b_.on_press(ev_(x_, y_)), b_.on_drag(ev_(x_ + 30, y_ + 10)), b_.on_release(ev_(x_ + 30, y_ + 10))
+                shoved_ = (M_.pos["SLEEVE"] - o_) * b_.z
+                while M_.undo:
+                    w_.undo()
+                res_.append(("the design window: the flat front's hem lights up %s and is pulled 50 mm: %s, the finished length %+.0f mm, the panel says %s; the end of "
+                             "the neckband says why it stays; Ctrl takes a part of an edge %s; a sleeve taken by its middle moves on the board %s"
+                             % (hem_[0], hem_[1], l1_ - l0_, field_, kinds_, shoved_.round().tolist()),
+                             hem_[0] == ("edge", ["hem"]) and abs(l1_ - l0_ - 50) < 3 and abs(float(field_) - 50) < 3 and "neckline" in band_[1] and
+                             kinds_ == ["edge", None] and abs(shoved_[0] - 30) < 1.5 and not M_.edits))
+                # a pocket dragged from the strip onto the flat front, then one onto the back on the body (item 32)
+                step_("design window: parts")
+
+                def drop_(cv_, x_, y_):
+                    w_.tray.take("patch", {})
+                    for i_ in range(4):
+                        w_.tray.over(cv_.winfo_rootx() + int(x_) + 9 - 3 * i_, cv_.winfo_rooty() + int(y_))
+                        root.update()
+                    w_.tray.drop()
+                    root.update()
+                    return [e_ for e_ in M_.edits if "part" in e_]
+                b_, off_ = w_.board, M_.pos["FRONT"]
+                on1_ = drop_(b_.cv, b_.SX(130 + off_[0]), b_.SY(480 + off_[1]))
+                t0_ = time_.time()                             # (aim at cloth that is at rest: the seam pulled above moved it)
+                while time_.time() - t0_ < 30 and not (pane_.cloth.state == "settled" and pane_.cloth.id == w_.body.id):
+                    root.update()
+                    time_.sleep(0.01)
+                pane_.look("Back")
+                pane_.draw()
+                X_ = pane_.cloth.on_body(*pane_.cloth.from_draft("BACK", [(150.0, 480.0)])[0])[0]
+                xy_, z_ = pane_.cam.project(X_, *wh_)
+                on2_ = drop_(pane_.cv, *xy_[0])
+                at_ = [(e_["piece"], [round(v_) for v_ in e_["at"]]) for e_ in on2_]
+                k_ = len(M_.edits) - 1
+                w_.grabbed()
+                w_.take_part(k_, on2_[-1]["at"])
+                w_.carry(k_, None)
+                gone_ = w_.let_go(k_)
+                left_ = [e_["piece"] for e_ in M_.edits if "part" in e_]
+                w_.undo()
+                back_ = len(M_.edits)
+                for _ in range(2):
+                    w_.undo()
+                res_.append(("the design window: a pocket dragged from the strip onto the flat front and onto the body's back: %s; dragged off the "
+                             "garment it is gone, undo puts it back" % at_, len(on1_) == 1 and [a_[0] for a_ in at_] == ["FRONT", "BACK"]
+                             and abs(at_[0][1][0] - 130) <= 6 and abs(at_[0][1][1] - 405) <= 6 and abs(at_[1][1][0] - 150) <= 3
+                             and abs(at_[1][1][1] - 405) <= 3 and gone_ and left_ == ["FRONT"] and back_ == 2 and not M_.edits))
+                # a buttonhole, turned upright in the panel; the strip of parts goes onto two lines in a narrow window
+                k_, no_ = M_.add_part(M_.new_part("hole"), "BACK", (120.0, 300.0))
+                w_.update()
+                shown_ = bool(w_.panel.trow.winfo_manager())
+                w_.panel.vturn.set("90")
+                w_.panel.part_typed()
+                hole_ = [[round(float(v_)) for v_ in q_] for ab_ in M_.piece("BACK").holes for q_ in ab_]
+                for _ in range(2):
+                    w_.undo()
+                was_, fits_ = dw.geometry(), []
+                for size_ in ("1500x850", "1000x650"):
+                    dw.geometry(size_)
+                    for _ in range(3):
+                        root.update()
+                        time_.sleep(0.05)
+                    f_ = w_.tray.frame
+                    fits_.append((len(w_.tray.lines[1].pack_slaves()), all(
+                        t_.winfo_ismapped() and t_.winfo_rootx() + t_.winfo_width() <= f_.winfo_rootx() + f_.winfo_width() and
+                        t_.winfo_rooty() + t_.winfo_height() <= f_.winfo_rooty() + f_.winfo_height() for t_ in w_.tray.tiles)))
+                dw.geometry(was_)
+                root.update()
+                res_.append(("... a buttonhole on the back, turned upright: %s; every part of the strip in sight in a wide window and a narrow one "
+                             "(on its second line: %s)" % (hole_, [n_ for n_, _ in fits_]), no_ is None and shown_ and hole_ == [[120, 291], [120, 309]]
+                             and not M_.edits and all(ok_ for _, ok_ in fits_) and fits_[1][0] > 0))
+                # the T-shirt's own chest pocket (IMPROVEMENTS.md 47): larger by a corner on the flat front, turned by its knob on the body
+                def pull_(cv_, x_, y_, x2_, y2_):
+                    for kind_, to_, st_ in (("<ButtonPress-1>", 0.0, 0), ("<B1-Motion>", 0.5, 0x100), ("<B1-Motion>", 1.0, 0x100), ("<ButtonRelease-1>", 1.0, 0x100)):
+                        cv_.event_generate(kind_, x=int(round(x_ + (x2_ - x_) * to_)), y=int(round(y_ + (y2_ - y_) * to_)), state=st_)
+                        root.update()
+                M_.set_option("chest_pocket", True)
+                w_.update()
+                b_.fit()
+                c_ = M_.mark_frame(M_.piece("FRONT"), "CHEST POCKET").mean(axis=0)
+                pull_(b_.cv, b_.SX(c_[0]), b_.SY(c_[1]), b_.SX(c_[0]), b_.SY(c_[1]))
+                own0_ = M_.shape(M_.sel)
+                grip_ = next(g_ for g_ in M_.grips(M_.sel, w_.scale / b_.z) if (g_["do"], g_["x"], g_["y"]) == ("size", 1, 1))
+                gx_, gy_ = b_.flat([grip_["at"]], M_.pos["FRONT"])
+                pull_(b_.cv, gx_, gy_, gx_ + 20 * b_.z, gy_ - 15 * b_.z)
+                own1_ = M_.shape(M_.sel)
+                pane_.look("Front")
+                t0_ = time_.time()
+                while time_.time() - t0_ < 30 and not (pane_.cloth.state == "settled" and pane_.cloth.id == w_.body.id):
+                    root.update()
+                    time_.sleep(0.01)
+                pane_.draw()
+                w_.body.refresh()
+                root.update()
+                wh_ = pane_.cv.winfo_width(), pane_.cv.winfo_height()
+                spot_ = lambda X_: pane_.cam.project(X_, *wh_)[0][0]
+                knobs_ = [h_ for h_ in pane_.handles if h_["kind"] == "knob" and w_.body.handle_at(*spot_(h_["at"])) is h_]
+                if knobs_:
+                    (kx_, ky_), s_ = spot_(knobs_[0]["at"]), M_.shape(M_.sel)
+                    mid_ = pane_.cloth.on_body(*pane_.cloth.from_draft("FRONT", [dz_.parts.put(s_, s_["at"], [[0, s_["h"] / 2]])[0]], knobs_[0]["worn"])[knobs_[0]["copy"]])[0][0]
+                    mx_, my_ = spot_(mid_)
+                    pull_(pane_.cv, kx_, ky_, mx_ + (kx_ - mx_) * 0.94 - (ky_ - my_) * 0.342, my_ + (ky_ - my_) * 0.94 + (kx_ - mx_) * 0.342)
+                own2_ = M_.shape(M_.sel)
+                for _ in range(3):
+                    w_.undo()
+                size_ = lambda s_: "%.0f x %.0f mm at %.0f degrees" % (s_["w"], s_["h"], s_["rot"])
+                res_.append(("... its own chest pocket %s, a corner pulled on the flat front: %s, its knob pulled round by 20 degrees on the body: %s" % (
+                    size_(own0_), size_(own1_), size_(own2_)), abs(own1_["w"] - own0_["w"] - 20) <= 3 and abs(own1_["h"] - own0_["h"] + 15) <= 3
+                    and len(knobs_) > 0 and 12 <= own2_["rot"] <= 30 and abs(own2_["w"] - own1_["w"]) < 0.1 and not M_.edits))
+                w_.tab("sketch")
+                proc_ = w_.body.worker.process
                 dw.destroy()
                 root.update()
-                res_.append(("a design saved, then a measurement, then a design again: all of it is in the file (%s); the open design "
-                             "window goes on with the new measurement and keeps what it has not saved" % d_["design"]["vest"]["options"],
-                             saved_ and took_ and both_ and same_ and stays_))
-                answer_["a"] = False                                    # ("compare with a garment you own first?" no)
-                do_make()
-                done_ = until0(120)
-                import design as design_
-                folder_ = os.path.join(out_dir(), *design_.folder(in_file(), "vest").split("/"), "pieces")
-                made_ = sorted(os.listdir(folder_)) if os.path.isdir(folder_) else []
-                res_.append(("... and the pieces made from it have no collar and no chest pocket (%d files)" % len(made_),
-                             done_ and in_file()["design"]["vest"]["options"] == {"chest_pocket": False, "collar": "none"} and made_ and
-                             not any("COLLAR" in f_.upper() or "CHEST" in f_.upper() for f_ in made_)))
-                # typed and not saved: asked before another person is shown
-                save_person("Second person", fitmod.standard_body("men", "M", 1750))
-                pick["values"] = list_people()
-                del asked_[:]
-
-                def switch(ans):
-                    e_.delete(0, "end")
-                    e_.insert(0, "45")
-                    answer_["a"] = ans
-                    person.set("Second person")
-                    on_person()
-                    return person.get(), e_.get(), in_file()["chest"]
-                got_ = [switch(None)]
-                got_.append(switch(False))
-                person.set(who_)
-                on_person()
-                n_free = len(asked_)
-                got_.append(switch(True))
-                person.set(who_)
-                on_person()
-                res_.append(("a typed chest and another person chosen: asked each time (cancel stays, no drops it, yes saves it): %s" % got_,
-                             [g_[0] for g_ in got_] == [who_, "Second person", "Second person"] and got_[0][1] == "45" and
-                             [g_[2] for g_ in got_] == [1104.9, 1104.9, 1143.0] and len(asked_) == 3 and n_free == 2))
-                # back to an earlier version
-                ew_ = open_earlier()
-                rows_ = [ew_.box.get(i_) for i_ in range(ew_.box.size())]
-                ew_.box.selection_set(0)
-                ew_.back()
-                res_.append(("the versions from before are kept (%d) and one can be gone back to: %s" % (len(ew_.rows), rows_[0]),
-                             "chest 45 in, was 43 1/2 in" in rows_[0] and in_file()["chest"] == 1104.9 and e_.get() == "43 1/2" and
-                             any("design of the" in r_ for r_ in rows_)))
-                ew_.destroy()
-                # the units there and back change nothing, whatever the eighths of an inch do
-                b4_ = {k: read_form()[0].get(k) for k in entries}
-                keep("measurements", dict(in_file(), shoulder=460.0, sleeve=641.0))
-                fill_form()
-                for u_ in ("cm", "in", "cm", "in"):
+                res_.append(("... closing it ends its process and remembers how it was (%s)" % kept_, not proc_.is_alive() and kept_.get("view") == "sketch"
+                             and 0.15 < kept_.get("split", 0) < 0.85))
+            if "form" in parts_:
+                step_("shrinkage and saved fabrics")
+                # shrinkage and saved fabrics on the Make page (IMPROVEMENTS.md 26)
+                sq_ = square_test()
+                sq_.vals["along"].set("240")
+                sq_.vals["across"].set("247.5")
+                sq_.ok()
+                got_sq = shrink.get()
+                width.set("60in")
+                nap.set(True)
+                save_fabric_as("Test denim")
+                width.set("")
+                nap.set(False)
+                shrink.set("")
+                pick_fabric("Test denim")
+                res_.append(("Make page: a washed test square gives the shrinkage (%s); a fabric saved under a name "
+                             "fills the fabric fields again (%s, nap %s, shrinkage %s)" % (got_sq, width.get(), nap.get(),
+                                                                                           shrink.get()),
+                             got_sq == "4x1" and width.get() == "60in" and nap.get() and shrink.get() == "4x1"
+                             and "Test denim" in fab_box.cget("values") and option_values()["shrink"] == "4x1"))
+                delete_fabric()
+                width.set("")
+                nap.set(False)
+                shrink.set("")
+            if "projector" in parts_:
+                step_("mat calibration")
+                # the picture's width typed in cm or in inches: the same light on the floor (40)
+                aim.set("straight")
+                v_, b_ = proj_boxes["span_mm"][0]
+                was_, spans_ = v_.get(), []
+                for u_, t_ in (("in", "50"), ("cm", "127"), ("in", "127 cm")):
                     unit.set(u_)
-                res_.append(("the units switched there and back twice: every measurement is exactly as it was, nothing to save",
-                             read_form()[0]["sleeve"] == 641.0 and form_now() == current["form"] and may_leave() and b4_["chest"] == 1104.9))
-                keep("design", {}, who_, garment="vest")
-                paint_versions()
-            finally:
-                messagebox.askyesnocancel = real_ask
-                chosen.update(picked0_)
-                for k_ in cards:
-                    paint(k_)
-            step_("design window: finished chest")
-            # a finished measurement typed in the design window (IMPROVEMENTS.md 16)
-            import designer as dz_
-            dw = dz_.open_designer(root, person_path(person.get()), key="shirt", save=lambda *a_: None)
-            dw.update_idletasks()
-            e_ = dw.fin_entries.get("chest")
-            c_ = dict(dw.model.G.finished)["chest"]
-            if e_ is not None:
-                e_.delete(0, "end")
-                e_.insert(0, "%.0f" % (c_ + 30))
-                dw.set_finished("chest", e_)          # what Enter in that box does
-                dw.update_idletasks()
-            c2_ = dict(dw.model.G.finished)["chest"]
-            res_.append(("the design window: the shirt's finished chest typed 30 mm larger (%.0f -> %.0f mm)"
-                         % (c_, c2_), e_ is not None and abs(c2_ - (c_ + 30)) <= 2 and dw.model.dirty))
-            dw.destroy()
-            step_("design window: compare")
-            # one option across its values in the design window (IMPROVEMENTS.md 20)
-            dw = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda *a_: None)
-            cw_ = dw.open_compare()
-            cw_.compare_box.set("Sleeves")
-            cw_.compare_now()
-            rows_ = cw_.compare_data.get("rows") or []
-            res_.append(("the design window compares the tee's four sleeves (%s)" % ", ".join(n for n, _ in rows_),
-                         [n for n, _ in rows_] == ["SLEEVE", "SLEEVE BAND"] and len(rows_[0][1]) == 4 and
-                         len(cw_.winfo_children()) >= 3))
-            cw_.destroy()
-            dw.destroy()
-            step_("design window: the garment on the body")
-            # the flat pieces and the garment on the body side by side (IMPROVEMENTS.md 30, 31): it is sewn while
-            # the window is open, a seam pulled on the body moves both pieces, closing ends its process
-            import time as time_
-            import types
-            import numpy as np_
-            kept_ = {}
-            dw = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda *a_: None, prefs=kept_)
-            w_, t0_ = dw.window, time_.time()
-            pane_, M_ = w_.body.pane, dw.model
-            while time_.time() - t0_ < 60 and not (pane_.cloth is not None and pane_.cloth.state == "settled") and not w_.body.failed:
-                root.update()
-                time_.sleep(0.01)
-            took_ = time_.time() - t0_
-            pane_.set_arms(False)
-            pane_.look("Side")
-            pane_.draw()
-            run_ = np_.array(max(M_.piece("FRONT").edge_runs("side"), key=len))
-            spots_ = [(pane_.cloth.on_body(k_, h_)[0][0], k_) for u_ in (0.4, 0.5, 0.6)
-                      for k_, h_ in pane_.cloth.from_draft("FRONT", [run_[0] + (run_[-1] - run_[0]) * u_])]
-            wh_ = pane_.cv.winfo_width(), pane_.cv.winfo_height()
-            seen_ = [xy_[0] for xy_, z_ in (pane_.cam.project(X_, *wh_) for X_, _ in spots_) if pane_.seen(xy_[0, 0], xy_[0, 1], z_[0])]
-            ev_ = lambda x_, y_: types.SimpleNamespace(x=int(x_), y=int(y_), state=0, delta=0, num=0)
-            got_, moved_ = None, {}
-            if seen_:
-                x_, y_ = seen_[len(seen_) // 2]
-                pane_._press(ev_(x_, y_))
-                got_ = w_.body.grab and (M_.edits[w_.body.grab["k"]].get("grab"), w_.body.grab["seam"])
-                for i_ in range(1, 7):
-                    pane_._drag(ev_(x_ + 6 * i_, y_))
-                    root.update()
-                pane_._release(ev_(x_ + 36, y_))
-                far_ = lambda pc_: np_.hypot(*(np_.asarray(pc_.seam, float) - np_.asarray(pc_.seam0, float)).T)
-                moved_ = {p_.name: round(float(np_.median(far_(p_)[[i_ for i_, n_ in enumerate(p_.edges) if n_ == "side"]])), 1)
-                          for p_ in M_.G.pieces if "side" in p_.edges}
-            n_ = len(M_.edits)
-            w_.undo()
-            res_.append(("the design window: the T-shirt sewn on the body beside its pieces (%.0f s, %s), its side seam pulled there: %s "
-                         "%s, one step to undo" % (took_, pane_.r.name, got_, moved_),
-                         got_ == ("edge", True) and set(moved_) == {"FRONT", "BACK"} and min(moved_.values()) > 4 and
-                         max(moved_.values()) - min(moved_.values()) < 1.0 and n_ == 1 and not M_.edits and M_.notes == []))
-            # whole edges on the flat pieces (IMPROVEMENTS.md 46): one lights up under the mouse in both views, all of it is pulled
-            step_("design window: whole edges")
-            b_ = w_.board
-            b_.fit()
+                    v_.set(t_)
+                    spans_.append(geom_args(1920, 1080))
+                v_.set(was_)
+                aim.set("corners")
+                for (cv_, _), t_ in zip(proj_boxes["corners_mm"], ("-1/2", "0", "10", "0", "10 1/2", "7.5", "0", "7.5")):
+                    cv_.set(t_)
+                res_.append(("the picture 50 in wide, 127 cm wide: %s; a corner left of the origin %s" % (spans_, geom_args(1920, 1080)[1]),
+                             spans_ == [["--span", "1270.0"]] * 3 and geom_args(1920, 1080)[1].startswith("-12.7,0.0 254.0,0.0 266.7,190.5")))
+                # the projector page (IMPROVEMENTS.md 13): calibrate on a mat, then the live view
+                import keystone as ks_
+                aim.set("mat")
+                root.update_idletasks()
+                res_.append(("the cutting-mat aiming shows its panel", mat_f.winfo_manager() == "pack"))
+                i_, w_, h_ = screen_params()
+                p_ = mat_calib_path(w_, h_)
+                if os.path.exists(p_):
+                    os.remove(p_)
+                try:
+                    geom_args(w_, h_)
+                    refused = False
+                except ValueError:
+                    refused = True
+                got_q = {}
+                mc = ks_.MatCal(mons[i_][:4], (w_, h_), ks_.parse_mat("24x18in"), p_, parent=root,
+                                on_done=lambda q: got_q.update(q=q))
+                mc.move(1, 0, True)
+                mc.next_corner()
+                mc.move(0, 1, False)
+                mc.save()
+                g_ = geom_args(w_, h_)
+                q_ = quad_of(g_, w_, h_)
+                res_.append(("mat calibration in the app: refused before it is done, then saved and used (%s)"
+                             % os.path.basename(p_), refused and got_q.get("q") is not None and g_[0] == "--calib"
+                             and ks_.signed_area(q_) < 0))
+                step_("live viewer")
+                items_ = layout_items("vest", person.get(), dict(width="", nap=False, repeat="", uneven=False))
+                model = ks_.LiveModel(items_, q_, w_, h_)
+                said = []
+                v_ = ks_.Viewer(None, mons[i_][:4], parent=root, live=model, status=said.append)
+                for fn_, a_ in ((model.go, (1,)), (model.turn, ()), (model.flip, ()), (model.pan, (50, 0)),
+                                (model.heavier, (1,))):
+                    v_.act(fn_, *a_)
+                v_.next_style()
+                ok_live = (v_.label.image is not None and model.rot == 1 and model.mirror and len(said) >= 6
+                           and "cutting layout" in said[-1])
+                at_, on_ = (model.i, model.k, tuple(model.at)), ks_._AWAKE["windows"]
+                v_.act(model.check)
+                lit_ = model.gauge and "square is" in said[-1]
+                v_.act(model.check)
+                ok_check = lit_ and not model.gauge and at_ == (model.i, model.k, tuple(model.at)) and on_ == 1
+                v_.close()
+                try:                                                # (a picture that cannot be read: no black window stays, nor the screens on)
+                    ks_.Viewer([os.path.join(out_dir(), "none.png")], mons[i_][:4], parent=root)
+                    ok_check = False
+                except OSError:
+                    ok_check &= ks_._AWAKE["windows"] == 0 and not any(isinstance(c_, tk.Toplevel) for c_ in root.winfo_children())
+                res_.append(("G shows the square and the marks and hides them again at the same place; the screens are kept on while the viewer is open, "
+                             "and no longer after it, nor after an error", ok_check))
+                aim.set("straight")
+                res_.append(("the live viewer shows the vest's cutting layout in the app: next part, turn, mirror, "
+                             "move, line weight, room light (%d layouts)" % len(items_), ok_live))
+                step_("PDF pattern")
+                # a bought PDF pattern (IMPROVEMENTS.md 25): its layers in the dialog, one size shown live
+                import tempfile
+                import pdfpattern
+                pdf_ = os.path.join(tempfile.mkdtemp(), "bought pattern.pdf")
+                pdfpattern._test_pdf(pdf_)
+                got_ = {}
+                dw_ = pdf_dialog(pdf_, lambda show, pages: got_.update(show=show, pages=pages))
+                n_boxes = len(dw_.vars)
+                dw_.vars["Size 10"].set(False)
+                dw_.pages.set("1")
+                dw_.ok()
+                items_ = ks_.live_items([pdf_], show=got_.get("show"), pages="1")
+                model = ks_.LiveModel(items_, q_, w_, h_)
+                said = []
+                v_ = ks_.Viewer(None, mons[i_][:4], parent=root, live=model, status=said.append)
+                v_.act(model.turn)
+                ok_pdf = (n_boxes == 2 and got_.get("show") == ["Size 12"] and got_.get("pages") == [0]
+                          and len(items_) == 1 and "Size 12" in items_[0][3] and v_.label.image is not None)
+                v_.close()
+                res_.append(("a PDF pattern in the app: its two layers listed, one size chosen, shown live (%s)"
+                             % (items_[0][3] if items_ else "nothing"), ok_pdf))
+            if "3d" in parts_:
+                step_("3D view")
+                # a T-shirt sewn on this person's form in its own process, the page opened; then Cancel
+                import time
+                opened, real_open = [], globals()["open_path"]
+                globals()["open_path"] = opened.append
+                picked_ = dict(chosen)
 
-            def pull_(name_, edge_, dx_, dy_, state_=0):
-                """Drag the middle of an edge of a flat piece by (dx, dy) mm. -> (what lit up, the line under the board)"""
-                run_ = np_.array(max(M_.piece(name_).edge_runs(edge_), key=len))
-                p_ = (run_[0] + run_[-1]) / 2 + M_.pos[name_]
-                at_ = lambda s_: types.SimpleNamespace(x=int(round(b_.SX(p_[0] + dx_ * s_))), y=int(round(b_.SY(p_[1] + dy_ * s_))), state=state_, delta=0, num=0)
-                b_.on_move(at_(0))
-                lit_ = w_.lit and (w_.lit["kind"], sorted(w_.lit["names"]))
-                b_.on_press(at_(0))
-                for i_ in range(1, 5):
-                    b_.on_drag(at_(i_ / 4))
+                def until(limit):
+                    t0_ = time.time()
+                    while busy["on"] and time.time() - t0_ < limit:
+                        root.update()
+                        time.sleep(0.03)
+                    return time.time() - t0_
+                try:
+                    show("make")
+                    for k_ in chosen:
+                        chosen[k_] = k_ in ("tee", "vest")
                     root.update()
-                b_.on_release(at_(1))
-                return lit_, w_.bar.cget("text")
-            long_ = lambda: dict(M_.G.finished)["length, back neck to hem"]
-            l0_ = long_()
-            hem_ = pull_("FRONT", "hem", 0, 50)
-            l1_, field_ = long_(), w_.panel.vdx.get()
-            band_ = pull_("NECKBAND", "cb end", 20, 0)
-            part_ = pull_("BACK", "side", 12, 0, 0x8 if sys.platform == "darwin" else 0x4)
-            kinds_ = [e_.get("grab") for e_ in M_.edits if e_["d"] != [0.0, 0.0]]
-            o_ = M_.pos["SLEEVE"].copy()
-            x_, y_ = b_.SX(np_.mean(M_.piece("SLEEVE").bbox[:2]) + o_[0]), b_.SY(np_.mean(M_.piece("SLEEVE").bbox[2:]) + o_[1])
-            b_.on_press(ev_(x_, y_)), b_.on_drag(ev_(x_ + 30, y_ + 10)), b_.on_release(ev_(x_ + 30, y_ + 10))
-            shoved_ = (M_.pos["SLEEVE"] - o_) * b_.z
-            while M_.undo:
-                w_.undo()
-            res_.append(("the design window: the flat front's hem lights up %s and is pulled 50 mm: %s, the finished length %+.0f mm, the panel says %s; the end of "
-                         "the neckband says why it stays; Ctrl takes a part of an edge %s; a sleeve taken by its middle moves on the board %s"
-                         % (hem_[0], hem_[1], l1_ - l0_, field_, kinds_, shoved_.round().tolist()),
-                         hem_[0] == ("edge", ["hem"]) and abs(l1_ - l0_ - 50) < 3 and abs(float(field_) - 50) < 3 and "neckline" in band_[1] and
-                         kinds_ == ["edge", None] and abs(shoved_[0] - 30) < 1.5 and not M_.edits))
-            # a pocket dragged from the strip onto the flat front, then one onto the back on the body (item 32)
-            step_("design window: parts")
-
-            def drop_(cv_, x_, y_):
-                w_.tray.take("patch", {})
-                for i_ in range(4):
-                    w_.tray.over(cv_.winfo_rootx() + int(x_) + 9 - 3 * i_, cv_.winfo_rooty() + int(y_))
-                    root.update()
-                w_.tray.drop()
-                root.update()
-                return [e_ for e_ in M_.edits if "part" in e_]
-            b_, off_ = w_.board, M_.pos["FRONT"]
-            on1_ = drop_(b_.cv, b_.SX(130 + off_[0]), b_.SY(480 + off_[1]))
-            t0_ = time_.time()                             # (aim at cloth that is at rest: the seam pulled above moved it)
-            while time_.time() - t0_ < 30 and not (pane_.cloth.state == "settled" and pane_.cloth.id == w_.body.id):
-                root.update()
-                time_.sleep(0.01)
-            pane_.look("Back")
-            pane_.draw()
-            X_ = pane_.cloth.on_body(*pane_.cloth.from_draft("BACK", [(150.0, 480.0)])[0])[0]
-            xy_, z_ = pane_.cam.project(X_, *wh_)
-            on2_ = drop_(pane_.cv, *xy_[0])
-            at_ = [(e_["piece"], [round(v_) for v_ in e_["at"]]) for e_ in on2_]
-            k_ = len(M_.edits) - 1
-            w_.grabbed()
-            w_.take_part(k_, on2_[-1]["at"])
-            w_.carry(k_, None)
-            gone_ = w_.let_go(k_)
-            left_ = [e_["piece"] for e_ in M_.edits if "part" in e_]
-            w_.undo()
-            back_ = len(M_.edits)
-            for _ in range(2):
-                w_.undo()
-            res_.append(("the design window: a pocket dragged from the strip onto the flat front and onto the body's back: %s; dragged off the "
-                         "garment it is gone, undo puts it back" % at_, len(on1_) == 1 and [a_[0] for a_ in at_] == ["FRONT", "BACK"]
-                         and abs(at_[0][1][0] - 130) <= 6 and abs(at_[0][1][1] - 405) <= 6 and abs(at_[1][1][0] - 150) <= 3
-                         and abs(at_[1][1][1] - 405) <= 3 and gone_ and left_ == ["FRONT"] and back_ == 2 and not M_.edits))
-            # a buttonhole, turned upright in the panel; the strip of parts goes onto two lines in a narrow window
-            k_, no_ = M_.add_part(M_.new_part("hole"), "BACK", (120.0, 300.0))
-            w_.update()
-            shown_ = bool(w_.panel.trow.winfo_manager())
-            w_.panel.vturn.set("90")
-            w_.panel.part_typed()
-            hole_ = [[round(float(v_)) for v_ in q_] for ab_ in M_.piece("BACK").holes for q_ in ab_]
-            for _ in range(2):
-                w_.undo()
-            was_, fits_ = dw.geometry(), []
-            for size_ in ("1500x850", "1000x650"):
-                dw.geometry(size_)
-                for _ in range(3):
-                    root.update()
-                    time_.sleep(0.05)
-                f_ = w_.tray.frame
-                fits_.append((len(w_.tray.lines[1].pack_slaves()), all(
-                    t_.winfo_ismapped() and t_.winfo_rootx() + t_.winfo_width() <= f_.winfo_rootx() + f_.winfo_width() and
-                    t_.winfo_rooty() + t_.winfo_height() <= f_.winfo_rooty() + f_.winfo_height() for t_ in w_.tray.tiles)))
-            dw.geometry(was_)
-            root.update()
-            res_.append(("... a buttonhole on the back, turned upright: %s; every part of the strip in sight in a wide window and a narrow one "
-                         "(on its second line: %s)" % (hole_, [n_ for n_, _ in fits_]), no_ is None and shown_ and hole_ == [[120, 291], [120, 309]]
-                         and not M_.edits and all(ok_ for _, ok_ in fits_) and fits_[1][0] > 0))
-            # the T-shirt's own chest pocket (IMPROVEMENTS.md 47): larger by a corner on the flat front, turned by its knob on the body
-            def pull_(cv_, x_, y_, x2_, y2_):
-                for kind_, to_, st_ in (("<ButtonPress-1>", 0.0, 0), ("<B1-Motion>", 0.5, 0x100), ("<B1-Motion>", 1.0, 0x100), ("<ButtonRelease-1>", 1.0, 0x100)):
-                    cv_.event_generate(kind_, x=int(round(x_ + (x2_ - x_) * to_)), y=int(round(y_ + (y2_ - y_) * to_)), state=st_)
-                    root.update()
-            M_.set_option("chest_pocket", True)
-            w_.update()
-            b_.fit()
-            c_ = M_.mark_frame(M_.piece("FRONT"), "CHEST POCKET").mean(axis=0)
-            pull_(b_.cv, b_.SX(c_[0]), b_.SY(c_[1]), b_.SX(c_[0]), b_.SY(c_[1]))
-            own0_ = M_.shape(M_.sel)
-            grip_ = next(g_ for g_ in M_.grips(M_.sel, w_.scale / b_.z) if (g_["do"], g_["x"], g_["y"]) == ("size", 1, 1))
-            gx_, gy_ = b_.flat([grip_["at"]], M_.pos["FRONT"])
-            pull_(b_.cv, gx_, gy_, gx_ + 20 * b_.z, gy_ - 15 * b_.z)
-            own1_ = M_.shape(M_.sel)
-            pane_.look("Front")
-            t0_ = time_.time()
-            while time_.time() - t0_ < 30 and not (pane_.cloth.state == "settled" and pane_.cloth.id == w_.body.id):
-                root.update()
-                time_.sleep(0.01)
-            pane_.draw()
-            w_.body.refresh()
-            root.update()
-            wh_ = pane_.cv.winfo_width(), pane_.cv.winfo_height()
-            spot_ = lambda X_: pane_.cam.project(X_, *wh_)[0][0]
-            knobs_ = [h_ for h_ in pane_.handles if h_["kind"] == "knob" and w_.body.handle_at(*spot_(h_["at"])) is h_]
-            if knobs_:
-                (kx_, ky_), s_ = spot_(knobs_[0]["at"]), M_.shape(M_.sel)
-                mid_ = pane_.cloth.on_body(*pane_.cloth.from_draft("FRONT", [dz_.parts.put(s_, s_["at"], [[0, s_["h"] / 2]])[0]], knobs_[0]["worn"])[knobs_[0]["copy"]])[0][0]
-                mx_, my_ = spot_(mid_)
-                pull_(pane_.cv, kx_, ky_, mx_ + (kx_ - mx_) * 0.94 - (ky_ - my_) * 0.342, my_ + (ky_ - my_) * 0.94 + (kx_ - mx_) * 0.342)
-            own2_ = M_.shape(M_.sel)
-            for _ in range(3):
-                w_.undo()
-            size_ = lambda s_: "%.0f x %.0f mm at %.0f degrees" % (s_["w"], s_["h"], s_["rot"])
-            res_.append(("... its own chest pocket %s, a corner pulled on the flat front: %s, its knob pulled round by 20 degrees on the body: %s" % (
-                size_(own0_), size_(own1_), size_(own2_)), abs(own1_["w"] - own0_["w"] - 20) <= 3 and abs(own1_["h"] - own0_["h"] + 15) <= 3
-                and len(knobs_) > 0 and 12 <= own2_["rot"] <= 30 and abs(own2_["w"] - own1_["w"]) < 0.1 and not M_.edits))
-            w_.tab("sketch")
-            proc_ = w_.body.worker.process
-            dw.destroy()
-            root.update()
-            res_.append(("... closing it ends its process and remembers how it was (%s)" % kept_, not proc_.is_alive() and kept_.get("view") == "sketch"
-                         and 0.15 < kept_.get("split", 0) < 0.85))
-            step_("shrinkage and saved fabrics")
-            # shrinkage and saved fabrics on the Make page (IMPROVEMENTS.md 26)
-            sq_ = square_test()
-            sq_.vals["along"].set("240")
-            sq_.vals["across"].set("247.5")
-            sq_.ok()
-            got_sq = shrink.get()
-            width.set("60in")
-            nap.set(True)
-            save_fabric_as("Test denim")
-            width.set("")
-            nap.set(False)
-            shrink.set("")
-            pick_fabric("Test denim")
-            res_.append(("Make page: a washed test square gives the shrinkage (%s); a fabric saved under a name "
-                         "fills the fabric fields again (%s, nap %s, shrinkage %s)" % (got_sq, width.get(), nap.get(),
-                                                                                       shrink.get()),
-                         got_sq == "4x1" and width.get() == "60in" and nap.get() and shrink.get() == "4x1"
-                         and "Test denim" in fab_box.cget("values") and option_values()["shrink"] == "4x1"))
-            delete_fabric()
-            width.set("")
-            nap.set(False)
-            shrink.set("")
-            step_("mat calibration")
-            # the projector page (IMPROVEMENTS.md 13): calibrate on a mat, then the live view
-            import keystone as ks_
-            aim.set("mat")
-            root.update_idletasks()
-            res_.append(("the cutting-mat aiming shows its panel", mat_f.winfo_manager() == "pack"))
-            i_, w_, h_ = screen_params()
-            p_ = mat_calib_path(w_, h_)
-            if os.path.exists(p_):
-                os.remove(p_)
-            try:
-                geom_args(w_, h_)
-                refused = False
-            except ValueError:
-                refused = True
-            got_q = {}
-            mc = ks_.MatCal(mons[i_][:4], (w_, h_), ks_.parse_mat("24x18in"), p_, parent=root,
-                            on_done=lambda q: got_q.update(q=q))
-            mc.move(1, 0, True)
-            mc.next_corner()
-            mc.move(0, 1, False)
-            mc.save()
-            g_ = geom_args(w_, h_)
-            q_ = quad_of(g_, w_, h_)
-            res_.append(("mat calibration in the app: refused before it is done, then saved and used (%s)"
-                         % os.path.basename(p_), refused and got_q.get("q") is not None and g_[0] == "--calib"
-                         and ks_.signed_area(q_) < 0))
-            step_("live viewer")
-            items_ = layout_items("vest", person.get(), dict(width="", nap=False, repeat="", uneven=False))
-            model = ks_.LiveModel(items_, q_, w_, h_)
-            said = []
-            v_ = ks_.Viewer(None, mons[i_][:4], parent=root, live=model, status=said.append)
-            for fn_, a_ in ((model.go, (1,)), (model.turn, ()), (model.flip, ()), (model.pan, (50, 0)),
-                            (model.heavier, (1,))):
-                v_.act(fn_, *a_)
-            v_.next_style()
-            ok_live = (v_.label.image is not None and model.rot == 1 and model.mirror and len(said) >= 6
-                       and "cutting layout" in said[-1])
-            v_.close()
-            aim.set("straight")
-            res_.append(("the live viewer shows the vest's cutting layout in the app: next part, turn, mirror, "
-                         "move, line weight, room light (%d layouts)" % len(items_), ok_live))
-            step_("PDF pattern")
-            # a bought PDF pattern (IMPROVEMENTS.md 25): its layers in the dialog, one size shown live
-            import tempfile
-            import pdfpattern
-            pdf_ = os.path.join(tempfile.mkdtemp(), "bought pattern.pdf")
-            pdfpattern._test_pdf(pdf_)
-            got_ = {}
-            dw_ = pdf_dialog(pdf_, lambda show, pages: got_.update(show=show, pages=pages))
-            n_boxes = len(dw_.vars)
-            dw_.vars["Size 10"].set(False)
-            dw_.pages.set("1")
-            dw_.ok()
-            items_ = ks_.live_items([pdf_], show=got_.get("show"), pages="1")
-            model = ks_.LiveModel(items_, q_, w_, h_)
-            said = []
-            v_ = ks_.Viewer(None, mons[i_][:4], parent=root, live=model, status=said.append)
-            v_.act(model.turn)
-            ok_pdf = (n_boxes == 2 and got_.get("show") == ["Size 12"] and got_.get("pages") == [0]
-                      and len(items_) == 1 and "Size 12" in items_[0][3] and v_.label.image is not None)
-            v_.close()
-            res_.append(("a PDF pattern in the app: its two layers listed, one size chosen, shown live (%s)"
-                         % (items_[0][3] if items_ else "nothing"), ok_pdf))
-            step_("3D view")
-            # a T-shirt sewn on this person's form in its own process, the page opened; then Cancel
-            import time
-            opened, real_open = [], globals()["open_path"]
-            globals()["open_path"] = opened.append
-            picked_ = dict(chosen)
-
-            def until(limit):
-                t0_ = time.time()
-                while busy["on"] and time.time() - t0_ < limit:
-                    root.update()
-                    time.sleep(0.03)
-                return time.time() - t0_
-            try:
-                show("make")
-                for k_ in chosen:
-                    chosen[k_] = k_ in ("tee", "vest")
-                root.update()
-                fits_ = sum(w__.winfo_reqwidth() for w__ in (go, preview_btn, see3d_btn, design_btn)) < S(1000) - S(210)
-                do_3d()
-                until(120)
-                ok_, _, got3 = see3d["last"] or (False, None, None)
-                page_ = os.path.join(out_dir(), "3D preview.html")
-                res_.append(("See in 3D: the T-shirt and the vest sewn and shown, the buttons fit "
-                             "(%s)" % ((got3 or {}).get("lines") or (got3, "".join(logbuf)[-400:])),
-                             ok_ and got3.get("shown") == ["tee", "vest"] and opened == [page_] and os.path.exists(page_)
-                             and fits_))
-                do_3d()
-                until(2.5)
-                do_cancel()
-                t_ = until(20)
-                res_.append(("... and Cancel ends it (%.1f s), nothing opened" % t_,
-                             bool(see3d["last"][1]) and t_ < 6 and len(opened) == 1))
-            finally:
-                globals()["open_path"] = real_open
-                chosen.update(picked_)
+                    fits_ = sum(w__.winfo_reqwidth() for w__ in (go, preview_btn, see3d_btn, design_btn)) < S(1000) - S(210)
+                    do_3d()
+                    until(120)
+                    ok_, _, got3 = see3d["last"] or (False, None, None)
+                    page_ = os.path.join(out_dir(), "3D preview.html")
+                    res_.append(("See in 3D: the T-shirt and the vest sewn and shown, the buttons fit "
+                                 "(%s)" % ((got3 or {}).get("lines") or (got3, "".join(logbuf)[-400:])),
+                                 ok_ and got3.get("shown") == ["tee", "vest"] and opened == [page_] and os.path.exists(page_)
+                                 and fits_))
+                    do_3d()
+                    until(2.5)
+                    do_cancel()
+                    t_ = until(20)
+                    res_.append(("... and Cancel ends it (%.1f s), nothing opened" % t_,
+                                 bool(see3d["last"][1]) and t_ < 6 and len(opened) == 1))
+                finally:
+                    globals()["open_path"] = real_open
+                    chosen.update(picked_)
         except Exception as ex:
             res_.append(("no error: %r" % ex, False))
         for name_, ok_ in res_:

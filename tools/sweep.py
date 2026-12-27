@@ -15,6 +15,8 @@ very short, plus every fit style and the extreme fit corrections. For each draft
   * the builder must not crash
   * every seam check must pass (the same checks as wardrobe.py --check)
   * every piece: finite coordinates, a seam line that does not cross itself, a sane size
+  * every cut line goes round once without turning back on itself and keeps the drafted allowance; a turned-up hem
+    is as wide at its raw edge as the piece is where that edge lands
   * every piece must fit its fabric folded lengthwise (the cutting layout needs that)
   * every pocket placement is at least PLACE_MIN inside its piece, buttons are on it, and
     no two placements overlap (design.marks)
@@ -44,7 +46,7 @@ import numpy as np
 import assemble3d
 import design
 import fit
-from drafting import PLACE_MIN
+from drafting import HEM_MIRROR, PLACE_MIN, crossings, hline_inside, signed_area, turns_back, unit
 from garments import BUILDERS
 
 RES, GAP = 5.0, 1            # wardrobe.py layout raster (mm, cells)
@@ -102,28 +104,98 @@ def bodies(quick=False):
 
 def _crossings(pts):
     """Number of proper crossings between non-adjacent segments of a closed polyline."""
-    P = np.asarray(pts, float)
-    n = len(P)
-    A, B = P, np.roll(P, -1, axis=0)
-    i, j = np.triu_indices(n, 2)
-    keep = ~((i == 0) & (j == n - 1))                   # first and last segment share a point
-    i, j = i[keep], j[keep]
-    # bbox prefilter
-    lo1, hi1 = np.minimum(A[i], B[i]), np.maximum(A[i], B[i])
-    lo2, hi2 = np.minimum(A[j], B[j]), np.maximum(A[j], B[j])
-    near = np.all((lo1 <= hi2 + 1e-9) & (lo2 <= hi1 + 1e-9), axis=1)
-    i, j = i[near], j[near]
-    if not len(i):
-        return 0
-    d1, d2 = B[i] - A[i], B[j] - A[j]
-    cr = lambda u, v: u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
-    den = cr(d1, d2)
-    ok = np.abs(den) > 1e-12
-    w = A[j] - A[i]
-    t = np.where(ok, cr(w, d2) / np.where(ok, den, 1), -1)
-    u = np.where(ok, cr(w, d1) / np.where(ok, den, 1), -1)
-    eps = 1e-6
-    return int(np.sum(ok & (t > eps) & (t < 1 - eps) & (u > eps) & (u < 1 - eps)))
+    return len(crossings(pts))
+
+
+def _reach(pc, step=6.0):
+    """How far the cut line is, straight out of the stitching line: [(place, allowance, distance)] every few mm along every edge
+    that has an allowance (hems aside: hem_problems), away from its corners, where another edge's allowance begins."""
+    S, C = np.asarray(pc.seam, float), np.asarray(pc.cutline, float)
+    n, sg = len(S), 1.0 if signed_area(S) > 0 else -1.0
+    e = np.roll(C, -1, axis=0) - C
+    out = []
+    for i in range(n):
+        a, b = S[i], S[(i + 1) % n]
+        L = float(np.hypot(*(b - a)))
+        if pc.sa[i] <= 0 or L < 1e-6 or (pc.edges[i] or "").endswith("hem"):
+            continue
+        u = (b - a) / L
+        o = sg * np.array([u[1], -u[0]])
+        clear = []
+        for k in ((i - 1) % n, (i + 1) % n):                  # (between two allowances the mitre begins this far from the corner)
+            v = unit(S[(k + 1) % n] - S[k]) if np.hypot(*(S[(k + 1) % n] - S[k])) > 1e-6 else u
+            c, sn = float(u @ v), abs(cross2(u, v))
+            same = abs(pc.sa[k] - pc.sa[i]) < 0.01
+            clear.append(0.0 if c > 0.985 and same else max(pc.sa[i], pc.sa[k], min(60.0, abs(pc.sa[k] - pc.sa[i] * c) / max(sn, 1e-6))))
+        for t in np.arange(clear[0] + 0.5, L - clear[1], step):
+            q = a + u * t
+            w = C - q
+            det = o[0] * e[:, 1] - o[1] * e[:, 0]
+            ok = np.abs(det) > 1e-9
+            d = np.where(ok, det, 1.0)
+            far, at = (w[:, 0] * e[:, 1] - w[:, 1] * e[:, 0]) / d, (w[:, 0] * o[1] - w[:, 1] * o[0]) / d
+            far = far[ok & (at >= -1e-9) & (at <= 1 + 1e-9) & (far > -0.01)]
+            out.append((q, pc.sa[i], float(far.min()) if len(far) else 0.0))
+    return out
+
+
+def cut_problems(pc):
+    """The cut line goes round the piece once, without crossing itself or going back over itself, and keeps the allowance
+    that was drafted (IMPROVEMENTS.md, 38)."""
+    out = []
+    x = crossings(pc.cutline)
+    if x:
+        out.append("%s: cut line crosses itself at %.0f, %.0f" % (pc.ref, *x[0][2]))
+    b = turns_back(pc.cutline)
+    if b:
+        out.append("%s: cut line turns back on itself at %.0f, %.0f" % (pc.ref, *pc.cutline[b[0][0]]))
+    short = [r for r in _reach(pc) if r[2] < r[1] - 0.5]
+    if short:
+        q, sa, far = min(short, key=lambda r: r[2] - r[1])
+        out.append("%s: allowance %.1f mm of %.1f at %.0f, %.0f" % (pc.ref, far, sa, *q))
+    return out
+
+
+def hem_problems(pc):
+    """A turned-up hem is as wide at its raw edge as the piece is where that edge lands (IMPROVEMENTS.md, 34). Not asked of
+    hems with a vent or a curved front beside them, or curved themselves."""
+    out = []
+    for run in pc.edge_runs("hem"):
+        r = np.asarray(run, float)
+        L = float(np.hypot(*(r[-1] - r[0])))
+        h = max([sa for sa, e in zip(pc.sa, pc.edges) if e == "hem"])
+        if h < HEM_MIRROR or L < 3 * h or "vent" in pc.edges:
+            continue
+        u = (r[-1] - r[0]) / L
+        v = np.array([-u[1], u[0]]) * (1.0 if signed_area(pc.seam) < 0 else -1.0)          # out of the hem
+        if np.abs((r - r[0]) @ v).max() > 0.1:
+            continue
+        C = np.asarray(pc.cutline, float) - r[0]
+        Q = np.c_[C @ u, C @ v]
+
+        def ends(y):
+            segs = hline_inside(Q, y, -5000, 5000)
+            return np.array([min(a for a, _ in segs), max(b for _, b in segs)]) if segs else None
+        up, raw = ends(-h + 0.2), ends(h - 0.2)
+        if up is None or raw is None:
+            out.append("%s: no hem allowance" % pc.ref)
+            continue
+        off = raw - up
+        S = np.asarray(pc.seam, float)
+        for k, corner in enumerate((r[0], r[-1])):
+            i = int(np.argmin(np.hypot(*(S - corner).T)))
+            beside = next((e for e, a in ((pc.edges[i], S[(i + 1) % len(S)]), (pc.edges[i - 1], S[i - 1])) if e != "hem"), None)
+            fold = any(abs(cross2(corner - np.asarray(a, float), unit(np.asarray(b, float) - np.asarray(a, float)))) < 0.5 for a, b in pc.fold)
+            curved = abs(up[k] - (corner - r[0]) @ u) > h + max(pc.sa)
+            if fold or curved or beside is None:
+                off[k] = 0.0
+        if np.abs(off).sum() > 2.0:
+            out.append("%s: hem of %.0f mm is %+.1f / %+.1f mm off the place it is turned up to" % (pc.ref, h, -off[0], off[1]))
+    return out
+
+
+def cross2(a, b):
+    return float(a[0] * b[1] - a[1] * b[0])
 
 
 def piece_problems(G, pc):
@@ -133,6 +205,7 @@ def piece_problems(G, pc):
         return ["%s: coordinates are not finite" % pc.ref]
     if _crossings(seam):
         out.append("%s: seam line crosses itself" % pc.ref)
+    out += cut_problems(pc) + hem_problems(pc)
     x0, x1, y0, y1 = pc.bbox
     if min(x1 - x0, y1 - y0) < 8 or max(x1 - x0, y1 - y0) > 2200:
         out.append("%s: odd size %.0f x %.0f mm" % (pc.ref, x1 - x0, y1 - y0))
@@ -292,7 +365,6 @@ def size_series(gname, kind="sizes"):
 
 
 def _widths(pc, ys):
-    from drafting import hline_inside
     return [sum(b - a for a, b in hline_inside(pc.seam, y, -5000, 5000)) for y in ys]
 
 
@@ -344,6 +416,30 @@ def sample_png(gname, out_dir):
 
 # ------------------------------------------------------------------ driver
 
+def side_by_side(jobs, workers):
+    """[(function, arguments)] each in a process of its own, `workers` at once -> their results in order."""
+    from concurrent.futures import ProcessPoolExecutor
+    if workers < 2 or len(jobs) < 2:
+        return [fn(*a) for fn, a in jobs]
+    with ProcessPoolExecutor(min(workers, len(jobs))) as ex:
+        return [f.result() for f in [ex.submit(fn, *a) for fn, a in jobs]]
+
+
+def run_all(cases, names, workers, verbose=True):
+    """run() over the bodies, several at once. The same answer as run(): the failures in the order of the bodies."""
+    t0 = time.time()
+    parts = side_by_side([(run, ([c], names, False)) for c in cases], workers)
+    fails, table = [f for fs, _ in parts for f in fs], {}
+    for _, t in parts:
+        for k, (ok, tot) in t.items():
+            c = table.setdefault(k, [0, 0])
+            c[0] += ok
+            c[1] += tot
+    if verbose:
+        _print_table(cases, names, table, time.time() - t0)
+    return fails, table
+
+
 def run(cases, names, verbose=True):
     fails = []                     # (group, body, garment, message)
     table = {}                     # (garment, group) -> [ok, total]
@@ -374,18 +470,22 @@ def run(cases, names, verbose=True):
                 fails += [(grp, lab, gname, p) for p in probs]
             else:
                 cell[0] += 1
-    groups = list(dict.fromkeys(g for g, _, _, _ in cases))
     if verbose:
-        w = max(len(n) for n in names) + 2
-        print("%-*s" % (w, "") + " ".join("%-11s" % g[:11] for g in groups))
-        for n in names:
-            row = []
-            for g in groups:
-                ok, tot = table.get((n, g), [0, 0])
-                row.append("%-11s" % (("ok %d" % tot) if ok == tot else "FAIL %d/%d" % (tot - ok, tot)))
-            print("%-*s" % (w, n) + " ".join(row))
-        print("%d bodies x %d garments in %.0f s" % (len(cases), len(names), time.time() - t0))
+        _print_table(cases, names, table, time.time() - t0)
     return fails, table
+
+
+def _print_table(cases, names, table, sec):
+    groups = list(dict.fromkeys(g for g, _, _, _ in cases))
+    w = max(len(n) for n in names) + 2
+    print("%-*s" % (w, "") + " ".join("%-11s" % g[:11] for g in groups))
+    for n in names:
+        row = []
+        for g in groups:
+            ok, tot = table.get((n, g), [0, 0])
+            row.append("%-11s" % (("ok %d" % tot) if ok == tot else "FAIL %d/%d" % (tot - ok, tot)))
+        print("%-*s" % (w, n) + " ".join(row))
+    print("%d bodies x %d garments in %.0f s" % (len(cases), len(names), sec))
 
 
 def main(argv=None):
@@ -394,6 +494,7 @@ def main(argv=None):
     ap.add_argument("--only", nargs="*", choices=list(BUILDERS), help="garments (default all)")
     ap.add_argument("--list", action="store_true", help="print the made-up bodies and stop")
     ap.add_argument("--max", type=int, default=40, help="failures to print (default 40)")
+    ap.add_argument("--workers", type=int, default=min(6, os.cpu_count() or 1), help="bodies drafted at once (default 6)")
     ap.add_argument("--sample", nargs="*", help="garments (or 'all') to draw for every size and height: "
                                                 "PNGs in --sample-out")
     ap.add_argument("--sample-out", default=os.path.join(HERE, "..", "out", "sample"))
@@ -411,12 +512,14 @@ def main(argv=None):
             print("%-34s" % lab + "".join("%9.0f" % mm[k] for k in keys))
         return 0
     names = args.only or list(BUILDERS)
-    fails, _ = run(cases, names)
-    of = options_problems(names, bodies(quick=True))
+    fails, _ = run_all(cases, names, args.workers)
+    quick = bodies(quick=True)
+    got = side_by_side([(options_problems, (names, [c])) for c in quick] + [(nest_problems, ([n],)) for n in names]
+                       + [(length_problems, ([n],)) for n in names], args.workers)
+    of, nf, lf = ([f for fs in got[a:b] for f in fs] for a, b in (
+        (0, len(quick)), (len(quick), len(quick) + len(names)), (len(quick) + len(names), len(got))))
     print("every optional detail on: %s" % ("ok" if not of else "%d problems" % len(of)))
-    nf = nest_problems(names)
     print("larger sizes nest outside smaller ones: %s" % ("ok" if not nf else "%d problems" % len(nf)))
-    lf = length_problems(names)
     print("lengths follow height: %s" % ("ok" if not lf else "%d garments FAIL" % len(lf)))
     fails += of + nf + lf
     for grp, lab, gname, msg in fails[:args.max]:

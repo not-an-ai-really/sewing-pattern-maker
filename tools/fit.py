@@ -250,8 +250,49 @@ def standard_body(kind, size, height):
     return d
 
 
+# the stock sample people (models/*_sample.json), to tell a number that is still theirs from one that was measured
+SAMPLES = {
+    "Sample man": dict(height=1780, chest=1020, waist_body=890, seat=1020, neck=395, shoulder=460, nape_waist=460, sleeve=640, bicep=340,
+                       wrist=175, pant_waist=890, inseam=810, rise=265),
+    "Sample woman": dict(height=1630, chest=1070, high_bust=1000, waist_body=910, seat=1120, neck=380, shoulder=400, nape_waist=410,
+                         apex_depth=270, apex_span=190, waist_hip=200, sleeve=580, bicep=330, wrist=165, pant_waist=940, inseam=710, rise=270,
+                         skirt_length=620, dress_length=950),
+}
+
+
+def still_sample(raw):
+    """(the sample person's name, [keys]): measurements that are exactly the stock sample's, in a file that does not say they are
+    estimates: people start from the sample and type over it, and what they leave cannot be told from what they measured. A second
+    reading, or "_measured" (they said it is theirs), settles it."""
+    raw = raw or {}
+    settled = set(raw.get("_estimated") or []) | set(raw.get("_measured") or []) | set(raw.get("_second") or {})
+    best = ("", [])
+    for who, stock in SAMPLES.items():
+        same = []
+        for k, v in stock.items():
+            try:
+                if k in raw and k not in settled and abs(float(raw[k]) - v) <= 0.15:
+                    same.append(k)
+            except (TypeError, ValueError):
+                pass
+        if len(same) > len(best[1]):
+            best = (who, same)
+    return best
+
+
+def sample_issues(raw):
+    """[(key, message)] for still_sample."""
+    who, keys = still_sample(raw)
+    return [(k, "Still the %s's? It is exactly that number." % who) for k in keys]
+
+
+def unmeasured(raw):
+    """The measurements nobody has said they measured: estimates, and those that are still the sample's."""
+    return [k for k, _ in estimated_issues(raw) + sample_issues(raw)]
+
+
 def estimated_issues(raw):
-    """[(key, message)]: values still estimated from a standard size."""
+    """[(key, message)]: values still estimated from a standard size (or from the sample person)."""
     est = (raw or {}).get("_estimated") or []
     size = (raw or {}).get("_size", "a standard size")
     return [(k, "Estimated from %s: measure it%s." % (
@@ -355,6 +396,11 @@ def verification(raw):
     if est:
         todo.append("measuring: %d of the measurements are estimated from %s" % (
             len(est), raw.get("_size", "a standard size")))
+    who, same = still_sample(raw)
+    if same:
+        todo.append("measuring: %s %s exactly the %s's" % (
+            ", ".join(LABEL[k].lower() for k in same) if len(same) <= 3 else "%d of the measurements" % len(same),
+            "is" if len(same) == 1 else "are", who))
     (done if twice else todo).append("measured twice")
     (done if checks.get("compared") else todo).append("compared with a garment you own")
     (done if raw.get("adjust") or checks.get("muslin") else todo).append("a fitting muslin")
@@ -462,7 +508,7 @@ def check_measurements(m, unit="mm", women=None):
                     QUESTIONS.get(a, ""))).rstrip()))
     for k, msg in second_issues(raw_, unit):
         out.append(("warning", k, msg))
-    for k, msg in estimated_issues(raw_):
+    for k, msg in estimated_issues(raw_) + sample_issues(raw_):
         out.append(("warning", k, msg))
     if "high_bust" in vals and "high_bust" not in bad:
         bust = vals.get("bust", vals.get("chest"))

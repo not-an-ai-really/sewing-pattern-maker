@@ -176,9 +176,15 @@ def _isect(p, u, q, v):
     return p + u * t
 
 
-def offset_outline(pts, sas):
+HEM_MIRROR = 15.0        # mm: a hem turned up this much or more is cut to the width of the place it is turned up to
+HEM_NEAR = 1.0           # mm: a corner that is out by less stays as it is
+
+
+def offset_outline(pts, sas, edges=None, fold=()):
     """Cut line: offset every seam edge outward by its own seam allowance (mitred; where the mitre
-    would overshoot, a sharp tip is cut off square, the full allowance outside its corner)."""
+    would overshoot, a sharp tip is cut off square, the full allowance outside its corner). Where the allowance changes
+    at a shallow corner, or a curve is tighter than its allowance, it goes on without turning back on itself. With
+    the names of the edges, hems that are turned up are cut to fit where they land (hem_up)."""
     n = len(pts)
     s = 1.0 if signed_area(pts) > 0 else -1.0
     lines = []
@@ -187,7 +193,7 @@ def offset_outline(pts, sas):
         u = unit(b - a)
         nrm = s * np.array([u[1], -u[0]])
         lines.append((a + nrm * sas[i], b + nrm * sas[i], u))
-    out = []
+    at = []                                                   # the points of the cut line at each corner
     for i in range(n):
         pa, pb, pu = lines[i - 1]
         ca, cb, cu = lines[i]
@@ -195,12 +201,181 @@ def offset_outline(pts, sas):
         lim = 2.5 * max(sas[i - 1], sas[i], 2.0)
         if x is None or np.hypot(*(x - pts[i])) > lim:
             if np.hypot(*(pb - ca)) < 0.05:
-                out.append(ca)
+                at.append([ca])
             else:
-                out.extend(_square_tip(pts[i], pb, pu, ca, cu, max(sas[i - 1], sas[i])))
+                at.append(_square_tip(pts[i], pb, pu, ca, cu, max(sas[i - 1], sas[i])))
         else:
-            out.append(x)
+            at.append([x])
+    back = [i for i in range(n) if (at[(i + 1) % n][0] - at[i][-1]) @ lines[i][2] < -1e-6]
+    if edges is not None:
+        hem_up(pts, sas, edges, at, s, fold)
+    if not back:
+        return [q for v in at for q in v]
+    old = list(at)
+    for i in sorted({i for k in back for i in (k, (k + 1) % n)}):         # an edge whose two corners changed places
+        if len(at[i]) == 1:
+            at[i] = _step(pts[i], lines[i - 1], lines[i], old[i][0], s)
+    return cut_loops([q for v in at for q in v])
+
+
+def _step(p, before, after, x, s):
+    """The cut line round a corner p whose two offset lines meet somewhere beyond them: to the end of the one, and straight
+    across to the other (which it meets where it is already, at an inner corner)."""
+    (pa, pb, pu), (ca, cb, cu) = before, after
+    if 0 <= (x - pa) @ pu <= (pb - pa) @ pu and 0 <= (x - ca) @ cu <= (cb - ca) @ cu:
+        return [x]                                            # (they do meet: a plain inner corner)
+    if s * (pu[0] * cu[1] - pu[1] * cu[0]) >= 0:              # an outer corner
+        return [pb, ca] if np.hypot(*(pb - ca)) > 0.05 else [ca]
+    dp, dc = pb - p, ca - p
+    if np.hypot(*dp) >= np.hypot(*dc) > 1e-9:
+        q = _isect(p, unit(dp), ca, cu)
+        return [pb, q] if q is not None and 0 <= (q - p) @ dp <= dp @ dp else [pb, ca]
+    if np.hypot(*dp) > 1e-9:
+        q = _isect(p, unit(dc), pa, pu)
+        return [q, ca] if q is not None and 0 <= (q - p) @ dc <= dc @ dc else [pb, ca]
+    return [pb, ca]
+
+
+def crossings(pts):
+    """[(i, j, where)]: the segments of a closed line that cross each other, i before j."""
+    P = np.asarray(pts, float)
+    n = len(P)
+    A, B = P, np.roll(P, -1, axis=0)
+    i, j = np.triu_indices(n, 2)
+    keep = ~((i == 0) & (j == n - 1))                         # (first and last segment share a point)
+    i, j = i[keep], j[keep]
+    lo, hi = np.minimum(A, B), np.maximum(A, B)
+    near = np.all((lo[i] <= hi[j] + 1e-9) & (lo[j] <= hi[i] + 1e-9), axis=1)
+    i, j = i[near], j[near]
+    d1, d2, w = B[i] - A[i], B[j] - A[j], A[j] - A[i]
+    den = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]
+    ok = np.abs(den) > 1e-12
+    den = np.where(ok, den, 1.0)
+    t = (w[:, 0] * d2[:, 1] - w[:, 1] * d2[:, 0]) / den
+    u = (w[:, 0] * d1[:, 1] - w[:, 1] * d1[:, 0]) / den
+    ok &= (t > 1e-6) & (t < 1 - 1e-6) & (u > 1e-6) & (u < 1 - 1e-6)
+    return [(int(a), int(b), A[a] + d1[k] * t[k]) for k, (a, b) in enumerate(zip(i, j)) if ok[k]]
+
+
+def turns_back(pts, deg=150.0, within=15.0):
+    """The points of a closed line where it turns by more than deg to one side within a few mm: a cutting machine
+    would go back over what it has cut. -> [(index of the first point, of the last)]"""
+    P = np.asarray(pts, float)
+    d = np.roll(P, -1, axis=0) - P
+    L = np.hypot(*d.T)
+    ix = np.flatnonzero(L > 1e-6)
+    a, L, n, out = np.arctan2(d[ix, 1], d[ix, 0]), L[ix], len(ix), []
+    turn = (a - np.roll(a, 1) + math.pi) % (2 * math.pi) - math.pi        # at the start of segment k
+    for i in np.flatnonzero(np.abs(turn) > math.radians(5.0)):
+        t, far, k = turn[i], 0.0, 0
+        while abs(t) <= math.radians(deg) and k < n - 1:
+            far += L[(i + k) % n]
+            if far > within:
+                break
+            k += 1
+            t += turn[(i + k) % n]
+        else:
+            if abs(t) > math.radians(deg):
+                out.append((int(ix[i]), int(ix[(i + k) % n])))
     return out
+
+
+def cut_loops(cut, most=120.0):
+    """A cut line without the small loops an offset line makes at tight inner corners: each is cut off where the line
+    crosses itself, and what then still doubles back on itself is taken out."""
+    cut = [np.asarray(q, float) for q in cut]
+    for _ in range(60):
+        best = None
+        for i, j, x in crossings(cut):
+            inner = plen([x] + cut[i + 1:j + 1] + [x])
+            outer = plen([x] + cut[j + 1:] + cut[:i + 1] + [x])
+            if min(inner, outer) < most and (best is None or min(inner, outer) < best[0]):
+                best = (min(inner, outer), i, j, x, inner <= outer)
+        if best is None:
+            break
+        _, i, j, x, inside = best
+        cut = cut[:i + 1] + [x] + cut[j + 1:] if inside else cut[i + 1:j + 1] + [x]
+    for _ in range(20):
+        P = np.asarray(cut)
+        d = np.roll(P, -1, axis=0) - P
+        L = np.hypot(*d.T)
+        keep = L > 1e-6
+        if not keep.all():
+            cut = [q for q, k in zip(cut, keep) if k]
+            continue
+        c = (d * np.roll(d, 1, axis=0)).sum(1) / (L * np.roll(L, 1))      # a point the line only runs out to and back from
+        i = int(np.argmin(c))
+        if c[i] > math.cos(math.radians(150.0)):
+            break
+        del cut[i]
+    return cut
+
+
+def hem_up(pts, sas, edges, at, s, fold=()):
+    """A hem that is turned up lies on the garment above it, so past the hem line the piece is cut as wide as it is
+    there: the cut line of the two edges beside the hem is mirrored about the hem line, as if the hem had been folded up when
+    the side was cut. On a sleeve or a leg that gets narrower toward its hem the allowance gets wider again. at: the points of
+    the cut line at each corner, changed in place. Not at a fold or a vent, not where the hem is curved, nor where it is
+    out by less than HEM_NEAR."""
+    n = len(pts)
+    hem = lambda i: edges[i % n] == "hem" and sas[i % n] >= HEM_MIRROR
+    folds = [(np.asarray(a, float), unit(np.asarray(b, float) - np.asarray(a, float))) for a, b in fold or ()]
+    on_fold = lambda q: any(abs((q - a) @ np.array([-u[1], u[0]])) < 0.5 for a, u in folds)
+    for i0 in [i for i in range(n) if hem(i) and not hem(i - 1)]:
+        i1 = i0
+        while i1 - i0 < n and hem(i1):
+            i1 += 1
+        h, run = float(sas[i0]), np.array([pts[k % n] for k in range(i0, i1 + 1)], float)
+        L = plen(run)
+        if L < 1.0 or i1 - i0 >= n or any(abs(sas[k % n] - h) > 1e-6 for k in range(i0, i1)):
+            continue
+        ends, under = [None, None], [[], []]
+        for w, (corner, step, R) in enumerate(((i0, -1, run), (i1 % n, 1, run[::-1]))):
+            e = (corner - 1) % n if step < 0 else corner      # the edge beside the hem
+            if edges[e] == "vent" or len(at[corner]) != 1 or (on_fold(R[0]) and on_fold(np.asarray(pts[(corner + step) % n], float))):
+                continue
+            along_, far = unit(R[1] - R[0]), 0.0              # the straight stretch of the hem at this corner
+            side = np.array([-along_[1], along_[0]])
+            for q in R[1:]:
+                if abs((q - R[0]) @ side) > 0.1:
+                    break
+                far = float((q - R[0]) @ along_)
+            if far < min(h, 0.98 * L):
+                continue
+            out = side if side @ (s * np.array([(R[1] - R[0])[1], -(R[1] - R[0])[0]])) * (1 if step < 0 else -1) > 0 else -side
+            # the side's cut line going up from the hem, and how high above the hem line each point of it is
+            line, k, of = [at[corner][0]], corner, [corner]
+            while -(line[-1] - R[0]) @ out < h and len(line) < n:
+                if edges[(k - 1) % n if step < 0 else k % n] != edges[e]:
+                    break
+                k += step
+                line.append(at[k % n][-1 if step < 0 else 0])
+                of.append(k % n)
+            up = [-float((q - R[0]) @ out) for q in line]
+            if len(line) < 2 or up[1] <= up[0] + 1e-6:
+                continue
+            if up[-1] < h:                                    # a short side: it goes on the way it ends
+                q, r = line[-1], line[-2]
+                line.append(q + (q - r) * (h - up[-1]) / max(up[-1] - up[-2], 1e-6))
+                up.append(h)
+            if any(v <= t for v, t in zip(up[1:], up)):       # (it comes down again: not a side seam)
+                continue
+            place = lambda v: np.array([np.interp(v, up, [q[0] for q in line]), np.interp(v, up, [q[1] for q in line])])
+            low, top = place(0.0), place(h)
+            under[w] = [q for q, v in zip(of[1:], up[1:]) if v <= 1e-3]      # (on a slanted side the first points lie past the hem line)
+            if abs((top - line[0]) @ along_) < HEM_NEAR or abs((top - low) @ along_) > h:
+                continue                                      # (as good as right; or a curved front, which is faced)
+            ends[w] = [low] + [q - 2 * out * float((q - R[0]) @ out) for q in [q for q, v in zip(line, up) if 1e-3 < v < h - 1e-3] + [top]]
+        u = unit(run[-1] - run[0])
+        if ((ends[1] or at[i1 % n])[-1 if ends[1] else 0] - (ends[0] or at[i0])[-1]) @ u < 0.4 * L:      # (too short a hem to go by)
+            continue
+        if ends[0]:
+            at[i0] = ends[0]
+        if ends[1]:
+            at[i1 % n] = ends[1][::-1]
+        for w in (0, 1):
+            for k in under[w] if ends[w] else ():
+                at[k] = []
 
 
 def to_fold(cut, seam, fold):
@@ -359,7 +534,7 @@ class Piece:
         self.buttons = []
         self.holes = []                 # buttonholes as (p0, p1)
         self.joins = {}                 # edge name -> "STEP n: sew to V1 BACK"
-        self.cutline = to_fold(offset_outline(self.seam, self.sa), self.seam, self.fold)
+        self.refresh()
 
     @classmethod
     def build(cls, garment, name, outline, close_sa, cuts, close_edge=None, **kw):
@@ -453,10 +628,11 @@ class Piece:
             self.grain = (fn(self.grain[0]), fn(self.grain[1]))
         if self.label_at is not None:
             self.label_at = fn(self.label_at)
-        self.cutline = to_fold(offset_outline(self.seam, self.sa), self.seam, self.fold)
+        self.refresh()
 
     def refresh(self):
-        self.cutline = to_fold(offset_outline(self.seam, self.sa), self.seam, self.fold)
+        """The cut line anew, from the stitching line and its allowances."""
+        self.cutline = to_fold(offset_outline(self.seam, self.sa, self.edges, self.fold), self.seam, self.fold)
 
     def fingerprint(self):
         """12 hex digits that change when anything printed on the piece changes (cut and

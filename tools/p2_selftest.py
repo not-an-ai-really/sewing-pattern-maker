@@ -1,35 +1,53 @@
 #!/usr/bin/env python3
 """p2_selftest.py — regression checks for the app's fit, output and projector helpers.
 
-    python tools\\p2_selftest.py
+    python tools\\p2_selftest.py [part ...]     all of it, or only some parts; they run side by side
 
 These are the headless parts of the 2026-11-07 app batch: the argument builders behind the
 Make page, fit-style/correction JSON merging, inline measurement checks, the finished-
 measurement preview, the projector geometry parsers, and the persisted start page.
 """
+import argparse
+import contextlib
+import copy
+import io
 import json
 import os
 import sys
 import tempfile
+import traceback
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.abspath(os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 
+import numpy as np
+
 import app
+import design
+import fit
+import paper
+import wardrobe as W
+from garments import BUILDERS
+from sweep import side_by_side
+
+RESULTS = []
 
 
-def main():
-    ok = True
+def check(name, condition, detail=""):
+    RESULTS.append(bool(condition))
+    print("  [%s] %s%s" % ("PASS" if condition else "FAIL", name, "" if condition or not detail else "  " + detail))
 
-    def check(name, condition, detail=""):
-        nonlocal ok
-        passed = bool(condition)
-        ok = ok and passed
-        print("  [%s] %s%s" % ("PASS" if passed else "FAIL", name,
-                              ("  " + detail) if detail and not passed else ""))
 
+def person():
+    """The self-tests' reference body, without a design of its own: (raw, m)."""
+    raw, m = W.load_measurements(os.path.join(PROJECT, "models", "measurements.json"))
+    raw.pop("design", None)
+    return raw, m
+
+
+def the_app():
     argv = app.paper_argv(["shirt", "pants"], "m.json", "out", "a4", trim=True,
                           margin=10, blanks=False, cols=2, pieces=["H3", "H6"])
     check("paper arguments carry every output option",
@@ -59,18 +77,15 @@ def main():
     except ValueError:
         check("pages across must be positive", True)
 
-    sides = app.parse_sides_in("48 49 50 51 68")
-    check("five tape sides convert inches to mm",
-          sides == [48 * 25.4, 49 * 25.4, 50 * 25.4, 51 * 25.4, 68 * 25.4], str(sides))
-    try:
-        app.parse_sides_in("1 2 3")
-        check("tape sides need five lengths", False)
-    except ValueError:
-        check("tape sides need five lengths", True)
-
-    corners = app.parse_corners_in([("0", "0"), ("10", "0"), ("10.5", "7.5"), ("0", "7.5")])
-    check("four corners convert inches to mm",
-          corners[2] == (25.4 * 10.5, 25.4 * 7.5), str(corners))
+    # the projector's lengths: kept in mm, those of older settings (typed in inches) read once more, anything else the default
+    old = {"span_in": "50", "sides": "48 49 50 51 68", "corners": "0,0 10,0 10.5,7.5 0,7.5", "check_in": "24.5 13"}
+    was = {k: app.projector_mm(old, k) for k in app.PROJECTOR}
+    now = {k: app.projector_mm(dict(old, span_mm=[1234.5], check_mm=[None, 3]), k) for k in app.PROJECTOR}
+    none = {k: app.projector_mm(s_, k) for s_ in ({}, {"span_in": "x", "sides": "1 2 3", "corners_mm": [1], "check_in": ""}) for k in app.PROJECTOR}
+    check("the projector's lengths in mm, from settings of any age (%s)" % was["check_mm"],
+          was["span_mm"] == [1270.0] and was["sides_mm"] == [v * 25.4 for v in (48, 49, 50, 51, 68)] and was["corners_mm"][4:6] == [25.4 * 10.5, 25.4 * 7.5]
+          and was["check_mm"] == [24.5 * 25.4, 13 * 25.4] and now["span_mm"] == [1234.5] and now["check_mm"] == [None, 3.0]
+          and none == app.PROJECTOR, str([was, now, none]))
 
     check("format mm in inches", app.format_mm(25.4, "in") == "1.00 in")
     check("format mm in centimetres", app.format_mm(1000, "cm") == "100.0 cm")
@@ -105,7 +120,6 @@ def main():
           app.fit_values({"adjust": {"sleeve_length": "12.5", "bad": "x", "zero": 0}})
           == {"sleeve_length": 12.5, "zero": 0.0})
 
-    import fit
     import wardrobe
     raw, m = wardrobe.load_measurements(os.path.join(PROJECT, "models", "measurements.json"))
     plain = fit.machine({})
@@ -166,6 +180,7 @@ def main():
         check("a new person from the sample starts from what was typed there, without its corrections, "
               "designs and checks; from the stock sample when that one was deleted",
               copied["chest"] == 1104.9 and not {"adjust", "design", "_checks"} & set(copied)
+              and set(copied["_estimated"]) == set(fit.REQUIRED) and fit.verification(copied)[1][0].endswith("13 of the measurements are estimated from the Sample man")
               and stock["chest"] == json.load(open(os.path.join(PROJECT, "models", "mens_sample.json")))["chest"],
               str(copied))
 
@@ -207,11 +222,10 @@ def main():
                                    "drape"},
           str(app.TOOL_MODULES))
 
+
+def guards():
+    raw, m = person()
     # guard the measurements (IMPROVEMENTS.md, 11)
-    import copy
-    import fit
-    import paper
-    import wardrobe as W
     raw, m = W.load_measurements(os.path.join(PROJECT, "models", "measurements.json"))
     raw.pop("design", None)
     two = copy.deepcopy(raw)
@@ -237,12 +251,11 @@ def main():
     check("the sample people still have nothing worse than notes",
           all(not [i for i in fit.check_measurements(W.load_measurements(os.path.join(PROJECT, "models", f))[0])
                    if i[0] == "error"] for f in ("mens_sample.json", "womens_sample.json", "measurements.json")))
-    one = copy.deepcopy(raw)
-    one["bicep"] = 225.0
-    msg = [x for lv, k, x in app.inline_issues(one) if k == "bicep" and "would be about" in x]
+
+
+def fabrics():
+    raw, m = person()
     # fabric awareness (IMPROVEMENTS.md, 12)
-    import numpy as np
-    import design
     Gv = W.build_garment("vest", raw, m)
     L = W.layout_fabric(Gv, "self", stripes=(50.0, 0.0))
     phases = {}
@@ -271,8 +284,11 @@ def main():
         nb[st_] = next(pc for pc in Gt.pieces if pc.name == "NECKBAND").edge_len("long edge")
     check("the T-shirt's neckband follows the knit's stretch: firmer knit, longer band (%s)" % (
         ", ".join("%d%%: %.0f mm" % kv for kv in sorted(nb.items()))), nb[20] > nb[35] > nb[60])
+
+
+def people_and_shapes():
+    raw, m = person()
     # start from a standard size (IMPROVEMENTS.md, 14)
-    from garments import BUILDERS
     std = fit.standard_body("men", "L", 1780)
     errs = [i for i in fit.check_measurements(std) if i[0] == "error"]
     built, stamped = 0, True
@@ -288,6 +304,19 @@ def main():
           "chest" not in left and len(left) == len(std["_estimated"]) - 1)
     check("the form marks the estimates, chest / waist / back length / shoulder first",
           any(k == "nape_waist" and "measure these first" in msg for lv, k, msg in app.inline_issues(std)))
+    # whose numbers are they (IMPROVEMENTS.md, 36): the sample's, estimates, or their own
+    stock_ = {w_: json.load(open(os.path.join(PROJECT, "models", f_ + "_sample.json"))) for w_, f_ in (("Sample man", "mens"), ("Sample woman", "womens"))}
+    check("the sample people's numbers are the ones fit.SAMPLES knows, and every one is marked as an estimate",
+          all({k: d_[k] for k in d_["_estimated"]} == fit.SAMPLES[w_] and set(fit.unmeasured(d_)) == set(fit.SAMPLES[w_]) for w_, d_ in stock_.items()))
+    over = {k: v for k, v in stock_["Sample man"].items() if not k.startswith("_")}
+    over.update(height=1880, chest=1067, waist_body=1181, seat=1156, neck=419, nape_waist=508, sleeve=640.1, bicep=381, wrist=190, pant_waist=965, inseam=864, rise=254)
+    told = [fit.still_sample(d_)[1] for d_ in (over, dict(over, _measured=["sleeve"]), dict(over, _second={"shoulder": 462.0}, _measured=["sleeve"]))]
+    said_ = [i for i in app.inline_issues(over) if i[1] == "shoulder"]
+    check("an older file typed over the sample: the shoulder and the arm that are still the sample's are asked about, until they are said to be "
+          "measured or measured again (%s)" % told, told == [["shoulder", "sleeve"], ["shoulder"], []] and said_[0][0] == "warning"
+          and "Still the Sample man's?" in said_[0][2] and "shoulder width, arm length are exactly the Sample man's" in fit.verification(over)[1][0], str(said_))
+    check("a number said to be measured leaves the list of estimates",
+          app.update_estimated(std, dict(std, _measured=["neck"])) == [k for k in std["_estimated"] if k != "neck"])
     # your shape (IMPROVEMENTS.md, 15): sloping shoulders drop every top's shoulder point
     def shoulder_drop(G):
         bk = next((pc for pc in G.pieces if pc.name in ("BACK", "TOP BACK") and "shoulder" in pc.edges), None)
@@ -342,7 +371,10 @@ def main():
             a_, b_ = S_[i_], S_[(i_ + 1) % len(S_)]
             if np.hypot(*(b_ - a_)) >= 0.5:
                 d_ = far_((a_ + b_) / 2, C_).min()
-                worst_ = max(worst_, sa_[far_((a_ + b_) / 2, S_) < max(1.6 * sa_[i_], 3.0)].min() - d_, d_ - sa_[i_])
+                worst_ = max(worst_, sa_[far_((a_ + b_) / 2, S_) < max(1.6 * sa_[i_], 3.0)].min() - d_)
+                out_ = np.array([(b_ - a_)[1], -(b_ - a_)[0]]) / np.hypot(*(b_ - a_)) * sa_[i_]
+                if not any((far_((a_ + b_) / 2 + k_ * out_, S_) < sa_ - 0.05).any() for k_ in (0.99, -0.99)):
+                    worst_ = max(worst_, d_ - sa_[i_])           # (in an inner corner the next edge's allowance reaches over this one's)
         return float(worst_)
     # and the trousers' crotch: front and back meet at the inseam in one smooth line, whoever they are for
     def crotch_(G_):
@@ -442,6 +474,10 @@ def main():
     check("a full seat: the trousers' back seam rises 12 mm at the waist and the back crotch point reaches "
           "further, every seam check still passing (%s)" % seat_ok,
           all(abs(t_ - 12) <= 1 and e_ > 3 and ok_ for t_, e_, ok_ in seat_ok.values()), str(seat_ok))
+
+
+def marks_and_sizes():
+    raw, m = person()
     # change a finished measurement directly (IMPROVEMENTS.md, 16)
     fr = copy.deepcopy(raw)
     c0 = dict(W.build_garment("shirt", fr, m).finished)["chest"]
@@ -504,31 +540,43 @@ def main():
     check("lengthen / shorten lines: on %d groups of pieces sewn together they are the same distance above "
           "the hem, none crosses a pocket or a dart, and the skirt and the dress have a second pair below "
           "the hip" % n18, n18 > 10 and not bad18, "; ".join(bad18[:4]))
-    # paperless: draw simple pieces with a ruler (IMPROVEMENTS.md, 19)
+
+
+def ruler_of(g):
+    """One garment's pieces drawn from the printed numbers: (worst mm, how many) with a ruler, the same with a curve, pieces, curves."""
+    raw, m = person()
     worst, n19, worst_c, n19c, n19all, curve_words = 0.0, 0, 0.0, 0, 0, 0
-    for g in BUILDERS:
-        for pc in W.build_garment(g, raw, m).pieces:
-            n19all += 1
-            d = W.paperless(pc)
-            if not d:
-                continue
-            if d[0] == "outline":
-                # curves as offsets from the line between two points: what a person draws from the
-                # printed words (a smooth curve through the marks) is close to the cut line
-                n19c += 1
-                txt = W.paperless_text(d)
-                curve_words += txt.count("curve ")
-                Q = W.parse_paperless(txt) + np.array(pc.cutline, float).min(axis=0)
-                worst_c = max(worst_c, W._gap(Q, np.array(pc.cutline, float)))
-                continue
-            n19 += 1
-            Q = W.parse_paperless(W.paperless_text(d)) + np.array(pc.cutline).min(axis=0)
-            A, B = Q, np.roll(Q, -1, axis=0)
-            AB = B - A
-            L2 = np.maximum((AB * AB).sum(axis=1), 1e-12)
-            for q in np.array(pc.cutline):
-                t = np.clip(((q - A) * AB).sum(axis=1) / L2, 0, 1)
-                worst = max(worst, float(np.hypot(*(A + AB * t[:, None] - q).T).min()))
+    for pc in W.build_garment(g, raw, m).pieces:
+        n19all += 1
+        d = W.paperless(pc)
+        if not d:
+            continue
+        if d[0] == "outline":
+            # curves as offsets from the line between two points: what a person draws from the
+            # printed words (a smooth curve through the marks) is close to the cut line
+            n19c += 1
+            txt = W.paperless_text(d)
+            curve_words += txt.count("curve ")
+            Q = W.parse_paperless(txt) + np.array(pc.cutline, float).min(axis=0)
+            worst_c = max(worst_c, W._gap(Q, np.array(pc.cutline, float)))
+            continue
+        n19 += 1
+        Q = W.parse_paperless(W.paperless_text(d)) + np.array(pc.cutline).min(axis=0)
+        A, B = Q, np.roll(Q, -1, axis=0)
+        AB = B - A
+        L2 = np.maximum((AB * AB).sum(axis=1), 1e-12)
+        for q in np.array(pc.cutline):
+            t = np.clip(((q - A) * AB).sum(axis=1) / L2, 0, 1)
+            worst = max(worst, float(np.hypot(*(A + AB * t[:, None] - q).T).min()))
+    return worst, n19, worst_c, n19c, n19all, curve_words
+
+
+def ruler():
+    raw, m = person()
+    # paperless: draw simple pieces with a ruler (IMPROVEMENTS.md, 19)
+    got = side_by_side([(ruler_of, (g,)) for g in BUILDERS], 6)
+    worst, worst_c = max(r[0] for r in got), max(r[2] for r in got)
+    n19, n19c, n19all, curve_words = (sum(r[k] for r in got) for k in (1, 3, 4, 5))
     check("%d pieces can be drawn with a ruler: rebuilt from the printed numbers, each is within 1 mm of "
           "its cut line (worst %.2f mm)" % (n19, worst), n19 > 20 and worst <= 1.0)
     check("%d curved pieces of %d can be drawn with a ruler and a curve (%d curves given as offsets): rebuilt "
@@ -544,6 +592,10 @@ def main():
           W.paperless_text(d_).endswith("; curve 1-2 every 50 mm: 10")
           and abs(top_mid(W.parse_paperless(W.paperless_text(d_))) - 0.0) < 0.6
           and abs(top_mid(W.parse_paperless(W.paperless_text(d2_))) - 20.0) < 0.6, W.paperless_text(d_))
+
+
+def shrinking():
+    raw, m = person()
     # fabric that shrinks, and saved fabrics (IMPROVEMENTS.md, 26)
     bad_p = []
     for txt_, want in (("4", (4.0, 0.0)), ("4%", (4.0, 0.0)), ("4x1", (4.0, 1.0)), ("4 x 1", (4.0, 1.0)),
@@ -601,6 +653,10 @@ def main():
     check("saved fabrics: kept under a name with every fabric field, listed, deleted, a fabric needs a name (%s)"
           % got_, got_ == dict(width="60in", nap=False, repeat="", uneven=False, shrink="4x1")
           and app.fabric_names(st_) == ["Denim"] and named)
+
+
+def polish():
+    raw, m = person()
     # app polish (IMPROVEMENTS.md, 22)
     reads = [round(app.parse_length(t, "in"), 1) for t in ("18 1/8", "18-1/8", '18 1/8"', "18⅛", "18.125")]
     check("'18 1/8' (and 18-1/8, the 1/8 character, 18.125) reads as 460.4 mm; 42 in shows as 42, 460.4 mm as 18 1/8, "
@@ -615,9 +671,40 @@ def main():
           and set(app.visible_fields(dict(man_, _block="darts"), keys_)) == set(keys_))
     check("the fit page's ranges read in the unit shown: %s" % app.range_text(-80, 150, "in"),
           app.range_text(-80, 150, "in") == "-3 1/8..+5 7/8 in" and app.range_text(-80, 150, "mm") == "-80..+150 mm")
+    one = copy.deepcopy(raw)
+    one["bicep"] = 225.0
+    msg = [x for lv, k, x in app.inline_issues(one) if k == "bicep" and "would be about" in x]
     check("an upper arm out of proportion says what the chest predicts and what to ask",
           msg and "fullest part of the upper arm" in msg[0], str(app.inline_issues(one)))
 
+
+# each in a process of its own; they share nothing
+PARTS = (the_app, guards, fabrics, people_and_shapes, marks_and_sizes, ruler, shrinking, polish)
+
+
+def told(name):
+    """One part: (what it printed, whether all of it holds)."""
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        try:
+            globals()[name]()
+        except Exception:                                 # noqa: BLE001 - a part that stops is a failure, not the end of the others
+            traceback.print_exc(file=said)
+            RESULTS.append(False)
+    return said.getvalue(), bool(RESULTS) and all(RESULTS)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("only", nargs="*", help="parts to run: %s (default: all)" % ", ".join(p.__name__ for p in PARTS))
+    args = ap.parse_args(argv)
+    names = [p.__name__ for p in PARTS if not args.only or p.__name__ in args.only]
+    ok = bool(names)
+    from concurrent.futures import ProcessPoolExecutor
+    with ProcessPoolExecutor(len(names) or 1, max_tasks_per_child=1) as ex:
+        for text, good in ex.map(told, names):
+            print(text, end="", flush=True)
+            ok = ok and good
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

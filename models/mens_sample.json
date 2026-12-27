@@ -1,5 +1,7 @@
 {
   "_note": "SAMPLE men's measurements (about a 40 in chest), all in mm. Replace every value with your own tape measurements (inches x 25.4) before cutting good fabric.",
+  "_size": "the Sample man",
+  "_estimated": ["height", "chest", "waist_body", "seat", "neck", "shoulder", "nape_waist", "sleeve", "bicep", "wrist", "pant_waist", "inseam", "rise"],
   "height": 1780,
   "chest": 1020,
   "bust": 1020,

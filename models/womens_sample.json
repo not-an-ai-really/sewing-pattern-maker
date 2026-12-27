@@ -1,5 +1,7 @@
 {
   "_note": "SAMPLE women's measurements (about a US 14 / UK 16), all in mm. Replace every value with your own tape measurements (inches x 25.4) before cutting good fabric.",
+  "_size": "the Sample woman",
+  "_estimated": ["height", "high_bust", "chest", "waist_body", "seat", "neck", "shoulder", "nape_waist", "apex_depth", "apex_span", "waist_hip", "sleeve", "bicep", "wrist", "pant_waist", "inseam", "rise", "skirt_length", "dress_length"],
   "height": 1630,
   "_height": "standing, no shoes",
   "bust": 1070,

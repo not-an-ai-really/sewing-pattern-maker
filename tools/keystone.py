@@ -88,6 +88,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lengths
+
 MM_PER_INCH = 25.4
 
 
@@ -1345,9 +1348,10 @@ class LiveModel:
     the floor by LIVE_STEP (the fabric moves with it); crosses every LIVE_GRID mm move with
     the pattern, so chalked ones can be found again."""
 
-    def __init__(self, items, quad, w, h, margin=15.0, rulers=True):
+    def __init__(self, items, quad, w, h, margin=15.0, rulers=True, unit="mm"):
         if not items:
             raise ValueError("nothing to show")
+        self.unit, self.gauge = unit, False
         self.items = list(items)
         self.w, self.h = int(w), int(h)
         self.quad = floor_frame(quad)
@@ -1465,6 +1469,48 @@ class LiveModel:
         """How far the pattern was moved by hand from its stop (mm on the floor)."""
         return self.stops[self.k] - self.at
 
+    # ---- is the projector where it was? (key G; IMPROVEMENTS.md 39)
+    def check(self):
+        """The check over the piece, on or off: a square to measure and four marks that stay in one place on the floor."""
+        self.gauge = not self.gauge
+
+    def check_square(self):
+        """((x0, y0, x1, y1) on the fabric, its side in words): 100 mm, or 4 in for somebody who uses those, in the middle of the light."""
+        s = 4 * MM_PER_INCH if self.unit == "in" else 100.0
+        c = self.centre()
+        return (c[0] - s / 2, c[1] - s / 2, c[0] + s / 2, c[1] + s / 2), "4 in" if self.unit == "in" else "10 cm" if self.unit == "cm" else "100 mm"
+
+    def check_marks(self):
+        """The four marks (fabric mm): fixed in the light, so a bit of tape on the floor under each shows whether the projector moved."""
+        x0, y0, x1, y1 = self.rect
+        d = min(30.0, (x1 - x0) / 6, (y1 - y0) / 6)
+        return [np.array(p) for p in ((x0 + d, y1 - d), (x1 - d, y1 - d), (x1 - d, y0 + d), (x0 + d, y0 + d))]
+
+    def _draw_check(self, frame, D, lw):
+        """The square, the marks and their words, on a ground of their own so that they read over any piece."""
+        img = Image.fromarray(frame)
+        d = ImageDraw.Draw(img)
+        (x0, y0, x1, y1), side = self.check_square()
+        quad = lambda a, b, c_, e: [D(p) for p in ((a, b), (c_, b), (c_, e), (a, e))]
+        d.polygon(quad(x0 - 12, y0 - 26, x1 + 12, y1 + 12), fill=(0, 0, 0))
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        # (its lines pixel by pixel from the map to the fabric: this is what somebody lays a ruler on)
+        out = np.maximum(np.abs(self.X - cx), np.abs(self.Y - cy)) - (x1 - x0) / 2
+        img = np.array(img)
+        img[np.abs(out) <= max(LINE_MM, 1.6 / self.ppm) / 2] = 255
+        img = Image.fromarray(img)
+        d = ImageDraw.Draw(img)
+        _text(img, self.H, [cx, cy + 9], side, size_mm=16, anchor="mm")
+        _text(img, self.H, [cx, cy - 9], "each side", size_mm=8, anchor="mm")
+        _text(img, self.H, [cx, y0 - 9], "G hides it. Tape under the four marks?", size_mm=6, anchor="mm")
+        for p in self.check_marks():
+            d.polygon(quad(p[0] - 15, p[1] - 15, p[0] + 15, p[1] + 15), fill=(0, 0, 0))
+            for a, b in (((-12, 0), (12, 0)), ((0, -12), (0, 12))):
+                d.line([D(p + a), D(p + b)], fill=(255, 255, 255), width=lw)
+            ring = [D(p + 7 * np.array([math.cos(t), math.sin(t)])) for t in np.linspace(0, 2 * math.pi, 25)]
+            d.line(ring, fill=(255, 255, 255), width=lw)
+        return np.asarray(img)
+
     # ---- the picture
     def render(self):
         """The display frame (RGB array h x w), classic style: the item, the crosses that move
@@ -1524,7 +1570,7 @@ class LiveModel:
             img = Image.fromarray(frame)
             draw_inch_rulers(img, self.H, self.full, edges=("bottom", "left"))
             frame = np.asarray(img)
-        return frame
+        return self._draw_check(frame, D, lw) if self.gauge else frame
 
     def caption(self):
         _, _, _, label = self.items[self.i]
@@ -1537,20 +1583,20 @@ class LiveModel:
                                               "MIRRORED: the other piece of the pair" if self.mirror else "") if t))
         mv = self.moved()
         if np.hypot(*mv) > 0.5:
-            lines.append("pattern moved %s - move the fabric the same" % _say_move(mv))
+            lines.append("pattern moved %s - move the fabric the same" % _say_move(mv, self.unit))
         return lines
 
     def slide_text(self, slide):
-        return "slide the fabric %s, until your chalk sits on the dashed line" % _say_move(slide)
+        return "slide the fabric %s, until your chalk sits on the dashed line" % _say_move(slide, self.unit)
 
 
-def _say_move(v):
+def _say_move(v, unit="mm"):
     """(x, y) mm on the floor -> '300 mm left, 40 mm toward you' (y up = away from you)."""
     parts = []
     if abs(v[0]) > 0.5:
-        parts.append("%.0f mm %s" % (abs(v[0]), "right" if v[0] > 0 else "left"))
+        parts.append("%s %s %s" % (lengths.show(abs(v[0]), unit), unit, "right" if v[0] > 0 else "left"))
     if abs(v[1]) > 0.5:
-        parts.append("%.0f mm %s" % (abs(v[1]), "away from you" if v[1] > 0 else "toward you"))
+        parts.append("%s %s %s" % (lengths.show(abs(v[1]), unit), unit, "away from you" if v[1] > 0 else "toward you"))
     return ", ".join(parts) or "not at all"
 
 
@@ -1566,6 +1612,55 @@ def live_items(paths, show=None, pages=None):
         else:
             out.append(load_pattern(p))
     return out
+
+
+def _ask_awake(on):
+    """Ask the computer to keep its screens on and not to sleep (on), or to go back to its own settings. -> what Windows answers:
+    what was asked before."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState.restype = ctypes.c_uint
+        # ES_CONTINUOUS, with ES_SYSTEM_REQUIRED and ES_DISPLAY_REQUIRED
+        return ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(0x80000003 if on else 0x80000000))
+    if sys.platform == "darwin":
+        import subprocess
+        if on:
+            _AWAKE["process"] = subprocess.Popen(["caffeinate", "-d", "-i", "-w", str(os.getpid())])       # (ends with this program at the latest)
+        elif _AWAKE.get("process") is not None:
+            _AWAKE.pop("process").terminate()
+    return None
+
+
+_AWAKE = {"windows": 0}
+
+
+def stay_awake():
+    """Keep the light on while something is projected: nobody presses a key for the minutes it takes to trace a piece. -> the
+    function that ends it (calling it again does nothing). The computer's own settings count again when the last one has ended."""
+    def ask(on):
+        try:
+            _ask_awake(on)
+        except Exception:                              # noqa: BLE001 - then the screen saver comes as it did before; no reason not to show the piece
+            pass
+    _AWAKE["windows"] += 1
+    if _AWAKE["windows"] == 1:
+        ask(True)
+    ended = []
+
+    def end(*_):
+        if not ended:
+            ended.append(True)
+            _AWAKE["windows"] -= 1
+            if _AWAKE["windows"] == 0:
+                ask(False)
+    return end
+
+
+def awake_while(win):
+    """stay_awake() for as long as a window exists, however it goes away."""
+    end = stay_awake()
+    win.bind("<Destroy>", lambda e: end() if e.widget is win else None, add="+")
+    return end
 
 
 class MatCal:
@@ -1593,6 +1688,7 @@ class MatCal:
         self.own_root = parent is None
         self.win = tk.Tk() if parent is None else tk.Toplevel(parent)
         self.win.configure(bg="black")
+        awake_while(self.win)
         hide_cursor(self.win)
         fill_screen(self.win, rect, parent is not None)
         self.cv = tk.Canvas(self.win, bg="black", highlightthickness=0)
@@ -1679,7 +1775,8 @@ class Viewer:
     live (a LiveModel) instead of files: the pieces are warped as they are shown. Space /
     PgDn / Enter next part, Backspace / PgUp back, Home the first piece, arrows move the
     pattern LIVE_STEP mm on the floor (Shift: 10 mm), R turn, M mirror, C back to its place,
-    + / - line weight, B, L and Esc as above.
+    + / - line weight, G the check (LiveModel.check), B, L and Esc as above.
+    The screens stay on while it is open (awake_while).
     rect: (x, y, w, h) of the monitor. parent: a Tk window (the app) or None (a root of its
     own). status(text): where to say what is shown."""
 
@@ -1703,6 +1800,16 @@ class Viewer:
         self.own_root = parent is None
         self.win = tk.Tk() if parent is None else tk.Toplevel(parent)
         self.win.configure(bg="black")
+        awake_while(self.win)
+        try:
+            self._open(parent, grab)
+        except Exception:
+            self.win.destroy()                                   # (no black window over a screen, and it may sleep again)
+            raise
+
+    def _open(self, parent, grab):
+        import tkinter as tk
+        live = self.live
         hide_cursor(self.win)
         fill_screen(self.win, (self.x, self.y, self.w, self.h), parent is not None)
         self.label = tk.Label(self.win, bg="black", bd=0, highlightthickness=0)
@@ -1717,7 +1824,7 @@ class Viewer:
             for key, (dx, dy) in (("Left", (-1, 0)), ("Right", (1, 0)), ("Up", (0, 1)), ("Down", (0, -1))):
                 self.win.bind("<%s>" % key, lambda e, dx=dx, dy=dy: self.act(
                     L.pan, *(v * (10.0 if e.state & 0x1 else LIVE_STEP) for v in (dx, dy))))
-            for k, fn in (("r", L.turn), ("m", L.flip), ("c", L.recentre)):
+            for k, fn in (("r", L.turn), ("m", L.flip), ("c", L.recentre), ("g", L.check)):
                 self.win.bind(k, lambda e, fn=fn: self.act(fn))
                 self.win.bind(k.upper(), lambda e, fn=fn: self.act(fn))
             for k, d_ in (("plus", 1), ("equal", 1), ("KP_Add", 1), ("minus", -1), ("KP_Subtract", -1)):
@@ -1773,10 +1880,14 @@ class Viewer:
             self.label.configure(image=photo)
             self.label.image = photo
             L = self.live
-            self.status("%s: part %d of %d (%s light)%s. Space = next part, arrows move it %.0f mm (Shift: 10), "
-                        "R turn, M mirror, C put back, +/- lines, L room light, B blank, Esc close."
+            if L.gauge:
+                self.status("Check: each side of the square is %s on the fabric, and the four marks stay in one place on the floor. Stick tape under "
+                            "them when you calibrate: when they are off the tape, the projector has moved. G hides them again." % L.check_square()[1])
+                return
+            self.status("%s: part %d of %d (%s light)%s. Space = next part, arrows move it %s %s (Shift: %s), "
+                        "R turn, M mirror, C put back, G check the scale, +/- lines, L room light, B blank, Esc close."
                         % (L.caption()[0], L.k + 1, len(L.stops), self.style, (" - " + note) if note else "",
-                           LIVE_STEP))
+                           lengths.show(LIVE_STEP, L.unit), L.unit, lengths.show(10.0, L.unit)))
             return
         self.i, self.blank = n % len(self.files), False
         photo = ImageTk.PhotoImage(self.frame(self.i))
@@ -1883,7 +1994,7 @@ def cmd_live(args):
         print("NOTE: monitor %d is %d x %d but the calibration is for %d x %d: the picture is scaled to "
               "fit (calibrate at %d x %d for the sharpest lines)." % (idx, w, h, args.w, args.h, w, h))
     model = LiveModel(live_items(args.patterns, show=args.layer, pages=args.pages), quad, args.w, args.h,
-                      margin=args.margin, rulers=not args.no_rulers)
+                      margin=args.margin, rulers=not args.no_rulers, unit=args.unit)
     v = Viewer(None, (x, y, w, h), style=args.style, status=print, live=model)
     if args.auto_close:
         v.win.after(int(args.auto_close * 1000), v.win.destroy)
@@ -2468,6 +2579,52 @@ def cmd_selftest(args):
     moved = lm.item_to_fabric((0, 0)) - (lm.centre() - lm.stops[0])
     checks["live view: an arrow moves the pattern %.0f mm on the floor (got %.2f, %.2f)" % (LIVE_STEP, *moved)] = \
         bool(np.allclose(moved, [LIVE_STEP, 0], atol=1e-9))
+    # IMPROVEMENTS.md 39: the check (G), measured in the picture through the tilted projector
+    before, chk = lm.render(), []
+    for unit_, want in (("mm", 100.0), ("in", 101.6)):
+        lm.unit = unit_
+        lm.check()
+        fr = lm.render()
+        (sx0, sy0, sx1, sy1), said_ = lm.check_square()
+        mid = np.array([(sx0 + sx1) / 2, (sy0 + sy1) / 2])
+
+        def edge(d):
+            """Where the line of the square is met from its middle outward (mm); off the words in it."""
+            off = np.array([d[1], d[0]]) * 40.0
+            on = [t for t in np.arange(40, 58, 0.1) if px(fr, mid + off + t * np.asarray(d, float)) > 128]
+            return float(np.mean(on)) if on else 0.0
+        chk += [edge((1, 0)) + edge((-1, 0)) - want, edge((0, 1)) + edge((0, -1)) - want]
+        marks_on = all(px(fr, p) > 128 and px(fr, p + np.array([4, 4])) < 60 for p in lm.check_marks())
+        still = lm.check_marks()
+        lm.pan(30, 20)
+        fixed = all(np.allclose(a_, b_) for a_, b_ in zip(still, lm.check_marks()))
+        lm.pan(-30, -20)
+        chk.append(0.0 if marks_on and fixed and said_ == ("100 mm" if unit_ == "mm" else "4 in") else 99.0)
+        lm.check()
+    lm.unit = "mm"
+    checks["G lays a square of 100 mm (4 in) over the piece through the tilted projector (%s mm off), and four marks that stay where they are "
+           "when the pattern moves; G again shows exactly the picture from before" % ", ".join("%.2f" % v for v in chk if v != 99.0)] = \
+        max(abs(v) for v in chk) < 0.5 and bool((lm.render() == before).all())
+    # ... and the light stays on while something is shown, with a stand-in for the computer
+    global _ask_awake
+    real_, asked_ = _ask_awake, []
+    try:
+        _ask_awake = asked_.append
+        one_, two_ = stay_awake(), stay_awake()
+        one_(), one_()
+        mid_ = list(asked_)
+        two_()
+
+        def broken(on):
+            asked_.append("asked")
+            raise OSError("no such call")
+        _ask_awake = broken
+        stay_awake()()
+    finally:
+        _ask_awake = real_
+    really_ = sys.platform != "win32" or (_ask_awake(True), _ask_awake(False), _ask_awake(False))[1:] == (0x80000003, 0x80000000)
+    checks["the screens are asked to stay on while something is shown and may go off after the last window (%s); a computer that cannot do that "
+           "shows the piece all the same" % asked_] = mid_ == [True] and asked_ == [True, False, "asked", "asked"] and _AWAKE["windows"] == 0 and really_
     thin = np.zeros((60, 80, 3), np.uint8)
     thin[10:50, 10:70] = 255
     thin[29:31, 20:60] = 0
@@ -2625,6 +2782,7 @@ def main(argv=None):
     plv.add_argument("--margin", type=float, default=15.0)
     plv.add_argument("--no-rulers", action="store_true", help="no inch rulers")
     plv.add_argument("--style", choices=list(STYLES), help="room light to start with (L switches it)")
+    plv.add_argument("--unit", choices=list(lengths.PER), default="mm", help="the units of the words in the light")
     plv.add_argument("--auto_close", type=float, default=0.0, help=argparse.SUPPRESS)
     plv.set_defaults(fn=cmd_live)
 

@@ -25,8 +25,9 @@ def _shrink(value):
 
 def build_outputs(key, raw, m, out_root, name=None, nap=False, width=None, repeat=None,
                   uneven=False, shrink=None, paper_kind="letter", trim=False, margin=None,
-                  blanks=True, cols=None, export_formats=(), log=print):
-    """Build one garment and write its pieces, booklet, PDF and optional vectors.
+                  blanks=True, cols=None, export_formats=(), unit=None, log=print):
+    """Build one garment and write its pieces, booklet, PDF and optional vectors. unit "in": inches beside the
+    millimetres in the booklet's steps.
 
     Returns dict(ok, G, failures, summary, pdf, files). A failed seam check is
     not written at all; the caller decides how to present the failure.
@@ -49,7 +50,7 @@ def build_outputs(key, raw, m, out_root, name=None, nap=False, width=None, repea
     if stripes:
         W.add_match_lines(G, stripes)
     ok, summary = W.write_staged(G, out_root, nap=nap, width=width, stripes=stripes,
-                                 uneven=uneven, steps=True, log=log)
+                                 uneven=uneven, steps=True, unit=unit, log=log)
     if not ok:
         return dict(ok=False, G=G, failures=[], summary=summary, pdf=None, files=[])
     pdf = paper_mod.write_garment_pdf(

@@ -1045,7 +1045,7 @@ def make_pajamas(m):
     closed = send or (L and L.sl)
     G.step("Top: hem and buttons" if L else "Top: sleeves, sides, hem, buttons",
            [not L and set_in,
-            "Press the hem %sup 25 mm, turn under 10, stitch.%s Work the buttonholes with %s. Vertical buttonholes on the CF of the "
+            "Press the hem %sup 25 mm, turn under 10 mm, stitch.%s Work the buttonholes with %s. Vertical buttonholes on the CF of the "
             "wearer's LEFT front; buttons on the RIGHT front." % (
                 "" if closed else "and cuffs ", " Below the lining turn the facing's edge under and fell it down." if L else "", finish(m, "buttonhole")),
             L and linings.free_hem_line("top", 20)],
@@ -1067,7 +1067,7 @@ def make_pajamas(m):
             "stitch close to the inner fold%s, leaving 50 mm open at a side seam. Thread the elastic, "
             "overlap its ends 20 mm and zigzag them together; close the opening. Thread the drawstring "
             "through the holes beside the elastic." % (", catching the top of the lining" if PL else ""),
-            "Press the hems up 30 mm, turn under 10, stitch."],
+            "Press the hems up 30 mm, turn under 10 mm, stitch."],
            sew=[[(pf, "waist"), (pb, "waist")], [(pf, "hem"), (pb, "hem")]])
     return G
 

@@ -18,6 +18,7 @@ step "wardrobe seam checks" "$PY" tools/wardrobe.py --check --measurements model
 step "wardrobe seam checks, sample woman" "$PY" tools/wardrobe.py --check --measurements models/womens_sample.json
 step "wardrobe seam checks, sample man" "$PY" tools/wardrobe.py --check --measurements models/mens_sample.json
 step "size sweep: ~50 made-up bodies x every garment x fit styles" "$PY" tools/sweep.py
+step "lengths typed and shown in in, cm and mm" "$PY" tools/lengths.py --selftest
 step "measurement checks: models/measurements.json" "$PY" tools/fit.py models/measurements.json
 step "measurement checks: models/mens_sample.json" "$PY" tools/fit.py models/mens_sample.json
 step "measurement checks: models/womens_sample.json" "$PY" tools/fit.py models/womens_sample.json
@@ -44,5 +45,5 @@ step "app helpers: output options, fit merge, preview, projector geometry, start
 step "design options + outline edits" "$PY" tools/design.py
 step "the designer's editing model" "$PY" tools/designer.py --selftest
 step "the garment sketch" "$PY" tools/preview.py --selftest
-step "the app window: form read-back, units, bust-dart block, option folds (opens for about 2 s)" "$PY" tools/ui_selftest.py
+step "the app window: form read-back, units, bust-dart block, option folds (four windows side by side, half a minute)" "$PY" tools/ui_selftest.py
 echo "ALL SELFTESTS HEADLESS PASS"

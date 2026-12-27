@@ -31,7 +31,7 @@ import fit
 KEEP = 20
 MEASURES = tuple(fit.REQUIRED) + tuple(fit.OPTIONAL)
 OWNS = {
-    "measurements": MEASURES + ("_second", "_block", "figure", "_estimated", "_size", "_note"),
+    "measurements": MEASURES + ("_second", "_block", "figure", "_estimated", "_measured", "_size", "_note"),
     "fit": ("fit", "adjust"),
     "make": ("pattern", "machine", "_checks"),
     "design": ("design", "adjust_garment"),              # of one garment

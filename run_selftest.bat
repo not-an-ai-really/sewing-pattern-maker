@@ -33,6 +33,8 @@ python tools\wardrobe.py --check --measurements models\womens_sample.json || got
 python tools\wardrobe.py --check --measurements models\mens_sample.json || goto fail
 echo === size sweep: ~50 made-up bodies x every garment x fit styles ===
 python tools\sweep.py || goto fail
+echo === lengths typed and shown in in, cm and mm ===
+python tools\lengths.py --selftest || goto fail
 echo === measurement checks: the three sample files ===
 python tools\fit.py models\measurements.json || goto fail
 python tools\fit.py models\mens_sample.json || goto fail

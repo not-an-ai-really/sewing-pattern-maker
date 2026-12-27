@@ -2414,7 +2414,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
                sew=[[(fr, "side")], [(fr, "inseam")], [(bk, "side")], [(bk, "inseam")], [(ffc, "curve")]],
                show=[psp])
     G.step("Back darts",
-           ["Sew the dart on each %s from the waist to the point (20 mm wide, 110 long); press "
+           ["Sew the dart on each %s from the waist to the point (20 mm wide, 110 mm long); press "
             "toward the CB." % waist_pc.ref],
            show=[waist_pc])
     if jeans:

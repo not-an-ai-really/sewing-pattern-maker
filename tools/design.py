@@ -72,6 +72,7 @@ designer.py is the window that edits all this with the mouse.
 """
 import copy
 import math
+import os
 import re
 
 import numpy as np
@@ -523,9 +524,16 @@ def describe(garment, options):
 
 # ------------------------------------------------------------------ outline edits
 
+def _drafted(pc):
+    """The outline as drafted, point for point beside pc.seam, when the piece has been moved already; else None."""
+    s0 = getattr(pc, "seam0", None)
+    return s0 if s0 is not None and s0 is not pc.seam and len(s0) == len(pc.seam) else None
+
+
 def _densify(pc):
-    """Resample the seam so no segment is longer than DENSE (SA and edge name kept)."""
-    seam, sa, edges = [], [], []
+    """Resample the seam so no segment is longer than DENSE (SA and edge name kept). A piece that was re-drafted
+    already keeps its drafted outline point for point beside it."""
+    seam, sa, edges, was, s0 = [], [], [], [], _drafted(pc)
     n = len(pc.seam)
     for i in range(n):
         a, b = pc.seam[i], pc.seam[(i + 1) % n]
@@ -534,7 +542,11 @@ def _densify(pc):
             seam.append(a + (b - a) * j / k)
             sa.append(pc.sa[i])
             edges.append(pc.edges[i])
+            if s0 is not None:
+                was.append(s0[i] + (s0[(i + 1) % n] - s0[i]) * j / k)
     pc.seam, pc.sa, pc.edges = seam, sa, edges
+    if s0 is not None:
+        pc.seam0 = was
 
 
 def _insert(pc, at):
@@ -555,6 +567,9 @@ def _insert(pc, at):
     L = math.hypot(*(pc.seam[(i + 1) % n] - pc.seam[i]))
     if d > STALE or t * L < 0.3 or (1 - t) * L < 0.3:
         return
+    s0 = _drafted(pc)
+    if s0 is not None:
+        s0.insert(i + 1, s0[i] + (s0[(i + 1) % n] - s0[i]) * t)
     pc.seam.insert(i + 1, q)
     pc.sa.insert(i + 1, pc.sa[i])
     pc.edges.insert(i + 1, pc.edges[i])
@@ -2713,6 +2728,202 @@ def _selftest_moves(raw, m, check):
           "an outline that folds over itself is named (%s) and held back from printing; the standard ones do not %s" % (said[0][:60] if said else "-", clean))
 
 
+def _body(name="measurements"):
+    import wardrobe as W
+    return W.load_measurements(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models", name + ".json"))
+
+
+def _by_itself(name):
+    """One _selftest_ function in a process of its own -> [(does it hold, what)]."""
+    out = []
+    globals()[name](*_body(), lambda cond, what: out.append((bool(cond), what)))
+    return out
+
+
+def _combinations(g):
+    """Every combination of a garment's options: (how many, those that do not draft or fail a seam check)."""
+    import wardrobe as W
+    raw, m = _body()
+    keys, tried, bad = [o[0] for o in OPTIONS[g]], [0], []
+
+    def walk(i, cur):
+        if i == len(keys):
+            r = copy.deepcopy(raw)
+            store(r, g, cur, [])
+            G = W.build_garment(g, r, m)
+            tried[0] += 1
+            if not all((a >= b) if tol is None else abs(a - b) <= tol for _, a, b, tol in G.checks) or not G.steps or not G.pieces:
+                bad.append("%s %s" % (g, cur))
+            return
+        k, _, kind, d, extra = OPTIONS[g][i]
+        vals = [True, False] if kind == "bool" else ([extra[0], extra[1]] if kind == "int"
+                                                     else [c for c, _ in extra])
+        for v in vals:
+            walk(i + 1, dict(cur, **{k: v}))
+    walk(0, {})
+    return tried[0], bad
+
+
+def _seams_pulled(g):
+    """A 12 mm outward pull in the middle of every two-edge seam of a garment: (how many, the seams that do not match then)."""
+    import wardrobe as W
+    from drafting import plen as _pl, point_at as _pa
+    rw, mw = _body("womens_sample")
+    bad, n = [], 0
+    G0 = W.build_garment(g, rw, mw)
+    for (pn, en), others in seam_pairs(G0).items():
+        pc0 = next(pc for pc in G0.pieces if pc.name == pn)
+        run = max(pc0.edge_runs(en), key=lambda r_: len(r_))
+        at = _pa(run, 0.5 * _pl(run))
+        t, nrm = _frame(pc0, run, 0.5 * _pl(run), _pl(run))
+        rr = copy.deepcopy(rw)
+        store(rr, g, {}, [{"piece": pn, "at": list(at), "d": list(nrm * 12), "r": 120}])
+        Gx = W.build_garment(g, rr, mw)
+        n += 1
+        # (a pull that reaches round a corner into a three-edge seam, e.g. the neckline
+        # under a collar, still gets its "check that they fit" note: that is not a mismatch)
+        mis = [x for x in Gx.design_notes if ("longer against" in x or "skipped" in x) and "LINING" not in x]
+        if mis or not Gx.design_linked:
+            bad.append("%s %s %s: %s" % (g, pn, en, (mis or ["nothing linked"])[0][:110]))
+    return n, bad
+
+
+def _pulled(g, piece, edge, d, cfg, mw, frac=0.5):
+    """A garment before and after a pull on an edge: ({name: piece}, {name: piece}, the garment after it)."""
+    import wardrobe as W
+    from drafting import plen as _pl, point_at as _pa
+    G0 = W.build_garment(g, cfg, mw)
+    pc0 = next(pc for pc in G0.pieces if pc.name == piece)
+    run = max(pc0.edge_runs(edge), key=_pl)
+    t_, nrm = _frame(pc0, run, frac * _pl(run), _pl(run))
+    rr = copy.deepcopy(cfg)
+    opts_ = ((cfg.get("design") or {}).get(g) or {}).get("options") or {}
+    store(rr, g, opts_, [{"piece": piece, "at": list(_pa(run, frac * _pl(run))), "d": list(nrm * d), "r": 90}])
+    Gx = W.build_garment(g, rr, mw)
+    return ({pc.name: pc for pc in G0.pieces}, {pc.name: pc for pc in Gx.pieces}, Gx)
+
+
+def _sewn_on_pulled(g):
+    """A 10 mm pull on every edge that a sleeve, collar, hood or waistband is sewn to: (how many, how many leave a note about
+    a lining, those after which it does not fit)."""
+    import wardrobe as W
+    rw, mw = _body("womens_sample")
+    bad, n, lin = [], 0, 0
+    G0 = W.build_garment(g, rw, mw)
+    L0 = {(pc.name, e): pc.edge_len(e) for pc in G0.pieces for e in pc.edge_names()}
+    for att, oth, n_, mode in attached_seams(G0, L0):
+        for pn, en in oth:
+            _, _, Gx = _pulled(g, pn, en, 10.0, rw, mw)
+            n += 1
+            mis = [x for x in Gx.design_notes if ("too long" in x or "too short" in x or "longer against" in x)
+                   and "LINING" not in x]
+            lin += (not pn.endswith("LINING") and not any("cut on the fold" in x for x in Gx.design_notes)
+                    and any("LINING" in x for x in Gx.design_notes))
+            if mis:
+                bad.append("%s %s %s: %s" % (g, pn, en, mis[0][:120]))
+    return n, lin, bad
+
+
+def _lined_edges(g):
+    """[(piece, edge)] of a lined coat's shell, edges of 40 mm and more."""
+    import wardrobe as W
+    from drafting import plen as _pl
+    G0 = W.build_garment(g, *_body("womens_sample"))
+    P_ = {pc.name: pc for pc in G0.pieces}
+    return [(pn, en) for pn in sorted({t for tws in lining_twins(G0).values() for t in tws}) for en in P_[pn].edge_names()
+            if max(_pl(r_) for r_ in P_[pn].edge_runs(en)) >= 40]
+
+
+def _lining_offsets(Gx):
+    """How far a lining point is from where it was drafted relative to the shell point it sits behind (the worst, mm)."""
+    P_ = {pc.name: pc for pc in Gx.pieces}
+    worst = 0.0
+    for ln, tws in lining_twins(Gx).items():
+        L = P_[ln]
+        lo = np.array(getattr(L, "seam0", L.seam), float)
+        twins = [(t, P_[t], np.array(getattr(P_[t], "seam0", P_[t].seam), float)) for t in tws]
+        for i, hit in enumerate(_lining_match(L, lo, twins)):
+            if hit is None or _fold_dir(L, lo[i]) is not None:     # a fold stays straight
+                continue
+            tn, j, t = hit
+            T0 = np.array(getattr(P_[tn], "seam0", P_[tn].seam), float)
+            T1 = np.array(P_[tn].seam, float)
+            k = (j + 1) % len(T0)
+            was = lo[i] - ((1 - t) * T0[j] + t * T0[k])
+            now = np.asarray(L.seam[i], float) - ((1 - t) * T1[j] + t * T1[k])
+            if len(L.seam) == len(lo) and len(T1) == len(T0):
+                worst = max(worst, float(np.hypot(*(now - was))))
+    return worst
+
+
+def _lined_shell(g, pn, en):
+    """A 10 mm pull on one shell edge of a lined coat: (the worst lining point, mm; 1; 1 if a note is left; notes about a fold)."""
+    rw, mw = _body("womens_sample")
+    _, _, Gx = _pulled(g, pn, en, 10.0, rw, mw)
+    fold = [x for x in Gx.design_notes if "cut on the fold" in x]
+    odd = [] if fold else [x for x in Gx.design_notes if "LINING" in x]
+    for x in odd[:1]:
+        print("        %s %s %s: %s" % (g, pn, en, x[:150]))
+    return _lining_offsets(Gx), 1, int(bool(odd)), fold
+
+
+def _selftest_versions(raw, m, check):
+    """Named versions of a design (IMPROVEMENTS.md, 8)."""
+    import wardrobe as W
+    import contextlib
+    import io
+    import json
+    import shutil
+    import tempfile
+    old = copy.deepcopy(raw)
+    store(old, "vest", {"collar": "none"}, [])
+    flat = json.dumps(old, sort_keys=True)
+    check("versions" not in old["design"]["vest"] and versions(old, "vest") == [OLD_NAME]
+          and for_garment(old, "vest")["options"]["collar"] == "none" and folder(old, "vest") == "vest/" + OLD_NAME,
+          "a design saved before versions reads as one version, '%s', built to its own folder" % OLD_NAME)
+    rv = copy.deepcopy(old)
+    a = new_version(rv, "vest", "no pockets")
+    store(rv, "vest", {"collar": "none", "lower_pockets": False, "chest_pocket": False}, [])
+    b_ = new_version(rv, "vest", "buttons: all pockets", copy_of=None)
+    store(rv, "vest", {"closure": "buttons", "buttons": 6}, [])
+    builds = {}
+    tmp = tempfile.mkdtemp()
+    try:
+        for v in (a, b_):
+            select_version(rv, "vest", v)
+            Gv = W.build_garment("vest", rv, m)
+            pth = os.path.join(tmp, "person.json")
+            with open(pth, "w") as f:
+                json.dump(rv, f)
+            with contextlib.redirect_stdout(io.StringIO()):
+                W.main(["--only", "vest", "--measurements", pth, "--out", tmp, "--no-steps"])
+            d_ = os.path.join(tmp, *Gv.folder.split("/"))
+            builds[v] = (Gv, d_, sorted(os.listdir(os.path.join(d_, "pieces"))) if os.path.isdir(
+                os.path.join(d_, "pieces")) else [])
+        (Ga, da, pa), (Gb, db, pb) = builds[a], builds[b_]
+        code = lambda G_: G_.stamp.split("#")[1].split(" ")[0]
+        check(da != db and pa and pb and len(Ga.pieces) != len(Gb.pieces) and code(Ga) != code(Gb)
+              and Ga.stamp.endswith(a) and Gb.stamp.endswith(b_) and len(pa) != len(pb),
+              "two versions of the vest built one after the other: two folders (%s, %s), %d and %d pieces, "
+              "stamp codes %s and %s, each stamp naming its version" % (
+                  Ga.folder, Gb.folder, len(Ga.pieces), len(Gb.pieces), code(Ga), code(Gb)))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    check(versions(rv, "vest") == [OLD_NAME, a, b_] and current_version(rv, "vest") == b_,
+          "the person's file keeps all three versions and which one is selected")
+    n_ = rename_version(rv, "vest", a, b_)
+    check(n_ == b_ + " (2)" and versions(rv, "vest") == [OLD_NAME, n_, b_],
+          "renaming to a name in use makes it unique ('%s') and keeps the order" % n_)
+    delete_version(rv, "vest", b_)
+    check(current_version(rv, "vest") is None and for_garment(rv, "vest")["options"] == defaults("vest")
+          and folder(rv, "vest") == "vest",
+          "deleting the selected version selects the standard design, built to the plain folder")
+    delete_version(rv, "vest", n_)
+    select_version(rv, "vest", OLD_NAME)
+    check(json.dumps(rv, sort_keys=True) == flat,
+          "back to the one old design: the person's file is written exactly as before versions")
+
+
 def selftest():
     import os
     import sys
@@ -2730,34 +2941,20 @@ def selftest():
     def checks_pass(G):
         return all((a >= b) if tol is None else abs(a - b) <= tol for _, a, b, tol in G.checks)
 
-    _selftest_moves(raw, m, check)
-    _selftest_folds(raw, m, check)
+    # the long parts, side by side: they share nothing
+    from concurrent.futures import ProcessPoolExecutor
+    from garments import BUILDERS
+    ex = ProcessPoolExecutor(max(2, min(8, (os.cpu_count() or 4) - 4)))
+    apart = [ex.submit(_by_itself, f_) for f_ in ("_selftest_versions", "_selftest_folds", "_selftest_moves")]
+    lined = [ex.submit(_lined_shell, g, pn, en) for g in ("winter_coat", "sport_coat") for pn, en in _lined_edges(g)]
+    combos = [ex.submit(_combinations, g) for g in sorted(OPTIONS, key=lambda g: -len(OPTIONS[g]))]
+    seams, sewn_on = [ex.submit(_seams_pulled, g) for g in BUILDERS], [ex.submit(_sewn_on_pulled, g) for g in BUILDERS]
     base = W.build_garment("vest", raw, m)
     n0 = len(base.pieces)
     # every combination of options drafts, passes its seam checks and refers only to real edges
-    combos = 0
-    for g in OPTIONS:
-        keys = [o[0] for o in OPTIONS[g]]
-
-        def walk(i, cur):
-            nonlocal combos, ok
-            if i == len(keys):
-                r = copy.deepcopy(raw)
-                store(r, g, cur, [])
-                G = W.build_garment(g, r, m)
-                combos += 1
-                if not checks_pass(G) or not G.steps or not G.pieces:
-                    ok = False
-                    print("  [FAIL] %s %s" % (g, cur))
-                return
-            k, _, kind, d, extra = OPTIONS[g][i]
-            vals = [True, False] if kind == "bool" else ([extra[0], extra[1]] if kind == "int"
-                                                         else [c for c, _ in extra])
-            for v in vals:
-                walk(i + 1, dict(cur, **{k: v}))
-        walk(0, {})
-    check(ok, "%d option combinations of %d garments draft with every seam check passing" % (
-        combos, len(OPTIONS)))
+    got = [f.result() for f in combos]
+    odd = [b_ for _, bad_ in got for b_ in bad_]
+    check(not odd, "%d option combinations of %d garments draft with every seam check passing %s" % (sum(n_ for n_, _ in got), len(OPTIONS), odd[:5]))
     # shared parts (IMPROVEMENTS.md, 24): the tops take the sleeve kinds TAKES lists, each
     # drafted once (garments.sleeve_with_end): a cuffed blouse has the shirt's cuff, and the
     # finished sleeve is as long hemmed, cuffed or banded
@@ -2886,42 +3083,16 @@ def selftest():
     check(abs(xs(p4["FRONT"]) - xs(p4["FRONT FACING"])) < 0.5 and xs(p4["FRONT"]) < -11,
           "the facing's CF edge is the front's CF edge, moved the same 12 mm")
     # every garment: a point on each two-edge seam leaves no mismatch behind
-    from garments import BUILDERS
     rw, mw = W.load_measurements(os.path.join(here, "..", "models", "womens_sample.json"))
-    bad, n = [], 0
-    for g in BUILDERS:
-        G0 = W.build_garment(g, rw, mw)
-        for (pn, en), others in seam_pairs(G0).items():
-            pc0 = next(pc for pc in G0.pieces if pc.name == pn)
-            run = max(pc0.edge_runs(en), key=lambda r_: len(r_))
-            from drafting import plen as _pl, point_at as _pa
-            at = _pa(run, 0.5 * _pl(run))
-            t, nrm = _frame(pc0, run, 0.5 * _pl(run), _pl(run))
-            rr = copy.deepcopy(rw)
-            store(rr, g, {}, [{"piece": pn, "at": list(at), "d": list(nrm * 12), "r": 120}])
-            Gx = W.build_garment(g, rr, mw)
-            n += 1
-            # (a pull that reaches round a corner into a three-edge seam, e.g. the neckline
-            # under a collar, still gets its "check that they fit" note: that is not a mismatch)
-            mis = [x for x in Gx.design_notes if ("longer against" in x or "skipped" in x) and "LINING" not in x]
-            if mis or not Gx.design_linked:
-                bad.append("%s %s %s: %s" % (g, pn, en, (mis or ["nothing linked"])[0][:110]))
+    got = [f.result() for f in seams]
+    n, bad = sum(n_ for n_, _ in got), [b_ for _, bad_ in got for b_ in bad_]
     for b_ in bad[:8]:
         print("        " + b_)
     check(not bad, "all garments: a 12 mm outward pull on each of %d seam edges moves its partner "
           "too and leaves no two-edge seam mismatched" % n)
     # sewn-on pieces follow: sleeve cap, collar on its stand, hood, waistband
     def pulled(g, piece, edge, d=14.0, cfg=None, frac=0.5):
-        cfg = cfg or rw
-        G0 = W.build_garment(g, cfg, mw)
-        pc0 = next(pc for pc in G0.pieces if pc.name == piece)
-        run = max(pc0.edge_runs(edge), key=_pl)
-        t_, nrm = _frame(pc0, run, frac * _pl(run), _pl(run))
-        rr = copy.deepcopy(cfg)
-        opts_ = ((cfg.get("design") or {}).get(g) or {}).get("options") or {}
-        store(rr, g, opts_, [{"piece": piece, "at": list(_pa(run, frac * _pl(run))), "d": list(nrm * d), "r": 90}])
-        Gx = W.build_garment(g, rr, mw)
-        return ({pc.name: pc for pc in G0.pieces}, {pc.name: pc for pc in Gx.pieces}, Gx)
+        return _pulled(g, piece, edge, d, cfg or rw, mw, frac)
     a0, a1, Gx = pulled("shirt", "FRONT", "armhole", -14.0)
     ah = lambda P_: sum(P_[n_].edge_len("armhole") for n_ in ("FRONT", "YOKE", "BACK"))
     check(abs((a1["SLEEVE"].edge_len("cap") - ah(a1)) - (a0["SLEEVE"].edge_len("cap") - ah(a0))) < 0.3
@@ -2958,20 +3129,8 @@ def selftest():
           "winter coat back armhole deepened: the back lining follows the shell, and sleeve and sleeve "
           "lining are both re-drafted (cap %.0f -> %.0f mm)" % (
               a0["SLEEVE"].edge_len("cap"), a1["SLEEVE"].edge_len("cap")))
-    bad, n, lin = [], 0, 0
-    for g in BUILDERS:
-        G0 = W.build_garment(g, rw, mw)
-        L0 = {(pc.name, e): pc.edge_len(e) for pc in G0.pieces for e in pc.edge_names()}
-        for att, oth, n_, mode in attached_seams(G0, L0):
-            for pn, en in oth:
-                _, _, Gx = pulled(g, pn, en, 10.0)
-                n += 1
-                mis = [x for x in Gx.design_notes if ("too long" in x or "too short" in x or "longer against" in x)
-                       and "LINING" not in x]
-                lin += (not pn.endswith("LINING") and not any("cut on the fold" in x for x in Gx.design_notes)
-                        and any("LINING" in x for x in Gx.design_notes))
-                if mis:
-                    bad.append("%s %s %s: %s" % (g, pn, en, mis[0][:120]))
+    got = [f.result() for f in sewn_on]
+    n, lin, bad = sum(r_[0] for r_ in got), sum(r_[1] for r_ in got), [b_ for r_ in got for b_ in r_[2]]
     for b_ in bad[:8]:
         print("        " + b_)
     check(not bad, "all garments: after a 10 mm pull on each of %d edges that a sleeve, collar, hood or "
@@ -2982,43 +3141,9 @@ def selftest():
 
     # linings follow the shell everywhere: after a pull on every edge of every lined shell piece,
     # each lining point is where it was drafted relative to the shell point it sits behind
-    def lining_offsets(Gx):
-        P_ = {pc.name: pc for pc in Gx.pieces}
-        worst = 0.0
-        for ln, tws in lining_twins(Gx).items():
-            L = P_[ln]
-            lo = np.array(getattr(L, "seam0", L.seam), float)
-            twins = [(t, P_[t], np.array(getattr(P_[t], "seam0", P_[t].seam), float)) for t in tws]
-            for i, hit in enumerate(_lining_match(L, lo, twins)):
-                if hit is None or _fold_dir(L, lo[i]) is not None:     # a fold stays straight
-                    continue
-                tn, j, t = hit
-                T0 = np.array(getattr(P_[tn], "seam0", P_[tn].seam), float)
-                T1 = np.array(P_[tn].seam, float)
-                k = (j + 1) % len(T0)
-                was = lo[i] - ((1 - t) * T0[j] + t * T0[k])
-                now = np.asarray(L.seam[i], float) - ((1 - t) * T1[j] + t * T1[k])
-                if len(L.seam) == len(lo) and len(T1) == len(T0):
-                    worst = max(worst, float(np.hypot(*(now - was))))
-        return worst
-    worst, n7, lin7, fold7 = 0.0, 0, 0, []
-    for g in ("winter_coat", "sport_coat"):
-        G0 = W.build_garment(g, rw, mw)
-        shells = sorted({t for tws in lining_twins(G0).values() for t in tws})
-        for pn in shells:
-            pc0 = next(pc for pc in G0.pieces if pc.name == pn)
-            for en in pc0.edge_names():
-                if max(_pl(r_) for r_ in pc0.edge_runs(en)) < 40:
-                    continue
-                _, _, Gx = pulled(g, pn, en, 10.0)
-                n7 += 1
-                folded = any("cut on the fold" in x for x in Gx.design_notes)
-                odd = [] if folded else [x for x in Gx.design_notes if "LINING" in x]
-                lin7 += bool(odd)
-                for x in odd[:1]:
-                    print("        %s %s %s: %s" % (g, pn, en, x[:150]))
-                fold7 = [x for x in Gx.design_notes if "cut on the fold" in x] or fold7
-                worst = max(worst, lining_offsets(Gx))
+    got = [f.result() for f in lined]
+    worst, n7, lin7 = max(r_[0] for r_ in got), sum(r_[1] for r_ in got), sum(r_[2] for r_ in got)
+    fold7 = next((r_[3] for r_ in got if r_[3]), [])
     check(worst <= 2.0 and lin7 == 0,
           "winter coat and sport coat: after a 10 mm pull on each of %d shell edges, every lining seam is "
           "still where it was drafted behind the shell (worst %.2f mm off), and every lining note left is "
@@ -3115,59 +3240,10 @@ def selftest():
     check(any("does not have it" in n_ for n_ in G.design_notes),
           "a moved mark the design no longer has (chest pocket switched off) is skipped and reported")
 
-    # ---- named versions of a design (IMPROVEMENTS.md, 8)
-    import contextlib
-    import io
-    import json
-    import shutil
-    import tempfile
-    old = copy.deepcopy(raw)
-    store(old, "vest", {"collar": "none"}, [])
-    flat = json.dumps(old, sort_keys=True)
-    check("versions" not in old["design"]["vest"] and versions(old, "vest") == [OLD_NAME]
-          and for_garment(old, "vest")["options"]["collar"] == "none" and folder(old, "vest") == "vest/" + OLD_NAME,
-          "a design saved before versions reads as one version, '%s', built to its own folder" % OLD_NAME)
-    rv = copy.deepcopy(old)
-    a = new_version(rv, "vest", "no pockets")
-    store(rv, "vest", {"collar": "none", "lower_pockets": False, "chest_pocket": False}, [])
-    b_ = new_version(rv, "vest", "buttons: all pockets", copy_of=None)
-    store(rv, "vest", {"closure": "buttons", "buttons": 6}, [])
-    builds = {}
-    tmp = tempfile.mkdtemp()
-    try:
-        for v in (a, b_):
-            select_version(rv, "vest", v)
-            Gv = W.build_garment("vest", rv, m)
-            pth = os.path.join(tmp, "person.json")
-            with open(pth, "w") as f:
-                json.dump(rv, f)
-            with contextlib.redirect_stdout(io.StringIO()):
-                W.main(["--only", "vest", "--measurements", pth, "--out", tmp, "--no-steps"])
-            d_ = os.path.join(tmp, *Gv.folder.split("/"))
-            builds[v] = (Gv, d_, sorted(os.listdir(os.path.join(d_, "pieces"))) if os.path.isdir(
-                os.path.join(d_, "pieces")) else [])
-        (Ga, da, pa), (Gb, db, pb) = builds[a], builds[b_]
-        code = lambda G_: G_.stamp.split("#")[1].split(" ")[0]
-        check(da != db and pa and pb and len(Ga.pieces) != len(Gb.pieces) and code(Ga) != code(Gb)
-              and Ga.stamp.endswith(a) and Gb.stamp.endswith(b_) and len(pa) != len(pb),
-              "two versions of the vest built one after the other: two folders (%s, %s), %d and %d pieces, "
-              "stamp codes %s and %s, each stamp naming its version" % (
-                  Ga.folder, Gb.folder, len(Ga.pieces), len(Gb.pieces), code(Ga), code(Gb)))
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    check(versions(rv, "vest") == [OLD_NAME, a, b_] and current_version(rv, "vest") == b_,
-          "the person's file keeps all three versions and which one is selected")
-    n_ = rename_version(rv, "vest", a, b_)
-    check(n_ == b_ + " (2)" and versions(rv, "vest") == [OLD_NAME, n_, b_],
-          "renaming to a name in use makes it unique ('%s') and keeps the order" % n_)
-    delete_version(rv, "vest", b_)
-    check(current_version(rv, "vest") is None and for_garment(rv, "vest")["options"] == defaults("vest")
-          and folder(rv, "vest") == "vest",
-          "deleting the selected version selects the standard design, built to the plain folder")
-    delete_version(rv, "vest", n_)
-    select_version(rv, "vest", OLD_NAME)
-    check(json.dumps(rv, sort_keys=True) == flat,
-          "back to the one old design: the person's file is written exactly as before versions")
+    for f in apart:
+        for cond, what in f.result():
+            check(cond, what)
+    ex.shutdown()
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

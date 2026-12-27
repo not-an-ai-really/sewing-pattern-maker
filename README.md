@@ -19,7 +19,7 @@ Make patterns, Projector, Help) and follows the Windows light/dark setting. Meas
 in three sections (upper body, waist and hips, lengths), each with a numbered diagram of where
 to measure; the form checks ranges and ratios as you type. Garments are picked by clicking
 picture cards or tabbing to one and pressing Space. The Fit page records a slim/regular/relaxed
-style and 15 corrections, links to the three fitting muslins, and can copy the fit of a garment
+style and 17 corrections, links to the three fitting muslins, and can copy the fit of a garment
 you already own. The Make page has paper, fabric and export options, a finished-measurement and
 yardage preview, per-garment progress and Cancel, and **See in 3D**: any garment sewn on a dress
 form with the person's measurements, in the web browser, with what it leaves out (collars, pockets,
@@ -251,7 +251,7 @@ seam raised and slanted and the back crotch point longer); the Fit page shows wh
 from your shape, and what you type there adds on top.
 
 The fit style is `slim` (about two thirds of the drafted ease), `regular` or `relaxed`
-(about a third more), set for all garments or for one garment. The 15 corrections cover
+(about a third more), set for all garments or for one garment. The 17 corrections cover
 chest/waist/hip/seat room, shoulder width and slope, armhole depth, neck size, back waist,
 top length, sleeve length, bicep room, rise, leg length and skirt length; the app shows the
 allowed range and clamps a number that would break the draft. The Fit page also opens the
@@ -431,7 +431,9 @@ Space shows the next one and the light says which way to slide the fabric, with 
 part's edge dashed; Backspace goes back. The arrows move the pattern 50 mm on the floor
 (Shift: 10 mm; the fabric moves with it, the crosses every 150 mm move with the pattern), R
 turns it 90 degrees, M mirrors it (the second of a pair cut from one layer), C puts it back,
-+/- line weight, **L** room light, **B** blank, Esc close. **Show the cutting layout** steps
++/- line weight, **G** the check (a square of 100 mm or 4 in over the piece, and four marks that stay in one place on the
+floor: tape under them shows whether the projector was knocked), **L** room light, **B** blank, Esc close. The screens
+stay on while the viewer is open. **Show the cutting layout** steps
 along every fabric's layout the same way, so the whole layout can be chalked and cut.
 Corners measured with y toward you or away from you give the same picture (the frame is
 turned into one floor frame); before 2026-11-28 the first way, and the mat calibration,
@@ -495,7 +497,8 @@ tools/more_garments.py     sweatshirt, hoodie, women's button-up shirt (from the
 tools/coats.py             winter coat, summer jacket, work coat (+ hooded), pajamas
 tools/womens.py            skirt, blouse, dress, pull-on pants (bust-darted block)
 tools/muslin.py            fitting muslins: top, bodice, trousers
-tools/fit.py               fit styles, 15 corrections, measurement checks
+tools/fit.py               fit styles, 17 corrections, measurement checks, whose numbers they are
+tools/lengths.py           lengths typed and shown in in, cm and mm; the inches beside the steps' mm
 tools/wardrobe.py          renders pieces, cutting layouts, step diagrams, booklets
 tools/paper.py             print-at-home PDFs (Letter, A4, A0, 24/36 in rolls)
 tools/labels.py            where the words go on a piece, projected or printed: never on each other or across a join
@@ -527,6 +530,8 @@ tools/pattern_tool.py      older standalone skirt / waistband / vest generator (
 tools/rulers.py            the inch-gauge field the 1:1 piece pictures are drawn in
 tools/ui_selftest.py       drives the app window through its SPM_UITEST hook
 tools/sweep.py             every garment for many made-up bodies (selftest)
+tools/suite.py             every self-test of run_selftest.bat side by side (a few minutes on a PC with many cores)
+tools/same.py              did a change move a line? keeps the patterns of 287 builds and compares them
 tools/p2_selftest.py       app helper checks: options, fit merge, preview, geometry
 docs/brief.md              the original design brief
 docs/3d_sources.md         where each idea, number and file of the 3D work came from (IMPROVEMENTS_3D.md)
@@ -559,7 +564,7 @@ and the app's save-before-build, print-baseline confirmation, `--help`/`--versio
 writes. `keystone.py selftest` also checks that a bad corner is caught by an independent
 centre/second-diagonal check, and that a PNG with no dpi metadata is refused.
 `tools\p2_selftest.py` covers the app's headless helpers: every paper/wardrobe/export
-argument, five tape sides and four corners in inches, fit-style and correction merging with
+argument, the projector's lengths in any unit, fit-style and correction merging with
 clamping, inline measurement notes, the finished-measurement and yardage preview, frame
 discovery, and the restored start page.
 Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
@@ -567,6 +572,25 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-26** — **hems as wide as the place they are turned up to.** On a sleeve or leg that gets narrower toward its hem, the hem allowance
+  got narrower still, and its raw edge was up to 30 mm too short to lie flat against the cloth it is turned up on. The cut line now
+  spreads out below the hem line, a mirror image of what is above it. **The stitching lines are the same**, so everything still fits
+  together; only the cut line of the hem allowance changed. If you print one of these again, that is what is different (15 to 20 mm on sleeves,
+  less on bodies): T-shirt, chore jacket, winter coat, summer jacket, both work coats, pajama top, blouse, dress and the fitting top and bodice (front,
+  back and above all the sleeve; facings too); sport coat (body, sleeves and all their linings); vest; trousers, jeans, shorts, pajama pants, women's pants
+  and the fitting pants (front and back). Shirt, women's shirt, skirt, sweatshirt and hoodie did not change. A piece you have already cut still works: open the side
+  seam a little in the hem allowance. The trousers' and shorts' **pocket bags** lost a loop of 4.6 mm in the cut line at one corner: on
+  paper it hardly showed, but a cutting machine followed it (in SVG, DXF and AAMA files).
+- **2026-12-26** — **the projector.** The screens stay on for as long as something is projected (they went dark over a half-traced piece). The
+  key **G** checks the scale without leaving the piece: a square of 100 mm (4 in) to measure, and four marks that stay in one place on
+  the floor. Put tape under them at the start, and a knocked projector shows at once.
+- **2026-12-26** — **inches everywhere, with fractions.** Every box takes "1 3/8", "1⅜", "-1/2" or "2,5", and a length in other units ("64.5 cm"
+  while the box shows inches). That goes for the Fit page, Preview, Compare, a new person's height, the design window and the
+  Projector page too, which had inches only and now has the app's units. With inches chosen, the booklet's steps
+  give both: "15 mm (5/8 in)".
+- **2026-12-26** — **which numbers are really yours.** The sample people's numbers count as estimates now: a person made from the sample shows them in amber until
+  you type your own, and the cover says how many are left. In older files a number that is still exactly the sample's is asked
+  about. Click the note if it is your measurement after all.
 - **2026-12-26** — **linings** for eighteen garments: jackets, work coats, vest, shirts, blouse, dress, skirt, trousers, shorts, jeans, pull-on
   pants, pajamas, T-shirt, sweatshirt and hoodie. In the design window: *Lining*, the body only or the sleeves too, trousers to below the knee or
   to the hem. The lining's pieces, steps, cloth and layouts come with it, and a pulled edge takes it along. Without the choice every pattern is as before

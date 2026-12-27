@@ -39,17 +39,12 @@ every garment built on the block.
 Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
 corrected.
 
-From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested:
+From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 36, 38, 39, 40.
 
 | | What | Item | Size |
 |---|---|---|---|
-| 2 | Turned-up hems are too narrow on tapered sleeves and legs, up to 30 mm on the coats; changes cut lines | 34 | medium |
-| 3 | Unit changes alter measurements and drop "estimated" marks; sample numbers are not marked | 36 | small |
-| 4 | Keep the computer awake while projecting, check the scale without leaving the viewer, centimetres | 39 | small |
-| 5 | Cut lines that turn back on themselves (pocket bags, trouser fronts, sport coat) | 38 | small |
 | 6 | Thigh and crotch length as optional measurements | 37 | medium |
 | 7 | Unisex tops too small for the hips of a pear shape, with no warning (the user's own body is fine) | 35 | medium |
-| 8 | Fractions in every field, inches in the sewing steps | 40 | medium |
 | 9 | What was sewn and how it fitted, leading to the corrections | 44 | large |
 | 10 | Ask only for the measurements a garment needs | 41 | medium |
 | 11 | Rename, copy, remove, export people; the real Documents folder | 42 | medium |
@@ -1096,6 +1091,12 @@ measurement with the design window open and finds both after a design Save; chan
 
 ## 34. Hems that are as wide as the place they are turned up to
 
+**Done 2026-12-26.** Below the hem line the cut line of the two neighbouring edges is mirrored about it (`drafting.hem_up`,
+`HEM_MIRROR`), for turned-up hems of 15 mm and more; a piece on the fold stays on its fold. In every such hem of the sweep the raw
+edge is now as wide as the place it lands (0.0 mm off on sleeves and legs); the sweep checks it for every body. The stitching lines are the
+same to the last point (`tools/same.py`, 287 builds). The printed pieces it changes are named in the README's change log.
+The booklet says why the side allowance spreads out below the hem line.
+
 **Missing.** The cut line runs straight on past the hem line (`drafting.offset_outline`), so on a sleeve or leg that gets
 narrower toward the hem the allowance is narrower still, while the garment it is folded up against is wider. On the user's body
 this touches 28 pieces (linings and muslins included), and the raw edge of one piece is too short by:
@@ -1144,6 +1145,11 @@ are unchanged (hashes).
 
 ## 36. Know which measurements are real
 
+**Done 2026-12-26.** Each box has its exact mm beside it (`lengths.Field`), so changing the units changes nothing (this half came with 33).
+The two sample files mark every number as an estimate; a person made from one starts with 13 amber notes, on the form and on the cover. In a
+file from before, a number that is still exactly the stock sample's is asked about ("Still the Sample man's?", `fit.still_sample`).
+A click on the note says that the number is measured after all (`"_measured"` in the file).
+
 **Missing.**
 - *Changing the units changes the numbers.* Inches are shown to the nearest eighth, and pressing *Centimetres* converts what is
   shown, not what is stored. After Save, values have moved by up to 2 mm, so the stamp code changes and prints count as out of
@@ -1181,6 +1187,10 @@ thigh of 680 mm gives jeans at least the smallest thigh ease; without them every
 
 ## 38. Cut lines that do not turn back on themselves
 
+**Done 2026-12-26.** `drafting.cut_loops` takes the loops out where the allowance changes at a shallow corner. The sweep checks every piece of
+every body: no cut line crosses itself or turns back, and the allowance keeps its width (`p2_selftest`). Stitching lines unchanged.
+Two pieces changed by more than 1 mm away from a hem: the pocket bags of trousers and shorts (4.6 mm, at one corner).
+
 **Missing.** Where the allowance changes at a shallow corner, the cut line runs past the corner and comes back over itself for
 1 to 11 mm: the front of the trousers and shorts below the pocket opening (15 mm allowance to 10), both pocket bags of trousers, jeans and
 shorts, the sport coat's front and facing at the neck, and on some bodies its sleeves at the vent. On paper it is a thicker line.
@@ -1196,6 +1206,11 @@ their crossing. Then a check on every piece of every build.
 width by more than 0.5 mm.
 
 ## 39. A steadier projector session
+
+**Done 2026-12-26.** The screens stay on while something is projected (`keystone.stay_awake`: Windows and the Mac are asked, and told when the last
+window closes, however it closes). **G** lays a square of 100 mm (4 in) over the piece, within 0.2 mm through a tilted calibration, and
+four marks that stay in one place on the floor, for tape; G again takes them away and nothing has moved. The page's lengths, and the words in the light, are
+in the app's units.
 
 **Missing.**
 - Nothing keeps the computer awake. Tracing and cutting take many minutes without a key press, and Windows then switches the
@@ -1213,6 +1228,11 @@ marks, to compare with tape stuck on the floor when calibrating. The page's fiel
 that measures 100 mm through a tilted calibration and hides it again at the same place; a width typed in cm gives the same frames as in inches.
 
 ## 40. One unit, and fractions everywhere
+
+**Done 2026-12-26.** One module reads and shows every length (`tools/lengths.py`): "1 3/8", "1⅜", "-1/2", "2,5", also with a unit behind it
+("64.5 cm" in a box that shows inches). All fields of the app use it, the design window and the Projector page included. With inches chosen the
+booklet writes every mm of the steps, notions and layouts with its inches: "15 mm (5/8 in)". Tested on all 1074 step texts.
+On the command line: `wardrobe.py --unit in`.
 
 **Missing.** "1 3/8" is accepted on the Measurements page only. The Fit page shows its ranges as "-3 1/8..+5 7/8 in" and refuses "1 3/8";
 so do the Compare window, the finished measurement in Preview, the height of a new person and the projector's lengths. The
@@ -1371,7 +1391,10 @@ The pajama front's facing now reaches the shoulder (that one cut line changed). 
 ## 48b. Open fault found by the stress round
 
 `python tools/stress.py work 110`: IndexError in designer.py `edge_under` (`pc.seam0` has fewer points than `pc.seam`) on lined or unlined pajamas after a corner
-of TOP BACK is pulled -138, -156 mm, undone, and a button grip is pulled on TOP FRONT. Not yet looked into; whether it is older than item 48 is not checked.
+of TOP BACK is pulled -138, -156 mm, undone, and a button grip is pulled on TOP FRONT.
+
+**Corrected 2026-12-26.** The outline as drafted (`seam0`) was not given the points that a pull adds to the outline (`design._densify`, `_insert`).
+It was older than item 48.
 
 ## 49. Everything by hand, in both views
 

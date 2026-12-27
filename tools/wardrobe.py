@@ -44,6 +44,7 @@ import numpy as np
 from PIL import Image, PngImagePlugin
 
 import labels as label_layout
+import lengths
 import rulers as pt          # gauge_canvas / draw_inch_rulers / RULER_BAND
 from drafting import unit, signed_area, offset_outline, plen, cut_lines, hline_inside, MM_PER_IN
 from garments import BUILDERS
@@ -1068,6 +1069,8 @@ def _bold_ids(text, ids):
 def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
     ids = [pc.id for pc in G.pieces]
     rel = lambda p: os.path.relpath(p, gdir).replace("\\", "/")
+    # for somebody who works in inches: their inches beside every length in mm (IMPROVEMENTS.md 40)
+    both = lengths.in_inches if getattr(G, "unit", None) == "in" else str
     h = ["<!doctype html><html><head><meta charset='utf-8'><title>%s</title><style>%s</style></head><body>"
          % (html.escape(G.title), CSS)]
     up = "../" * (getattr(G, "folder", G.key).count("/") + 1)        # a version is one folder deeper
@@ -1129,8 +1132,8 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
                  "laid out ONE WAY for a nap or one-way print (corduroy, velvet, a directional print): every "
                  "piece's top points the same way" if nap else "for fabric without a nap or one-way print "
                  "(for corduroy, velvet or a directional print, rebuild with the nap option: it needs more)",
-                 "".join(" <b>%s</b>" % html.escape(n) for n in getattr(G, "layout_notes", []))))
-    h.append("<p><b>Notions</b></p><ul>%s</ul>" % "".join("<li>%s</li>" % html.escape(n) for n in G.notions))
+                 "".join(" <b>%s</b>" % html.escape(both(n)) for n in getattr(G, "layout_notes", []))))
+    h.append("<p><b>Notions</b></p><ul>%s</ul>" % "".join("<li>%s</li>" % html.escape(both(n)) for n in G.notions))
 
     h.append("<h2>3. Pattern pieces</h2><p>Every piece is one PNG in <code>pieces/</code>. "
              "<b>Mirror pair</b> = cut through the folded fabric to get a left and a right. "
@@ -1139,8 +1142,8 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
     h.append("<table><tr><th>ID</th><th>Piece</th><th>Cut</th><th>Cut size</th><th>File</th></tr>")
     for pc in G.pieces:
         bx0, bx1, by0, by1 = pc.bbox
-        h.append("<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%.0f x %.0f mm</td><td><code>%s</code></td></tr>"
-                 % (pc.id, html.escape(pc.name), html.escape(pc.cut_text()[4:]), bx1 - bx0, by1 - by0,
+        h.append("<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td><td><code>%s</code></td></tr>"
+                 % (pc.id, html.escape(pc.name), html.escape(pc.cut_text()[4:]), both("%.0f x %.0f mm" % (bx1 - bx0, by1 - by0)),
                     rel(piece_files[pc.id])))
     h.append("</table>")
 
@@ -1180,6 +1183,8 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
 
     h.append("<h2>4. Reading the pattern</h2><ul>"
              "<li><b>White edge</b> = cut line. <b>Grey dashes</b> = stitch line. The gap between them is the seam allowance (already included).</li>"
+             "<li>Below the hem line of a sleeve or a leg that gets narrower, the cut line spreads out again. That is on purpose: turned up, "
+             "the hem lies on a wider part of the garment and has to be as wide as that. Cut it as drawn.</li>"
              "<li><b>Lettered notches</b>: a black tick across the allowance with a letter. The <b>same letter on two pieces means those points meet</b> when you sew. Double tick = a back seam.</li>"
              "<li><b>Italic edge labels</b> such as <i>SIDE: STEP 9 to %s1</i> tell you which numbered step below sews that edge, and to which piece.</li>"
              "<li><b>GRAIN</b> arrow: parallel to the selvage. <b>PLACE ON FOLD</b>: on the fabric fold.</li>"
@@ -1190,22 +1195,22 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
              "<li>Press the fabric. Fold it lengthwise <b>right sides together</b>, selvages matching, and smooth it on the floor under the projector.</li>"
              "<li>Lay the pieces out as in the layout below (grain arrows parallel to the selvage, fold pieces on the fold). The layout is to scale.</li>"
              "<li>Project each piece (see <a href='../index.html#projecting'>projecting</a>), and trace the <b>white edge</b> with chalk or a fabric marker. Trace the notches and interior marks too.</li>"
-             "<li>Cut on the traced line through both layers. Snip each notch 3 mm into the allowance through both layers. For interior marks (pockets, darts, buttonholes), push a pin through both layers at each corner and chalk each layer.</li>"
+             "<li>Cut on the traced line through both layers. Snip each notch " + both("3 mm") + " into the allowance through both layers. For interior marks (pockets, darts, buttonholes), push a pin through both layers at each corner and chalk each layer.</li>"
              "<li>Shaded pieces in the layout are cut from ONE layer: once the rest is cut, unfold that part of the remnant, lay it right side up, and project/cut them there.</li>"
              "<li>Label each cut piece on its wrong side with its ID (masking tape works).</li></ol>")
     for L in layouts:
         h.append("<h3>%s — %s yd</h3><img src='%s'>" % (html.escape(L["fabric"]), "%g" % yards(L["total"]), rel(L["png"])))
 
     h.append("<h2>6. Before you sew</h2><ul>%s<li>Right sides together unless a step says otherwise. Backstitch at the start and end of every seam. Press every seam before crossing it with another.</li></ul>"
-             % "".join("<li>%s</li>" % html.escape(p) for p in G.prep))
+             % "".join("<li>%s</li>" % html.escape(both(p)) for p in G.prep))
 
     h.append("<h2>7. Sewing, step by step</h2><p>The diagram for each step shows the pieces involved. Edges drawn in the <b>same colour are sewn to each other</b>; the legend under the diagram names them.</p>")
     for st in G.steps:
-        h.append("<div class='step'><h3><span class='num'>%d</span>%s</h3>" % (st["n"], html.escape(st["title"])))
+        h.append("<div class='step'><h3><span class='num'>%d</span>%s</h3>" % (st["n"], html.escape(both(st["title"]))))
         if len(st["body"]) == 1:
-            h.append("<p>%s</p>" % _bold_ids(st["body"][0], ids))
+            h.append("<p>%s</p>" % _bold_ids(both(st["body"][0]), ids))
         else:
-            h.append("<ol type='a'>%s</ol>" % "".join("<li>%s</li>" % _bold_ids(t, ids) for t in st["body"]))
+            h.append("<ol type='a'>%s</ol>" % "".join("<li>%s</li>" % _bold_ids(both(t), ids) for t in st["body"]))
         if steps_png.get(st["n"]):
             h.append("<img src='%s'>" % rel(steps_png[st["n"]]))
         h.append("</div>")
@@ -1220,7 +1225,7 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
         for where, see, key, how in G.fitting:
             h.append("<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
                 html.escape(where), html.escape(see),
-                html.escape(fit.ADJ[key][1]) if key else "<i>a measurement</i>", html.escape(how)))
+                html.escape(fit.ADJ[key][1]) if key else "<i>a measurement</i>", html.escape(both(how))))
         h.append("</table>")
     h.append("</body></html>")
     out = os.path.join(gdir, "%s.html" % G.key)
@@ -1579,7 +1584,8 @@ def build_garment(gname, raw, m, style=None, name=None):
     if G.version:
         G.stamp += " · " + G.version
     if [k for k in (raw.get("_estimated") or []) if k in raw]:
-        G.stamp += " · from a standard size"
+        size = str(raw.get("_size", ""))
+        G.stamp += " · " + (size[4:] + "'s numbers" if size.startswith("the Sample") else "from a standard size")
     for pc in G.pieces:
         pc.stamp = G.stamp
     return G
@@ -1657,13 +1663,15 @@ def garment_layouts(G, nap=False, width=None, stripes=None, uneven=False):
     return layouts
 
 
-def write_garment(G, gdir, nap=False, width=None, stripes=None, uneven=False, steps=True, log=print):
-    """Write one already-drafted garment into gdir (pieces, layouts, steps, booklet).
+def write_garment(G, gdir, nap=False, width=None, stripes=None, uneven=False, steps=True, unit=None, log=print):
+    """Write one already-drafted garment into gdir (pieces, layouts, steps, booklet). unit "in": the booklet has inches
+    beside the mm of its steps.
 
     Returns (ok, summary). ok is False when a rendered piece does not match its
     drafted size; the caller decides whether to promote the directory.
     """
     ok = True
+    G.unit = unit
     pdir = os.path.join(gdir, "pieces")
     os.makedirs(pdir, exist_ok=True)
     for old in os.listdir(pdir):
@@ -1742,6 +1750,7 @@ def main(argv=None):
     ap.add_argument("--uneven", action="store_true", help="uneven (one-way) stripes or plaid: laid one way")
     ap.add_argument("--shrink", help="main fabric not washed before cutting: %% it shrinks along the grain, or "
                                      "along x across ('4' or '4x1'); the pieces are cut that much larger")
+    ap.add_argument("--unit", choices=("in", "cm"), help="in: the sewing steps give inches beside every length in mm")
     ap.add_argument("--force", action="store_true",
                     help="build even when a check fails; every piece is stamped with the failure")
     args = ap.parse_args(argv)
@@ -1814,7 +1823,7 @@ def main(argv=None):
             mark_warning(G, "MEASUREMENTS FORCED")
         try:
             ok, summary = write_staged(G, args.out, nap=args.nap, width=width, stripes=stripes,
-                                       uneven=args.uneven, steps=not args.no_steps, log=say)
+                                       uneven=args.uneven, steps=not args.no_steps, unit=args.unit, log=say)
         except Exception as ex:
             all_ok = False
             say("  [OUTPUT] %s could not be written: %s" % (G.title, ex))
