@@ -36,6 +36,9 @@ Our own geometry, added 2026-12-26: a firm band pressing the form in and leaning
 solved from the measured bust depth, a waistband's way round the trousers (`assemble3d`), gathering a casing by
 shortening both its stretch and its bending springs (`drape.Drape._gathers`).
 
+Our own (2026-12-27): the stretch test (5 cm strip, 500 g), and bending as points of a mesh edge and of the line across it drawn together
+(`drape.Plates`), its strength worked out for a triangular grid. No fabric value was taken from another program or from a table.
+
 Our own as well (2026-12-26): collars, lapels and hoods placed from the drafts' own lines (`drape.place_collar`, `Lapel`, `place_hood`),
 the neck as a tube of its own (`body3d.Form._torso`), a head sized from the height with round-number proportions of our own.
 
@@ -47,6 +50,7 @@ the neck as a tube of its own (`body3d.Form._torso`), a head sized from the heig
 | Macklin, Müller, Chentanez, "XPBD", 2016 | Compliance divided by the time step squared, so stiffness is in N/m and does not depend on the step | `drape.py` |
 | Macklin et al., "Small steps in physics simulation", 2019 | One pass per small step instead of many passes per large one | `drape.py` |
 | Fritsch and Carlson, "Monotone piecewise cubic interpolation", 1980 | Interpolating between body sections without overshoot | `body3d.py` |
+| Peirce, "The handle of cloth as a measurable quantity", 1930; the cantilever test of ASTM D1388 | A strip pushed over an edge until its tip lies on a line 41.5 degrees down; stiffness = weight x (half of what sticks out) cubed | `cloth.py`, `drape.Plates` |
 | Gibson, "Constrained elastic surface nets", 1998 | A vertex per cell the surface passes through | `body3d.py` |
 
 These are cited from general knowledge of the methods; the papers were not opened while writing.
@@ -58,6 +62,7 @@ These are cited from general knowledge of the methods; the papers were not opene
 | ASTM D6673-10, *Standard Practice for Sewn Products Pattern Data Interchange - Data Format* (withdrawn 2019; the format is still what pattern CAD and 3D programs import as "AAMA" or "ASTM" DXF) | The layer numbers and what each holds: 1 piece boundary, 2 turn points, 3 curve points, 4 notches, 6 mirror line, 7 grain line, 8 internal lines, 13 drill holes, 14 sew line, 15 annotation text; layers are numbered, not named; one DXF block per piece. | The layer table as summarised in the documentation of the Patro project, https://fabricesalvaire.github.io/Patro/resources/file-format/dxf-astm.html (read 2026-12-12; documentation only, no code). The standard itself was not bought. Copies of the standard found on the web were not used: they were not ASTM's. | `aama.py` |
 | Same | The piece text fields (`Piece Name:`, `Size:`, `Quantity:`, `Material:`, `Annotation:`) and style text fields (`Style Name:`, `Creation Date:`, `Author:`, `Sample Size:`, `Grading Rule Table:`, `Units:`) as TEXT on layer 1. | General knowledge of the format; the page above does not list them. **To check against the standard before anyone relies on them commercially.** | `aama.py` |
 | AutoCAD DXF R12 (AC1009) | The file structure (HEADER, TABLES, BLOCKS, ENTITIES; POLYLINE / VERTEX / POINT / LINE / TEXT / INSERT). | Autodesk's published DXF reference; the same writer as `export.py`'s DXF, which predates the 3D work. | `aama.py` via `export._Dxf` |
+| glTF 2.0 (Khronos Group, an open format) | The binary file (`.glb`): header, JSON chunk, one buffer; meshes with positions, normals and a plain colour | From general knowledge of the format; checked by reading the file back with our own reader only | `view3d.glb`, `read_glb` |
 | Not done: the 2010 revision's quality-validation layers 84-87 | - | - | the file says so in `aama.py`'s docstring |
 
 Checked independently on 2026-12-12: ezdxf 1.4.5 (MIT, installed in a throwaway environment, not

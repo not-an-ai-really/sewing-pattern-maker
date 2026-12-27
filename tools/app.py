@@ -213,7 +213,7 @@ def wardrobe_argv(keys, measurements, out, nap=False, width="", repeat="", uneve
 
 # saved fabrics (IMPROVEMENTS.md 26): the Make page's fabric fields under a name, kept in the
 # app's settings (the fabric shelf belongs to whoever sews on this computer, not to one body)
-FABRIC_FIELDS = ("width", "nap", "repeat", "uneven", "shrink")
+FABRIC_FIELDS = ("width", "nap", "repeat", "uneven", "shrink", "weight", "along", "across", "overhang")      # (the last four: cloth.py)
 
 
 def fabric_names(settings):
@@ -504,7 +504,7 @@ def sample_person(women):
                   encoding="utf-8") as f:
             data = json.load(f)
     for k in list(data):
-        if k in ("fit", "adjust", "adjust_garment", "design", "outfits", "sewn", "_checks", "_person", "_name", "_second", "_measured"):
+        if k in ("fit", "adjust", "adjust_garment", "design", "outfits", "cloth", "sewn", "_checks", "_person", "_name", "_second", "_measured"):
             data.pop(k)
     data["_size"], data["_estimated"] = "the " + name, [k for k, _, _ in FIELDS if data.get(k) is not None]
     return name, data
@@ -1096,7 +1096,7 @@ def gui():
         win = designs.get(who)
         if win is not None and win.winfo_exists():
             win.window.take_over(data)
-        if owner != "outfits" and outfit["page"] is not None and who == person.get():
+        if owner not in ("outfits", "cloth") and outfit["page"] is not None and who == person.get():
             outfit["page"].refresh()
         return data
 
@@ -1774,6 +1774,50 @@ def gui():
         dw.vals, dw.ok = vals, ok
         return dw
     ttk.Button(r2c, text="Test square...", command=square_test).pack(side="left", padx=(S(8), 0))
+    tested = {k_: "" for k_ in ("weight", "along", "across", "overhang")}      # of the fabric in the fields
+
+    def cloth_test():
+        """Three tests at the kitchen table (cloth.py): how the 3D view has this fabric hang."""
+        import cloth
+        dw = tk.Toplevel(root)
+        dw.title("How the fabric hangs")
+        dw.configure(bg=C["bg"])
+        dw.transient(root)
+        lab(dw, "How the fabric hangs", 16, "bold", display=True).pack(anchor="w", padx=S(16), pady=(S(14), S(2)))
+        lab(dw, "For the 3D view. Leave empty what you did not test. Save the fabric afterwards, then choose it for a garment on the Outfit page.", 11, colour=C["sub"],
+            wraplength=S(520), justify="left").pack(anchor="w", padx=S(16), pady=(0, S(6)))
+        dw.vals = {}
+        for head_, rows_ in (("Weight: a square of 10 x 10 cm on the kitchen scale", (("weight", "It weighs (g)"),)),
+                             ("Stretch: a strip 5 cm wide, two marks 10 cm apart. Hang it up with 500 g on it", (
+                                 ("along", "Cut along the grain: the marks are now apart (mm)"), ("across", "Cut across the grain (mm)"))),
+                             ("Stiffness: push a strip 2.5 cm wide over the edge of a table until its tip is 7 down for every 8 out", (
+                                 ("overhang", "It sticks out (mm)"),))):
+            lab(dw, head_, 11, "bold", wraplength=S(520), justify="left").pack(anchor="w", padx=S(16), pady=(S(8), S(2)))
+            for key_, text_ in rows_:
+                fr_ = tk.Frame(dw, bg=C["bg"])
+                fr_.pack(fill="x", padx=S(16), pady=S(2))
+                lab(fr_, text_, 11).pack(side="left")
+                dw.vals[key_] = tk.StringVar(value=tested[key_])
+                ttk.Entry(fr_, textvariable=dw.vals[key_], width=8, font=F(11), justify="right").pack(side="right")
+
+        def ok():
+            new = {k_: v_.get().strip() for k_, v_ in dw.vals.items()}
+            try:
+                cloth.numbers(new)
+            except ValueError as ex:
+                messagebox.showerror(APP_NAME, str(ex), parent=dw)
+                return
+            tested.update(new)
+            dw.destroy()
+            if fabric_get(settings, fab_box.get()):
+                save_fabric_as(fab_box.get())
+        br_ = tk.Frame(dw, bg=C["bg"])
+        br_.pack(fill="x", padx=S(16), pady=S(12))
+        ttk.Button(br_, text="Use it", style="Accent.TButton", command=ok).pack(side="right")
+        ttk.Button(br_, text="Cancel", command=dw.destroy).pack(side="right", padx=S(8))
+        dw.ok = ok
+        return dw
+    ttk.Button(r2c, text="How it hangs...", command=cloth_test).pack(side="left", padx=(S(6), 0))
     lab(r2c, "(4, or 4x1 along x across; blank = washed before cutting, which is best: the pieces are cut "
         "this much larger)", 10, colour=C["sub"]).pack(side="left", padx=(S(8), 0))
     r2d = tk.Frame(copt, bg=C["card"])
@@ -1785,7 +1829,7 @@ def gui():
     fab_box.pack(side="left")
 
     def fabric_fields():
-        return dict(width=width.get().strip(), nap=nap.get(), repeat=repeat.get().strip(),
+        return dict(tested, width=width.get().strip(), nap=nap.get(), repeat=repeat.get().strip(),
                     uneven=uneven.get(), shrink=shrink.get().strip())
 
     def pick_fabric(name=None):
@@ -1802,10 +1846,11 @@ def gui():
         repeat.set(f_["repeat"])
         uneven.set(bool(f_["uneven"]))
         shrink.set(f_["shrink"])
+        tested.update({k_: f_[k_] for k_ in tested})
 
     def save_fabric_as(name=None):
-        name = name or simpledialog.askstring(APP_NAME, "A name for this fabric (its width, nap, stripes and "
-                                                        "shrinkage are kept):", parent=root)
+        name = name or simpledialog.askstring(APP_NAME, "A name for this fabric (its width, nap, stripes, "
+                                                        "shrinkage and how it hangs are kept):", parent=root)
         if not name:
             return
         try:
@@ -1817,6 +1862,11 @@ def gui():
         save_settings(settings)
         fab_box.configure(values=[NONE_FAB] + fabric_names(settings))
         fab_box.set(name.strip())
+        who = current["who"]                              # garments sewn from it hang by the new numbers
+        if who and os.path.exists(person_path(who)):
+            has = load_person(who).get("cloth") or {}
+            if any(isinstance(c_, dict) and c_.get("name") == name.strip() for c_ in has.values()):
+                keep("cloth", dict(cloth={g_: dict(tested, name=name.strip()) if isinstance(c_, dict) and c_.get("name") == name.strip() else c_ for g_, c_ in has.items()}))
 
     def delete_fabric():
         name = fab_box.get()
@@ -1830,7 +1880,7 @@ def gui():
     fab_box.bind("<<ComboboxSelected>>", lambda e: pick_fabric())
     ttk.Button(r2d, text="Save as...", command=save_fabric_as).pack(side="left", padx=(S(8), 0))
     ttk.Button(r2d, text="Delete", command=delete_fabric).pack(side="left", padx=(S(6), 0))
-    lab(r2d, "(a fabric's width, nap, stripes and shrinkage under a name)", 10,
+    lab(r2d, "(a fabric's width, nap, stripes, shrinkage and how it hangs, under a name)", 10,
         colour=C["sub"]).pack(side="left", padx=(S(8), 0))
     lab(r2, "(45in, 150cm, blank = as drafted)", 11, colour=C["sub"]).pack(side="left", padx=S(6))
     ttk.Checkbutton(r2, text="Napped / one-way fabric", variable=nap).pack(side="left", padx=(S(14), 0))
@@ -2544,7 +2594,8 @@ def gui():
             kit = types.SimpleNamespace(root=root, tk=tk, ttk=ttk, C=C, S=S, F=F, lab=lab, Scroll=Scroll, asset=asset, dark=dark)
             order = sorted((g_ for g_ in ALL_GARMENTS if g_[0] in outfits.WORN), key=lambda g_: g_[3] != ("Women's" if block_var.get() == "darts" else "Men's & unisex"))
             outfit["page"] = outfit_page.Page(kit, outfit_frame, [(g_[0], GLABEL[g_[0]]) for g_ in order], lambda: load_person(person.get()),
-                                              lambda data: keep("outfits", data, person.get()), open_design, do_make, do_list, lambda: out_dir(person.get()))
+                                              lambda data, owner="outfits": keep(owner, data, person.get()), open_design, do_make, do_list, lambda: out_dir(person.get()),
+                                              lambda: {n_: f_ for n_ in fabric_names(settings) for f_ in [fabric_get(settings, n_)] if any(f_[k_] for k_ in tested)})
         outfit["page"].show()
 
     def printed_manifest(key, pdata):
@@ -3626,7 +3677,8 @@ def gui():
         ("Wear it first: outfits", "The 'Outfit' page shows your body from your measurements; what you have not measured is worked out from the "
          "rest, and named. Drag garments from the left onto it, or click them: a coat goes over the shirt by itself, and jeans take the place of a skirt. "
          "Double-click a garment for its details; drag it off the body to take it off. Give the outfit a name to keep it. 'Make all the patterns' makes "
-         "them all, with one shopping list to print."),
+         "them all, with one shopping list to print. To see it in your own fabric, test the fabric with 'How it hangs...' on the Make page "
+         "(a kitchen scale and a ruler are enough), save it, and choose it under the garment's name."),
         ("Design your own version", "'Design a garment...' on the Make page opens the pattern "
          "pieces of the selected garment on a drawing board and, beside them, the garment sewn on your body. "
          "On the right, switch its details: "
@@ -4458,10 +4510,29 @@ def gui():
                                                                                            shrink.get()),
                              got_sq == "4x1" and width.get() == "60in" and nap.get() and shrink.get() == "4x1"
                              and "Test denim" in fab_box.cget("values") and option_values()["shrink"] == "4x1"))
+                cd_ = cloth_test()                                     # how it hangs (3D-12)
+                said_, real_err = [], messagebox.showerror
+                messagebox.showerror = lambda *a__, **k__: said_.append(a__[1])
+                cd_.vals["weight"].set("900")
+                cd_.ok()
+                messagebox.showerror = real_err
+                still_ = cd_.winfo_exists()
+                shot_(cd_, "fabric test")
+                for k__, v__ in (("weight", "3,8"), ("overhang", "85")):
+                    cd_.vals[k__].set(v__)
+                cd_.ok()
+                kept_f = fabric_get(settings, "Test denim")
+                fab_box.set(NONE_FAB)
+                tested.update(weight="", overhang="")
+                pick_fabric("Test denim")
+                res_.append(("... how it hangs, from tests at the kitchen table: 900 g a square is refused (%s), 3,8 g and 85 mm are kept with it (%s)" % (said_, tested),
+                             len(said_) == 1 and "0.3 to 12" in said_[0] and still_ and not cd_.winfo_exists() and kept_f["weight"] == "3,8" and tested["overhang"] == "85" == kept_f["overhang"]
+                             and kept_f["width"] == "60in"))
                 delete_fabric()
                 width.set("")
                 nap.set(False)
                 shrink.set("")
+                tested.update({k__: "" for k__ in tested})
             if "outfit" in parts_:
                 step_("outfit page")
                 import tempfile
@@ -4473,6 +4544,7 @@ def gui():
                 import design as design_
                 import fit as fit__
                 import needs as needs_
+                from outfit_page import USUAL as USUAL_CLOTH
                 import view3d as v3_
                 opened_, real_open = [], globals()["open_path"]
                 globals()["open_path"] = opened_.append
@@ -4523,6 +4595,26 @@ def gui():
                 res_.append(("Outfit: the body of %s, a skirt dragged onto it, a %s and a jacket clicked on (%s; \"%s\")" % (
                     person.get(), women_, [k_ for k_, _ in pg.worn], held_[1]), bool(body_ and all_ and held_[0] and "skirt on" in held_[1] and [
                         k_ for k_, _ in pg.worn] == ["skirt", women_, "jacket"] and load_person(person.get())["outfits"]["on"] == pg.worn)))
+                first_, usual_ = pg.last, pg.last[0]["pos"].copy()     # the skirt in a fabric that was tested (3D-12)
+                none_ = pg.rows["skirt"][2] is None
+                fabric_save(settings, "Test canvas", dict(weight="4", overhang="95"))
+                pg.refresh()
+                pg.rows["skirt"][2].set("Test canvas")
+                pg.rows["skirt"][2].event_generate("<<ComboboxSelected>>")
+                root.update()
+                sewn_ = bool(pg.dresser.working()) and till(lambda: dressed_() and pg.last is not first_)
+                shot_(root, "outfit canvas")
+                now_ = pg.last[0]["pos"]
+                far_ = float(np_.linalg.norm(now_ - usual_, axis=1).max()) if len(now_) == len(usual_) else -1.0
+                in_ = (load_person(person.get()).get("cloth") or {}).get("skirt")
+                pat_ = fit__.measurement_code(design_.stamp_cfg(load_person(person.get()), "skirt")) == fit__.measurement_code(design_.stamp_cfg(dict(load_person(person.get()), cloth={}), "skirt"))
+                label_ = pg.rows["skirt"][2].get()
+                pg.sew_from("skirt", USUAL_CLOTH)
+                fabric_delete(settings, "Test canvas")
+                pg.refresh()
+                res_.append(("... the skirt sewn from a saved fabric that was tested (%s) is sewn anew and hangs otherwise (by up to %.0f mm); the pattern stays the same; back in its usual cloth" % (
+                    label_, far_), bool(none_ and sewn_ and far_ > 10 and in_ and in_["name"] == "Test canvas" and pat_ and label_ == "in Test canvas" and "skirt" not in (
+                        load_person(person.get()).get("cloth") or {}) and pg.rows["skirt"][2] is None and till(dressed_))))
                 pg.keep("Town")
                 n0_ = len(pg.dresser.done)
                 pg.toggle("jeans")
@@ -4531,7 +4623,7 @@ def gui():
                 back_ = [k_ for k_, _ in pg.worn] == ["skirt", women_, "jacket"]
                 again_ = till(dressed_)
                 res_.append(("... jeans take the skirt's place (%s); the saved outfit is put on again without sewing it anew" % instead_[1],
-                             "skirt" not in instead_[0] and "instead of the" in instead_[1] and back_ and again_ and pg.pick.get() == "Town" and n0_ == 3))
+                             "skirt" not in instead_[0] and "instead of the" in instead_[1] and back_ and again_ and pg.pick.get() == "Town" and n0_ == 4))
                 x_, y_ = spot_("jacket")
                 pg.pane.on_double(pg.pane.at(x_, y_), None)
                 root.update()

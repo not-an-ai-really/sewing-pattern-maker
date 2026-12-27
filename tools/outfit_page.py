@@ -11,11 +11,13 @@ import queue
 import threading
 import time
 
+import cloth
 import design
 import fit
 import outfits
 
 AS_DRAFTED = "as drafted"
+USUAL = "in its usual cloth"
 
 
 class Dresser:
@@ -94,8 +96,10 @@ class Page:
     """In frame. garments: [(key, title)] for the rail; load() -> the person's data; save(data) writes its outfits; details(key, design) opens a garment;
     make(worn) and listing(worn): the patterns, the shopping list."""
 
-    def __init__(self, kit, frame, garments, load, save, details, make, listing, folder):
+    def __init__(self, kit, frame, garments, load, save, details, make, listing, folder, cloths=dict):
+        """cloths() -> {name: a saved fabric that was tested (cloth.py)}."""
         import pane3d
+        self.cloths = cloths
         self.kit, self.frame, self.names, self.load, self.save_data, self.details, self.folder = kit, frame, dict(garments), load, save, details, folder
         self.dresser, self.trims, self.colours, self.news, self.asked, self.shown, self.last, self.grab, self.ids, self.latest = Dresser(), {}, {}, queue.Queue(), 0, None, None, None, {}, {}
         self.worn, self.saved, self.cfg, self._after, self.open_ = [], {}, None, None, False
@@ -236,6 +240,15 @@ class Page:
             now = design.current_version(self.load(), key) or ""
             self.set_worn([[g, now if g == key else d] for g, d in self.worn])
 
+    def sew_from(self, key, name):
+        """What a garment is sewn from: a saved fabric that was tested, or its usual cloth. It hangs accordingly."""
+        data, f = dict(self.load()), self.cloths().get(name)
+        has = {g: c for g, c in (data.get("cloth") or {}).items() if g != key}
+        data["cloth"] = dict(has, **{key: dict({k: f[k] for k in cloth.FIELDS}, name=name)}) if f else has
+        self.save_data(data, "cloth")
+        self.refresh()
+        self.say("%s in %s." % (self.names[key], name if f else "its usual cloth"))
+
     # ---- saved outfits
     def name_now(self):
         return next((n for n, w in self.saved.items() if w == self.worn), None)
@@ -294,8 +307,13 @@ class Page:
             kit.lab(top, " " + self.names[key], 11, "bold").pack(side="left")
             ttk.Button(top, text="✕", width=3, command=lambda k=key: self.take_off(k)).pack(side="right")
             ttk.Button(top, text="Details", width=7, command=lambda k=key: self.open_details(k)).pack(side="right", padx=S(4))
-            names = design.versions(self.cfg or {}, key)
-            box = None
+            names, shelf, now = design.versions(self.cfg or {}, key), self.cloths(), cloth.of(self.cfg, key)[0]
+            box = made = None
+            if shelf or now:
+                made = ttk.Combobox(r, state="readonly", values=[USUAL] + sorted(shelf, key=str.lower), font=kit.F(10))
+                made.set("in %s" % now if now else USUAL)
+                made.pack(side="bottom", fill="x", padx=S(8), pady=(0, S(6)))
+                made.bind("<<ComboboxSelected>>", lambda e, k=key, b=made: self.sew_from(k, b.get()))
             if names:
                 box = ttk.Combobox(r, state="readonly", values=[AS_DRAFTED] + names, font=kit.F(10))
                 box.set(d or AS_DRAFTED)
@@ -303,7 +321,7 @@ class Page:
                 box.bind("<<ComboboxSelected>>", lambda e, k=key, b=box: self.put_on(k, "" if b.get() == AS_DRAFTED else b.get()))
             else:
                 tk.Frame(r, bg=C["card"], height=S(4)).pack()
-            self.rows[key] = (r, box)
+            self.rows[key] = (r, box, made)
 
     # ---- on the body
     def dress(self):
@@ -313,7 +331,7 @@ class Page:
             return
         cfg = outfits.dressed(self.cfg, self.worn)
         shape = {k: v for k, v in cfg.items() if k != "pattern"}      # (seam allowances do not change how it hangs)
-        self.ids = {k: "%s:%s" % (k, fit.measurement_code(design.stamp_cfg(shape, k))) for k, _ in self.worn}
+        self.ids = {k: "%s:%s:%s" % (k, fit.measurement_code(design.stamp_cfg(shape, k)), sorted(cloth.of(cfg, k)[1].items())) for k, _ in self.worn}
         self.dresser.want([(self.ids[k], k, cfg) for k, _ in self.worn])
         self.compose()
 

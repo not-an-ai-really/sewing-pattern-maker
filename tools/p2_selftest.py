@@ -700,8 +700,14 @@ def shrinking():
     except ValueError:
         named = True
     check("saved fabrics: kept under a name with every fabric field, listed, deleted, a fabric needs a name (%s)"
-          % got_, got_ == dict(width="60in", nap=False, repeat="", uneven=False, shrink="4x1")
+          % got_, got_ == dict(width="60in", nap=False, repeat="", uneven=False, shrink="4x1", weight="", along="", across="", overhang="")
           and app.fabric_names(st_) == ["Denim"] and named)
+    app.fabric_save(st_, "Denim", dict(got_, weight="3,8", overhang="85"))
+    import cloth
+    now_ = cloth.numbers(app.fabric_get(st_, "Denim"))
+    old_ = app.fabric_get({"fabrics": {"Old": dict(width="150cm", nap=True, repeat="", uneven=False, shrink="")}}, "Old")
+    check("a fabric keeps the tests of how it hangs (%s); one saved before there were any hangs in the usual cloth" % now_,
+          now_ == {"weight": 380.0, "reach": 85.0} and cloth.numbers(old_) == {})
 
 
 def polish():

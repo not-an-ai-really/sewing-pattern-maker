@@ -379,6 +379,10 @@ along and across. The design window keeps working at the drafted size, and still
 pieces changed since a print made larger. **Saved fabrics:** the Make page keeps a fabric's
 width, nap, stripes and shrinkage under a name (*Saved fabric*, *Save as...*), in the app's
 settings: the fabric shelf belongs to whoever sews on this computer, not to one body.
+*How it hangs...* takes three small tests of a fabric for the 3D view: what a 10 x 10 cm square weighs, how far
+a 5 cm strip stretches with 500 g on it, and how far a 2.5 cm strip can be pushed over the edge of a
+table before its tip is 7 down for every 8 out. Then choose the fabric for a garment on the *Outfit* page. Untested
+garments hang in a usual cloth that is our guess.
 
 The app's **Make patterns** page exposes the same choices: paper, trim, printer margin,
 blank pages, pages across, main fabric width, nap and optional SVG/DXF export. **Preview
@@ -501,6 +505,7 @@ tools/coats.py             winter coat, summer jacket, work coat (+ hooded), paj
 tools/womens.py            skirt, blouse, dress, pull-on pants (bust-darted block)
 tools/muslin.py            fitting muslins: top, bodice, trousers
 tools/yards.py             how far a length of muslin goes, what to sew first
+tools/cloth.py             a fabric's weight, stretch and stiffness from tests at the kitchen table, for the 3D view
 tools/outfits.py           garments worn together: what goes over what, the layers, one shopping list; outfit_page.py is its page
 tools/diagrams.py          the measuring pictures, numbered like the form
 tools/folders.py           where the app keeps its files; the recycle bin
@@ -581,6 +586,8 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-27** — **your own fabric in 3D.** *How it hangs...* on the Make page: weigh a square, stretch a strip, push a strip over the edge of a table; the garment
+  then hangs in that fabric on the body. Only the 3D view uses it; no pattern changed.
 - **2026-12-26** — **hems as wide as the place they are turned up to.** On a sleeve or leg that gets narrower toward its hem, the hem allowance
   got narrower still, and its raw edge was up to 30 mm too short to lie flat against the cloth it is turned up on. The cut line now
   spreads out below the hem line, a mirror image of what is above it. **The stitching lines are the same**, so everything still fits

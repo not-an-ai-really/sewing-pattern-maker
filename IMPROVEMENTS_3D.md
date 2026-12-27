@@ -563,6 +563,19 @@ still cut a corner of the body. On all 23 garments nothing is drawn inside the b
 
 ## 3D-12. Fabric numbers we measure ourselves
 
+**The tests and what they do are done (2026-12-27); the presets wait for real swatches.** `tools/cloth.py` turns three tests at the kitchen table into
+numbers: a 10 x 10 cm square on the scale (weight), a 5 cm strip with 500 g on it (stretch along and across, two marks 10 cm apart), and
+Peirce's strip over the edge of a table (stiffness). They are typed in at *How it hangs...* beside the fabric fields, kept with the saved fabric, and
+chosen per garment on the Outfit page; every 3D view of that garment uses them, and nothing on the pattern changes.
+- *How close.* The solver's own strip, laid over the edge of the same table, sticks out as far as the test said within 10 % (at most 6 % measured)
+  where 50 to 150 mm stick out, along and across the mesh. **Outside that range it does not:** a 37 mm cloth came out up to 26 % off (its folds are finer
+  than a mesh with a point every 17 mm), and beyond 200 mm it hangs 16 to 18 % too limp. The selftest measures both.
+- *Bending is new for tested cloth* (`drape.Plates`). The old bending springs cannot hold a strip up at all beyond about 4 cm, however strong they are.
+  So the usual cloths (`FABRICS`) are limper than any real one, and stay as they were: they are guesses either way, and changing them would
+  change every drape checked so far. A skirt's hem goes in and out by 54 mm in stiff denim, 67 in voile, 86 in the usual cloth.
+- **Not done:** the six presets. Nobody has cut and weighed the swatches yet, and numbers from memory or from another program are what this item is
+  there to avoid. *To do by hand:* the three tests on calico, shirting, denim, jersey, rib and fleece; then the usual cloths can use them too.
+
 **Missing.** Physical numbers for the cloth, from a source that is ours.
 
 **Where.** Item 26's saved fabrics (`app.fabric_save`, `FABRIC_FIELDS`); item 12's stretch

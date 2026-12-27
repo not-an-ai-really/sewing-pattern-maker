@@ -1568,6 +1568,8 @@ def build_garment(gname, raw, m, style=None, name=None):
     G.fit_style = st
     G.adjust = fit.adjustments(raw, gname)
     G.learnt = sewn.reasons(raw, gname)
+    import cloth
+    G.cloth_name, G.cloth = cloth.of(raw, gname)      # what it is sewn from, when it was tested (only the 3D view uses it)
     G.design = D
     G.design_notes, G.design_info = [], []
     G.design_linked = []

@@ -10,8 +10,9 @@ dropped (IMPROVEMENTS_3D.md, 3D-7, 3D-8, 3D-11: the first working slice of each)
   4. hang     the seams become one line of cloth and gravity settles it
 
 The cloth is position based dynamics with compliance (XPBD), one pass per small time step. Its
-stretch comes from FABRICS: our own round-number guesses until swatches are measured (3D-12),
-so read the picture for where cloth is tight or loose, not for exact percentages.
+weight, stretch and stiffness come from FABRICS, our own round-number guesses, or from the
+sewer's own swatch tests of the fabric chosen for the garment (cloth.py, 3D-12); so read the
+picture for where cloth is tight or loose, not for exact percentages.
 
 Every garment is draped in simple form: body, sleeves, legs, bands and cuffs, open fronts pinned at
 the centre, darts sewn, trouser waistbands folded in half and closed, elastic casings gathered, collars standing or
@@ -100,8 +101,8 @@ for _r in RECIPES.values():
         _r["pieces"] = dict(_r["pieces"], **{"COLLAR STAND": "stand", "STAND COLLAR": "stand", "COLLAR": "collar", "HOOD": "hood",
                                              "STORM FLAP": "flap"})
 COLLAR_THICK = 2.4e-3                                      # m from the middle of a collar's fall to the cloth below it
-HOOD_CLOTH = dict(weight=2.0, bend=8.0)      # double, or lined: two layers that hold each other up
-FIRM_CLOTH = dict(weight=2.4, bend=12.0)                   # two layers and interfacing, against one; stretch: 2
+HOOD_CLOTH = dict(weight=2.0, bend=8.0, reach=1.6)      # double, or lined: two layers that hold each other up
+FIRM_CLOTH = dict(weight=2.4, bend=12.0, reach=1.7)                   # two layers and interfacing, against one; stretch: 2
 
 
 LEG_APART = 0.8e-3                                         # m from the middle to the cloth of either trouser leg
@@ -712,11 +713,13 @@ def place_hood(k, panels, X, seams, form):
 def colour(pairs, n):
     """Constraints split into groups that share no point, so a group moves at once."""
     used, col = [0] * n, np.zeros(len(pairs), int)
-    for k, (i, j) in enumerate(pairs.tolist()):
-        free = ~(used[i] | used[j])
-        c = (free & -free).bit_length() - 1
-        used[i] |= 1 << c
-        used[j] |= 1 << c
+    for k, ends in enumerate(pairs.tolist()):
+        taken = 0
+        for i in ends:
+            taken |= used[i]
+        c = (~taken & -~taken).bit_length() - 1
+        for i in ends:
+            used[i] |= 1 << c
         col[k] = c
     return [np.where(col == c)[0] for c in range(col.max() + 1)]
 
@@ -747,6 +750,34 @@ class Springs:
             f = ((r - L) / ((wi + wj + c / dt2) * L))[:, None] * d
             X[i] += wi[:, None] * f
             X[j] -= wj[:, None] * f
+
+
+class Plates:
+    """Bending of a cloth that was tested (cloth.py, 3D-12). Across every inner edge of the mesh, a point of the edge and a point between the two corners opposite
+    it, which are one when the cloth lies flat, are drawn together; curved cloth holds them apart by 3/8 of H squared times its curvature. Added up
+    over the three directions of the grid, that is a plate of rigidity G (N m) for springs of k = 6.158 G / H^2. The distance springs of an
+    untested cloth cannot do this: a strip longer than 4 cm hangs down from the edge of a table however strong they are."""
+
+    def __init__(self, quads, n):
+        self.quads = quads                                    # the edge's ends, then the corners opposite it
+        self.split = colour(quads, n) if len(quads) else []
+
+    def set(self, where, rigid, w):
+        """where: how far along the edge, and from one corner to the other, that point lies; rigid: N m of each."""
+        u, v = where[:, 0], where[:, 1]
+        share = np.stack([1 - u, u, v - 1, -v], 1)
+        k = np.maximum(6.158 * rigid / (H * 1e-3) ** 2, 1e-9)
+        self.groups = []
+        for g in self.split:
+            q, s = self.quads[g], share[g]
+            wq = w[q]
+            self.groups.append((q, s, wq * s, (wq * s * s).sum(1), 1.0 / k[g]))
+
+    def solve(self, X, dt2, gain=1.0):
+        for q, s, ws, total, comp in self.groups:
+            d = (X[q] * s[:, :, None]).sum(1) / (total + comp / (gain * dt2))[:, None]
+            for c in range(4):
+                X[q[:, c]] -= ws[:, c, None] * d
 
 
 class Over:
@@ -1152,7 +1183,8 @@ class Drape:
     def _build(self):
         """What stays while the mesh does: the welded points, the springs' ends, the belt."""
         T = self.tri
-        self.cloth = [FABRICS["rib" if p.inst.fabric == "rib" else self.rec["fabric"]] for p in self.panels]
+        own = getattr(self.G, "cloth", None) or {}            # what the person's own cloth was tested to be (cloth.py)
+        self.cloth = [FABRICS["rib"] if p.inst.fabric == "rib" else dict(FABRICS[self.rec["fabric"]], **own) for p in self.panels]
         self.firm = [n for n, p in enumerate(self.panels) if self.rec["pieces"][p.inst.piece.name] == "waistband"]
         for n, p in enumerate(self.panels):
             if n in self.firm or self.rec["pieces"][p.inst.piece.name] in ("stand", "collar") or p.inst.piece.name == "CUFF":
@@ -1170,7 +1202,7 @@ class Drape:
                 break
             lab = new
         _, self.weld = np.unique(lab, return_inverse=True)
-        self.E, self.B, _ = _edges(T)
+        self.E, self.B, self.over_edge = _edges(T)
         E = self.E
         # the belt: rest lengths along that edge drawn in to the body's girth
         self.belted, self.floor, self.hung = None, np.full(len(self.flat), -1e9), None
@@ -1254,6 +1286,18 @@ class Drape:
         self.bstiff = np.array([c["bend"] for c in self.cloth])[self.piece[self.B[:, 0]]]
         self.bstiff[(self.label[self.B] == 2).all(1) & (self.bstiff < 10.0)] *= 6.0          # a lapel: its facing and interfacing
         self.bstiff[(self.label[self.B[:, 0]] != self.label[self.B[:, 1]]) & ~self.crease[self.B].any(1)] *= self.CREASE       # the roll line is pressed in
+        self.plates = None
+        if any("reach" in c for c in self.cloth):             # a tested stiffness, N m, with the same firmer and softer places
+            import cloth
+            own = np.array([cloth.rigidity(c["reach"], c["weight"]) if "reach" in c else 0.0 for c in self.cloth])[self.piece[self.B[:, 0]]]
+            usual = np.array([c["bend"] for c in self.cloth])[self.piece[self.B[:, 0]]]
+            p, q = f[self.over_edge[:, 1]] - f[self.over_edge[:, 0]], f[self.B[:, 1]] - f[self.B[:, 0]]      # where the edge and the line between the corners cross
+            m = f[self.B[:, 0]] - f[self.over_edge[:, 0]]
+            den = p[:, 0] * q[:, 1] - p[:, 1] * q[:, 0]
+            den = np.where(np.abs(den) < 1e-6, 1e-6, den)
+            where = np.stack([(m[:, 0] * q[:, 1] - m[:, 1] * q[:, 0]) / den, (m[:, 0] * p[:, 1] - m[:, 1] * p[:, 0]) / den], 1)
+            self.plates = np.clip(where, 0.1, 0.9), own * self.bstiff / usual
+            self.bstiff = np.where(own > 0, 1e-4, self.bstiff)
         if self.belted:
             sel, _, _, want = self.belted
             total = float(self.rest[sel].sum() * 1000)
@@ -1278,10 +1322,10 @@ class Drape:
         nw = int(w.max()) + 1
         if self.hung is None:
             E, Bw = w[self.E], w[self.B]
-            _, opp, _ = _edges(w[self.tri])
+            _, opp, edge = _edges(w[self.tri])
             key = lambda a: a.min(1) * nw + a.max(1)
-            across = opp[~np.isin(key(opp), key(Bw))]
-            across = across[across[:, 0] != across[:, 1]]
+            new = ~np.isin(key(opp), key(Bw)) & (opp[:, 0] != opp[:, 1])
+            across, over_edge = opp[new], edge[new]
             B = np.vstack([Bw, across])
             self.hung = dict(ge=E[:, 0] != E[:, 1], good=B[:, 0] != B[:, 1], across=len(across), nw=nw)
             g = np.zeros(nw)                                  # (in a casing the seams' bending is drawn in too)
@@ -1296,6 +1340,11 @@ class Drape:
             h = self.hung
             h["spr"] = Springs(E[h["ge"]], np.ones(h["ge"].sum()), np.ones(h["ge"].sum()), one, push=0.02)
             h["bend"] = Springs(B[h["good"]], np.ones(h["good"].sum()), np.ones(h["good"].sum()), one)
+            h["plates"] = None
+            if self.plates is not None:
+                q = np.vstack([np.c_[w[self.over_edge], Bw], np.c_[over_edge, across]])
+                h["flat"] = np.array([len(set(x)) == 4 for x in q.tolist()])
+                h["plates"] = Plates(q[h["flat"]], nw)
             h["floor"] = np.full(nw, -1e9)
             np.maximum.at(h["floor"], w, self.floor)
             h["skin"] = np.full(nw, SKIN)
@@ -1328,6 +1377,9 @@ class Drape:
         k = 1 - h["narrow"] * (1 - self.belted[1]) if self.belted else np.ones(n)
         h["bend"].set(np.r_[self.brest, 2 * H * 0.866e-3 * k][h["good"]],
                       1.0 / np.r_[self.bstiff, h["soft"] * float(np.median(self.bstiff))][h["good"]], iw)
+        if h["plates"] is not None:
+            where, rigid = self.plates
+            h["plates"].set(np.vstack([where, np.full((n, 2), 0.5)])[h["flat"]], np.r_[rigid, h["soft"] * float(np.median(rigid))][h["flat"]], iw)
         return h
 
     LIGHT = 0.3                                               # the weight cloth has at the end, once it hangs: at this step size its springs
@@ -1346,6 +1398,7 @@ class Drape:
         skin, floor, grip, firm = h["skin"], h["floor"] * 1e-3, h.get("grip"), h.get("firm")
         steps = int(seconds / dt)
         keep, dt2 = math.exp(-drag * dt), dt * dt
+        plates, gain = h.get("plates"), min(1.0, max(gravity, 0.05))      # (cloth relieved of its weight would stand off stiffer than it is)
         for s in range(steps):
             P = X.copy()
             V[:, 1] -= 9.81 * gravity * dt
@@ -1357,6 +1410,8 @@ class Drape:
             X += V * dt
             spr.solve(X, dt2)
             bend.solve(X, dt2)
+            if plates is not None:
+                plates.solve(X, dt2, gain)
             for _ in range(self.FIRM if firm else 0):
                 firm[1].solve(X, dt2)
             if sew is not None:
@@ -1434,7 +1489,7 @@ class Drape:
         t = copy.copy(self)
         t.panels = [copy.copy(p) for p in self.panels]
         if self.hung is not None:
-            t.hung = dict(self.hung, **{k: copy.copy(self.hung[k]) for k in ("spr", "bend")}, over=[copy.copy(o) for o in self.hung["over"]])
+            t.hung = dict(self.hung, **{k: copy.copy(self.hung[k]) for k in ("spr", "bend", "plates")}, over=[copy.copy(o) for o in self.hung["over"]])
             if t.hung["firm"]:
                 t.hung["firm"] = (t.hung["firm"][0], copy.copy(t.hung["firm"][1]))
         return t
@@ -1464,6 +1519,8 @@ class Drape:
         has to be draped anew."""
         if G.key != self.G.key:
             raise DrapeError("another garment")
+        if (getattr(G, "cloth", None) or {}) != (getattr(self.G, "cloth", None) or {}):
+            raise DrapeError("another cloth")
         new = {i.id: i for i in assemble3d.instances(G)}
         insts = [new.get(p.inst.id) for p in self.panels]
         if any(i is None or i.piece.name != p.inst.piece.name for i, p in zip(insts, self.panels)):

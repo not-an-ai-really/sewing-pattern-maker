@@ -325,6 +325,13 @@ def selftest():
         check(any(g["what"] == "body" for g in got) and s is not None and s["id"] == n and "sewing" in states and "hanging" in states,
               "a T-shirt is shown while it is sewn and hung, then settled (%.0f s, %d pictures)" % (t, len(states)))
         first = s["pos"] if s else None
+        n = w.show("tee", dict(design_with(0), cloth={"tee": dict(name="heavy", weight="4.5", overhang="90")}))
+        got, t = until(lambda g: g.get("id") == n and g.get("state") == "settled", 90)
+        other = next((g for g in got if g["what"] == "scene" and g["state"] == "settled"), None)
+        far = float(np.percentile(np.linalg.norm(other["pos"] - first, axis=1), 90)) if other is not None and first is not None and len(other["pos"]) == len(first) else -1.0
+        check(far > 2.0, "in another cloth it is sewn anew and hangs otherwise (a tenth of it by more than %.0f mm)" % far)
+        n = w.show("tee", design_with(0))
+        until(lambda g: g.get("id") == n and g.get("state") == "settled", 90)
         n = w.show("tee", design_with(20.0))
         got, t = until(lambda g: g.get("id") == n and g["what"] == "moved", 20)
         q = next((g for g in got if g["what"] == "moved"), None)

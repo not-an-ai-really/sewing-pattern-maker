@@ -36,6 +36,7 @@ OWNS = {
     "make": ("pattern", "machine", "_checks"),
     "design": ("design", "adjust_garment"),              # of one garment
     "outfits": ("outfits",),
+    "cloth": ("cloth",),                                  # what each garment is sewn from (cloth.py)
     "sewn": ("sewn",),                                   # of one garment: what was made of it (sewn.py)
 }
 BY_GARMENT = ("design", "sewn")
@@ -158,7 +159,7 @@ def changes(old, new, title=lambda g: g.replace("_", " "), length=lambda mm: "%.
         out.append("%s %s" % (name, length(float(b)) if a is None else "removed" if b is None else
                               "%s, was %s" % (length(float(b)), length(float(a)))))
     for k, words in (("_second", "second readings"), ("_block", "bust darts on or off"), ("figure", "your shape"), ("fit", "fit style"),
-                     ("adjust", "fit corrections"), ("pattern", "seam allowance"), ("machine", "sewing machine"), ("outfits", "outfits")):
+                     ("adjust", "fit corrections"), ("pattern", "seam allowance"), ("machine", "sewing machine"), ("outfits", "outfits"), ("cloth", "what garments are sewn from")):
         if (old.get(k) or None) != (new.get(k) or None):
             out.append(words)
     for k, words in (("design", "design of the %s"), ("adjust_garment", "finished size of the %s"), ("sewn", "how the %s was sewn")):
@@ -283,7 +284,7 @@ def import_person(path):
     return clean_name(name) or "Imported", out
 
 
-WANTS = {k: dict for k in ("_second", "figure", "fit", "adjust", "pattern", "machine", "_checks", "design", "adjust_garment", "outfits", "sewn")}
+WANTS = {k: dict for k in ("_second", "figure", "fit", "adjust", "pattern", "machine", "_checks", "design", "adjust_garment", "outfits", "sewn", "cloth")}
 WANTS.update({"_estimated": list, "_measured": list, "_block": str, "_size": str, "_note": str})
 
 
