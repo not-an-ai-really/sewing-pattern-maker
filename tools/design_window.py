@@ -28,6 +28,7 @@ import designer
 import fit
 import parts
 import people
+import pockets
 import preview
 from designer import ALT, CTRL, DARK, DASH, DEFAULT_REACH, LIGHT, MAC, PICK_PX, UIF
 
@@ -40,6 +41,9 @@ MOVES = {"line": "moves the seam", "fit": "takes in / lets out"}
 EDGE_PX, CORNER_PX = 12, 9  # px: how close to a stitching line or a corner the mouse takes hold of it
 OTHER = "Cmd" if MAC else "Ctrl"                          # held down: part of an edge, not all of it (or the other way round)
 FOLD = "This edge is the fold: it stays straight. Pull the hem, the neckline or a side seam."
+GRIPS = {"size": "Pull it for another size; Shift keeps width and depth in proportion.", "deep": "Pull it: how deep the bag behind it hangs.",
+         "turn": "Pull the knob round to turn it. It stops at level, upright and halfway; %s: anywhere." % ("Option" if MAC else "Alt")}
+SPIN = 5.0                 # degrees a notch of the wheel turns what is held
 
 
 def tint(colour, rgb, how):
@@ -65,7 +69,7 @@ class Board(Part):
         self.hold = None                                    # (piece, where it is held): moved about on the board
         self.reins = None                                   # (its piece, line, where the mouse took hold): the edge that is pulled
         self.spot = None                                    # (piece, place) pointed at on the body
-        self.corner = False                                 # a part's corner is being pulled
+        self.grip = None                                    # what is pulled of the selected pocket: a corner, its knob (designer.grips)
         self.cv = cv = self.tk.Canvas(parent, bg=self.C["board"], highlightthickness=0, cursor="crosshair", takefocus=1)
         cv.bind("<Motion>", self.on_move)
         cv.bind("<Leave>", lambda e: (w.body.point(None), w.light(None)))
@@ -168,17 +172,19 @@ class Board(Part):
 
     def _handles(self):
         cv, C, M, SX, SY = self.cv, self.C, self.M, self.SX, self.SY
-        boxes = []
+        boxes, said, chosen = [], None, M.sel is not None and M.sel < len(M.edits)
         if self.hover_mark is not None and self.drag is None:
             boxes.append(self.hover_mark[:2])
-        if M.sel is not None and M.sel < len(M.edits) and design.is_mark(M.edits[M.sel]):
+        if chosen and design.is_mark(M.edits[M.sel]):
             pc_ = M.piece(M.edits[M.sel]["piece"])
             if pc_ is not None:
                 boxes.append((pc_, M.edits[M.sel]["mark"]))
-        for pc_, name in boxes:
-            bx = M.mark_box(pc_, name)
-            if bx is not None:
-                cv.create_rectangle(SX(bx[0]) - 4, SY(bx[1]) - 4, SX(bx[2]) + 4, SY(bx[3]) + 4, outline=C["accent"], dash=(4, 3), width=2)
+        for n_, (pc_, name) in enumerate(boxes):
+            q = M.mark_frame(pc_, name, 4.0 / self.z)
+            if q is not None:
+                cv.create_line(self.flat(np.vstack([q, q[:1]]), (0.0, 0.0)), fill=C["accent"], dash=(4, 3), width=2)
+                if n_ == len(boxes) - 1 and chosen and design.is_mark(M.edits[M.sel]):      # its size in words, under it
+                    said = SX(q[:, 0].min()), SY(q[:, 1].max()) + self.S(4), self.w.tag(M.sel), "nw"
         for k, e in enumerate(M.edits):
             hp, pc = M.handle_pos(k), M.piece(e["piece"])
             if hp is None or pc is None or (k != M.sel and design.is_part(e)):      # (a part shows by itself)
@@ -195,11 +201,15 @@ class Board(Part):
                 cv.create_line(ax_, ay_, hx, hy, fill=C["accent"], dash=(3, 2))
                 cv.create_oval(ax_ - 3, ay_ - 3, ax_ + 3, ay_ + 3, outline=C["accent"])
                 cv.create_oval(hx - r, hy - r, hx + r, hy + r, fill=C["accent"], outline=C["piece"], width=2)
-            if k == M.sel:
-                cv.create_text(hx + 12, hy - 12, anchor="sw", fill=C["accent"], font=(UIF, 10, "bold"), text=self.w.words(k))
-                for q in self.w.corners(k):                # pull one to change the size
-                    x_, y_ = SX(q[0] + M.pos[pc.name][0]), SY(q[1] + M.pos[pc.name][1])
-                    cv.create_rectangle(x_ - 5, y_ - 5, x_ + 5, y_ + 5, fill=C["piece"], outline=C["accent"], width=2)
+            if k == M.sel and said is None:
+                said = hx + 12, hy - 12, self.w.words(k), "sw"
+        if chosen and M.edits[M.sel]["piece"] in M.pos:
+            self.show_grips(M.sel, M.pos[M.edits[M.sel]["piece"]])
+        if said is not None:                          # on a slip of the board's colour, and never past its edge
+            t = cv.create_text(said[0], said[1], anchor=said[3], fill=C["accent"], font=(UIF, 10, "bold"), text=said[2])
+            x0, y0, x1, y1 = cv.bbox(t)
+            cv.move(t, min(0, cv.winfo_width() - 8 - x1), min(0, cv.winfo_height() - 8 - y1))
+            cv.tag_lower(cv.create_rectangle(*cv.bbox(t), fill=C["board"], width=0), t)
         for hp in M.linked():                         # moved along: not draggable
             hx, hy = SX(hp[0]), SY(hp[1])
             cv.create_polygon(hx, hy - 6, hx + 6, hy, hx, hy + 6, hx - 6, hy, fill=C["piece"], outline=C["accent"], width=2)
@@ -209,6 +219,48 @@ class Board(Part):
         self.show_light()
         self.show_spot()
         self.show_ghost()
+
+    def show_grips(self, k, off):
+        """What the size of the selected pocket or button is pulled by, the knob that turns it, and the bag behind an opening."""
+        cv, C, M = self.cv, self.C, self.M
+        bag = M.behind(k)
+        if bag is not None:
+            cv.create_line(self.flat(bag, off), fill=C["accent"], dash=(2, 4))
+        r, s = max(5, self.S(5)), M.shape(k)
+        for g in M.grips(k, self.w.scale / self.z):
+            x, y = self.flat([g["at"]], off)
+            if g["do"] == "turn":
+                x0, y0 = self.flat([g["root"]], off)
+                cv.create_line(x0, y0, x, y, fill=C["accent"], width=2)
+                cv.create_oval(x - r - 1, y - r - 1, x + r + 1, y + r + 1, fill=C["piece"], outline=C["accent"], width=2)
+            else:                                             # (as it lies)
+                u, v = parts.axes(s if s["part"] not in designer.SMALL else {})
+                a, b = (r + 3, r - 2) if g["do"] == "deep" else (r, r)
+                cv.create_polygon([c for i, j in ((-a, -b), (a, -b), (a, b), (-a, b)) for c in np.array([x, y]) + u * i + v * j], fill=C["piece"], outline=C["accent"], width=2)
+
+    def grip_at(self, x, y):
+        """The grip of the selected pocket or button under a place of the board, or None."""
+        M, k = self.M, self.M.sel
+        off = M.pos.get(M.edits[k]["piece"]) if k is not None and k < len(M.edits) else None
+        if off is None:
+            return None
+        near = [(math.hypot(*(np.array(self.flat([g["at"]], off)) - [x, y])), i, g) for i, g in enumerate(M.grips(k, self.w.scale / self.z))]
+        best = min(near, key=lambda q: q[:2], default=None)
+        return best[2] if best is not None and best[0] <= max(PICK_PX, self.S(PICK_PX)) else None
+
+    def over_grip(self, e):
+        """The mouse is over a grip of what is selected: what it does. True when it is."""
+        g = self.grip_at(e.x, e.y)
+        if g is None:
+            return False
+        self.w.light(None)
+        self.w.body.point(None)
+        self.w.status(GRIPS[g["do"]])
+        self.w.cursor(self.cv, "exchange" if g["do"] == "turn" else "sizing")
+        if self.hover is not None or self.hover_mark is not None:
+            self.hover = self.hover_mark = None
+            self.redraw()
+        return True
 
     def show_light(self):
         """The edge or corner under the mouse, here or on the body: what a pull would take hold of."""
@@ -285,6 +337,8 @@ class Board(Part):
 
     def on_move(self, e):
         M, wx, wy = self.M, self.WX(e.x), self.WY(e.y)
+        if self.over_grip(e):
+            return
         if self.w.takes_whole(e):
             return self.over_edge(e)
         self.w.light(None)
@@ -301,11 +355,9 @@ class Board(Part):
                 txt += "     %s" % pc.ref
         else:
             self.hover = None
-        self.hover_mark = None if self.hover is not None else M.mark_at(wx, wy)
+        self.hover_mark = None if self.hover is not None else M.mark_at(wx, wy, alone=bool(e.state & CTRL))
         if self.hover_mark is not None:
-            pc, name, end = self.hover_mark
-            txt += "     %s on %s: drag to move it, off the garment to remove it%s" % (parts.named(name), pc.ref, {
-                "first": " (the first button: respaces the row)", "last": " (the last button: respaces the row)"}.get(end, ""))
+            txt += "     " + self.w.say_mark(*self.hover_mark)
         self.w.status(txt)
         self.redraw()
         self.cv.configure(cursor="crosshair")
@@ -319,20 +371,20 @@ class Board(Part):
         """The mouse moves over the board, and a pull would take a whole edge: that one lights up, here and on the body."""
         M, wx, wy = self.M, self.WX(e.x), self.WY(e.y)
         old, self.hover = (self.hover, self.hover_mark), None
-        self.hover_mark = M.mark_at(wx, wy)
-        hit = None if self.hover_mark is not None or M.pick(wx, wy, self.tol()) is not None else self.edge_at(e.x, e.y)
+        self.hover_mark, k = M.mark_at(wx, wy, alone=bool(e.state & CTRL)), M.pick(wx, wy, self.tol())
+        hit = None if self.hover_mark is not None or k is not None else self.edge_at(e.x, e.y)
         txt = "x %.0f  y %.0f mm" % (wx, wy)
-        if self.hover_mark is not None:
-            pc, name, end = self.hover_mark
-            txt = "%s on %s: drag to move it, off the garment to remove it%s" % (parts.named(name), pc.ref, {
-                "first": " (the first button: respaces the row)", "last": " (the last button: respaces the row)"}.get(end, ""))
+        if k is not None:
+            txt = self.w.say_edit(k)
+        elif self.hover_mark is not None:
+            txt = self.w.say_mark(*self.hover_mark)
         elif hit is not None:
             txt = self.w.say_hit(hit)
         elif self.piece_at(wx, wy) is not None:
             txt += "     %s: drag it to move the piece on the board" % self.piece_at(wx, wy)[0].ref
         self.w.status(txt)
         self.w.light(hit if hit is not None and hit["kind"] != "fold" else None)
-        self.cv.configure(cursor="hand2" if self.hover_mark is not None or self.w.lit is not None else "crosshair")
+        self.cv.configure(cursor="hand2" if self.hover_mark is not None or k is not None or self.w.lit is not None else "crosshair")
         if (old[0], old[1] and old[1][1:]) != (None, self.hover_mark and self.hover_mark[1:]):
             self.redraw()
         at = self.piece_at(wx, wy)
@@ -342,16 +394,16 @@ class Board(Part):
         self.cv.focus_set()
         M, wx, wy = self.M, self.WX(e.x), self.WY(e.y)
         self.w.grabbed()
-        if M.sel is not None and M.sel < len(M.edits) and design.is_part(M.edits[M.sel]):
-            off = M.pos.get(M.edits[M.sel]["piece"])
-            if off is not None and any(math.hypot(*(q + off - [wx, wy])) <= self.tol() for q in self.w.corners(M.sel)):
-                self.drag, self.corner = M.sel, True
-                return
-        k = M.pick(wx, wy, self.tol())
+        g = self.grip_at(e.x, e.y)
+        if g is not None:
+            self.drag, self.grip = M.sel, g
+            M.take_grip(M.sel, g, [wx, wy] - M.pos[M.edits[M.sel]["piece"]])
+            return
+        k, alone = M.pick(wx, wy, self.tol()), bool(e.state & CTRL)
         if k is not None and design.is_whole(M.edits[k]) and not self.w.takes_whole(e):
             k = None                                          # only a part of the edge is wanted: a point of its own
         if k is None:
-            hit = M.mark_at(wx, wy)
+            hit = M.mark_at(wx, wy, alone=alone)
             if hit is not None:
                 k = M.mark_edit(*hit)
         if k is None and self.w.takes_whole(e):
@@ -366,7 +418,7 @@ class Board(Part):
                 move = self.w.panel.pull if M.is_seam(hv[1], hv[2]) else "fit"
                 k = M.add_point(hv[1], hv[2], hv[3], self.w.panel.reach(), move=move)
         if k is None:
-            hit = M.mark_at(wx, wy, self.tol())
+            hit = M.mark_at(wx, wy, self.tol(), alone)
             if hit is not None:
                 k = M.mark_edit(*hit)
         if k is None:
@@ -419,12 +471,10 @@ class Board(Part):
         if self.drag is None:
             return
         M, k = self.M, self.drag
+        if self.grip is not None:
+            return self.w.pull_grip(k, [self.WX(e.x), self.WY(e.y)] - M.pos[M.edits[k]["piece"]], e)
         if design.is_part(M.edits[k]):
-            if self.corner:
-                self.w.resize(k, [self.WX(e.x), self.WY(e.y)] - M.pos[M.edits[k]["piece"]])
-            else:
-                self.w.carry(k, self.w.spot_under(self.cv, e.x, e.y), free=bool(e.state & ALT))
-            return
+            return self.w.carry(k, self.w.spot_under(self.cv, e.x, e.y), free=bool(e.state & ALT))
         M.drag_to(k, self.WX(e.x), self.WY(e.y), snap=0 if (e.state & ALT) else 1.0)
         if not self.w.leaving(k, self.w.spot_under(self.cv, e.x, e.y)):
             self.w.status(self.w.words(k))
@@ -432,13 +482,16 @@ class Board(Part):
 
     def on_release(self, e):
         self.w.now()
-        k, self.drag, self.pan, self.corner, self.hold, self.reins = self.drag, None, None, False, None, None
+        k, self.drag, self.pan, self.grip, self.hold, self.reins = self.drag, None, None, None, None, None
         self.cv.configure(cursor="crosshair")
         if not self.w.let_go(k):
             self.w.settle(k)
 
     def on_wheel(self, e):
-        f = 1.15 if (getattr(e, "delta", 0) > 0 or getattr(e, "num", 0) == 4) else 1 / 1.15
+        up = getattr(e, "delta", 0) > 0 or getattr(e, "num", 0) == 4
+        if self.w.spin(up, e):
+            return
+        f = 1.15 if up else 1 / 1.15
         z = max(0.05, min(8.0, self.z * f))
         wx, wy = self.WX(e.x), self.WY(e.y)
         self.z, self.px, self.py = z, e.x - wx * z, e.y - wy * z
@@ -457,7 +510,7 @@ class Body(Part):
         self.pane = p = pane3d.Pane(parent, self.C, self.S, UIF, dark=w.dark)
         self.frame = p.frame
         self.worker, self.trim, self.trim_of, self.asked, self.grab, self.spot, self.failed = None, None, None, None, None, None, None
-        p.on_press, p.on_drag, p.on_release, p.on_hover, p.on_double = self.press, self.dragged, self.release, self.hover, self.double
+        p.on_press, p.on_drag, p.on_release, p.on_hover, p.on_double, p.on_wheel = self.press, self.dragged, self.release, self.hover, self.double, w.spin
         w.edit_keys(p.cv)
         old = p.set_mode
         p.set_mode = lambda m: (old(m), self.repaint())
@@ -561,10 +614,14 @@ class Body(Part):
         if c is None or c.key != M.key or self.trim is None:
             self.pane.paint([])
             return
-        chosen = None
+        chosen, bag = set(), []
         if M.sel is not None and M.sel < len(M.edits) and design.is_mark(M.edits[M.sel]):
-            chosen = (M.edits[M.sel]["piece"], M.edits[M.sel]["mark"])
-        items = self.trim.items(c, self.pane.colour_of, fills=self.pane.mode == "fabric", chosen=chosen)
+            e = M.edits[M.sel]
+            chosen = {(e["piece"], e["mark"])} | {(p, f) for (p, f), of in M.G.flap_of.items() if (p, of) == (e["piece"], e["mark"])}
+            q = M.behind(M.sel)
+            if q is not None:
+                bag = self.line_on(c, e["piece"], q, self.accent(), 1.5, worn=self._worn(M.sel))
+        items = self.trim.items(c, self.pane.colour_of, fills=self.pane.mode == "fabric", chosen=chosen) + bag
         items += self.seam_now(c) + self.lit_now(c) + self.ghost_now(c)
         self.pane.paint(items)
         self.handles()
@@ -598,10 +655,18 @@ class Body(Part):
         worn = p["worn"] if not p["whole"] else "left" if c._side_of(panel, [hit["flat"]]) > 0 else "right"
         return name, np.array(q, float), worn
 
-    def line_on(self, c, name, q, colour, wide=4.0, lift=3.0):
+    def accent(self):
+        return tuple(int(self.C["accent"][k:k + 2], 16) / 255.0 for k in (1, 3, 5))
+
+    def _worn(self, k):
+        """The one side of the body that part k is on, or None for both."""
+        e = self.M.edits[k]
+        return e["side"] if design.is_part(e) and e["side"] != "both" and not parts.centred(self.M.piece(e["piece"]), e) else None
+
+    def line_on(self, c, name, q, colour, wide=4.0, lift=3.0, worn=None):
         """A line of a piece, painted on the cloth."""
         out = []
-        for k, h in c.from_draft(name, self.pane3d.dense(q, 12.0)):
+        for k, h in c.from_draft(name, self.pane3d.dense(q, 12.0), worn):
             P, N = c.on_body(k, h)
             out.append(self.pane3d.ribbon(P, N, wide, lift) + (colour,))
         return out
@@ -611,8 +676,7 @@ class Body(Part):
         h = self.w.lit
         if h is None or self.grab is not None or self.w.board.drag is not None or self.M.piece(h["piece"]) is None:
             return []
-        rgb = tuple(int(self.C["accent"][k:k + 2], 16) / 255.0 for k in (1, 3, 5))
-        return [t for q in h["lines"] for t in self.line_on(c, h["piece"], q, rgb, 7.0)]
+        return [t for q in h["lines"] for t in self.line_on(c, h["piece"], q, self.accent(), 7.0)]
 
     def seam_now(self, c):
         """While a seam is pulled, where it runs now: at once, before the cloth has settled."""
@@ -653,9 +717,12 @@ class Body(Part):
             hp = M.handle_pos(k) if k == M.sel or not design.is_part(e) else None
             if hp is not None:
                 put(e["piece"], hp - M.pos[e["piece"]], kind="mark" if design.is_mark(e) else "point", chosen=k == M.sel, edit=k,
-                    text=self.w.words(k) if k == M.sel else None)
-                for q in self.w.corners(k) if k == M.sel else ():
-                    put(e["piece"], q, kind="mark", edit=k, corner=True)
+                    text=self.w.words(k) if k == M.sel and not design.is_mark(e) else None)
+                box = M.mark_frame(M.piece(e["piece"]), e["mark"]) if k == M.sel and design.is_mark(e) else None
+                if box is not None:                           # (its size in words, under it)
+                    low = box - M.pos[e["piece"]]
+                    put(e["piece"], (low[2] + low[3]) / 2, kind="text", text=self.w.tag(k))
+        self.put_grips(c, out)
         for e in M.G.design_linked:
             pc, i = M._index(e)
             if pc is not None and i is not None:
@@ -663,6 +730,47 @@ class Body(Part):
         if self.spot is not None:
             put(self.spot[0], self.spot[1], kind="point")
         self.pane.handles = out
+
+    def put_grips(self, c, out):
+        """The grips of what is selected, on every copy of its piece: on the cloth, and the knob that turns it a little above it."""
+        M, k, cam = self.M, self.M.sel, self.pane.cam
+        s = M.shape(k) if k is not None and k < len(M.edits) else None
+        if s is None:
+            return
+        size, worn = (max(1, self.pane.cv.winfo_width()), max(1, self.pane.cv.winfo_height())), self._worn(k)
+        for i, (panel, h) in enumerate(c.from_draft(s["piece"], [s["at"]], worn)):
+            px = self.w.scale * self.pane.mm(float(cam.project(c.on_body(panel, h)[0], *size)[1][0]))
+            there = lambda *q: c.on_body(panel, c.from_draft(s["piece"], q, worn)[i][1])
+            for g in M.grips(k, px):
+                own = dict(edit=k, grip=g, copy=i, worn=worn)
+                if g["do"] != "turn":
+                    P, N = there(g["at"])
+                    out.append(dict(own, kind="grip", at=P[0] + N[0] * 2.0))
+                    continue
+                far = math.hypot(*(g["at"] - g["root"]))      # straight on from the pocket's upper edge, on the cloth or beside it
+                P, N = there(g["root"], g["root"] + (g["at"] - g["root"]) * 12.0 / far)
+                up = (P[1] - P[0]) / max(float(np.linalg.norm(P[1] - P[0])), 1e-9)
+                out.append(dict(own, kind="knob", at=P[0] + up * far + N[0] * 8.0, stem=P[0] + N[0] * 2.0))
+
+    def take_grip(self, h, e):
+        """A grip on the body is taken hold of. The mouse's place on the flat piece is reckoned from the grip, for the knob from
+        the middle of what it turns."""
+        M, c, g, k = self.M, self.pane.cloth, h["grip"], h["edit"]
+        s = M.shape(k)
+        base = g["at"] if g["do"] != "turn" else parts.put(s, s["at"], parts.middle(s))[0]
+        panel, q = c.from_draft(s["piece"], [base], h["worn"])[h["copy"]]
+        X = c.on_body(panel, q)[0][0]
+        x, y = self.pane.cam.project(X, self.pane.cv.winfo_width(), self.pane.cv.winfo_height())[0][0]
+        p = c.panels[panel]
+        self.grab = dict(fresh=False, k=k, piece=s["piece"], panel=panel, flat=q[0], at=X, x=x, y=y, base=base, grip=g, mark=True, edge=None,
+                         side=p["worn"] if not p["whole"] else "left" if c._side_of(panel, q) > 0 else "right")
+        M.take_grip(k, g, self.grip_place(e))
+
+    def grip_place(self, e):
+        """Where the mouse is on the flat piece whose grip is held: under it, or past the cloth straight on."""
+        g = self.grab
+        at = self.w.spot_under(self.pane.cv, e.x, e.y) if g["grip"]["do"] != "turn" else None
+        return at[1] if at is not None and at[0] == g["piece"] and at[2] == g["side"] else g["base"] + self.pull(e)[0]
 
     def point(self, spot):
         """The place under the mouse on the board (piece, place on it), shown on the body."""
@@ -695,6 +803,12 @@ class Body(Part):
         M, c = self.M, self.pane.cloth
         if c is None or c.key != M.key:
             return
+        h = self.handle_at(e.x, e.y)
+        if h is not None and h.get("grip"):
+            self.w.light(None)
+            self.w.board.point(None)
+            self.w.status(GRIPS[h["grip"]["do"]])
+            return self.w.cursor(self.pane.cv, "exchange" if h["grip"]["do"] == "turn" else "sizing")
         hit = self.near(e.x, e.y, hit)
         if hit is None:
             self.w.board.point(None)
@@ -708,15 +822,17 @@ class Body(Part):
         txt, cur, lit = "%s, on the body" % pc.ref, "", None
         whole = self.w.takes_whole(e)
         s = None if whole else M.seam_at(name, q[0], q[1], self.S(PICK_PX) * hit["mm"])
-        mark = M.mark_at(*(q + M.pos[name]))
-        if whole and mark is None and self.handle_at(e.x, e.y) is None:
+        mark = M.mark_at(*(q + M.pos[name]), alone=bool(e.state & CTRL))
+        if whole and mark is None and h is None:
             lit = self.edge_at(name, q, hit)
         if lit is not None:
             txt, cur = self.w.say_hit(lit, True), "" if lit["kind"] == "fold" else "hand2"
             lit = None if lit["kind"] == "fold" else lit
         self.w.light(lit)
-        if mark is not None and mark[0] is pc:
-            txt, cur = "%s on %s: drag to move it, off the garment to remove it" % (parts.named(mark[1]), pc.ref), "hand2"
+        if h is not None:
+            txt, cur = self.w.say_edit(h["edit"]), "hand2"
+        elif mark is not None and mark[0] is pc:
+            txt, cur = self.w.say_mark(*mark), "hand2"
         elif s is not None:
             en = pc.edges[s[0]]
             txt = "%s — %s: %s" % (pc.ref, en or "edge", "pull it along the cloth to move the seam, away from the body to let out"
@@ -731,21 +847,28 @@ class Body(Part):
         return self.M.edge_under(name, q[0], q[1], EDGE_PX * px * hit["mm"], CORNER_PX * px * hit["mm"])
 
     def handle_at(self, x, y):
+        """The handle (handles()) under a place of the view, or None."""
         best = None
         for h in self.pane.handles:
             if h.get("edit") is None:
                 continue
             xy, z = self.pane.cam.project(h["at"], self.pane.cv.winfo_width(), self.pane.cv.winfo_height())
             d = math.hypot(xy[0, 0] - x, xy[0, 1] - y)
-            if d <= self.S(PICK_PX) and self.pane.seen(xy[0, 0], xy[0, 1], z[0]) and (best is None or d < best[0]):
-                best = (d, h["edit"], h["at"], h.get("corner", False))
-        return best
+            slack = self.pane3d.KNOB_OFF if h["kind"] == "knob" else 14.0
+            if d <= self.S(PICK_PX) and self.pane.seen(xy[0, 0], xy[0, 1], z[0], slack) and (best is None or d < best[0]):
+                best = (d, h)
+        return None if best is None else best[1]
 
     def press(self, hit, e):
         """True when something was grabbed; else the drag turns the body."""
         M, c = self.M, self.pane.cloth
         if c is None or c.key != M.key:
             return False
+        h = self.handle_at(e.x, e.y)
+        if h is not None and h.get("grip"):                   # (the knob may stand beside the cloth)
+            self.w.grabbed()
+            self.take_grip(h, e)
+            return True
         hit = self.near(e.x, e.y, hit)
         if hit is None:
             return False
@@ -755,14 +878,10 @@ class Body(Part):
             return False
         off, k, edge, seam = M.pos[name], None, None, False
         self.w.grabbed()
-        h = self.handle_at(e.x, e.y)
-        if h is not None and h[3]:
-            self.grab = dict(fresh=False, k=h[1], piece=None, edge=None, mark=True, corner=True)
-            return True
-        if h is not None and M.edits[h[1]]["piece"] == name:
-            k = h[1]
+        if h is not None and M.edits[h["edit"]]["piece"] == name:
+            k = h["edit"]
         if k is None:
-            mark = M.mark_at(*(q + off))
+            mark = M.mark_at(*(q + off), alone=bool(e.state & CTRL))
             if mark is not None and mark[0] is pc:
                 k = M.mark_edit(*mark)
         s = None
@@ -820,13 +939,10 @@ class Body(Part):
         g, M = self.grab, self.M
         if g is None:
             return
+        if g.get("grip"):
+            return self.w.pull_grip(g["k"], self.grip_place(e), e)
         if design.is_part(M.edits[g["k"]]):
-            at = self.w.spot_under(self.pane.cv, e.x, e.y)
-            if not g.get("corner"):
-                self.w.carry(g["k"], at, free=bool(e.state & ALT))
-            elif at is not None and at[0] == M.edits[g["k"]]["piece"]:
-                self.w.resize(g["k"], at[1])
-            return
+            return self.w.carry(g["k"], self.w.spot_under(self.pane.cv, e.x, e.y), free=bool(e.state & ALT))
         d, out = self.pull(e)
         if not g["mark"]:
             n = M.outward(g["k"])
@@ -862,13 +978,23 @@ class Body(Part):
                 M.start_drag(k, *g["from_"])
         M.edits[k]["move"] = way
 
+    def hold_again(self, e):
+        """What is held was turned under the mouse: the drag goes on from here."""
+        g, hit = self.grab, self.near(e.x, e.y, self.pane.at(e.x, e.y))
+        if hit is None:
+            return
+        hp = np.array(self.M.handle_pos(g["k"]), float)
+        g.update(panel=hit["panel"], flat=np.array(hit["flat"]), at=self.pane.cloth.on_body(hit["panel"], [hit["flat"]])[0][0], x=e.x, y=e.y, from_=hp)
+        self.M.start_drag(g["k"], *hp)
+        self.w.take_part(g["k"], self.place(hit)[1])
+
     def release(self, e):
         self.w.now()
         g, self.grab = self.grab, None
         if g is not None and g["mark"] and self.w.let_go(g["k"]):
             return
-        if g is not None and g["fresh"] and not design.is_whole(self.M.edits[g["k"]]):
-            self.M.drop_if_still(g["k"])                      # a seam that was only touched (a whole edge stays chosen: for a number)
+        if g is not None and g["fresh"] and not design.is_whole(self.M.edits[g["k"]]) and not g["mark"]:
+            self.M.drop_if_still(g["k"])                      # a seam that was only touched (a whole edge or a pocket stays chosen: for a number)
         self.w.settle(g["k"] if g is not None else None)
 
     def double(self, hit, e):
@@ -1020,13 +1146,20 @@ class Panel(Part):
         side.pack_propagate(False)
         pad = dict(padx=S(16))
         self.pull = "line"                                  # what a pull on a seam does, on the board
-        # bottom of the panel first, so it keeps its room when the window is short
-        self.L(side, "Pull an edge, on the flat pieces or on the body: all of it moves, and what is sewn to it goes along. %s: only a part of it. "
-               "Pull a corner to swing both its edges. Drag a pocket or button from the strip onto the garment, and off it to remove it. "
-               "Wheel: zoom. Right-drag: pan. Drag beside the garment: turn. F: fit. Del: take back." % OTHER, colour=C["sub"],
-               wraplength=S(295)).pack(side="bottom", fill="x", pady=(0, S(10)), **pad)
+        # bottom of the panel first, so it keeps its room when the window is short; the rest scrolls then
+        self.L(side, "Point at a seam, a pocket or a button, flat or on the body: the line below the boards says what a pull does there. "
+               "Wheel: zoom. Right-drag: pan. F: fit.", colour=C["sub"], wraplength=S(295)).pack(side="bottom", fill="x", pady=(0, S(10)), **pad)
         foot = tk.Frame(side, bg=C["card"])
         foot.pack(side="bottom", fill="x", pady=S(10), **pad)
+        self.sheet, self.outer = tk.Canvas(side, bg=C["card"], highlightthickness=0), side
+        self.sbar = ttk.Scrollbar(side, orient="vertical", command=self.sheet.yview)
+        self.sheet.configure(yscrollcommand=self.sbar.set)
+        self.sheet.pack(side="left", fill="both", expand=True)
+        side = self.inner = tk.Frame(self.sheet, bg=C["card"])
+        self.sheet.create_window(0, 0, anchor="nw", window=side, tags="in")
+        side.bind("<Configure>", self.stretch)
+        self.sheet.bind("<Configure>", self.stretch)
+        w.win.bind("<MouseWheel>", self.on_wheel)
         self.L(side, "Garment", True).pack(fill="x", pady=(S(10), S(2)), **pad)
         self.gbox = ttk.Combobox(side, values=[t for _, t in w.garments], state="readonly", font=FS)
         self.gbox.set(w.titles[M.key])
@@ -1091,9 +1224,12 @@ class Panel(Part):
         self.cflap = ttk.Checkbutton(self.partf, text="With a flap", variable=self.vflap, style="Design.TCheckbutton", command=self.part_typed)
         self.vbutton = tk.BooleanVar()
         self.cbutton = ttk.Checkbutton(self.partf, text="The flap closes with a button", variable=self.vbutton, style="Design.TCheckbutton", command=self.part_typed)
-        self.vup = tk.BooleanVar()
-        self.cup = ttk.Checkbutton(self.partf, text="Upright, not level", variable=self.vup, style="Design.TCheckbutton", command=self.part_typed)
-        for w_ in (self.ew, self.eh):
+        self.trow, self.vturn = tk.Frame(self.partf, bg=C["card"]), tk.StringVar()
+        self.L(self.trow, "turned").pack(side="left")
+        self.eturn = ttk.Entry(self.trow, textvariable=self.vturn, width=5, justify="right", font=FS)
+        self.eturn.pack(side="left", padx=(S(4), S(4)))
+        self.L(self.trow, "\u00b0  (0 level, 90 upright)", colour=C["sub"]).pack(side="left")
+        for w_ in (self.ew, self.eh, self.eturn):
             w_.bind("<Return>", self.part_typed)
             w_.bind("<FocusOut>", self.part_typed)
         self.bside.bind("<<ComboboxSelected>>", self.part_typed)
@@ -1128,6 +1264,28 @@ class Panel(Part):
         self.rscale.bind("<ButtonRelease-1>", lambda e: w.update(), add="+")
         self.gbox.bind("<<ComboboxSelected>>", self.on_garment)
         self.opt_vars = {}
+
+    def stretch(self, *_):
+        """As high as the panel, or higher and then with a scroll bar."""
+        need, room = self.inner.winfo_reqheight(), self.sheet.winfo_height()
+        self.sheet.itemconfigure("in", width=self.sheet.winfo_width(), height=max(need, room))
+        self.sheet.configure(scrollregion=(0, 0, 1, max(need, room)))
+        if (need > room + 1) != bool(self.sbar.winfo_manager()) and room > 1:
+            self.sbar.pack(side="right", fill="y", before=self.sheet) if need > room + 1 else self.sbar.pack_forget()
+
+    def on_wheel(self, e):
+        """The wheel anywhere over the panel moves it, but not over what uses the wheel itself."""
+        over = self.w.win.winfo_containing(e.x_root, e.y_root)
+        if self.sbar.winfo_manager() and over is not None and str(over).startswith(str(self.outer)) and over.winfo_class() not in ("Text", "TCombobox", "TSpinbox"):
+            self.sheet.yview_scroll(-1 if e.delta > 0 else 1, "units")
+
+    def see(self, wdg):
+        """Scroll so far that a row of the panel is in sight."""
+        self.inner.update_idletasks()
+        need, room, y, h = self.inner.winfo_height(), self.sheet.winfo_height(), wdg.winfo_y(), wdg.winfo_height()
+        top = self.sheet.canvasy(0)
+        if wdg.winfo_manager() and need > room > 1 and not (top <= y and y + h <= top + room):
+            self.sheet.yview_moveto(max(0.0, (y + h + self.S(8) - room if y + h > top + room else y - self.S(30)) / need))
 
     def L(self, master, text, bold=False, colour=None, **kw):
         return self.tk.Label(master, text=text, bg=self.C["card"], fg=colour or self.C["text"], anchor="w", justify="left",
@@ -1277,24 +1435,24 @@ class Panel(Part):
         self.w.settle(M.sel)
 
     def part_typed(self, *_):
-        """The size, side or flap of the selected part."""
+        """The size, turn, side or flap of the selected pocket, button or zip: one that was put on, or the garment's own."""
         M, k = self.M, self.M.sel
-        if k is None or k >= len(M.edits) or not design.is_part(M.edits[k]):
+        s = M.shape(k) if k is not None and k < len(M.edits) else None
+        if s is None:
             return
-        e = M.edits[k]
-        kw = dict(side=next((s for s, t in SIDE_WORDS.items() if t == self.vside.get()), e["side"]))
-        if e["part"] == "patch":
-            kw["flap"] = bool(self.vflap.get())
-            kw["button"] = bool(self.vbutton.get()) and kw["flap"]
-        if e["part"] == "hole":
-            kw["up"] = bool(self.vup.get())
-        for key, v in (("w", self.vw), ("h", self.vh)):
+        kw = {}
+        if design.is_part(M.edits[k]):
+            kw["side"] = next((w_ for w_, t in SIDE_WORDS.items() if t == self.vside.get()), s["side"])
+            if s["part"] == "patch":
+                kw["flap"] = bool(self.vflap.get())
+                kw["button"] = bool(self.vbutton.get()) and kw["flap"]
+        for key, v, least in (("w", self.vw, 0.05), ("h", self.vh, 0.05), ("rot", self.vturn, 0.05)):
             try:
-                if key in e and abs(float(v.get().replace(",", ".")) - e[key]) >= 0.5:
+                if (key in s or key == "rot" and M.turns(k)) and abs(float(v.get().replace(",", ".")) - float("%g" % round(s.get(key, 0.0), 1))) >= least:
                     kw[key] = float(v.get().replace(",", "."))
             except ValueError:
                 pass
-        why = M.set_part(k, **kw)
+        why = M.set_part(k, **kw) if kw else None
         self.w.update()
         if why:
             self.w.status("Not changed: %s." % why, warn=True)
@@ -1310,30 +1468,30 @@ class Panel(Part):
         on = k is not None and k < len(M.edits)
         mk = on and design.is_mark(M.edits[k])
         pt = on and design.is_part(M.edits[k])
+        s = M.shape(k) if on else None                        # (a pocket or a button, put on or the garment's own)
         wh = on and design.is_whole(M.edits[k])
         far = M.across(k) if wh else None                     # (an edge that moves straight has one number, not two)
-        for row, there in ((self.rrow, not pt and not wh and (on or not M.whole)), (self.partf, pt)):
+        for row, there in ((self.rrow, not mk and not wh and (on or not M.whole)), (self.partf, s is not None)):
             if bool(row.winfo_manager()) != bool(there):
                 row.pack(fill="x", pady=(self.S(4), 0), padx=self.S(16), before=self.brow) if there else row.pack_forget()
-        self.b_remove.configure(text="Remove" if pt else "Put it back" if wh else "Remove point")
+        self.b_remove.configure(text="Remove" if pt else "Put it back" if wh or mk else "Remove point")
         self.lx.configure(text="out by" if far is not None else "move  x")
         for wdg in (self.ly, self.edy):
             if bool(wdg.winfo_manager()) == (far is not None):
                 wdg.pack_forget() if far is not None else wdg.pack(side="left", padx=(self.S(4), self.S(4)) if wdg is self.edy else 0, before=self.lmm)
-        if pt:
-            e = M.edits[k]
+        if s is not None:
             for v, key in ((self.vw, "w"), (self.vh, "h")):
-                v.set("%.0f" % e[key] if key in e else "")
-            self.eh.state(["!disabled"] if "h" in e else ["disabled"])
-            self.vside.set(SIDE_WORDS[e["side"]])
-            self.vflap.set(bool(e.get("flap")))
-            self.vbutton.set(bool(e.get("button")))
-            self.cflap.pack(fill="x", pady=(self.S(4), 0)) if e["part"] == "patch" else self.cflap.pack_forget()
-            self.cbutton.pack(fill="x", pady=(self.S(2), 0)) if e.get("flap") else self.cbutton.pack_forget()
-            self.vup.set(bool(e.get("up")))
-            self.cup.pack(fill="x", pady=(self.S(4), 0)) if e["part"] == "hole" else self.cup.pack_forget()
+                v.set("%g" % round(s[key], 1) if key in s else "")
+            self.eh.state(["!disabled"] if "h" in s else ["disabled"])
+            self.vside.set(SIDE_WORDS[s["side"]])
+            self.vturn.set("%g" % (round(s.get("rot", 0.0), 1) + 0.0))
+            self.vflap.set(bool(s.get("flap")))
+            self.vbutton.set(bool(s.get("button")))
+            for wdg, there, y in ((self.bside, pt, None), (self.trow, M.turns(k), 4), (self.cflap, pt and s["part"] == "patch", 4), (self.cbutton, pt and s.get("flap"), 2)):
+                if bool(wdg.winfo_manager()) != bool(there):
+                    wdg.pack_forget() if not there else wdg.pack(side="left") if y is None else wdg.pack(fill="x", pady=(self.S(y), 0))
         for wdg in (self.edx, self.edy, self.rscale, self.b_remove):
-            wdg.state(["!disabled"] if on and not (mk and wdg is self.rscale) else ["disabled"])
+            wdg.state(["!disabled"] if on and not (mk and wdg is self.rscale) and not (wdg in (self.edx, self.edy) and M.stays(k)) else ["disabled"])
         if on:
             e = M.edits[k]
             pc = M.piece(e["piece"])
@@ -1364,6 +1522,9 @@ class Panel(Part):
             self.vdx.set("")
             self.vdy.set("")
             self.rlab.configure(text="%.0f mm" % self.vr.get())
+        if on and k != getattr(self, "_seen", None):           # (another one was selected: its numbers are in sight)
+            self.see(self.brow)
+        self._seen = k if on else None
         self.b_reset.state(["!disabled"] if any(not design.is_part(e) for e in M.edits) else ["disabled"])
         self.b_undo.state(["!disabled"] if M.undo else ["disabled"])
         self.b_save.state(["!disabled"] if M.dirty else ["disabled"])
@@ -1633,6 +1794,8 @@ class DesignWindow:
         for key_, (dx, dy) in (("Left", (-1, 0)), ("Right", (1, 0)), ("Up", (0, -1)), ("Down", (0, 1))):
             cv.bind("<%s>" % key_, lambda e, dx=dx, dy=dy: self.nudge(dx, dy))
             cv.bind("<Shift-%s>" % key_, lambda e, dx=dx, dy=dy: self.nudge(5 * dx, 5 * dy))
+        cv.bind("<bracketleft>", lambda e: self.turn(-SPIN))
+        cv.bind("<bracketright>", lambda e: self.turn(SPIN))
 
     def status(self, text, warn=False):
         self.bar.configure(text=text, fg=self.C["warn"] if warn else self.C["sub"])
@@ -1645,7 +1808,10 @@ class DesignWindow:
         if design.is_part(e):
             return "%s, %s%s" % (parts.title(e), parts.size_words(e), "" if e["side"] == "both" or e.get("edge") == "cb" else ", %s side" % e["side"])
         if design.is_mark(e):
-            return "%s %+.0f, %+.0f mm" % (e["mark"].lower(), d[0], d[1])
+            o, went = M.own(k), "%+.0f, %+.0f mm" % (d[0], d[1])
+            if o is None or e.get("end"):
+                return "%s %s" % ({"first": "first button", "last": "last button"}.get(e.get("end"), parts.named(e["mark"])), went)
+            return "%s, %s%s" % (parts.named(e["mark"]), pockets.size_words(M.shape(k)), ", moved " + went if far >= 0.05 else "")
         if design.is_whole(e):
             return M.say_whole(k)
         pc, i = M._index(e)
@@ -1661,6 +1827,14 @@ class DesignWindow:
             onto = pc.name if out < 0 else M.partner(k)
             return "%s seam moved %.0f mm%s" % (edge, far, " onto the %s" % onto.lower() if far >= 0.5 and onto else "")
         return "%s %s %.0f mm" % (edge, "let out" if out >= 0 else "taken in", far)
+
+    def tag(self, k):
+        """A pocket or a button in the fewest words, for the pictures: its size and turn, or while it is moved how far it went."""
+        M, e, b, g = self.M, self.M.edits[k], self.board, self.body.grab
+        s, held = M.shape(k), (b.drag == k and b.grip is None) or (g is not None and g["k"] == k and not g.get("grip"))
+        if s is None or e.get("end") or (held and not design.is_part(e) and math.hypot(*e["d"]) >= 0.05):
+            return "%+.0f, %+.0f mm" % tuple(e["d"])
+        return parts.size_words(e) if design.is_part(e) else pockets.size_words(s)
 
     # ---- whole edges
     def takes_whole(self, e):
@@ -1723,18 +1897,28 @@ class DesignWindow:
     def spot_under(self, cv, x, y):
         return self.spot_on(cv.winfo_rootx() + x, cv.winfo_rooty() + y)
 
-    def corners(self, k):
-        """Where a part's size is pulled: the lower corners of a pocket, the ends of an opening."""
-        e = self.M.edits[k]
-        pc = self.M.piece(e["piece"])
-        at = parts.shown(pc, e["mark"]) if design.is_part(e) and pc is not None and not parts.small(e) else None
-        if at is None:
-            return []
-        if e["part"] == "seam":                              # the zip's lower end
-            g = next(g for g in pc.part_marks if g["name"] == e["mark"])
-            return [np.asarray(pc.lines[g["lines"][0]][0][-1], float)]
-        y = {"patch": e["h"], "welt": parts.MOUTH / 2, "zip": parts.WINDOW / 2}[e["part"]] if "h" in e else 0
-        return [at + [s * e["w"] / 2, y] for s in ((1,) if parts.centred(pc, e) else (-1, 1))]
+    def say_mark(self, pc, name, end=None):
+        """What the mouse is over, and what can be done with it."""
+        o = self.M.G.own.get((pc.name, name))
+        if o is not None and o.kind == "front":
+            return "%s on %s, in the hem: click it and pull a corner for another size, or drag it off the garment to remove it." % (parts.named(name), pc.ref)
+        how = {"first": " The first button: it respaces the row.", "last": " The last button: it respaces the row."}.get(end, "")
+        flap = " (%s: only the line)" % OTHER if any((p, of) == (pc.name, name) for (p, _), of in self.M.G.flap_of.items()) else ""
+        return "%s on %s: drag to move it%s, off the garment to remove it. Click it for its size and its turn.%s" % (parts.named(name), pc.ref, flap, how)
+
+    def say_edit(self, k):
+        """The mouse is over the handle of something that was changed already."""
+        M, e = self.M, self.M.edits[k]
+        if design.is_mark(e) and M.piece(e["piece"]) is not None:
+            return self.say_mark(M.piece(e["piece"]), e["mark"], e.get("end"))
+        return "%s. Pull it on; Del puts it back." % self.words(k)
+
+    def cursor(self, cv, name):
+        """A pointer that not every system has."""
+        try:
+            cv.configure(cursor=name)
+        except self.tk.TclError:
+            cv.configure(cursor="hand2")
 
     def grabbed(self):
         """Before a drag: what the undo list ends with, to see whether the drag is on it."""
@@ -1758,15 +1942,37 @@ class DesignWindow:
         self.update()
         self.status(self.words(k) if why is None else "Not there: %s." % why, warn=why is not None)
 
-    def resize(self, k, q):
-        e = self.M.edits[k]
-        at = parts.shown(self.M.piece(e["piece"]), e["mark"])
-        kw = dict(w=max(1.0, float(q[1] - at[1])) if e["part"] == "seam" else round(2 * abs(q[0] - at[0])))
-        if e["part"] == "patch":
-            kw["h"] = round(q[1] - at[1])
-        why = self.M.set_part(k, undoable=not self._on_list(), **kw)
+    def pull_grip(self, k, q, e):
+        """A corner or the knob of what is selected is pulled to place q of its piece."""
+        why = self.M.pull_grip(k, q, free=bool(e.state & ALT), even=bool(e.state & SHIFT), undoable=not self._on_list())
         self.update()
-        self.status(self.words(k) if why is None else "No larger: %s." % why, warn=why is not None)
+        self.status(self.words(k) if why is None else "%s: no further, %s." % (self.words(k), why), warn=why is not None)
+
+    def spin(self, up, e):
+        """The wheel, while a pocket or a button is held: it turns, with Shift it grows or shrinks. True when something is held."""
+        M, b, g = self.M, self.board, self.body.grab
+        k = b.drag if b.drag is not None else g["k"] if g is not None else None
+        s = M.shape(k) if k is not None and k < len(M.edits) else None
+        if s is None or b.grip is not None or (g or {}).get("grip"):
+            return k is not None
+        self.now()
+        if e.state & SHIFT:
+            f = 1.05 if up else 1 / 1.05
+            kw = {x: float(round(s[x] * f + (0.5 if up else -0.5))) for x in ("w", "h") if s.get(x)}
+        elif M.turns(k):
+            kw = dict(rot=SPIN * (round(s.get("rot", 0.0) / SPIN) + (1 if up else -1)))
+        else:
+            return True
+        why = M.set_part(k, undoable=not self._on_list(), **kw)
+        if g is not None:
+            self.body.hold_again(e)
+        else:
+            M.start_drag(k, b.WX(e.x), b.WY(e.y))
+            self.take_part(k, [b.WX(e.x), b.WY(e.y)] - M.pos[M.edits[k]["piece"]])
+        M._pushed = self._on_list()
+        self.update()
+        self.status(self.words(k) if why is None else "Not here: %s." % why, warn=why is not None)
+        return True
 
     def leaving(self, k, at):
         """True (and it says so) when a pocket the garment comes with, or a button of its row, is held off the
@@ -1852,7 +2058,7 @@ class DesignWindow:
     def nudge(self, dx, dy):
         k, M = self.M.sel, self.M
         if k is not None:
-            d, n = np.array(M.edits[k]["d"], float), M.across(k)
+            d, n = M.moved(k), M.across(k)
             if n is not None:                                 # an edge moves across itself: by the arrow that points that way
                 if abs(n[0] if dx else n[1]) > 0.35:
                     far = float(d @ n)
@@ -1860,6 +2066,14 @@ class DesignWindow:
             else:
                 M.set_d(k, d[0] + dx, d[1] + dy)
             self.update()
+
+    def turn(self, by):
+        """With the keyboard: the selected pocket or button turned by so many degrees."""
+        M, k = self.M, self.M.sel
+        if k is not None and k < len(M.edits) and M.turns(k):
+            why = M.set_part(k, rot=round(M.shape(k).get("rot", 0.0)) + by)
+            self.update()
+            self.status(self.words(k) if why is None else "Not here: %s." % why, warn=why is not None)
 
     def remove(self, *_):
         if self.M.sel is not None:

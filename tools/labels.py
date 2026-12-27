@@ -511,7 +511,7 @@ def _faults(job):
     host = next((p.name for p in M.G.pieces if parts.host_of(M.G, p.name)), None)
     if host:
         S = np.asarray(M.piece(host).seam, float)
-        for kind, dx, kw in (("hole", 0.0, {"up": True}), ("button", 45.0, {}), ("hole", -45.0, {})):
+        for kind, dx, kw in (("hole", 0.0, {"rot": 90}), ("button", 45.0, {}), ("hole", -45.0, {})):
             M.add_part(M.new_part(kind, **kw), host, (S.min(axis=0) + S.max(axis=0)) / 2 + [dx, 0.0])
         if not M.edits:
             bad.append("%s: no buttonhole fits on the %s" % (key, host))

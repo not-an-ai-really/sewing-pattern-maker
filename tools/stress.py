@@ -120,17 +120,55 @@ def _spot(M, R):
 def _part(M, R):
     import parts
     kind = R.choice(["patch", "welt", "zip", "button", "snap", "hole"])
-    kw = dict(flap=R.random() < 0.5, button=R.random() < 0.5) if kind == "patch" else dict(up=R.random() < 0.5) if kind == "hole" else {}
+    kw = dict(flap=R.random() < 0.5, button=R.random() < 0.5) if kind == "patch" else {}
+    if kind in parts.TURNS and R.random() < 0.4:
+        kw["rot"] = float(R.choice([90, 45, -20, R.randint(-180, 180)]))
     name, at = _spot(M, R)
     M.add_part(M.new_part(kind, side=R.choice(parts.SIDES), **kw), name, at)
     return "%s on %s" % (kind, name)
+
+
+def _mark(M, R):
+    """A pocket, a button or a row of them - the garment's own or one that was put on - pulled by a corner or by its knob, turned
+    or sized by a number, moved, or put back."""
+    import numpy as np
+    import design
+    marks = [(p, g["name"]) for p in M.G.pieces for g in M.marks_of(p) if (p.name, g["name"]) in M.G.own or "part" in g]
+    if not marks:
+        return None
+    p, name = R.choice(marks)
+    k = next((k for k, e in enumerate(M.edits) if design.is_part(e) and (e["piece"], e["mark"]) == (p.name, name)), None)
+    k = M.mark_edit(p, name) if k is None else k
+    op = R.choice(["grip", "grip", "grip", "turn", "size", "move", "back"])
+    what = "%s of %s on %s" % (op, name, p.name)
+    if op == "grip":
+        grips = M.grips(k, 1.5)
+        if not grips:
+            return None
+        g = R.choice(grips)
+        M.take_grip(k, g, g["at"])
+        d, free, even, n = np.array([R.uniform(-120, 120), R.uniform(-120, 120)]), R.random() < 0.3, R.random() < 0.3, len(M.undo)
+        for s in (0.4, 1.0):
+            M.pull_grip(k, g["at"] + d * s, free=free, even=even, undoable=len(M.undo) == n)
+        what += " %s %+.0f, %+.0f" % (g["do"], *d)
+    elif op == "turn":
+        M.set_part(k, rot=R.uniform(-180, 180))
+    elif op == "size":
+        M.set_part(k, **{q: R.uniform(5, 300) for q in R.choice([("w",), ("h",), ("w", "h")])})
+    elif op == "move" and not design.is_part(M.edits[k]):
+        M.set_d(k, *(M.moved(k) + [R.uniform(-60, 60), R.uniform(-60, 60)]))
+    elif op == "back":
+        M.remove(k)
+    return what
 
 
 def _move(M, R):
     """One random thing a person can do in the design window; what it was, or None."""
     import numpy as np
     import design
-    op = R.choice(["option", "seam", "whole", "whole", "whole", "typed", "part", "part", "carry", "size", "off", "undo", "redo", "drop", "row"])
+    op = R.choice(["option", "seam", "whole", "whole", "whole", "typed", "part", "part", "carry", "size", "off", "undo", "redo", "drop", "row", "mark", "mark", "mark", "mark"])
+    if op == "mark":
+        return _mark(M, R)
     if op == "option":
         return _option(M, R)
     if op == "seam":
@@ -171,7 +209,9 @@ def _move(M, R):
     if not marks:
         return None
     p, name = R.choice(marks)
-    M.take_off(M.mark_edit(p, name))
+    k = M.mark_edit(p, name)
+    M.push()                                               # (the window does, when a drag ends off the garment)
+    M.take_off(k)
     return "%s off %s" % (name, p.name)
 
 

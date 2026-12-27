@@ -19,10 +19,14 @@ is selected.
     Ctrl and pull                 a part of an edge: a point on the stitching line and what lies within its reach
                                   ("Only a part of it" in the panel does the same without the key)
     drag the inside of a piece    move it on the board
-    drag a pocket or buttons      move a pocket placement (with its words) inside the piece; a row
+    drag a pocket or buttons      move a pocket placement (with its words and its flap) inside the piece; a row
                                   of buttons moves along itself, and dragging its top or bottom
                                   button respaces the row. Marks you have not moved follow the
                                   outline when it is reshaped near them.
+    a pocket's corners, its knob  shown when it is selected: pull a corner for another size (Shift: as wide to its
+                                  depth as it was), the round knob above it to turn it; the wheel turns it while it is
+                                  held (Shift: its size), [ and ] by 5 degrees. Buttons and buttonholes the same. All of
+                                  it on the body too, and as numbers in the panel.
     Reach                         how far along the seam the outline follows the point
     Delete                        put the selected edge back, or remove the selected point
     mouse wheel / right-drag      zoom / pan            F  fit everything in the window
@@ -54,6 +58,7 @@ import numpy as np
 import design
 import fit
 import parts
+import pockets
 import preview
 from drafting import plen
 
@@ -64,6 +69,9 @@ MAC = sys.platform == "darwin"
 UIF = "Helvetica Neue" if MAC else "Segoe UI"   # the window's text
 ALT = 0x10 if MAC else 0x20000                  # Option on a Mac, Alt on Windows (event.state)
 CTRL = 0x8 if MAC else 0x4                      # Command on a Mac, Ctrl on Windows
+KNOB, BESIDE = 30.0, 9.0                        # px: the knob that turns a pocket above it, and a button's grip beside it
+CATCH = 3.0                                     # degrees: so close to level, upright or halfway a turn stops there
+SMALL = ("button", "snap", "hole", "row", "eyelet")          # sized by how far from its middle its grip is pulled
 
 
 class Model:
@@ -175,7 +183,8 @@ class Model:
             self.raw.pop("adjust_garment", None)
 
     def push(self):
-        self.undo.append(self.state())
+        options, edits, link, own = self.state()                  # (a pocket that is only selected is no step)
+        self.undo.append((options, [e for e in edits if design.counts(e) or not design.is_mark(e)], link, own))
         del self.undo[:-100]
         self.redo = []
 
@@ -450,10 +459,11 @@ class Model:
             c = (q.min(axis=0) + q.max(axis=0)) / 2
         return c + self.pos[pc.name]
 
-    def mark_at(self, wx, wy, tol=0.0):
+    def mark_at(self, wx, wy, tol=0.0, alone=False):
         """(piece, mark name, end) of the mark under (wx, wy): a button or buttonhole within
         tol of it (the first / last of a row gives end 'first' / 'last'), else the smallest
-        placement whose box, grown by tol, holds the point. None when there is none."""
+        placement whose box, grown by tol, holds the point. None when there is none. A flap's line is its
+        pocket's; alone: the line by itself."""
         best = None
         for pc in self.G.pieces:
             p = np.array([wx, wy]) - self.pos[pc.name]
@@ -477,37 +487,99 @@ class Model:
                     if parts._along(pc.lines[g["lines"][0]][0], p)[1] <= max(tol, ON_ZIP):
                         return pc, g["name"], None
                     continue
-                q = design.mark_points(pc, g, with_texts=False)
-                (x0, y0), (x1, y1) = q.min(axis=0) - tol, q.max(axis=0) + tol
-                if x0 <= p[0] <= x1 and y0 <= p[1] <= y1:
-                    area = (x1 - x0) * (y1 - y0)
+                at, u, v, (x0, y0, x1, y1) = self._frame(pc, g)
+                x, y = float((p - at) @ u), float((p - at) @ v)
+                if x0 - tol <= x <= x1 + tol and y0 - tol <= y <= y1 + tol:
+                    area = (x1 - x0 + 2 * tol) * (y1 - y0 + 2 * tol)
                     if best is None or area < best[0]:
-                        best = (area, pc, g["name"], None)
+                        best = (area, pc, g["name"] if alone else self.G.flap_of.get((pc.name, g["name"]), g["name"]), None)
         return None if best is None else best[1:]
 
-    def mark_box(self, pc, name):
-        """World (x0, y0, x1, y1) of a mark as drawn, or None."""
-        g = next((g for g in self.marks_of(pc) if g["name"] == name), None)
-        if g is None:
+    def _frame(self, pc, g, texts=False):
+        """The box round a mark, turned as it is turned: (its origin on the piece, along, down, (x0, y0, x1, y1) along these)."""
+        s = g["part"] if "part" in g else self.G.own[(pc.name, g["name"])].now() if (pc.name, g["name"]) in self.G.own else {}
+        u, v = parts.axes(s if s.get("part") not in SMALL else {})
+        q = design.mark_points(pc, g, with_texts=texts)
+        if g["buttons"] and not g["lines"]:                       # (round a button, not only its middle)
+            r = max(pc.buttons[i][1] for i in g["buttons"])
+            q = np.vstack([q + [a, b] for a in (-r, r) for b in (-r, r)])
+        at = q.mean(0)
+        x, y = (q - at) @ u, (q - at) @ v
+        return at, u, v, (float(x.min()), float(y.min()), float(x.max()), float(y.max()))
+
+    def mark_frame(self, pc, name, grow=0.0):
+        """The four corners (on the board, mm) of the box round a mark as drawn, a pocket's flap with it, or None."""
+        gs = {g["name"]: g for g in self.marks_of(pc)}
+        if name not in gs:
             return None
-        q = design.mark_points(pc, g) + self.pos[pc.name]
-        return q[:, 0].min(), q[:, 1].min(), q[:, 0].max(), q[:, 1].max()
+        at, u, v, (x0, y0, x1, y1) = self._frame(pc, gs[name], texts=not gs[name]["lines"])
+        flap = next((f for (p, f), of in self.G.flap_of.items() if p == pc.name and of == name), None)
+        if flap in gs:
+            q = design.mark_points(pc, gs[flap], with_texts=False) - at
+            x0, y0, x1, y1 = min(x0, (q @ u).min()), min(y0, (q @ v).min()), max(x1, (q @ u).max()), max(y1, (q @ v).max())
+        return np.array([at + u * x + v * y for x, y in ((x0 - grow, y0 - grow), (x1 + grow, y0 - grow), (x1 + grow, y1 + grow), (x0 - grow, y1 + grow))]) + self.pos[pc.name]
 
     def mark_edit(self, pc, name, end=None):
-        """Index of the edit that moves this mark; made (d = 0) when there is none yet."""
+        """Index of the edit that moves this mark; made (d = 0) when there is none yet. One that was only touched leaves
+        the list again (tidy); what changes it first is the step to undo."""
+        self._just_made = False
         for k, e in enumerate(self.edits):
             if design.is_mark(e) and e["piece"] == pc.name and e["mark"] == name and e.get("end") == end:
                 self.sel = k
                 return k
-        self.push()
+        self.tidy()
         e = {"piece": pc.name, "mark": name, "d": [0.0, 0.0]}
         if end:
             e["end"] = end
+        elif any(p == pc.name and of == name for (p, _), of in self.G.flap_of.items()):
+            e["all"] = True                                       # (its flap goes along)
         self.edits.append(e)
         self.sel = len(self.edits) - 1
-        self._just_made = True
-        self.build()
         return self.sel
+
+    def moved(self, k):
+        """How far mark k is from where it was drafted: by hand, or along with an outline that was reshaped near it."""
+        e = self.edits[k]
+        d, pc = np.array(e["d"], float), self.piece(e["piece"])
+        if not design.is_mark(e) or design.is_part(e) or pc is None or math.hypot(*d) >= 0.05 or not getattr(pc, "edited", False):
+            return d
+        o = self.own(k)
+        if o is not None and o.kind not in ("row", "eyelet", "front"):
+            return np.asarray(o.now()["at"], float) - o.at
+        g = next((g for g in self.marks_of(pc) if g["name"] == e["mark"]), None)
+        was = getattr(self.G, "marks0", {}).get((e["piece"], e["mark"]))
+        if g is None or was is None or g.get("fixed"):
+            return d
+        now = design.mark_points(pc, g, with_texts=False)
+        if len(now) != len(was):
+            return d
+        u = design.mark_axis(pc, e["mark"])
+        if u is None:
+            return (now - was).mean(0)
+        if not e.get("end") or self._by_hand(e):
+            return d
+        i = int(np.argmin(was @ u) if e["end"] == "first" else np.argmax(was @ u))
+        return u * float((now[i] - was[i]) @ u)
+
+    def _by_hand(self, e):
+        """Was the mark of edit e moved by hand already?"""
+        return any(design.is_mark(x) and not design.is_part(x) and (x["piece"], x["mark"]) == (e["piece"], e["mark"]) and math.hypot(*x["d"]) >= 0.05
+                   for x in self.edits)
+
+    def _keep_row(self, k):
+        """A row of buttons that went along with a reshaped outline, and is moved by hand now, starts where it is: its ends are kept."""
+        e = self.edits[k]
+        pc = self.piece(e["piece"])
+        if design.is_part(e) or pc is None or not getattr(pc, "edited", False) or design.mark_axis(pc, e["mark"]) is None or self._by_hand(e):
+            return
+        for end in ("first", "last"):
+            if e.get("end") == end:
+                continue
+            x = next((x for x in self.edits if design.is_mark(x) and (x["piece"], x["mark"], x.get("end")) == (e["piece"], e["mark"], end)), None)
+            if x is None:
+                x = {"piece": e["piece"], "mark": e["mark"], "d": [0.0, 0.0], "end": end}
+                self.edits.append(x)
+            x["d"] = [float(v) for v in np.round(self.moved(next(i for i, y in enumerate(self.edits) if y is x)), 1)]
 
     def handle_pos(self, k):
         """World position of point k as drawn (None when its piece or outline is gone)."""
@@ -586,11 +658,11 @@ class Model:
                     lines=[S[R.spans[k]]], names=R.names[k])
 
     def tidy(self):
-        """Edges that were only taken hold of, never moved, leave the list."""
-        keep = [e for e in self.edits if design.counts(e) or not design.is_whole(e)]
-        gone, self.edits = len(keep) != len(self.edits), keep
-        if gone:
-            self.sel = None
+        """Edges and marks that were only taken hold of, never moved, leave the list. True when an edge did."""
+        keep = [e for e in self.edits if design.counts(e) or not (design.is_whole(e) or design.is_mark(e))]
+        gone = any(design.is_whole(e) for e in self.edits if not any(e is q for q in keep))
+        if len(keep) != len(self.edits):
+            self.edits, self.sel = keep, None
         return gone
 
     def grab_edge(self, hit, move=None):
@@ -775,7 +847,10 @@ class Model:
 
     def drop_if_still(self, k):
         """Take back a point that was only touched, never moved."""
-        if k < len(self.edits) and self.edits[k]["d"] == [0.0, 0.0] and self.undo and not design.is_part(self.edits[k]):
+        if k < len(self.edits) and design.is_mark(self.edits[k]):
+            if not design.counts(self.edits[k]):
+                self.tidy()
+        elif k < len(self.edits) and self.edits[k]["d"] == [0.0, 0.0] and self.undo:
             self.options, self.edits, self.link, own = self.undo.pop()
             self._set_own(own)
             self.sel = None
@@ -786,7 +861,7 @@ class Model:
         hp = self.handle_pos(k)
         if design.is_mark(e) or design.is_whole(e):
             # a mark or a whole edge follows the mouse from where it was grabbed
-            self._grab = (np.array(e["d"], float), np.array([wx, wy], float) if wx is not None else hp)
+            self._grab = (self.moved(k), np.array([wx, wy], float) if wx is not None else hp)
             if design.is_whole(e):
                 self.hold_on(k)
             self._pushed = getattr(self, "_just_made", False)
@@ -835,6 +910,8 @@ class Model:
     # ---- parts: pockets, buttons and zips put on by hand (parts.py)
     def catch(self, pc, e, tol=6.0):
         """The part moved a little, to stand level with or above another mark of its piece."""
+        if e.get("rot", 0.0) % 90:                            # (a slanting one has no level edge)
+            return dict(e, at=[float(round(v)) for v in parts.spot(e)], d=[0.0, 0.0])
         F, at = parts.outline(e), np.array(parts.spot(e))
         q = np.vstack([s for s, st in F[:1]])
         mine = [(q[:, 0].min(), q[:, 0].max()), (q[:, 1].min(), q[:, 1].max())]
@@ -921,9 +998,198 @@ class Model:
             why = self._put(k, got)
         return why
 
-    def set_part(self, k, undoable=True, **kw):
-        """Another size, side or flap for part k: None, or why it cannot be."""
+    # ---- the size and the turn: of a part that was put on, and of a pocket or buttons the garment comes with (pockets.py)
+    def own(self, k):
+        """The pocket or row of buttons the garment comes with that edit k is about (pockets.Own), or None."""
         e = self.edits[k]
+        return self.G.own.get((e["piece"], e["mark"])) if design.is_mark(e) and not design.is_part(e) else None
+
+    def shape(self, k):
+        """What edit k is about, as it is now, in the words of parts.py ("part", "at" on the piece as shown, "w", "h", "rot"); None for
+        what has no size of its own: an edge, a line."""
+        e = self.edits[k]
+        pc = self.piece(e["piece"])
+        if pc is None or not design.is_mark(e):
+            return None
+        if not design.is_part(e):
+            o = self.own(k)
+            return None if o is None else o.now(e.get("end"))
+        at = parts.shown(pc, e["mark"])
+        return None if at is None else dict(e, at=np.array(at, float), d=[0.0, 0.0])
+
+    def stays(self, k):
+        """A pocket that stands on the hem (a hoodie's) can have another size, but no other place."""
+        o = self.own(k)
+        return o is not None and o.kind == "front"
+
+    def turns(self, k):
+        """Can it be turned?"""
+        s, o = self.shape(k), self.own(k)
+        if s is None or (o is not None and not o.turns()):
+            return False
+        return o is not None or (s["part"] in parts.TURNS and (s["part"] == "hole" or not parts.centred(self.piece(s["piece"]), s)))
+
+    def grips(self, k, px=1.0):
+        """What the size and the turn of edit k are pulled by: [{"do": "size" | "deep" | "turn", "at": a place on its piece, "x", "y": which
+        end of it (-1, 0, 1; 0 its top edge, 1 its lower end, None neither)}]. px: mm of the piece in a pixel, for what stands a little off."""
+        s = self.shape(k)
+        if s is None:
+            return []
+        pc, kind, w, h = self.piece(s["piece"]), s["part"], s["w"] / 2, s.get("h", 0.0)
+        there = lambda x, y: parts.put(s, s["at"], [[x, y]])[0]
+        if kind == "seam":                                    # the zip's lower end
+            g = next(g for g in pc.part_marks if g["name"] == s["mark"])
+            return [dict(do="size", at=np.asarray(pc.lines[g["lines"][0]][0][-1], float), x=0, y=1)]
+        if kind == "front":                                   # the corner at its top, and where it is widest
+            q = self.own(k)._line(0)
+            wide = q[int(np.argmax(q[:, 0] - 1e-3 * q[:, 1]))]
+            return [dict(do="size", at=q[1], x=1, y=0), dict(do="size", at=np.array([q[:, 0].max(), wide[1]]), x=1, y=None)]
+        if kind in SMALL:
+            ends = {"hole": ((-1, 0), (1, 0)), "eyelet": ((-1, 0), (1, 0)), "row": ((-1, 0),)}.get(kind, ((0.7, 0.7),))
+            r = max(w, 5.0 * px) + BESIDE * px
+            out = [dict(do="size", at=there(x * r, y * r), x=x, y=None) for x, y in ends]
+            top = -(w if kind == "row" else 0.0) - KNOB * px
+        else:
+            mid = parts.centred(pc, s)
+            y = {"patch": None, "welt": s.get("mouth", parts.MOUTH) / 2, "zip": parts.WINDOW / 2}.get(kind, 0.0)
+            out = [dict(do="size", at=there(x * w, y_ * h if y is None else y), x=x, y=y_ if y is None else None)
+                   for x in ((1,) if mid else (-1, 1)) for y_ in ((0, 1) if y is None else (0,))]
+            if kind != "patch" and h:
+                out.append(dict(do="deep", at=there(0, h), x=0, y=1))
+            top = -(parts.FLAP_UP if s.get("flap") else pockets.LIP if kind == "lip" else 0.0) - KNOB * px
+        if self.turns(k):
+            out.append(dict(do="turn", at=there(0, top), x=0, y=None, root=there(0, 0)))
+        return out
+
+    def behind(self, k):
+        """The outline of the bag behind an opening, on its piece, or None."""
+        s = self.shape(k)
+        if s is None or s["part"] not in ("welt", "zip", "lip") or not s.get("h"):
+            return None
+        w, up = (s["w"] + self.own(k).over[-1], 0.0) if self.own(k) is not None else parts.bag(s)[:2]
+        x0 = 0.0 if parts.centred(self.piece(s["piece"]), s) else -w / 2
+        return parts.put(s, s["at"], [[x0, -up], [w / 2, -up], [w / 2, s["h"]], [x0, s["h"]], [x0, -up]])
+
+    def take_grip(self, k, g, q):
+        """Grip g (grips()) of edit k is taken hold of at place q of its piece as shown."""
+        self._held = dict(g=g, s=self.shape(k), from_=np.asarray(q, float), off=np.asarray(g["at"], float) - np.asarray(q, float))
+
+    def pull_grip(self, k, q, free=False, even=False, undoable=True):
+        """... and pulled to place q: as far as there is room for it. free: no steps and no catching; even: as wide to its depth as
+        it was. None, or why it went no further."""
+        q = np.asarray(q, float) + self._held["off"]
+        if self._held["s"]["part"] == "seam":
+            return self.set_part(k, undoable, w=max(1.0, float(q[1] - self._held["s"]["at"][1])))
+        make = lambda t: self._pulled(k, q, t, free, even)
+        o, pc = self.own(k), self.piece(self.edits[k]["piece"])
+        if o is None:
+            ground = parts.Ground(pc, self.edits[k]["mark"])
+            keep = lambda s: parts.clean(parts.straight(s) if parts.centred(pc, s) else s)      # (on the fold a buttonhole is level or upright)
+            judge = ground.why_not
+        else:
+            keep, judge = lambda s: s, o.judge()
+        new = keep(make(1.0))
+        why = judge(new)
+        if why is not None and judge(keep(make(0.0))) is not None:      # it did not fit before either: to the nearest place where it does
+            new, why = parts.place(pc, new, 40.0, ground) if o is None else o.place(new)
+        elif why is not None:
+            lo, hi = 0.0, 1.0
+            for _ in range(8):
+                t = (lo + hi) / 2
+                lo, hi = (t, hi) if judge(keep(make(t))) is None else (lo, t)
+            new = keep(make(lo))
+        if o is None:
+            now = keep(self.shape(k))
+            if any(new.get(x) != now.get(x) for x in ("w", "h", "rot")) or np.abs(np.array(new["at"]) - now["at"]).max() >= 0.05:
+                if undoable:
+                    self.push()
+                why = self._put(k, new) or why
+            return why
+        k = self._whole_row(k)
+        done = o.edit(self.edits[k], new)
+        if done != self.edits[k]:
+            if undoable:
+                self.push()
+            self.edits[k] = done
+            self.build()
+        return why
+
+    def _pulled(self, k, q, t, free, even):
+        """The shape that was taken hold of, its grip pulled the share t of the way to q."""
+        g, s = self._held["g"], self._held["s"]
+        at, (u, v), kind, step, new = np.asarray(s["at"], float), parts.axes(s), s["part"], (lambda a: a) if free else round, dict(s)
+        if g["do"] == "turn":
+            c = parts.put(s, at, parts.middle(s))[0]          # (as far round it as the mouse has gone)
+            a, b = self._held["from_"] - c, q - self._held["off"] - c
+            if math.hypot(*b) < 1.0:
+                return new
+            rot = s.get("rot", 0.0) + t * math.degrees(math.atan2(a[0] * b[1] - a[1] * b[0], a @ b))
+            near = 45.0 * round(rot / 45.0)
+            return parts.turned(s, rot if free else near if abs(rot - near) <= CATCH else round(rot), at) if t else new
+        q = g["at"] + (q - g["at"]) * t
+        w, h, mid = s["w"], s.get("h", 0.0), kind == "front" or (kind not in SMALL and parts.centred(self.piece(s["piece"]), s))
+        o, low = None, g["y"] == 0                            # (a corner of the top edge: the lower one stays)
+        if g["do"] == "deep":
+            h = float((q - at) @ v)
+        elif kind in SMALL:
+            w *= math.hypot(*(q - at)) / max(math.hypot(*(g["at"] - at)), 1.0)
+        elif kind == "front":
+            w *= q[0] / max(g["at"][0], 1.0)
+            h += g["at"][1] - q[1] if g["y"] is not None else 0.0
+        else:                                                 # the corner across from it stays where it is
+            o = parts.put(s, at, [[0.0 if mid else -g["x"] * w / 2, h if low else 0.0]])[0]
+            w = float((q - o) @ u) * g["x"] * (2 if mid else 1)
+            h = h if g["y"] is None else float((q - o) @ v) * (-1 if low else 1)
+        if even and g["y"] is not None and g["do"] == "size":     # (as far as it was pulled along its diagonal)
+            c = g["at"] - (o if o is not None else [0.0, g["at"][1] + s["h"]])
+            f = max(0.05, float((q - g["at"]) @ c) / max(float(c @ c), 1.0) + 1.0)
+            w, h = s["w"] * f, s["h"] * f
+        w, h = (s["w"], s.get("h", 0.0)) if t == 0 else self._within(k, dict(s, w=step(w), h=step(h)))
+        new.update({"w": w, **({"h": h} if "h" in s else {})})
+        if o is not None:
+            new["at"] = o + u * (0.0 if mid else g["x"] * w / 2) - v * (h if low else 0.0)
+        return new
+
+    def _within(self, k, new):
+        """(width, depth) between the smallest and the largest there are."""
+        o = self.own(k)
+        if o is not None:
+            return o.limit(new["w"], new.get("h", 0.0), 0.0)[:2]
+        c = parts.clean({x: v for x, v in new.items() if x != "path"})
+        return c["w"], c.get("h", 0.0)
+
+    def _whole_row(self, k):
+        """The edit that holds the size of a row of buttons, for the edit of one of its ends."""
+        e = self.edits[k]
+        if not e.get("end"):
+            return k
+        i = next((i for i, x in enumerate(self.edits) if design.is_mark(x) and (x["piece"], x["mark"]) == (e["piece"], e["mark"]) and not x.get("end")), None)
+        if i is None:
+            self.edits.append({"piece": e["piece"], "mark": e["mark"], "d": [0.0, 0.0]})
+            i = len(self.edits) - 1
+        return i
+
+    def set_part(self, k, undoable=True, **kw):
+        """Another size, turn, side or flap for part k, or for a pocket or buttons the garment comes with: None, or why it cannot be."""
+        e, o = self.edits[k], self.own(k)
+        if o is not None:
+            s = self.shape(k)
+            new = dict(s, **{q: float(v) for q, v in kw.items() if q in ("w", "h")})
+            new["w"], new["h"] = self._within(k, new)
+            if "rot" in kw and o.turns():
+                new = parts.turned(new, kw["rot"], new["at"])
+            new, why = o.place(new)
+            if why is None:
+                k = self._whole_row(k)
+                done = o.edit(self.edits[k], new)
+                if done != self.edits[k]:
+                    if undoable:
+                        self.push()
+                    self.edits[k] = done
+                    self.build()
+            return why
+        if not design.is_part(e):
+            return "it has no size of its own"
         new = parts.clean(dict(e, **kw))
         if new == parts.clean(e):
             return None
@@ -934,11 +1200,15 @@ class Model:
             got, why = parts.in_seam(pc, new, parts.shown(pc, e["mark"]), parts.seams_of(self.G, pc))
             return why or self._put(k, got)
         at = parts.shown(self.piece(e["piece"]), e["mark"])
-        got, why = self.fits(new, e["piece"], at if at is not None else parts.spot(e), free=True, reach=40.0)
+        at = parts.spot(e) if at is None else at
+        if "rot" in kw:                                       # round its middle
+            new = parts.clean(parts.turned(dict(new, rot=e.get("rot", 0.0)), new.get("rot", 0.0), at))
+            at = parts.spot(new)
+        got, why = self.fits(new, e["piece"], at, free=True, reach=40.0)
         if why is None:
             if undoable:
                 self.push()
-            why = self._put(k, got)
+            why = self._put(k, parts.clean(got) if "path" not in got else got)
         return why
 
     def option_behind(self, piece, mark):
@@ -950,7 +1220,7 @@ class Model:
                 v = cfg["design"][self.key]["versions"][self.version or design.OLD_NAME]
                 v["options"], v["edits"] = dict(self.options, **{key: False}), []
                 pc = next((p for p in W.build_garment(self.key, cfg, self.m).pieces if p.name == piece), None)
-                if pc is not None and not any(g["name"] == mark for g in design.marks(pc)):
+                if pc is not None and not any(g["name"] == mark for g in self.marks_of(pc)):
                     return key
         return None
 
@@ -961,6 +1231,7 @@ class Model:
         e = self.edits[k]
         if not design.is_part(e) and self.undo:              # (as it was before the drag)
             self.edits = copy.deepcopy(self.undo[-1][1])
+        flap = next((f for (p, f), of in self.G.flap_of.items() if (p, of) == (e["piece"], e["mark"])), None)
         if design.is_part(e):
             del self.edits[k]
         elif e["mark"] == "buttons":
@@ -973,7 +1244,7 @@ class Model:
             if key is None:
                 return "the %s belongs to this garment" % e["mark"].lower()
             self.options = design.clean_options(self.key, dict(self.options, **{key: False}))
-            self.edits = [x for x in self.edits if not (design.is_mark(x) and not design.is_part(x) and (x["piece"], x["mark"]) == (e["piece"], e["mark"]))]
+            self.edits = [x for x in self.edits if not (design.is_mark(x) and not design.is_part(x) and x["piece"] == e["piece"] and x["mark"] in (e["mark"], flap))]
         self.sel = None
         self.build(relayout=not design.is_part(e))
         return None
@@ -1023,10 +1294,12 @@ class Model:
         n, most = math.hypot(dx, dy), design.MAX_WHOLE if self.edits[k].get("grab") == "edge" else design.MAX_MOVE
         if n > most:
             dx, dy = dx * most / n, dy * most / n
-        if [dx, dy] == self.edits[k]["d"]:
+        if [dx, dy] == self.edits[k]["d"] or self.stays(k):
             return
         if undoable:
             self.push()
+        if design.is_mark(self.edits[k]):
+            self._keep_row(k)
         self.edits[k]["d"] = [float(dx), float(dy)]
         self.build()
 
@@ -1101,8 +1374,11 @@ class Model:
         self.build()
 
     def remove(self, k):
+        """Edit k is taken back; a pocket or a row of buttons is as it was drafted, whatever was done to it."""
+        e = self.edits[k]
+        same = lambda x: design.is_mark(x) and not design.is_part(x) and (x["piece"], x["mark"]) == (e["piece"], e["mark"])
         self.push()
-        del self.edits[k]
+        self.edits = [x for x in self.edits if not same(x)] if same(e) else self.edits[:k] + self.edits[k + 1:]
         self.sel = None
         self.build()
 
@@ -1125,6 +1401,8 @@ class Model:
         """Write the design into self.raw as the version shown, and select it (the caller
         saves the file). Changes made to the standard design become a new version."""
         v = self.version
+        which = lambda e: (e["piece"], e.get("mark"), e.get("end"), e.get("grab"), None if design.is_mark(e) else tuple(np.round(e["at"], 1)))
+        chosen = which(self.edits[self.sel]) if self.sel is not None and self.sel < len(self.edits) else None
         if v is None and (self.options != design.defaults(self.key) or
                           any(design.counts(e) for e in self.edits)):
             v = design.new_version(self.raw, self.key, design.OLD_NAME, copy_of=None)
@@ -1138,7 +1416,7 @@ class Model:
         self._renamed = False
         self.saved = self.state()
         self.saved_own = self.saved[3]
-        self.sel = None
+        self.sel = next((k for k, e in enumerate(self.edits) if which(e) == chosen), None)
         self.build()
 
 
@@ -1490,6 +1768,63 @@ def selftest():
     box = lambda n: np.array(M.piece(n).bbox) + np.repeat(M.pos[n], 2)
     lap = [(a, b) for a in M.pos for b in M.pos if a < b and min(box(a)[1], box(b)[1]) > max(box(a)[0], box(b)[0]) + 2 and min(box(a)[3], box(b)[3]) > max(box(a)[2], box(b)[2]) + 2]
     check(room and not lap and any(not np.allclose(M.pos[n], pos0[n]) for n in pos0), "a piece that grew pushes its neighbours aside on the board")
+    # another size, another turn (IMPROVEMENTS.md, 47): by a corner, by the knob, by a number
+    M = Model(copy.deepcopy(raw), m, "jacket")
+    k = M.mark_edit(M.piece("FRONT"), "CHEST POCKET")
+    s0, by = M.shape(k), lambda do, x=0, y=None: next(g for g in M.grips(k, 1.5) if (g["do"], g["x"], g["y"]) == (do, x, y))
+
+    def grip(g, d, **kw):
+        M.take_grip(k, g, g["at"] + [2.0, 1.0])
+        for n, t in enumerate((0.3, 0.7, 1.0)):
+            why = M.pull_grip(k, g["at"] + [2.0, 1.0] + np.array(d, float) * t, undoable=n == 0, **kw)
+        return why
+    top = lambda s: parts.put(s, s["at"], [[-s["w"] / 2, 0]])[0]
+    why, s1 = grip(by("size", 1, 1), (-20, -30)), None
+    s1 = M.shape(k)
+    pc = M.piece("CHEST POCKET")
+    check(why is None and (s1["w"], s1["h"]) == (s0["w"] - 20, s0["h"] - 30) and np.allclose(top(s0), top(s1), atol=0.06) and len(M.undo) == 1 and not M.notes
+          and abs(np.ptp(np.asarray(pc.seam, float)[:, 0]) - s1["w"]) < 0.1,
+          "the chest pocket's lower corner pulled in: %.0f x %.0f mm, was %.0f x %.0f, the corner across from it stays, its piece goes along, one step to undo" % (s1["w"], s1["h"], s0["w"], s0["h"]))
+    grip(by("size", 1, 1), (-25, 0), even=True)
+    s2 = M.shape(k)
+    check(abs(s2["w"] / s2["h"] - s1["w"] / s1["h"]) < 0.01 and s2["w"] < s1["w"] - 5, "with Shift it stays as wide to its depth as it was (%.0f x %.0f)" % (s2["w"], s2["h"]))
+    knob = by("turn")
+    mid = parts.put(s2, s2["at"], parts.middle(s2))[0]
+    rnd = lambda deg: mid + (lambda c, s, v: np.array([c * v[0] - s * v[1], s * v[0] + c * v[1]]))(math.cos(math.radians(deg)), math.sin(math.radians(deg)), knob["at"] - mid)
+    turned_ = []
+    for deg, free in ((12, False), (2, False), (43, False), (12.4, True)):
+        M.take_grip(k, knob, knob["at"])
+        M.pull_grip(k, rnd(deg), free=free, undoable=False)
+        turned_.append(M.shape(k)["rot"])
+        M.set_part(k, undoable=False, rot=0)
+    check(np.allclose(turned_, [12, 0, 45, 12.4], atol=0.06) and np.allclose(parts.put(M.shape(k), M.shape(k)["at"], parts.middle(M.shape(k)))[0], mid, atol=0.12),
+          "its knob pulled round by 12, 2 and 43 degrees, and by 12.4 with Alt: %s, always about its middle" % ["%g" % round(v, 1) for v in turned_])
+    why = grip(by("size", 1, 1), (900, 900))
+    s3 = M.shape(k)
+    check(why is not None and s3["w"] == round(s3["w"]) and M.own(k).why_not(s3) is None, "pulled much too far it stops where there is room: %.0f x %.0f mm, %s" % (s3["w"], s3["h"], why))
+    M.set_part(k, w=140, h=150, rot=-10)
+    M.commit()
+    kept, k = M.sel is not None and M.edits[M.sel].get("w") == 140.0, M.sel
+    check(kept and [round(M.shape(k)[q]) for q in ("w", "h", "rot")] == [140, 150, -10], "typed: 140 x 150 mm, 10 degrees to the left; saved, and still selected")
+    M.remove(k)
+    check(not M.edits and M.undo, "put back: as drafted")
+    M.set_option("closure", "buttons")
+    k = M.mark_edit(M.piece("FRONT"), "buttons")
+    M.set_part(k, w=28)
+    r = {round(2 * r_) for _, r_ in M.piece("FRONT").buttons}
+    hole = lambda: math.hypot(*(np.asarray(M.piece("FRONT").holes[0][1]) - M.piece("FRONT").holes[0][0]))
+    check(r == {28} and any("28 mm" in n for n in M.G.notions) and abs(M.shape(k)["w"] - 28) < 0.05 and hole() > 28, "the buttons at 28 mm: on the front, on the list, and %.0f mm buttonholes" % hole())
+    M = Model(copy.deepcopy(raw), m, "hoodie")
+    k = M.mark_edit(M.piece("FRONT"), "KANGAROO POCKET")
+    M.start_drag(k, 0, 0)
+    M.drag_to(k, 40, 30)
+    check(M.edits[k]["d"] == [0.0, 0.0] and not M.undo and [g["do"] for g in M.grips(k)] == ["size", "size"], "a hoodie's pocket stands on the hem: it has another size, not another place")
+    M = Model(copy.deepcopy(raw), m, "tee")
+    k, why = M.add_part(M.new_part("welt"), "FRONT", (120.0, 330.0))
+    w0, h0 = M.shape(k)["w"], M.shape(k)["h"]
+    grip(by("deep", 0, 1), (0, -25))
+    grip(by("size", 1, None), (-20, 0))
+    check(M.shape(k)["h"] == h0 - 25 and M.shape(k)["w"] == w0 - 20 and M.behind(k) is not None, "a welt pocket that was put on: its bag 25 mm shallower, its mouth 20 mm shorter")
     check(Model(copy.deepcopy(raw), m, "vest").compare("buttons")[1] == [],
           "compare the vest's button count: no outline changes (only marks)")
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))

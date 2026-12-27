@@ -3294,8 +3294,9 @@ def gui():
          "sleeve, collar, hood or waistband is re-drafted to fit. Pull a corner to swing both its edges; hold "
          "Ctrl to move only a part of an edge. Keep several versions of a design (New, Rename, "
          "Delete beside the garment); the one shown when you save is the one that is made, in its own "
-         "folder. Drag a pocket to move it, or the top or bottom "
-         "button to respace the buttons; pockets you have not moved follow a reshaped outline. Under the "
+         "folder. Drag pockets, buttons and zips from the strip above onto the garment, and off it to remove them. "
+         "Click a pocket or a button, then pull a corner for its size or the round knob to turn it. Drag the top or bottom "
+         "button to respace a row; pockets you have not moved follow a reshaped outline. Under the "
          "garment, the finished chest, length and sleeve length follow every pull; type the number you want and press "
          "Enter to have exactly that. 'Compare...' shows one detail across its choices (each collar, each "
          "sleeve length), the pieces it changes drawn on top of each other. A red "
@@ -3729,8 +3730,8 @@ def gui():
             # a buttonhole, turned upright in the panel; the strip of parts goes onto two lines in a narrow window
             k_, no_ = M_.add_part(M_.new_part("hole"), "BACK", (120.0, 300.0))
             w_.update()
-            shown_ = bool(w_.panel.cup.winfo_manager())
-            w_.panel.vup.set(True)
+            shown_ = bool(w_.panel.trow.winfo_manager())
+            w_.panel.vturn.set("90")
             w_.panel.part_typed()
             hole_ = [[round(float(v_)) for v_ in q_] for ab_ in M_.piece("BACK").holes for q_ in ab_]
             for _ in range(2):
@@ -3750,6 +3751,44 @@ def gui():
             res_.append(("... a buttonhole on the back, turned upright: %s; every part of the strip in sight in a wide window and a narrow one "
                          "(on its second line: %s)" % (hole_, [n_ for n_, _ in fits_]), no_ is None and shown_ and hole_ == [[120, 291], [120, 309]]
                          and not M_.edits and all(ok_ for _, ok_ in fits_) and fits_[1][0] > 0))
+            # the T-shirt's own chest pocket (IMPROVEMENTS.md 47): larger by a corner on the flat front, turned by its knob on the body
+            def pull_(cv_, x_, y_, x2_, y2_):
+                for kind_, to_, st_ in (("<ButtonPress-1>", 0.0, 0), ("<B1-Motion>", 0.5, 0x100), ("<B1-Motion>", 1.0, 0x100), ("<ButtonRelease-1>", 1.0, 0x100)):
+                    cv_.event_generate(kind_, x=int(round(x_ + (x2_ - x_) * to_)), y=int(round(y_ + (y2_ - y_) * to_)), state=st_)
+                    root.update()
+            M_.set_option("chest_pocket", True)
+            w_.update()
+            b_.fit()
+            c_ = M_.mark_frame(M_.piece("FRONT"), "CHEST POCKET").mean(axis=0)
+            pull_(b_.cv, b_.SX(c_[0]), b_.SY(c_[1]), b_.SX(c_[0]), b_.SY(c_[1]))
+            own0_ = M_.shape(M_.sel)
+            grip_ = next(g_ for g_ in M_.grips(M_.sel, w_.scale / b_.z) if (g_["do"], g_["x"], g_["y"]) == ("size", 1, 1))
+            gx_, gy_ = b_.flat([grip_["at"]], M_.pos["FRONT"])
+            pull_(b_.cv, gx_, gy_, gx_ + 20 * b_.z, gy_ - 15 * b_.z)
+            own1_ = M_.shape(M_.sel)
+            pane_.look("Front")
+            t0_ = time_.time()
+            while time_.time() - t0_ < 30 and not (pane_.cloth.state == "settled" and pane_.cloth.id == w_.body.id):
+                root.update()
+                time_.sleep(0.01)
+            pane_.draw()
+            w_.body.refresh()
+            root.update()
+            wh_ = pane_.cv.winfo_width(), pane_.cv.winfo_height()
+            spot_ = lambda X_: pane_.cam.project(X_, *wh_)[0][0]
+            knobs_ = [h_ for h_ in pane_.handles if h_["kind"] == "knob" and w_.body.handle_at(*spot_(h_["at"])) is h_]
+            if knobs_:
+                (kx_, ky_), s_ = spot_(knobs_[0]["at"]), M_.shape(M_.sel)
+                mid_ = pane_.cloth.on_body(*pane_.cloth.from_draft("FRONT", [dz_.parts.put(s_, s_["at"], [[0, s_["h"] / 2]])[0]], knobs_[0]["worn"])[knobs_[0]["copy"]])[0][0]
+                mx_, my_ = spot_(mid_)
+                pull_(pane_.cv, kx_, ky_, mx_ + (kx_ - mx_) * 0.94 - (ky_ - my_) * 0.342, my_ + (ky_ - my_) * 0.94 + (kx_ - mx_) * 0.342)
+            own2_ = M_.shape(M_.sel)
+            for _ in range(3):
+                w_.undo()
+            size_ = lambda s_: "%.0f x %.0f mm at %.0f degrees" % (s_["w"], s_["h"], s_["rot"])
+            res_.append(("... its own chest pocket %s, a corner pulled on the flat front: %s, its knob pulled round by 20 degrees on the body: %s" % (
+                size_(own0_), size_(own1_), size_(own2_)), abs(own1_["w"] - own0_["w"] - 20) <= 3 and abs(own1_["h"] - own0_["h"] + 15) <= 3
+                and len(knobs_) > 0 and 12 <= own2_["rot"] <= 30 and abs(own2_["w"] - own1_["w"]) < 0.1 and not M_.edits))
             w_.tab("sketch")
             proc_ = w_.body.worker.process
             dw.destroy()

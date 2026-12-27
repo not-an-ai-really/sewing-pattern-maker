@@ -34,7 +34,8 @@ details in 3D: darts, waistbands, collars, lapels, hoods, cuffs, storm flaps, be
 block and of the 3D view, and it outranks everything below. What it teaches (ease, neckline, shoulder) carries over to
 every garment built on the block.
 
-**In hand since 2026-12-26, asked for by the user: items 46-51** (at the end of this file), in that order; 46 (whole edges) is done.
+**In hand since 2026-12-26, asked for by the user: items 46-51** (at the end of this file), in that order; 46 (whole edges) and 47
+(pockets and buttons scaled and turned) are done.
 Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
 corrected.
 
@@ -1334,11 +1335,23 @@ number of buttons (the option "Front buttons" sets it).
 
 ## 47. Scale and turn everything that is put on
 
-**Missing.** Added parts have a size but stand upright; the pockets a garment comes with can only be moved.
+**Done 2026-12-26.** Parts (`tools/parts.py`) have a `rot`; the pockets and button rows a garment comes with are known by name
+(`tools/pockets.py`, `G.own`), and an edit of one may carry `w`, `h`, `rot` beside its move `d`. The placement, the flap line, the
+pieces it is made of (their hems, allowances and rounded corners stay), the numbers in the words, steps and shopping list, the sketch
+and the body all follow. Buttons are one size on the whole garment; buttonholes keep their extra length and can be turned row by row.
 
-**Direction.** `rot` in degrees for parts and for the garment's own pocket marks, `scale` for the latter, applied to the placement and to the
-pocket's pieces together. A round handle above the part turns it, corners size it, in both views; numbers in the panel. A button's size is its
-diameter, a buttonhole's its length.
+In the window a selected pocket or button shows its grips in both views: corners, a knob, for an opening the lower end of its bag; the
+wheel while it is held, `[` and `]`, numbers in the panel. A pull goes as far as there is room, in whole mm, and says what is in the way.
+The panel scrolls when the window is low.
+
+Tests: 198 sizes and turns of every own pocket and row of 18 garments (`pockets.py --selftest`), grips in `designer.py` and in the window
+test, and pulls, turns and sizes in `stress.py work` (2550 moves without a fault).
+
+**Found on the way.** The summer jacket's standard pocket bags hung 85-116 mm out of its hem; corrected, see the README. Any own bag that a
+pulled hem leaves hanging out is said now.
+
+**Left.** The sport coat's hip flap pockets run across the panel seam and can only be moved; the skirt's in-seam pocket and the trousers' front
+pockets are edges (pull them). Snaps of a storm flap cannot be seen on the body, because the flap is not shown there.
 
 ## 48. Linings
 

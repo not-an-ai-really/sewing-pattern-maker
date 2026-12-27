@@ -27,6 +27,7 @@ import numpy as np
 PALETTE = [(0.36, 0.53, 0.70), (0.80, 0.62, 0.38), (0.47, 0.65, 0.52), (0.62, 0.70, 0.48), (0.70, 0.47, 0.49),
            (0.55, 0.50, 0.70), (0.74, 0.70, 0.42), (0.44, 0.65, 0.69), (0.72, 0.56, 0.62), (0.52, 0.58, 0.50)]
 SKIN_RGB = (0.80, 0.76, 0.71)
+KNOB_OFF = 45.0            # mm: a knob stands off the cloth, so it shows even where the cloth beside it is a little nearer
 VIEWS = {"Front": (0.0, 0.05), "Side": (math.pi / 2, 0.05), "Back": (math.pi, 0.05)}
 MODES = {"Pieces": "fabric", "Room": "gap", "Stretch": "stretch"}
 
@@ -572,7 +573,8 @@ def filled(poly, step=11.0):
 class Pane:
     """The view in a window. C: the window's colours (bg, card, text, sub, accent, ...); S: pixels for
     a design pixel. The window may set on_press(hit, event) (True: it takes the drag), on_drag,
-    on_release, on_hover(hit, event) and on_double; hit is at()'s answer."""
+    on_release, on_hover(hit, event), on_double and on_wheel(up, event) (True: it was meant for what is held);
+    hit is at()'s answer."""
 
     def __init__(self, parent, C, S=int, font="Segoe UI", dark=False, which=None):
         import tkinter as tk
@@ -588,7 +590,7 @@ class Pane:
         self.mode, self.grid, self.hot, self.arms, self.body = "fabric", False, None, True, None
         self.left_out = None                                  # words for what is not shown, else the cloth's own
         self.handles, self.words = [], ("", False)
-        self.on_press = self.on_drag = self.on_release = self.on_hover = self.on_double = None
+        self.on_press = self.on_drag = self.on_release = self.on_hover = self.on_double = self.on_wheel = None
         self.photo, self.item, self._due, self._calm, self._grip = None, self.cv.create_image(0, 0, anchor="nw"), None, None, None
         self.chips = {}
         for k in VIEWS:
@@ -821,22 +823,37 @@ class Pane:
                                     fill="#%02x%02x%02x" % tuple(int(255 * v) for v in col[k]), tags="over")
             cv.create_text(S(12), y, anchor="sw", text=ends[0], fill=C["sub"], font=(self.font, 8), tags="over")
             cv.create_text(S(12) + bw, y, anchor="se", text=ends[1], fill=C["sub"], font=(self.font, 8), tags="over")
-        told = []
+        told, late = [], []
         for m in self.handles:
             xy, z = self.cam.project(m["at"], w, h)
             x_, y_ = xy[0]
-            if not (0 <= x_ < w and 0 <= y_ < h) or not self.seen(x_, y_, z[0]):
+            if not (0 <= x_ < w and 0 <= y_ < h) or not self.seen(x_, y_, z[0], KNOB_OFF if m["kind"] == "knob" else 14.0):
                 continue
             r = S(7) if m.get("chosen") else S(5)
             fill = C["accent"] if m["kind"] != "linked" else C["piece"]
-            if m["kind"] == "linked":
+            if m["kind"] == "text":                           # words under what they are about
+                if m["text"] not in told:
+                    told.append(m["text"])
+                    late.append((x_, y_ + S(10), m["text"], "n"))
+            elif m["kind"] in ("grip", "knob"):               # what a size or a turn is pulled by
+                if m.get("stem") is not None:
+                    a = self.cam.project(m["stem"], w, h)[0][0]
+                    cv.create_line(a[0], a[1], x_, y_, fill=C["accent"], width=2, tags="over")
+                make = cv.create_oval if m["kind"] == "knob" else cv.create_rectangle
+                make(x_ - S(6), y_ - S(6), x_ + S(6), y_ + S(6), fill=C["piece"], outline=C["accent"], width=2, tags="over")
+            elif m["kind"] == "linked":
                 cv.create_polygon(x_, y_ - S(6), x_ + S(6), y_, x_, y_ + S(6), x_ - S(6), y_, fill=fill, outline=C["accent"], width=2, tags="over")
             else:
                 make = cv.create_rectangle if m["kind"] == "mark" else cv.create_oval
                 make(x_ - r, y_ - r, x_ + r, y_ + r, fill=fill, outline=C["piece"], width=2, tags="over")
             if m.get("text") and m["text"] not in told:       # (once, not at both sides of the body)
                 told.append(m["text"])
-                cv.create_text(x_ + S(12), y_ - S(12), anchor="sw", text=m["text"], fill=C["accent"], font=(self.font, 10, "bold"), tags="over")
+                late.append((x_ + S(12), y_ - S(12), m["text"], "sw"))
+        for x_, y_, t, a in late:                             # (over the handles, and never past the edge)
+            b = words(x_, y_, anchor=a, text=t, fill=C["accent"], font=(self.font, 10, "bold"))
+            off = min(0, w - S(6) - b[2]) or max(0, S(6) - b[0])
+            for i in cv.find_all()[-2:] if off else ():
+                cv.move(i, off, 0)
 
     def seen(self, x, y, z, slack=14.0):
         """True when nothing nearer than depth z (mm) hides pixel x, y."""
@@ -886,6 +903,8 @@ class Pane:
 
     def _wheel(self, e):
         up = getattr(e, "delta", 0) > 0 or getattr(e, "num", 0) == 4
+        if self.on_wheel and self.on_wheel(up, e):
+            return
         self.cam.dist = float(np.clip(self.cam.dist * (0.88 if up else 1 / 0.88), 350, 7000))
         self.touch(fast=True)
 

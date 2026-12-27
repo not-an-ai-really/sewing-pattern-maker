@@ -222,7 +222,8 @@ class _Half:
         a flap or a welt filled in on the pocket mouth it belongs to."""
         pc = self.pc
         only = [(np.asarray(p), "right" if "RIGHT" in txt else "left") for p, txt, _, _ in pc.texts if "ONLY" in txt or "(LEFT)" in txt]
-        extra = _pocket_parts(pc.lines, flaps, welts, pc.seam)
+        import design
+        extra = _pocket_parts(pc.lines, flaps, welts, pc.seam, design.hang(pc))
         sides = {i: g["part"]["side"] for g in getattr(pc, "part_marks", ()) for i in g["lines"]}      # (parts.py)
         both, left, right = [], [], []
         for i, (pts, st) in enumerate(pc.lines):
@@ -268,13 +269,13 @@ def _on_outline(p, poly, tol=1.5):
     return False
 
 
-def _pocket_parts(lines, flaps, welts, seam=()):
+def _pocket_parts(lines, flaps, welts, seam=(), hang=None):
     """{index of a pocket mouth line: [(kind, points, style)]}: two mouth lines close together
     and alike are a welt pocket's (the welt fills the space between them); a single mouth
     gets the FLAP piece of its length hanging below it, or the WELT piece of its length
     standing above it (folded: as high as from its top to its fold line). A mouth that runs
     off the piece at one end goes on across the seam: a longer flap fits it, laid from the
-    other end."""
+    other end. hang: {index: which way is down} for the pockets that were turned."""
     mouths = [(i, np.asarray(pts[0], float), np.asarray(pts[-1], float)) for i, (pts, st) in enumerate(lines)
               if st == "pocket" and len(pts) == 2]
     out, used = {}, set()
@@ -305,7 +306,7 @@ def _pocket_parts(lines, flaps, welts, seam=()):
         runs_on = len(seam) > 0 and _on_outline(b, seam) and not _on_outline(a, seam)
         d = (b - a) / L
         n = np.array([-d[1], d[0]])
-        if n[1] < 0:
+        if (n[1] if i not in (hang or {}) else float(n @ hang[i])) < 0:
             n = -n                                # down the garment
         ok = lambda pc: pc is not None and (abs(pc.edge_len("top") - L) < 6 or (runs_on and pc.edge_len("top") > L))
         fit = lambda pcs: min(pcs, key=lambda pc: abs(pc.edge_len("top") - L), default=None)

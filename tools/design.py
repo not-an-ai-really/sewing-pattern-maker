@@ -226,6 +226,8 @@ DENSE = 10.0          # mm: edited outlines are resampled to at most this betwee
 FOLLOW_R = 80.0       # mm: marks further than this from a moved stitching line stay put
 MARK_CLEAR = 6.0      # mm: a placement is kept at least this far inside the stitching line (drafting.PLACE_CLEAR)
 MARK_STYLES = {"place": "placement", "pocket": "pocket mouth", "slit": "slit"}
+BODY_LINES = ("SEAT", "CROTCH", "WAIST", "HIP", "KNEE", "ELBOW")      # words of a line across the body, not of a pocket that lies on it
+RENAMED = {("BACK", "SEAT"): "BACK POCKET"}                            # what a mark was called in designs saved before 2026-12-27
 
 
 def defaults(garment):
@@ -267,8 +269,8 @@ def is_whole(e):
 
 
 def counts(e):
-    """True for an edit that changes something: a part, or a point or mark that moved."""
-    return is_part(e) or math.hypot(*e["d"]) >= 0.05
+    """True for an edit that changes something: a part, or a point or mark that moved, or a pocket of another size."""
+    return is_part(e) or math.hypot(*e["d"]) >= 0.05 or (is_mark(e) and any(k in e for k in ("w", "h", "rot")))
 
 
 def clean_edits(edits):
@@ -285,8 +287,12 @@ def clean_edits(edits):
                 if n > MAX_MOVE:
                     d = [d[0] * MAX_MOVE / n, d[1] * MAX_MOVE / n]
                 me = {"piece": str(e["piece"]), "mark": str(e["mark"]), "d": d}
+                me["mark"] = RENAMED.get((me["piece"], me["mark"]), me["mark"])
                 if e.get("end") in ("first", "last"):
                     me["end"] = e["end"]
+                if any(k in e for k in ("w", "h", "rot", "all")):
+                    import pockets
+                    me.update(pockets.clean(e))
                 out.append(me)
                 continue
             at = [float(e["at"][0]), float(e["at"][1])]
@@ -670,6 +676,8 @@ def marks(pc):
     for t, (p, txt, _, _) in enumerate(pc.texts):
         if t in theirs["texts"]:
             continue
+        if str(txt).upper() in BODY_LINES:
+            continue
         p = np.asarray(p, float)
         inside = [g for g in out if _bbox_dist(g["box"], p) == 0.0]
         if inside:
@@ -677,8 +685,9 @@ def marks(pc):
             min(inside, key=lambda g: (g["box"][2] - g["box"][0]) * (g["box"][3] - g["box"][1]))["texts"].append(t)
             continue
         # outside: the words label whichever line is nearest them (a hem or dart label
-        # beside a pocket is not the pocket's)
-        near = min(((line_dist(p, pts), i) for i, (pts, _) in enumerate(pc.lines) if len(pts)), default=None)
+        # beside a pocket is not the pocket's); a pocket's own words are never the waist line's that runs past it
+        own = re.search(r"\b(POCKET|WELT|FLAP)\b", str(txt).upper()) is not None
+        near = min(((line_dist(p, pts), i) for i, (pts, _) in enumerate(pc.lines) if len(pts) and (i in owner or not own)), default=None)
         if near and near[0] <= 25.0 and near[1] in owner:
             owner[near[1]]["texts"].append(t)
     used, count = set(), {}
@@ -716,6 +725,16 @@ def marks(pc):
     return out + added
 
 
+def marks_of(pc):
+    """The marks of a piece under the names they were drafted with (build_garment names them), whatever was done to them since."""
+    return getattr(pc, "marks", None) or marks(pc)
+
+
+def hang(pc):
+    """{index of a line: which way is down} for the pockets of a piece that were put on by hand or turned."""
+    return {i: g["v"] for g in marks_of(pc) if "v" in g for i in g["lines"]}
+
+
 def mark_points(pc, g, with_texts=True):
     """Every point of mark g as drawn now (n x 2)."""
     pts = [np.asarray(q, float) for i in g["lines"] for q in pc.lines[i][0]]
@@ -746,7 +765,7 @@ def _row(pc, g):
 
 def mark_axis(pc, name):
     """Unit direction a mark may move along (a button row moves along itself), or None."""
-    g = next((g for g in marks(pc) if g["name"] == name), None)
+    g = next((g for g in marks_of(pc) if g["name"] == name), None)
     r = _row(pc, g) if g else None
     return None if r is None else r[0]
 
@@ -842,6 +861,9 @@ def _follow(pc, orig, disp, groups, by_hand):
         in_mark["texts"].update(g["texts"])
         if g["name"] in by_hand:
             continue
+        if g.get("fixed"):                                        # in the hem, on the fold: with the hem, along the fold
+            _shift_mark(pc, g, np.array([0.0, at(pc.lines[g["lines"][0]][0][-1])[1]]))
+            continue
         row = _row(pc, g)
         for part in _apart_marks(pc, g):
             if row is not None and part is g:
@@ -913,8 +935,8 @@ def _drop_outside(pc, groups, was):
             g[key] = [i - sum(j < i for j in gone) for i in g[key]]
 
 
-def _move_marks(pc, groups, edits):
-    """Apply the hand moves of marks on one piece. Returns the edits whose mark is gone."""
+def _move_marks(pc, groups, edits, flaps=None):
+    """Apply the hand moves of marks on one piece. flaps: {a pocket's mark: its flap line's}. Returns the edits whose mark is gone."""
     byname = {g["name"]: g for g in groups}
     gone = []
     for e in sorted(edits, key=lambda e: bool(e.get("end"))):      # whole-row moves first
@@ -927,8 +949,11 @@ def _move_marks(pc, groups, edits):
         if e.get("end") and row is not None:
             _respace(pc, g, d if e["end"] == "first" else np.zeros(2),
                      d if e["end"] == "last" else np.zeros(2))
-        elif not e.get("end"):
+        elif not e.get("end") and not g.get("fixed"):
             _shift_mark(pc, g, row[0] * float(d @ row[0]) if row is not None else d)
+            flap = byname.get((flaps or {}).get(e["mark"])) if e.get("all") else None
+            if flap is not None:
+                _shift_mark(pc, flap, d)
     return gone
 
 
@@ -2082,16 +2107,21 @@ def apply_edits(G, edits, link=True):
     edits = edits + G.design_linked
     notes, info = [], []
     # what is drawn inside each piece, as drafted: the marks keep these names and indices
-    groups = {pc.name: marks(pc) for pc in G.pieces}
+    import pockets
+    if getattr(G, "own", None) is None:
+        pockets.name(G)
+    groups = {pc.name: pc.marks for pc in G.pieces}
+    flaps = {p: {o.name: o.flap["name"] for o in G.own.values() if o.pc.name == p and o.flap} for p in groups}
     hand = {}
     for e in mark_edits:
         hand.setdefault(e["piece"], []).append(e)
     clear0, where0 = {}, {}
     for pc in G.pieces:
-        pc.marks = groups[pc.name]
         for g in groups[pc.name]:
             clear0[(pc.name, g["name"])] = mark_clearance(pc, g)
             where0[(pc.name, g["name"])] = mark_points(pc, g, with_texts=False)
+    G.marks0 = where0
+    shaped = pockets.apply(G, mark_edits)                        # pockets and buttons of another size, or turned
     by_piece, drawn = {}, {}
     for e in edits:
         by_piece.setdefault(e["piece"], []).append(e)
@@ -2157,21 +2187,25 @@ def apply_edits(G, edits, link=True):
             fold.append((np.asarray(a, float) + disp[ia], np.asarray(b, float) + disp[ib]))
         pc.fold = fold
         drawn[name] = [(list(pts), st) for pts, st in pc.lines], list(pc.texts)
-        _follow(pc, orig, disp, groups[name], {e["mark"] for e in hand.get(name, [])})
+        moved = [e for e in hand.get(name, []) if e.get("end") or math.hypot(*e["d"]) >= 0.05]
+        _follow(pc, orig, disp, groups[name], {e["mark"] for e in moved} | {flaps[name].get(e["mark"]) for e in moved if e.get("all")})
         pc.refresh()
         pc.edited = True
     for name, es in hand.items():
         pc = names.get(name)
         if pc is None:
             continue
-        for e in _move_marks(pc, groups[name], es):
+        for e in _move_marks(pc, groups[name], es, flaps[name]):
             notes.append("The moved mark %s on %s was skipped: this design does not have it." % (
                 e["mark"], pc.ref))
         for e in es:
-            if any(g["name"] == e["mark"] for g in groups[name]):
+            if any(g["name"] == e["mark"] for g in groups[name]) and math.hypot(*e["d"]) >= 0.05:
                 info.append("moved by hand: %s on %s (%+.0f, %+.0f mm%s)" % (
                     e["mark"], pc.ref, e["d"][0], e["d"][1],
                     {"first": ", first one", "last": ", last one"}.get(e.get("end"), "")))
+    info += shaped
+    notes += getattr(G, "design_said", [])
+    pockets.follow_pieces(G)
     slack = 3.5 if any(e["move"] == "line" for _, e in new) else 0.5         # (a cap that took over what the armhole gave)
     G.design_narrow = []
     refit = refit_attached(G, before, pairs, layers, wide=bool(new), slack=slack) if link else []
@@ -2185,11 +2219,11 @@ def apply_edits(G, edits, link=True):
         refit += two + refit_strips(G, before) + meet_shoulder(G, known, runs0) + meet_armhole(G, met, runs0)
     for pc in G.pieces:
         for g in groups.get(pc.name, []):
-            if g.get("seam"):
+            if g.get("seam") or g.get("fixed"):
                 continue
             k = (pc.name, g["name"])
             now = mark_points(pc, g, with_texts=False)
-            if not len(now) or (np.abs(now - where0[k]).max() < 0.05 and not getattr(pc, "edited", False)):
+            if not len(now) or (len(now) == len(where0[k]) and np.abs(now - where0[k]).max() < 0.05 and not getattr(pc, "edited", False)):
                 continue
             c1 = mark_clearance(pc, g)
             if c1 >= min(_required_clear(pc, g), clear0[k] - 0.5):
@@ -2202,6 +2236,7 @@ def apply_edits(G, edits, link=True):
             else:
                 notes.append("%s on %s is now %.0f mm from the stitching line: keep it at least %.0f mm "
                              "inside." % (what, pc.ref, c1, MARK_CLEAR))
+    notes += pockets.bags_out(G)
     for name, was in drawn.items():
         _drop_outside(names[name], groups.get(name, []), was)
     after = {(pc.name, e): pc.edge_len(e) for pc in G.pieces for e in pc.edge_names()}

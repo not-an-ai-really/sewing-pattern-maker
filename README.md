@@ -141,14 +141,21 @@ on the person's body.
   piece or onto the body. Its outline goes with the mouse at true size, green where it fits and red
   where it does not, with the reason below; it catches on the height and edges of the pockets already
   there (Alt: free) and, near a fold, on the middle. Patch pockets (with or without a flap), welt
-  pockets, zip pockets, buttons, buttonholes (level or upright) and snaps. Drag it to move it, to another piece or from one view to the
-  other; pull a corner for its size, or type it in the panel; both sides, left or right only. Drag it off
+  pockets, zip pockets, buttons, buttonholes and snaps. Drag it to move it, to another piece or from one view to the
+  other; both sides, left or right only. Drag it off
   the garment (or Delete) to remove it: that also takes off a pocket the garment came with. A button
   dropped on a button row adds one, one dragged out of it takes one away; a zip or a button dropped at
   the front opening of the vest, a jacket or a coat with a zip changes how it closes. A zip dropped at a side, inside leg,
   panel or centre back seam goes into the seam: notches on both pieces, a length sold in the shops (pull its
   lower end), its step before the seam is sewn. Each part brings its pieces, its marks, a sewing step in
   the right place, its notions and seam checks.
+- **Any pocket, button or buttonhole can have another size and be turned**, those the garment came with too, on the
+  flat pieces and on the body: click it, then pull a **corner** for its size (Shift: width and depth in proportion) or the round
+  **knob** above it to turn it (it stops at level, upright and halfway; Alt: anywhere). While it is held the wheel
+  turns it, with Shift it sizes it; `[` and `]` turn it by 5 degrees; the panel takes exact numbers. Behind a welt or zip pocket
+  its bag is dotted, and the grip at its lower end makes it deeper. A pull stops where there is no more room and says why.
+  The pocket's own pieces, its flap, the sizes in the steps and on the shopping list go along; a row of buttons is one size all
+  over the garment, buttonholes as long as they need. *Put it back* undoes all of it.
 - **Sketch and ease** (the other tab): a flat sketch of the finished garment, front and
   back, built from the pieces as they are now (`tools/preview.py`). It follows every change.
 - **Ease on the sketch**: coloured bands across the front at the chest, the waist (and the hip
@@ -493,6 +500,7 @@ tools/pane3d.py            the garment on the body in a window: drawing, and the
 tools/live.py              the process that drapes it while it is edited
 tools/trim3d.py            pockets, buttons and zips as they show on the cloth
 tools/parts.py             pockets, buttons and zips put on by hand: where they fit, their pieces and steps
+tools/pockets.py           the pockets and buttons a garment comes with, in another size or turned: their pieces, words and checks
 tools/stress.py            random design work on every garment (a long round: stress.py work / drape / print / seams / edges SEED)
 tools/assemble3d.py        every piece of fabric as cut, and the graph of what is sewn to what
 tools/body3d.py            the dress form from the measurements
@@ -549,6 +557,12 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-26** — **pockets and buttons in any size and at any angle**, on the flat pieces and on the body: corners to pull, a
+  knob to turn, numbers in the panel. That holds for those you drag on and for those a garment comes with, whose pieces, flap, words, steps
+  and shopping list change with them. A hem pulled up past the bag of a pocket is said. All standard patterns are the same but one:
+  **the summer jacket's welt pockets** had bags 200 mm deep with the hem only 90-130 mm below them, so they hung out of the
+  jacket. The pockets now sit about 90-125 mm higher, near the waist, with bags 165 mm deep that end above the drawcord. If you have printed
+  this jacket, print its front (the pocket lines on it) and the pocket bag again; a front cut already only needs the new lines.
 - **2026-12-26** — **whole edges**. In the design window a pull takes a whole edge now, not one point of it, on the flat pieces and on the
   body: hems, side seams, necklines, armholes, shoulders, and corners. The edge lights up before it is taken and is easier to take hold
   of. Everything that is sewn to it goes along. The finished measurements follow the pulls, in the window and in the booklet; before,

@@ -6,9 +6,10 @@ A part is an entry in a design's list of edits, so it is saved with the version,
 stamp like any other edit:
 
     {"piece": "FRONT", "part": "patch", "mark": "POCKET A", "at": [180, 420], "w": 130, "h": 150,
-     "flap": false, "side": "both", "d": [0, 0]}
+     "rot": 12, "flap": false, "side": "both", "d": [0, 0]}
 
-`at` is the middle of its top edge (a button: its centre) on the piece as drafted; `mark` is its name
+`at` is the middle of its top edge (a button: its centre) on the piece as drafted; `rot` how far it is turned
+round that place, in degrees, clockwise on the flat piece (none: level); `mark` is its name
 on the pattern. A part follows a reshaped outline as the garment's own marks do. side: both, left or
 right as worn; a pocket over the fold sits in the middle and is one pocket. A zip in a seam ("part":
 "seam", "edge": "side") has `at` at its upper end and goes `w` mm down the seam.
@@ -37,14 +38,16 @@ HOSTS = ("FRONT", "BACK", "TOP FRONT", "TOP BACK", "PANTS FRONT", "PANTS BACK", 
 ZIPS = (4, 5, 6, 7, 8, 9)                 # in: closed-end zips in the shops, for a pocket
 # title in the tray, name on the pattern, (width, smallest, largest), (depth, smallest, largest)
 KINDS = {
-    "patch": ("Patch pocket", "POCKET", (130, 60, 300), (150, 60, 320)),
+    "patch": ("Patch pocket", "POCKET", (130, 40, 340), (150, 40, 400)),
     "welt": ("Welt pocket", "WELT POCKET", (150, 90, 200), (170, 90, 240)),
     "zip": ("Zip pocket", "ZIP POCKET", (6 * MM_PER_IN, ZIPS[0] * MM_PER_IN, ZIPS[-1] * MM_PER_IN), (170, 90, 240)),
     "seam": ("Zip in a seam", "SEAM ZIP", (9 * MM_PER_IN, 4 * MM_PER_IN, 24 * MM_PER_IN), (0, 0, 0)),
-    "button": ("Button", "BUTTON", (15, 10, 30), (0, 0, 0)),
-    "snap": ("Snap", "SNAP", (15, 10, 20), (0, 0, 0)),
-    "hole": ("Buttonhole", "BUTTONHOLE", (18, 10, 40), (0, 0, 0)),
+    "button": ("Button", "BUTTON", (15, 8, 50), (0, 0, 0)),
+    "snap": ("Snap", "SNAP", (15, 8, 30), (0, 0, 0)),
+    "hole": ("Buttonhole", "BUTTONHOLE", (18, 8, 60), (0, 0, 0)),
 }
+TURNS = ("patch", "welt", "zip", "hole")  # the kinds that can be turned (a button is round, a zip in a seam follows it)
+LINES = ("hole", "row", "eyelet")         # what looks the same after half a turn: buttonholes (pockets.py has the last two)
 SIDES = ("both", "left", "right")
 SEAM_ZIPS = (4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 22, 24)      # in: invisible zips in the shops
 SEAMS = {"side": "side seam", "inseam": "inside leg seam", "panel seam": "panel seam", "back seam": "panel seam",
@@ -67,6 +70,25 @@ def small(e):
     return e["part"] in ("button", "snap", "hole")
 
 
+def angle(deg, half=False, digits=1):
+    """A turn in degrees between -180 and 180; half: of a line, which looks the same after half a turn (-90 to 90)."""
+    n = 180.0 if half else 360.0
+    return round(n / 2 - (n / 2 - float(deg)) % n, digits) + 0.0
+
+
+def axes(e):
+    """(along its top edge, down from it): the two directions of a part on its piece."""
+    a = math.radians(e.get("rot", 0.0))
+    return np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+
+
+def put(e, at, q):
+    """Points of a part, measured from the middle of its top edge along and down, on the piece."""
+    u, v = axes(e)
+    q = np.asarray(q, float).reshape(-1, 2)
+    return np.asarray(at, float) + q[:, :1] * u + q[:, 1:] * v
+
+
 def zip_size(mm, sizes=ZIPS):
     """The nearest zip in the shops: inches."""
     return min(sizes, key=lambda s: abs(s * MM_PER_IN - mm))
@@ -87,8 +109,10 @@ def clean(e):
         out["edge"] = str(e["edge"])
     elif not small(out):
         out["h"] = min(h1, max(h0, num(e.get("h", h))))
-    if kind == "hole":
-        out["up"] = bool(e.get("up"))
+    if kind in TURNS:                                         # ("up": how a buttonhole stood before parts could be turned)
+        rot = angle(num(e.get("rot", 90.0 if kind == "hole" and e.get("up") else 0.0)), kind == "hole")
+        if rot:
+            out["rot"] = rot
     if kind == "patch":
         out["flap"] = bool(e.get("flap"))
         if e.get("button") and out["flap"]:
@@ -101,12 +125,11 @@ def stored(e):
     out = {k: e[k] for k in ("piece", "part", "mark")}
     out["at"] = [round(a + d, 1) for a, d in zip(e["at"], e["d"])]
     out["d"] = [0.0, 0.0]
-    out.update({k: round(e[k], 1) for k in ("w", "h") if k in e}, side=e["side"])
+    out.update({k: round(e[k], 1) for k in ("w", "h", "rot") if k in e}, side=e["side"])
     if "edge" in e:
         out["edge"] = e["edge"]
-    for k in ("flap", "up"):
-        if k in e:
-            out[k] = e[k]
+    if "flap" in e:
+        out["flap"] = e["flap"]
     if e.get("button"):
         out["button"] = True
     return out
@@ -163,8 +186,15 @@ def named(mark):
 
 def size_words(e):
     if e["part"] in ("zip", "seam"):
-        return "%d in" % zip_size(e["w"], SEAM_ZIPS if e["part"] == "seam" else ZIPS)
-    return "%.0f%s mm" % (e["w"], " x %.0f" % e["h"] if e["part"] == "patch" else "")
+        return "%d in" % zip_size(e["w"], SEAM_ZIPS if e["part"] == "seam" else ZIPS) + turn_words(e)
+    return "%.0f%s mm" % (e["w"], " x %.0f" % e["h"] if e["part"] == "patch" else "") + turn_words(e)
+
+
+def turn_words(e):
+    a = round(e.get("rot", 0.0), 1)
+    if not a:
+        return ""
+    return ", upright" if e["part"] in ("hole", "zip", "welt") and abs(abs(a) - 90) < 0.5 else ", turned %g\u00b0 %s" % (abs(a), "right" if a > 0 else "left")
 
 
 def spot(e):
@@ -179,37 +209,59 @@ def centred(pc, e):
 
 def outline(e, at=None):
     """[(points, style)] as drawn on the piece, whole, with `at` the middle of the top edge."""
-    x, y = spot(e) if at is None else at
-    w, kind = e["w"], e["part"]
+    at = spot(e) if at is None else np.asarray(at, float)
+    w, kind, there = e["w"], e["part"], lambda q: put(e, at, q)
     if kind == "seam":
         return [(np.asarray(e["path"], float), "place")]
     if kind == "hole":
-        q = np.array([[0, -w / 2], [0, w / 2]] if e.get("up") else [[-w / 2, 0], [w / 2, 0]])
-        return [(q + [x, y], "slit")]
+        return [(there([[-w / 2, 0], [w / 2, 0]]), "slit")]
     if small(e):
         a = np.linspace(0, 2 * math.pi, 17)
-        return [(np.c_[x + w / 2 * np.cos(a), y + w / 2 * np.sin(a)], "button")]
-    x0, x1 = x - w / 2, x + w / 2
+        return [(np.c_[at[0] + w / 2 * np.cos(a), at[1] + w / 2 * np.sin(a)], "button")]
+    x0, x1 = -w / 2, w / 2
     if kind == "patch":
-        q = np.array(rounded_rect_bottom(w, e["h"], min(ROUND, w / 4))) + [x0, y]
-        out = [(np.vstack([q, q[:1]]), "place")]
+        q = np.array(rounded_rect_bottom(w, e["h"], min(ROUND, w / 4))) + [x0, 0]
+        out = [(there(np.vstack([q, q[:1]])), "place")]
         if e.get("flap"):
-            out.append((np.array([[x0 - FLAP_OUT, y - FLAP_UP], [x1 + FLAP_OUT, y - FLAP_UP]]), "pocket"))
+            out.append((there([[x0 - FLAP_OUT, -FLAP_UP], [x1 + FLAP_OUT, -FLAP_UP]]), "pocket"))
         return out
     if kind == "welt":
-        return [(np.array([[x0, y + s], [x1, y + s]]), "pocket") for s in (MOUTH, 0.0)]
-    return [(np.array([[x0, y], [x1, y], [x1, y + WINDOW], [x0, y + WINDOW], [x0, y]]), "place")]
+        return [(there([[x0, s], [x1, s]]), "pocket") for s in (MOUTH, 0.0)]
+    return [(there([[x0, 0], [x1, 0], [x1, WINDOW], [x0, WINDOW], [x0, 0]]), "place")]
+
+
+def bag(e):
+    """The bag that hangs behind an opening, (width, how far above its line, how deep), or None: it has to lie on the piece too."""
+    return (e["w"] + (10 if e["part"] == "welt" else 25), 12.0, e["h"]) if e["part"] in ("welt", "zip") else None
 
 
 def footprint(e, at=None):
     """Every place the part covers that has to be on the piece, the bag behind an opening too."""
-    x, y = spot(e) if at is None else at
-    pts = [q for q, _ in outline(e, (x, y))]
-    if e["part"] in ("welt", "zip"):
-        w = e["w"] + (10 if e["part"] == "welt" else 25)
-        pts.append(np.array([[x - w / 2, y - 12], [x + w / 2, y - 12], [x + w / 2, y + e["h"]], [x, y + e["h"]], [x - w / 2, y + e["h"]],
-                             [x - w / 2, y + e["h"] / 2], [x + w / 2, y + e["h"] / 2]]))
+    at = spot(e) if at is None else np.asarray(at, float)
+    pts = [q for q, _ in outline(e, at)]
+    if bag(e):
+        w, up, h = bag(e)
+        pts.append(put(e, at, [[-w / 2, -up], [w / 2, -up], [w / 2, h], [0, h], [-w / 2, h], [-w / 2, h / 2], [w / 2, h / 2]]))
     return np.vstack(pts)
+
+
+def straight(e):
+    """The part as it can lie in the middle of a piece on the fold: not turned, a buttonhole level or upright."""
+    out = {k: v for k, v in e.items() if k != "rot"}
+    return dict(out, rot=90.0) if e["part"] == "hole" and abs(e.get("rot", 0.0)) > 45 else out
+
+
+def middle(e):
+    """The middle of what shows of a part, measured from the middle of its top edge along and down: it is turned round this."""
+    return np.array([0.0, {"patch": e.get("h", 0.0) / 2, "welt": e.get("mouth", MOUTH) / 2, "zip": WINDOW / 2}.get(e["part"], 0.0)])
+
+
+def turned(e, rot, at=None):
+    """The part, or one of the garment's own (pockets.py), turned to `rot` degrees round its middle. at: its place as shown."""
+    at, m = spot(e) if at is None else np.asarray(at, float), middle(e)
+    c = put(e, at, m)[0]
+    new = dict(e, rot=angle(rot, e["part"] in LINES))
+    return dict(new, at=[float(v) for v in c - put(new, (0.0, 0.0), m)[0]], d=[0.0, 0.0])
 
 
 def _dense(pts, step=6.0):
@@ -222,7 +274,7 @@ def _dense(pts, step=6.0):
 
 
 class Ground:
-    """A piece as the place for parts: its outline and what is on it already (without the part `but`)."""
+    """A piece as the place for parts: its outline and what is on it already (without the part `but`, or those of a tuple)."""
 
     def __init__(self, pc, but=None):
         from matplotlib.path import Path as MplPath
@@ -234,7 +286,7 @@ class Ground:
         own = {k: set() for k in ("lines", "buttons", "holes")}
         self.others, called = [], {}
         for g in getattr(pc, "marks", None) or design.marks(pc):
-            if g["name"] == but:
+            if g["name"] == but or (isinstance(but, tuple) and g["name"] in but):
                 for k in own:
                     own[k] |= set(g[k])
             elif g["name"].split()[0] not in ("PLACEMENT", "SLIT"):
@@ -263,15 +315,22 @@ class Ground:
     def why_not(self, e, at=None, clear=PLACE_CLEAR + 0.2):
         """None when the part fits there, else the reason in words. (By hand a hair more than the draft asks for: a
         place is rounded when it is saved.)"""
+        at = spot(e) if at is None else np.asarray(at, float)
         Q = footprint(e, at)
-        x = (spot(e) if at is None else at)[0]
-        if self.x0 is not None and abs(x - self.x0) >= 0.5 and Q[:, 0].min() < self.x0 + PLACE_CLEAR / 2:
-            return "it runs over the fold: put it in the middle, or further from it"
+        if self.x0 is not None:
+            if abs(at[0] - self.x0) < 0.5 and e.get("rot") and not (e["part"] == "hole" and abs(e["rot"]) == 90):
+                return "in the middle of a piece on the fold it stays straight"
+            if abs(at[0] - self.x0) >= 0.5 and Q[:, 0].min() < self.x0 + PLACE_CLEAR / 2:
+                return "it runs over the fold: put it in the middle, or further from it"
         c = self.inside(Q)
         if c < clear:
             return "it would cross the stitching line" if c < 0 else "it would be %.0f mm from the stitching line (%.0f at least)" % (c, PLACE_CLEAR)
-        lo, hi = Q.min(0) - GAP, Q.max(0) + GAP
+        u, v = axes(e)
+        own = lambda q: np.c_[(q - at) @ u, (q - at) @ v]          # (as the part lies: a turned pocket covers no more than a straight one)
+        L = own(Q)
+        lo, hi = L.min(0) - GAP, L.max(0) + GAP
         for name, q in self.others:
+            q = own(q)
             if ((q > lo) & (q < hi)).all(1).any():
                 return "it would lie over %s" % name
         return None
@@ -296,7 +355,7 @@ def place(pc, e, reach=25.0, ground=None):
     if g.x0 is not None:
         half = np.ptp(footprint(e)[:, 0]) / 2
         if at[0] - half < g.x0 + PLACE_CLEAR / 2 and at[0] < g.x0 + half * 0.6:
-            mid = dict(e, at=[g.x0, e["at"][1]])
+            mid = dict(straight(e), at=[g.x0, e["at"][1]])
             if g.why_not(mid) is None:
                 return mid, None
             for dy in _rings(reach)[:, 1]:
@@ -491,16 +550,16 @@ def _draw(pc, e, shapes, name):
     """The part's marks on its piece; a part on the fold is drawn on one half."""
     x0 = fold_x(pc)
     mid = centred(pc, e)
-    own = dict(name=e["mark"], kind="place", lines=[], texts=[], buttons=[], holes=[], part=dict(e), centred=mid)
+    own = dict(name=e["mark"], kind="place", lines=[], texts=[], buttons=[], holes=[], part=dict(e), centred=mid, v=axes(e)[1])
     x, y = spot(e)
     own["p0"] = np.array([x, y] if small(e) else shapes[0][0][0], float)          # where it was drawn, before anything moves it
     if e["part"] == "hole":
         a, b = shapes[0][0]
-        a = np.array([x0, y]) if mid and not e.get("up") else a                    # (across the fold: the half on this side)
+        a = np.array([x0, y]) if mid and not e.get("rot") else a                   # (across the fold: the half on this side)
         own["p0"] = np.array(a, float)
         own["holes"].append(len(pc.holes))
         pc.holes.append((P(*a), P(*b)))
-        words = [(P(b[0] + 5, y + 4), "%s %.0f" % (name, e["w"]), 9, 0)]
+        words = [(P(max(a[0], b[0]) + 5, y + 4), "%s %.0f" % (name, e["w"]), 9, 0)]
         dy = 14
     elif small(e):
         own["buttons"].append(len(pc.buttons))
@@ -521,19 +580,29 @@ def _draw(pc, e, shapes, name):
                 own["p0"] = np.array(q[0], float)
             own["lines"].append(len(pc.lines))
             pc.lines.append(([P(*p) for p in q], st))
-        left = x0 + 6 if mid else x - e["w"] / 2 + 6
+        left = 6 if mid else 6 - e["w"] / 2                      # (from the middle of its top edge)
         low = {"patch": 24, "welt": MOUTH + 18, "zip": WINDOW + 18}[e["part"]]
-        words = [(P(left, y + low), name if e["part"] == "patch" else "%s %.0f" % (name, e["w"]), 11, 0)]
+        words = [(P(left, low), name if e["part"] == "patch" else "%s %.0f" % (name, e["w"]), 11, 0)]
         if e.get("flap"):
-            words.append((P(left + 4, y - FLAP_UP - 6), "FLAP LINE", 10, 0))
+            words.append((P(left + 4, -FLAP_UP - 6), "FLAP LINE", 10, 0))
         dy = 18
     if e["side"] != "both" and not mid:
         p = words[0][0]
         words.append((P(p[0], p[1] + dy), "%s ONLY" % e["side"].upper(), 10, 0))
+    if not small(e):
+        r = angle(-e.get("rot", 0.0))
+        over = abs(r) > 90                                      # (upside down: they start at the other end)
+        words = [(P(*put(e, (x, y), [-q[0], q[1] - 0.3 * size] if over else q)[0]), t, size, reading(r)) for q, t, size, _ in words]
     for t in words:
         own["texts"].append(len(pc.texts))
         pc.texts.append(t)
     pc.part_marks = list(getattr(pc, "part_marks", ())) + [own]
+
+
+def reading(rot):
+    """The turn of words that go with a turned part: never upside down."""
+    rot = angle(rot)
+    return rot if abs(rot) <= 90 else angle(rot + 180)
 
 
 def shown(pc, name):
@@ -868,6 +937,7 @@ def selftest():
         V = designer.Model(copy.deepcopy(raw), m, "vest")
         n_ = len(V.G.pieces)
         k = V.mark_edit(V.piece("FRONT"), "CHEST POCKET")
+        V.push()
         check(V.take_off(k) is None and not V.options["chest_pocket"] and len(V.G.pieces) == n_ - 1, "the vest's own chest pocket dragged off: its detail is switched off")
         V.step()
         run_ = V.piece("FRONT").edge_runs("cf")[0]
@@ -907,10 +977,11 @@ def selftest():
         plain_ = area(whole(F_.piece("BACK")))
         k, _ = F_.add_part(F_.new_part("hole"), "BACK", (0.0, 300.0))
         level = [np.round(np.array(ab), 1).tolist() for ab in F_.piece("BACK").holes]
-        F_.set_part(k, up=True)
+        F_.set_part(k, rot=90)
         kept = [clean(stored(e)) for e in F_.edits]
         upright = [np.round(np.array(ab), 1).tolist() for ab in F_.piece("BACK").holes]
-        check(level == [[[0, 300], [9, 300]]] and upright == [[[0, 291], [0, 309]]] and kept[k]["up"] is True and kept[k]["w"] == 18
+        check(level == [[[0, 300], [9, 300]]] and upright == [[[0, 291], [0, 309]]] and kept[k]["rot"] == 90 and kept[k]["w"] == 18
+              and clean(dict({q: v for q, v in stored(F_.edits[k]).items() if q != "rot"}, up=True))["rot"] == 90
               and any("Buttonhole" in s["title"] for s in F_.G.steps), "a buttonhole on the fold: half of it on the piece, whole when it is upright, "
               "saved that way, with a step of its own (%s, %s)" % (level, upright))
         F_.push()

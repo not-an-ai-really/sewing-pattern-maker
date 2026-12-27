@@ -31,12 +31,13 @@ def main(argv=None):
         shutil.copy(os.path.join(PROJECT, "models", "mens_sample.json"), os.path.join(pdir, "Sample man.json"))
         with open(os.path.join(home, "Documents", "Sewing Patterns", "settings.json"), "w") as f:
             json.dump({"person": "Sample man", "unit": "in"}, f)
-        env = dict(os.environ, USERPROFILE=home, HOME=home, SPM_PAGE="measure", SPM_UITEST="1")
+        env = dict(os.environ, USERPROFILE=home, HOME=home, SPM_PAGE="measure", SPM_UITEST="1", PYTHONFAULTHANDLER="1")
         r = subprocess.run(cmd, env=env, cwd=PROJECT,
                            capture_output=True, text=True, timeout=180)
         print(r.stdout.strip())
         if r.returncode or "UITEST PASS" not in r.stdout:
-            print(r.stderr[-2000:])
+            print("return code %s (closed by hand, or ended by itself, when nothing is said above)" % r.returncode)
+            print(r.stderr[-4000:])
             print("UITEST FAIL")
             return 1
         return 0

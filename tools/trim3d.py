@@ -104,14 +104,17 @@ def _added(pc, g):
             a, b = L[1]
             import parts
             dep, r = parts.flap_depth(e), 14.0
-            q = [a, b, b + [0, dep - r], b + [-r, dep], a + [0 if g["centred"] else r, dep]] + ([] if g["centred"] else [a + [0, dep - r]])
+            u, v = parts.axes(e)
+            q = [a, b, b + v * (dep - r), b - u * r + v * dep, a + u * (0 if g["centred"] else r) + v * dep] + ([] if g["centred"] else [a + v * (dep - r)])
             out.append(Shape(pc.name, "flap", q, worn, g["name"]))
             if e.get("button"):
                 c = a if g["centred"] else (a + b) / 2
-                out.append(Shape(pc.name, "button", [c + [0, dep - parts.FLAP_BUTTON_UP]], worn, g["name"], parts.FLAP_BUTTON / 2))
+                out.append(Shape(pc.name, "button", [c + v * (dep - parts.FLAP_BUTTON_UP)], worn, g["name"], parts.FLAP_BUTTON / 2))
         return out
     if e["part"] == "welt":
         return [Shape(pc.name, "welt", [L[0][0], L[0][1], L[1][1], L[1][0]], worn, g["name"])]
+    if not g["centred"]:                                      # along the middle of its window
+        return [Shape(pc.name, "zip", [(L[0][0] + L[0][3]) / 2, (L[0][1] + L[0][2]) / 2], worn, g["name"])]
     y = (L[0][:, 1].min() + L[0][:, 1].max()) / 2
     return [Shape(pc.name, "zip", [[L[0][:, 0].min(), y], [L[0][:, 0].max(), y]], worn, g["name"])]
 
@@ -124,7 +127,7 @@ def _lap(G):
         if pc.name not in ("FRONT", "TOP FRONT") or pc.fold or "lapel" in pc.edges:
             continue
         cf = next((np.asarray(p, float) for p, st in pc.lines if st == "cf"), None)
-        row = next((g for g in design.marks(pc) if g["name"] == "buttons"), None)
+        row = next((g for g in design.marks_of(pc) if g["name"] == "buttons"), None)
         if cf is None or row is None:
             continue
         x = float(cf[:, 0].mean())
@@ -192,8 +195,9 @@ def shapes(G):
         theirs = {i for g in added for i in g["lines"]}
         for g in added:
             out += _added(pc, g)
-        owner = {i: g["name"] for g in design.marks(pc) for i in g["lines"]}
-        parts = preview._pocket_parts(pc.lines, flaps, welts, pc.seam)
+        mine = design.marks_of(pc)
+        owner = {i: g["name"] for g in mine for i in g["lines"]}
+        parts = preview._pocket_parts(pc.lines, flaps, welts, pc.seam, design.hang(pc))
         for i, (pts, st) in enumerate(pc.lines):
             if st not in ("place", "pocket", "slit") or len(pts) < 2 or i in theirs:
                 continue
@@ -221,14 +225,14 @@ def shapes(G):
                 out.append(Shape(pc.name, "zip", q, worn, mark))
             else:
                 out.append(Shape(pc.name, "slit" if st == "slit" else "stitch", q, worn, mark))
-        row = [pc.buttons[i] for g in design.marks(pc) if g["name"] == "buttons" for i in g["buttons"]]
+        row = [pc.buttons[i] for g in mine if g["name"] == "buttons" for i in g["buttons"]]
         put_on = {i for g in added for i in g["holes"]}
         holes = [ab for i, ab in enumerate(pc.holes) if i not in put_on]
         if pc.name == "CUFF" and holes and row:               # buttoned: the underlap lies under the end with the hole
             row = [((np.asarray(holes[0][0], float) + np.asarray(holes[0][1], float)) / 2, r) for _, r in row[:1]]
         if holes or len(row) > 1:
             out += [Shape(pc.name, "button", [p], None, "buttons", float(r)) for p, r in row]
-            out += [Shape(pc.name, "hole", [a, b], None, "buttons") for a, b in holes if not row]
+            out += [Shape(pc.name, "hole", [a, b], None, "buttons") for a, b in holes]      # (a button lies over the end of its own)
         if zipped and pc.name == "FRONT" and "cf" in pc.edges:
             run = np.asarray(max(pc.edge_runs("cf"), key=len), float)
             x_in = 1.0 if np.mean([p[0] for p in pc.seam]) > run[:, 0].mean() else -1.0
@@ -261,13 +265,13 @@ class Trim:
 
     def items(self, cloth, colour_of, fills=True, chosen=None):
         """For Pane.paint(). colour_of(piece name): its colour. fills False: outlines only (the colours
-        of the cloth are being read). chosen: (piece, mark) drawn brighter."""
+        of the cloth are being read). chosen: {(piece, mark)} drawn brighter."""
         import pane3d
         out = []
         for s in self.shapes:
             v, t, line = self._flat(s)
             host = np.asarray(colour_of(s.piece))
-            on = chosen == (s.piece, s.mark) and s.mark is not None
+            on = s.mark is not None and (s.piece, s.mark) in (chosen or ())
             edge = (0.95, 0.62, 0.15) if on else tuple(host * 0.42)
             for k, q in cloth.from_draft(s.piece, line, s.worn):
                 P, N = cloth.on_body(k, q)
@@ -317,7 +321,8 @@ def selftest():
     cuff = next(p for p in W.build_garment("shirt", raw, m).pieces if p.name == "CUFF")
     at = next(s.pts[0] for s in got["shirt"] if s.piece == "CUFF" and s.kind == "button")
     check(abs(at[0] - np.mean([q[0] for q in cuff.holes[0]])) < 0.1, "a cuff's button shows over its buttonhole, not on the underlap")
-    check(n("shirt", "button") >= 7 and n("shirt", "hole") == 0 and n("shirt", "patch", "left") == 1, "the shirt its buttons and chest pocket")
+    check(n("shirt", "button") >= 7 and n("shirt", "hole") >= 7 and n("shirt", "patch", "left") == 1,
+          "the shirt its %d buttons, each over its buttonhole (%d), and its chest pocket" % (n("shirt", "button"), n("shirt", "hole")))
     raw2, m2 = W.load_measurements(os.path.join(HERE, "..", "models", "mens_sample.json"))
     flap = sorted(round(float(np.ptp(s.pts[:, 0]))) for s in shapes(W.build_garment("sport_coat", raw2, m2)) if s.kind == "flap")
     check(n("sport_coat", "flap") == 1 and len(flap) == 2 and abs(sum(flap) - 173) < 6 and flap[0] < 40 and n("sport_coat", "welt", "left") == 1, "the sport coat its hip flap, going on over the panel seam, and a chest welt on the left")

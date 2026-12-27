@@ -1515,12 +1515,17 @@ def build_garment(gname, raw, m, style=None, name=None):
     G.design_notes, G.design_info = [], []
     G.design_linked = []
     added = [e for e in D["edits"] if design.is_part(e)]
+    import pockets
     if D["edits"]:
         import parts
         said = parts.add(G, D["edits"], mm)
+        pockets.name(G)
         design.apply_edits(G, D["edits"], link=D["link"])
         parts.check(G)
+        pockets.check(G)
         G.design_notes = said + G.design_notes
+    else:
+        pockets.name(G)
     import finished
     finished.update(G)                     # what a pulled hem or side seam did to the finished measurements
     sa = sa_choice(raw)

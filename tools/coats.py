@@ -475,7 +475,13 @@ def make_summer_jacket(m):
     fd = max(15.0, b["front_drop"])
     bk, sxb = basic_back(G, T, b, SA, NSA, HEM, flare=6.0)
     fr, hem_y, sxf = zip_front(G, T, b, SA, NSA, HEM, fd, flare=6.0, ext=ext)
-    wl, wy0, wx0 = 170.0, wy + 95, 55.0
+    # the pockets' bags end above the drawcord's casing: the mouth is as low as 95 mm under the waist where the jacket is
+    # long enough, else as much higher as a bag for a hand needs (IMPROVEMENTS.md, 47)
+    wl, wx0 = 170.0, 55.0
+    low = hem_y(wx0 + wl / 2) - (HEM - 10.0) - 8.0
+    wy0 = min(wy + 95.0, max(low - 165.0, sd + 40.0))
+    if has_wp and low - wy0 < 110.0:                 # (a very short one: no hand goes into that)
+        has_wp, G.blurb = False, G.blurb.replace("two single-welt pockets, ", "")
     if has_wp:
         q, c = fit_inside(fr.seam, lambda q: [P(q["x"], q["y"] - 7.5), P(q["x"] + q["l"], q["y"] - 7.5),
                                               P(q["x"], q["y"] + 7.5), P(q["x"] + q["l"], q["y"] + 7.5)],
@@ -483,6 +489,7 @@ def make_summer_jacket(m):
         wl, wy0, wx0 = q["l"], q["y"], q["x"]
         G.check_min("summer jacket welt pocket inside the front (mm)", c, PLACE_MIN)
         welt_marks(fr, wx0, wy0, wl, "WELT POCKET")
+    deep = 5.0 * math.floor(min(200.0, low - wy0) / 5.0)
     if snaps:
         snap_row(fr, b["fnd"] + 20, hem_y(0) - 90, opt["buttons"])
     fr.holes.append((P(32, hem_y(32) - 14), P(32, hem_y(32) - 28)))
@@ -502,8 +509,9 @@ def make_summer_jacket(m):
     s = sleeve_base(b, B, 300.0, m["sleeve"] + 10 - g["sh_ext"], 15.0)
     sl = G.add(one_piece_sleeve(T, s, SA, SA, SHEM, [("self", 2, "pair")]))
     with G.feature(has_wp):
-        wt, pf, pb = welt_pocket_set(G, T, 2, length=wl)
+        wt, pf, pb = welt_pocket_set(G, T, 2, length=wl, bag=2 * deep)
         G.check("jacket welt = pocket mouth + 10", wt.edge_len("top"), wl + 10, 0.5)
+        G.check_min("summer jacket pocket bag above the hem line (mm)", hem_y(wx0 + wl / 2) - wy0 - deep, HEM - 10.0)
 
     _common_checks(G, "jacket", bk, fr, ff, nf, s, b, m, g, 15.0)
 
@@ -518,6 +526,8 @@ def make_summer_jacket(m):
     G.notions += ["0.4 m pocketing"] * has_wp + ["polyester thread"]
     G.prep = ["Seam allowances: 15 mm seams, 10 mm neck%s, 42 mm body hem (casing), 30 mm sleeve hems." % (
         " and collar" if has_col else "")]
+    if opt["pockets"] and not has_wp:
+        G.prep.append("No welt pockets: this jacket ends %.0f mm below the waist, too short for them (their bags would reach the hem)." % (hy - wy))
     G.step("Interface, mark, welt pockets" if has_wp else "Interface and mark",
            ["Fuse interfacing to both %s%s %s%s%s." % (
                ff.ref, "," if (has_col or has_wp) else " and", nf.ref,
