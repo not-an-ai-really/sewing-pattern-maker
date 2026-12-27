@@ -582,7 +582,7 @@ centre/second-diagonal check, and that a PNG with no dpi metadata is refused.
 argument, the projector's lengths in any unit, fit-style and correction merging with
 clamping, inline measurement notes, the finished-measurement and yardage preview, frame
 discovery, and the restored start page.
-Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
+Last verified: 2026-12-27, 23 garments (20 catalog + 3 muslins), 178 pieces,
 `WARDROBE PASS`, in a clean output folder.
 
 ## Change log

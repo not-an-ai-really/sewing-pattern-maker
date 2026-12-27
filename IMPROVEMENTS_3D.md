@@ -33,9 +33,9 @@ useful (the DXF hand-off, the seam graph, the dress form, a static wrap).
 | 5 | Fit maps, "Drape" in the designer, checks against muslins | 3-6 weeks + sewing | **D:** do the maps agree with sewn muslins? |
 | 6 | Later: layers, collars, trousers, jackets, poses, body scans | open | - |
 
-**The gates so far (2026-12-25).** A: passed for the shell, except the trouser waistbands (3D-3). B:
+**The gates so far (2026-12-27).** A: passed, trouser waistbands included. B:
 answered by the user, who wants to see and move the garment on the body in the design screen. C: on
-this PC, yes: 15 garments settle in 10-23 s, and an edit shows within half a second (measured on two);
+this PC, yes: all 23 garments settle in 7-27 s (the pajamas in 36 with twelve running at once), and an edit shows within half a second (measured on two);
 the Mac is not measured (on hold). D: open, and the one that matters: nothing has been compared with a sewn
 muslin yet.
 

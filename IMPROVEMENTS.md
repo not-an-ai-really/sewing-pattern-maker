@@ -35,13 +35,22 @@ block and of the 3D view, and it outranks everything below. What it teaches (eas
 every garment built on the block.
 
 **Asked for by the user on 2026-12-26: items 46-51** (at the end of this file). All done on 2026-12-27.
-Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
-corrected.
+Ten yards of muslin are on the way: sew the muslins first.
 
-From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45 (but the chest pocket's place, for the user to decide).
+From the review of the whole app on 2026-12-26: items 33-45, all done (45 but for the chest pocket's place). The 3D list went on from there: a fabric tested at the
+kitchen table hangs that way (3D-12), every 3D view says whether it was ever compared with a sewn garment (3D-16), the sewn garment as an open file (3D-4).
 
-| | What | Item | Size |
-|---|---|---|---|
+**What is still open, and what it waits for:**
+
+| What | Item | Waits for |
+|---|---|---|
+| Sew the top muslin, the T-shirt and the skirt, and compare them with the 3D view | 3D-16, `docs/3d_validation.md` | sewing |
+| Test the trousers' crotch on a sewn `muslin_pants` | 45 | sewing |
+| Weigh, stretch and bend real swatches of calico, shirting, denim, jersey, rib and fleece, for presets that are not guesses | 3D-12 | swatches and a kitchen scale |
+| Where the shirt's chest pocket belongs | 45 | the user's decision |
+| The Mac version | - | on hold, see below |
+| Calibrate the projector from a photo; split `app.gui()` | 13.6, 23 | put off by the user, see below |
+| Garments without sleeves as an option (needs armhole facings) | 49 | nobody has asked for it |
 
 **Decided by the user and done 2026-12-26:** the women's fitting bodice's side seam runs straight to the hem; the sport coat's
 side panel and its lining have the full 15 mm at the sharp tip (`drafting._square_tip`, which holds for tips that a pull
