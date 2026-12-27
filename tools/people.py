@@ -36,8 +36,9 @@ OWNS = {
     "make": ("pattern", "machine", "_checks"),
     "design": ("design", "adjust_garment"),              # of one garment
     "outfits": ("outfits",),
+    "sewn": ("sewn",),                                   # of one garment: what was made of it (sewn.py)
 }
-BY_GARMENT = ("design",)
+BY_GARMENT = ("design", "sewn")
 
 
 def read(path):
@@ -160,7 +161,7 @@ def changes(old, new, title=lambda g: g.replace("_", " "), length=lambda mm: "%.
                      ("adjust", "fit corrections"), ("pattern", "seam allowance"), ("machine", "sewing machine"), ("outfits", "outfits")):
         if (old.get(k) or None) != (new.get(k) or None):
             out.append(words)
-    for k, words in (("design", "design of the %s"), ("adjust_garment", "finished size of the %s")):
+    for k, words in (("design", "design of the %s"), ("adjust_garment", "finished size of the %s"), ("sewn", "how the %s was sewn")):
         a, b = old.get(k) or {}, new.get(k) or {}
         out += [words % title(g).lower() for g in dict.fromkeys(list(b) + list(a)) if a.get(g) != b.get(g)]
     return out

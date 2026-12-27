@@ -1005,6 +1005,11 @@ def body_block(m, g):
     # point at height y outward on a straight line from the underarm
     need_half = (m["waist_body"] + g["waist_ease"]) / 2
     belly = max(0.0, (need_half - (xb + xf)) / 2)
+    more = fit.extra(m, "waist_more")                # asked for at the waist: that much more (or less, down to the least) than it has without
+    if more > 0:
+        belly = max(belly, max(0.0, (need_half - more / 2 - (xb + xf)) / 2) + more / 4)
+    elif more < 0 and belly == 0.0:
+        belly = max(more / 4, (need_half - (xb + xf)) / 2)
     # hips wider than the chest gives room for flare the side seams in the same way, just enough for the smallest hip ease
     hip = hip_body = None
     at = hip_level(m, g, wy, hy - g.get("side_up", 0.0)) if g.get("hip_min") else None

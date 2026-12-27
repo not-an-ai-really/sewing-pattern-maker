@@ -274,7 +274,8 @@ booklet and in red on page 1 of the PDF. A measurement out of proportion with th
 what they predict and the question to ask ("was the tape over a jumper?"). Before the first
 build of a garment the app offers the compare-with-a-garment-you-own dialog (skipping it is
 a deliberate click, asked once per garment), and the booklet and page 1 say what has been
-checked: measured twice, compared with a garment you own, a fitting muslin.
+checked: measured twice, compared with a garment you own, a fitting muslin. **I sewed this...** on a garment's card (or the
+buttons on the Fit page) keeps what you made and turns what you see on it into corrections.
 
 Thirteen numbers in a person's file (`Documents\Sewing Patterns\people\<name>.json`), all in mm: height, chest, natural waist,
 seat, neck, shoulder (across the back), nape to waist, sleeve (shoulder bone to wrist
@@ -498,6 +499,7 @@ tools/more_garments.py     sweatshirt, hoodie, women's button-up shirt (from the
 tools/coats.py             winter coat, summer jacket, work coat (+ hooded), pajamas
 tools/womens.py            skirt, blouse, dress, pull-on pants (bust-darted block)
 tools/muslin.py            fitting muslins: top, bodice, trousers
+tools/sewn.py              what was sewn, what one sees on it, the corrections that follow; tools/sewn_window.py its window
 tools/fit.py               fit styles, 17 corrections, measurement checks, whose numbers they are
 tools/lengths.py           lengths typed and shown in in, cm and mm; the inches beside the steps' mm
 tools/wardrobe.py          renders pieces, cutting layouts, step diagrams, booklets
@@ -585,6 +587,11 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 - **2026-12-26** — **the projector.** The screens stay on for as long as something is projected (they went dark over a half-traced piece). The
   key **G** checks the scale without leaving the piece: a square of 100 mm (4 in) to measure, and four marks that stay in one place on
   the floor. Put tape under them at the start, and a knocked projector shows at once.
+- **2026-12-26** — **"I sewed this".** On every garment's card: write down what you made (date, fabric, photo, notes) and how it fits. Click what
+  you see from pictures (folds from the neck to the armpits, pulls across the seat...) and the correction is proposed, with a hint how to find your own
+  number; every garment after it, or only that one, is drafted with it, and the booklet says where each correction comes from.
+- **2026-12-26** — **"Room at the waist" works on every top.** On straight-sided tops it changed nothing while they had room enough by the drafted
+  ease; now it adds (or takes away) what you ask for. Only patterns with that correction change.
 - **2026-12-26** — **thigh and crotch length, if you like.** Two more boxes on the Measurements page. With a crotch length, trousers, jeans, shorts
   and pull-on pants are cut to yours and not to the average for your hips; with a thigh, the legs have room for it (40 mm at least, jeans 25 mm)
   and the sketch shows it. Left empty, the patterns are the same as before.

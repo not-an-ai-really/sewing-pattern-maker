@@ -24,6 +24,7 @@ import shutil
 import sys
 import threading
 import traceback
+import types
 
 # pictures are drawn off-screen (and on worker threads): never a GUI backend, which on a Mac
 # must not be touched outside the main thread
@@ -670,7 +671,7 @@ PALETTES = {
 
 def gui():
     import tkinter as tk
-    from tkinter import ttk, messagebox, simpledialog, font as tkfont
+    from tkinter import ttk, filedialog, messagebox, simpledialog, font as tkfont
     from PIL import Image, ImageDraw, ImageFont, ImageTk
 
     if sys.platform == "win32":
@@ -1690,6 +1691,7 @@ def gui():
     cards = {}
     vlabels = {}            # garment -> label with the selected design version (design.py)
     thumb_labels = {}       # garment -> (picture label, stock picture)
+    sewn_labels = {}        # garment -> label that opens "I sewed this" (sewn_window.py)
     sketch_lock = threading.Lock()      # matplotlib draws one picture at a time
 
     def picture(path, scale=0.9):
@@ -1721,9 +1723,20 @@ def gui():
         except Exception as ex:
             log_exception("garment card sketch %s" % k_, ex)
 
+    def paint_sewn(pdata=None):
+        """What each card says of the ones that were sewn (sewn.py)."""
+        import sewn
+        try:
+            pdata = load_person(person.get()) if pdata is None else pdata
+        except Exception:
+            pdata = {}
+        for k_, l_ in sewn_labels.items():
+            l_.configure(text=sewn.status(pdata, k_) or "I sewed this...")
+
     def paint_versions():
         import design
         import fit as fitmod_
+        paint_sewn()
         try:
             pdata = load_person(person.get())
         except Exception:
@@ -1787,8 +1800,13 @@ def gui():
             ws.append(lab(f, desc, 11, colour=C["sub"], wraplength=S(220), justify="left"))
             ws[-1].pack(anchor="w", padx=S(14))
             tick = lab(f, "", 11, "bold", colour=C["accent"])
-            tick.pack(anchor="w", padx=S(14), pady=(S(2), S(10)))
+            tick.pack(anchor="w", padx=S(14), pady=(S(2), 0))
             ws.append(tick)
+            sl_ = lab(f, "I sewed this...", 11, colour=C["accent"], cursor="hand2", takefocus=True)
+            sl_.pack(anchor="w", padx=S(14), pady=(S(2), S(10)))
+            sewn_labels[k] = sl_
+            for ev_ in ("<Button-1>", "<Return>", "<space>"):
+                sl_.bind(ev_, lambda e, k=k: (open_sewn(k), "break")[1])
             chosen[k] = k in saved_sel
             cards[k] = (f, ws, tick)
 
@@ -1798,6 +1816,7 @@ def gui():
 
             for w_ in [f] + ws:
                 w_.bind("<Button-1>", click)
+            ws.append(sl_)                         # (coloured with the card, but a click on it opens its own window)
             f.bind("<Return>", lambda e, k=k: toggle(k))
             f.bind("<space>", lambda e, k=k: toggle(k))
             f.bind("<FocusIn>", lambda e, k=k: cards[k][0].configure(
@@ -2354,12 +2373,44 @@ def gui():
     def open_muslin(key):
         if key not in chosen:
             return
-        for k in ALL_GARMENTS:
-            chosen[k] = (k == key)
         for k in cards:
+            chosen[k] = (k == key)
             paint(k)
         show("make")
         status.configure(text="%s selected. Press 'Make my patterns'." % GLABEL[key])
+
+    def open_sewn(key):
+        """What was made of a garment and how it fits (sewn_window.py). -> the window, or None."""
+        import design
+        import sewn_window
+        who = person.get()
+        if not os.path.exists(person_path(who)):
+            messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
+            return None
+        if not save_typed():                              # what is typed counts, saved or not
+            return None
+
+        def save(new, scope):
+            keep("sewn", new, who, key)
+            keep("fit" if scope == "all" else "design", new, who, key)
+            if who == current["who"]:
+                fill_fit()
+                paint_versions()
+
+        def photo(path, px):
+            k_ = ("sewn", path, os.path.getmtime(path), px)
+            if k_ not in imgs:
+                try:
+                    im = Image.open(path).convert("RGB")
+                except Exception:
+                    return None
+                im.thumbnail((px, px))
+                imgs[k_] = ImageTk.PhotoImage(im)
+            return imgs[k_]
+        kit = types.SimpleNamespace(root=root, tk=tk, ttk=ttk, filedialog=filedialog, C=C, S=S, F=F, lab=lab, card=card, Scroll=Scroll, asset=asset,
+                                    segmented=segmented, dark=dark, photo=photo, open_path=open_path)
+        return sewn_window.open_window(kit, who, key, GLABEL[key], lambda: load_person(who), save, out_dir(who), unit.get(),
+                                       code=lambda d: fitmod.measurement_code(design.stamp_cfg(d, key)), design=lambda d: design.current_version(d, key) or "")
 
     def open_compare():
         import compare as cmp
@@ -2581,6 +2632,12 @@ def gui():
     ttk.Button(mrow, text="Compare with a garment you own", command=lambda: open_compare()).pack(
         side="left", padx=(S(16), 0))
 
+    mrow2 = tk.Frame(cf3, bg=C["card"])
+    mrow2.pack(fill="x", pady=(S(8), 0))
+    lab(mrow2, "Sewn one? Choose what you see from pictures:", 11, colour=C["sub"]).pack(side="left", padx=(0, S(8)))
+    for key_, title_, _desc, _grp in MUSLINS:
+        ttk.Button(mrow2, text="How does the %s fit?" % title_.split(": ")[-1], command=lambda k=key_: open_sewn(k)).pack(side="left", padx=(0, S(8)))
+
     def fill_fit(style_only=False):
         raw = current["data"] or {}
         if not raw:
@@ -2610,10 +2667,13 @@ def gui():
 
     def paint_fig_notes(*_):
         pre = fitmod.figure_adjust({"figure": {k_: v_.get() for k_, v_ in figure_vars.items()}})
+        import sewn
+        learnt = sewn.reasons(current["data"], None, length=lambda mm: "%s %s" % (format_length(mm, unit.get(), 16, plus=True), unit.get()))
         for key, l_ in fig_notes.items():
             v = pre.get(key)
-            l_.configure(text=("%s %s from your shape (Measurements page); what you type here adds on top"
-                               % (format_length(v, unit.get(), 16, plus=True), unit.get())) if v else "")
+            l_.configure(text="\n".join((["%s %s from your shape (Measurements page); what you type here adds on top"
+                                          % (format_length(v, unit.get(), 16, plus=True), unit.get())] if v else []) + learnt.get(key, [])),
+                         wraplength=S(620), justify="left")
     for v_ in figure_vars.values():
         v_.trace_add("write", paint_fig_notes)
     unit_told.append(paint_fig_notes)
@@ -3349,6 +3409,30 @@ def gui():
         res_ = []
         parts_ = [k_ for k_ in UI_PARTS if os.environ["SPM_UITEST"] == "1" or k_ in os.environ["SPM_UITEST"].split(",")]
 
+        def shot_(win, name):
+            """SPM_SHOTS=<folder>: a picture of a window, to look at. The window draws itself into it: nothing else on the screen is in it."""
+            if os.environ.get("SPM_SHOTS") and os.name == "nt":
+                import ctypes
+                for _ in range(6):
+                    win.update()
+                    win.after(60)
+                u_, g_ = ctypes.windll.user32, ctypes.windll.gdi32
+                for f_ in (u_.GetDC, g_.CreateCompatibleDC, g_.CreateCompatibleBitmap, g_.SelectObject):
+                    f_.restype = ctypes.c_void_p
+                P_ = ctypes.c_void_p
+                w_, h_, hwnd_ = win.winfo_width(), win.winfo_height(), P_(win.winfo_id())
+                dc_ = P_(u_.GetDC(hwnd_))
+                mem_, bmp_ = P_(g_.CreateCompatibleDC(dc_)), P_(g_.CreateCompatibleBitmap(dc_, w_, h_))
+                g_.SelectObject(mem_, bmp_)
+                u_.PrintWindow(hwnd_, mem_, 3)                                      # its inside, drawn in full
+                head_ = (ctypes.c_uint32 * 10)(40, w_, 2 ** 32 - h_, 1 | 32 << 16)  # BITMAPINFOHEADER, top row first
+                buf_ = ctypes.create_string_buffer(w_ * h_ * 4)
+                g_.GetDIBits(mem_, bmp_, 0, h_, buf_, head_, 0)
+                Image.frombuffer("RGB", (w_, h_), buf_, "raw", "BGRX", 0, 1).save(os.path.join(os.environ["SPM_SHOTS"], name + ".png"))
+                g_.DeleteObject(bmp_)
+                g_.DeleteDC(mem_)
+                u_.ReleaseDC(hwnd_, dc_)
+
         def step_(what):
             # stderr stays line-buffered when piped: a crash still shows the last step reached
             sys.stderr.write("UITEST step: %s\n" % what)
@@ -3410,6 +3494,42 @@ def gui():
                 res_.append(("an arm of 25 3/8 in typed in three ways: %s mm; in cm %s and back %s; a correction of -3/8 in: %s cm, back %s"
                              % (said_, cm_, kept_, f_cm, f_in), said_ == [644.5, 644.5, 645.0] and cm_ == "64.5" and kept_ == ("25 3/8", 644.5)
                              and f_cm in ("-1", "-1.0") and f_in == "-3/8" and abs(f_mm + 9.525) < 0.01))
+                # the Fit page's button picks the muslin; what is seen on it becomes a correction without typing one (44)
+                step_("a muslin, sewn and read")
+                picked_ = dict(chosen)
+                open_muslin("muslin_top")
+                only_ = selected()
+                chosen.update(picked_)
+                for k_ in cards:
+                    paint(k_)
+                sw_ = open_sewn("muslin_top")                 # (it saves what is typed first)
+                before_ = load_person(person.get())
+                fm_ = sw_.form
+                fm_.fits.set("no")
+                fm_.pick("shoulder_fold")
+                fm_.pick("shoulder_drag")
+                root.update_idletasks()
+                asked_ = sorted(fm_.rows), fm_.seen
+                photo_ = os.path.join(ASSETS, "icon.png")
+                fm_.choose_photo(photo_)
+                fm_.fabric.set("calico")
+                shot_(sw_, "sewn")
+                saved_ = fm_.save()
+                shot_(sw_, "sewn_saved")
+                fm_.save()                                    # (a second click)
+                after_ = load_person(person.get())
+                got_ = float((after_.get("adjust") or {}).get("shoulder_slope", 0)) - float((before_.get("adjust") or {}).get("shoulder_slope", 0))
+                card_, page_ = sewn_labels["muslin_top"].cget("text"), fig_notes["shoulder_slope"].cget("text")
+                rec_ = (after_.get("sewn") or {}).get("muslin_top", [{}])[-1]
+                kept_photo_ = os.path.exists(os.path.join(out_dir(), "sewn", str(rec_.get("photo"))))
+                fm_.remove(0)
+                last_ = load_person(person.get())
+                sw_.destroy()
+                res_.append(("the Fit page's button picks the muslin (%s); a click on what is seen gives %s and %+.0f mm, the card says '%s', the Fit page why; "
+                             "removed again, the file is as before" % (only_, asked_[0], got_, card_), only_ == ["muslin_top"] and saved_
+                             and asked_ == (["shoulder_slope"], ["shoulder_drag"]) and got_ == 8 and card_.startswith("Sewn 20") and "1 correction" in card_
+                             and "top muslin" in page_ and len(after_["sewn"]["muslin_top"]) == 1 and rec_.get("fabric") == "calico" and len(rec_.get("code", "")) == 6 and kept_photo_
+                             and {k_: v_ for k_, v_ in last_.items()} == {k_: v_ for k_, v_ in before_.items()} and sewn_labels["muslin_top"].cget("text") == "I sewed this..."))
                 # whose numbers these are (36): a click on the note under one says that it is measured
                 put_text(e_, "25 3/8")
                 n0_ = fitmod_shape.unmeasured(read_form()[0])

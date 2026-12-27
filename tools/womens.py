@@ -90,6 +90,10 @@ def bodice(G, T, w, g, hem_y, flare, SA, NSA, HEM, back_cb="fold", min_waist=0.0
     Hf = w["seat"] + g["hip_ease"]
     # shaping at the side seams is limited to 50 mm in per seam edge (more needs waist darts)
     xwb, xwf = max(Wf / 4 - 10, xb - 50), max(Wf / 4 + 10, xf - 50)
+    more = extra(w, "waist_more")                                 # asked for at the waist: on top of what it has without
+    if more > 0:
+        W0 = max(Wf - more, min_waist)
+        xwb, xwf = max(xwb, max(W0 / 4 - 10, xb - 50) + more / 4), max(xwf, max(W0 / 4 + 10, xf - 50) + more / 4)
     xhb, xhf = max(Hf / 4 - 10, xwb), max(Hf / 4 + 10, xwf)
     sb = side_line(xb, sd, xwb, wy, xhb, hipy, hem_y, flare)
     sf = side_line(xf, sd, xwf, wy, xhf, hipy, hem_y, flare)

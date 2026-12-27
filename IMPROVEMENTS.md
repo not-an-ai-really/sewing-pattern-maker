@@ -39,11 +39,10 @@ every garment built on the block.
 Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
 corrected.
 
-From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 37, 38, 39, 40.
+From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 37, 38, 39, 40, 44.
 
 | | What | Item | Size |
 |---|---|---|---|
-| 9 | What was sewn and how it fitted, leading to the corrections | 44 | large |
 | 10 | Ask only for the measurements a garment needs | 41 | medium |
 | 11 | Rename, copy, remove, export people; the real Documents folder | 42 | medium |
 | 12 | Words clear of grain arrows and placements | 43 | medium |
@@ -1304,6 +1303,15 @@ lines. Where a title has no room beside the grain arrow, move the arrow (any pla
 none on pieces over 150 mm wide.
 
 ## 44. What was sewn, and how it fitted
+
+**Done 2026-12-26.** "I sewed this..." on every garment's card and on the Fit page for the muslins (`sewn.py`, `sewn_window.py`): date, fabric, photo (a copy
+goes beside the patterns), notes, the stamp code and the design; then 31 pictures of what one can see, by place, only those that make sense
+for the garment. A click proposes the correction and an amount with the way to find your own number, for every garment (the muslins) or this
+one. The card says "Sewn 2026-12-28, 1 correction", the Fit page and the booklet say which garment a correction was learnt from, and
+removing the entry takes its corrections back. *Found on the way:* "Room at the waist" changed nothing on the straight-sided tops
+(it was only a minimum); it is now that much room on all of them. A correction that would change nothing on somebody's garment (short sleeves)
+says so. And the Fit page's "Make a top muslin" did not select the muslin. **Left:** the user's vest and the first muslins are to be written down by the
+user; 3D-16 compares them.
 
 **Missing.** What a sewn garment teaches outranks this list, but the app has no place for it. That the vest was sewn and
 worked is only written in this file. Turning "it pulls here" into a correction is a matter of reading 17 descriptions on the Fit

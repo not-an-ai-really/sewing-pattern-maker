@@ -24,7 +24,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.abspath(os.path.join(HERE, ".."))
 TIMES = os.path.join(PROJECT, "out", "suite_times.json")
-TAKES = {"design.py": 8, "p2_selftest.py": 6, "drape.py": 6, "sweep.py": 6, "stress.py": 6, "parts.py": 5, "pockets.py": 4, "linings.py": 4, "labels.py": 3, "live.py": 2}     # processes a test starts
+TAKES = {"design.py": 8, "p2_selftest.py": 6, "drape.py": 6, "sweep.py": 6, "stress.py": 6, "parts.py": 5, "pockets.py": 4, "linings.py": 4, "labels.py": 3, "live.py": 2, "sewn.py": 8}     # processes a test starts
 ALONE = ("ui_selftest.py",)
 
 

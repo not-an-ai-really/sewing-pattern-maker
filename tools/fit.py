@@ -676,6 +676,10 @@ def prepare(m, cfg, garment, style=None):
             fit.setdefault("g", {})[name] = v
         else:
             fit[name] = v
+    # room at the waist that somebody asked for (typed, or learnt from a garment), without what their shape presets: it is added to what the
+    # garment has there, where the preset and the drafted ease are only the least it must have (drafting.body_block, womens.bodice)
+    if adj.get("waist_ease"):
+        fit["waist_more"] = adj["waist_ease"] - figure_adjust(cfg).get("waist_ease", 0.0)
     # a measured crotch length: how much longer than the usual one the crotch seam is drafted (drafting.crotch_room). From the measurements
     # themselves: a correction of the crotch depth comes on top of it
     if m.get("crotch_length") and m.get("seat") and m.get("rise"):

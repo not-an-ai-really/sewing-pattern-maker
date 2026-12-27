@@ -211,6 +211,78 @@ def draw_figure(key, value, path, px=(72, 96)):
     plt.close(fig)
 
 
+# ------------------------------------------------------------------ what one sees on a garment that does not fit (sewn.SIGNS)
+# The garment in grey, the folds in the accent colour, arrows where something is too tight, too short or too long.
+# Coordinates x 0..100, y 0..100 (down).
+
+_HALF = {   # the right half of each garment, from the centre top round to the centre bottom
+    "top": [(50, 19), (56, 17), (60, 11), (74, 16), (90, 52), (81, 56), (71, 38), (71, 90), (50, 90)],
+    "back": [(50, 13), (56, 12), (60, 11), (74, 16), (90, 52), (81, 56), (71, 38), (71, 90), (50, 90)],
+    "pants": [(50, 8), (67, 8), (72, 32), (69, 95), (54, 95), (50, 45)],
+    "skirt": [(50, 14), (65, 14), (76, 40), (80, 88), (50, 88)],
+}
+SIGN_PICTURES = {   # sign -> (garment, folds, arrows (from, to), dashed lines: where it should be); "=": the same mirrored
+    "shoulder_drag": ("top", [[(60, 14), (64, 24), (70, 33)], [(57, 19), (61, 29), (68, 37)], "="], [], []),
+    "shoulder_fold": ("back", [[(38, 21), (50, 24), (62, 21)], [(36, 26), (50, 29), (64, 26)]], [], []),
+    "shoulder_wide": ("top", [], [((69, 8), (80, 11)), "="], [[(69, 14), (67, 30)], "="]),
+    "shoulder_narrow": ("top", [[(75, 20), (81, 27)], [(75, 25), (80, 32)], "="], [((81, 11), (70, 7)), "="], [[(79, 19), (76, 32)], "="]),
+    "neck_tight": ("top", [[(40, 13), (43, 19), (50, 22), (57, 19), (60, 13)]], [((40, 3), (46, 10)), ((60, 3), (54, 10))], []),
+    "neck_loose": ("top", [[(41, 13), (44, 19), (50, 21), (56, 19), (59, 13)]], [((47, 12), (38, 6)), ((53, 12), (62, 6))], []),
+    "neck_back": ("back", [[(42, 10), (50, 6), (58, 10)], [(30, 88), (50, 82), (70, 88)]], [((50, 74), (50, 60))], []),
+    "chest_tight": ("top", [[(31, 38), (42, 40), (50, 39)], [(31, 45), (42, 44), (50, 45)], "="], [((26, 41), (14, 41)), "="], []),
+    "chest_loose": ("top", [[(37, 34), (35, 56), (37, 78)], [(44, 34), (42, 58), (44, 82)], "="], [((14, 66), (26, 66)), "="], []),
+    "back_folds": ("back", [[(33, 55), (50, 58), (67, 55)], [(33, 61), (50, 64), (67, 61)], [(34, 67), (50, 69), (66, 67)]], [], []),
+    "waist_tight": ("top", [[(31, 54), (42, 59), (50, 60)], [(31, 72), (42, 67), (50, 65)], "="], [((26, 63), (14, 63)), "="], []),
+    "waist_loose": ("top", [[(37, 50), (35, 64), (37, 86)], [(44, 52), (42, 66), (44, 88)], "="], [((14, 63), (26, 63)), "="], []),
+    "hips_tight": ("skirt", [[(26, 38), (38, 41), (50, 40)], [(25, 46), (38, 45), (50, 46)], "="], [((20, 42), (8, 42)), "="], []),
+    "hips_tight_top": ("top", [[(31, 80), (42, 83), (50, 82)], [(31, 87), (42, 86), (50, 87)], "="], [((26, 84), (14, 84)), "="], []),
+    "arm_tight": ("top", [[(70, 25), (66, 32), (71, 39)], [(66, 24), (61, 34), (67, 42)], "="], [((86, 62), (75, 45)), "="], []),
+    "arm_lifts": ("top", [[(71, 44), (62, 52), (60, 64)], [(71, 52), (65, 58), (64, 68)], "="], [((88, 40), (92, 26)), "="], []),
+    "sleeve_tight": ("top", [[(75, 25), (81, 24), (84, 30)], [(76, 33), (83, 31), (87, 38)], "="], [((86, 28), (95, 25)), "="], []),
+    "sleeve_short": ("top", [], [((87, 57), (92, 68)), "="], [[(83, 72), (95, 67)], "="]),
+    "sleeve_long": ("top", [], [((90, 65), (86, 54)), "="], [[(77, 47), (87, 43)], "="]),
+    "top_short": ("top", [], [((40, 80), (40, 97)), ((60, 80), (60, 97))], [[(29, 98), (71, 98)]]),
+    "top_long": ("top", [], [((40, 96), (40, 79)), ((60, 96), (60, 79))], [[(29, 77), (71, 77)]]),
+    "crotch_up": ("pants", [[(50, 45), (42, 38), (32, 35)], [(50, 49), (42, 44), (32, 43)], "="], [((50, 64), (50, 50))], []),
+    "crotch_low": ("pants", [[(40, 52), (50, 57), (60, 52)], [(39, 58), (50, 63), (61, 58)]], [((50, 30), (50, 43))], [[(38, 34), (62, 34)]]),
+    "seat_tight": ("pants", [[(29, 28), (40, 31), (50, 30)], [(28, 36), (40, 35), (50, 36)], "="], [((24, 32), (12, 32)), "="], []),
+    "seat_loose": ("pants", [[(37, 14), (35, 28), (37, 42)], [(44, 14), (42, 28), (44, 40)], "="], [((12, 28), (25, 28)), "="], []),
+    "seat_down": ("pants", [[(33, 9), (50, 17), (67, 9)], [(33, 52), (41, 45), (48, 42)], [(33, 58), (41, 51), (47, 47)], "="], [((50, 20), (50, 31))], []),
+    "seat_folds": ("pants", [[(31, 48), (39, 51), (47, 48)], [(31, 54), (39, 57), (47, 54)], [(33, 8), (50, 3), (67, 8)], "="], [], []),
+    "waistband_tight": ("pants", [[(33, 8), (67, 8)], [(33, 13), (67, 13)]], [((30, 10), (20, 10)), ((13, 10), (4, 10)), "="], []),
+    "legs_short": ("pants", [], [((38, 84), (38, 97)), "="], [[(29, 99), (48, 99)], "="]),
+    "legs_long": ("pants", [], [((38, 98), (38, 85)), "="], [[(28, 82), (48, 82)], "="]),
+    "skirt_short": ("skirt", [], [((40, 78), (40, 95)), "="], [[(20, 97), (80, 97)]]),
+    "skirt_long": ("skirt", [], [((40, 92), (40, 76)), "="], [[(21, 73), (79, 73)]]),
+}
+
+
+def draw_sign(key, path, px=(120, 116)):
+    """The picture of one thing to see on a garment (sewn_window.py)."""
+    from drafting import catmull
+    base, folds, arrows, dashes = SIGN_PICTURES[key]
+    flip = lambda q: [(100 - x, y) for x, y in q]
+
+    def both(items):
+        return [q for q in items if q != "="] + ([flip(q) for q in items if q != "="] if "=" in items else [])
+    fig = plt.figure(figsize=(px[0] / 100, px[1] / 100), dpi=100)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, 100)
+    ax.set_ylim(101, 0)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    half = _HALF[base]
+    ax.add_patch(plt.Polygon(half + flip(half)[::-1], closed=True, facecolor=(0.61, 0.64, 0.69, 0.28), edgecolor=FIG, lw=1.1))
+    for q in both(folds):
+        ax.plot(*np.array(catmull(q, 8)).T, color=ACCENT, lw=1.7, solid_capstyle="round")
+    for q in both(dashes):
+        ax.plot(*np.array(q).T, color=ACCENT, lw=1.3, ls=(0, (3, 2)))
+    for p0, p1 in both(arrows):
+        ax.annotate("", xy=p1, xytext=p0, arrowprops=dict(arrowstyle="-|>,head_width=0.22,head_length=0.4", color=ACCENT, lw=1.6, shrinkA=0, shrinkB=0))
+    fig.savefig(path, transparent=True)
+    plt.close(fig)
+
+
 # ------------------------------------------------------------------ icon
 
 def draw_icon(path_png, path_ico):
@@ -244,6 +316,13 @@ def main():
             _set_accent(acc)
             for name, items in DIAGRAMS.items():
                 draw_diagram(name, items, os.path.join(ASSETS, name + suf + ".png"))
+        return
+    os.makedirs(os.path.join(ASSETS, "signs"), exist_ok=True)
+    for suf, acc in THEMES.items():
+        _set_accent(acc)
+        for key in SIGN_PICTURES:
+            draw_sign(key, os.path.join(ASSETS, "signs", key + suf + ".png"))
+    if "--signs" in sys.argv:
         return
     draw_icon(os.path.join(ASSETS, "icon.png"), os.path.join(ASSETS, "icon.ico"))
     import fit

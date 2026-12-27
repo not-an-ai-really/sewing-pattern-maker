@@ -51,6 +51,7 @@ from garments import BUILDERS
 from output_safety import failed_checks, mark_warning, remove_dir, replace_dir
 from version import APP_VERSION
 import fit
+import sewn
 
 DPI = 100.0
 
@@ -1134,6 +1135,10 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
                  (" Fit corrections: " + html.escape(", ".join("%s %+.0f mm" % (fit.ADJ[k][1].lower(), v)
                                                                 for k, v in G.adjust.items())) + ".")
                  if getattr(G, "adjust", None) else ""))
+    why = {k: v for k, v in (getattr(G, "learnt", None) or {}).items() if k in (getattr(G, "adjust", None) or {})}
+    if why:
+        h.append("<p class='small'>Where the corrections come from:</p><ul class='small'>%s</ul>" % "".join(
+            "<li><b>%s</b>: %s</li>" % (html.escape(fit.ADJ[k][1]), html.escape(both("; ".join(v)))) for k, v in why.items()))
 
     h.append("<h2>2. What to buy</h2><table><tr><th>Fabric</th><th>Width</th><th>Buy</th></tr>")
     for L in layouts:
@@ -1239,7 +1244,8 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
         h.append("</div>")
     if getattr(G, "fitting", None):
         h.append("<h2>8. Fitting: read the muslin</h2><p>%s Pin out a fold and measure it; unpick and let out a "
-                 "seam that pulls and measure the gap. Enter the numbers on the app's "
+                 "seam that pulls and measure the gap. In the app, click <b>I sewed this</b> on the muslin's card and "
+                 "choose what you see from the pictures, or enter the numbers on the "
                  "<b>Fit and corrections</b> page (or in the <code>adjust</code> section of the measurements "
                  "file if you use the command line): every garment you make after that is drafted with them. "
                  "Make a second muslin if a correction was big.</p>"
@@ -1546,6 +1552,7 @@ def build_garment(gname, raw, m, style=None, name=None):
     G.body = dict(m)                       # the body measured (preview.ease_bands compares with it)
     G.fit_style = st
     G.adjust = fit.adjustments(raw, gname)
+    G.learnt = sewn.reasons(raw, gname)
     G.design = D
     G.design_notes, G.design_info = [], []
     G.design_linked = []
