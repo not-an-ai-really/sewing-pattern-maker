@@ -1521,6 +1521,8 @@ def build_garment(gname, raw, m, style=None, name=None):
         design.apply_edits(G, D["edits"], link=D["link"])
         parts.check(G)
         G.design_notes = said + G.design_notes
+    import finished
+    finished.update(G)                     # what a pulled hem or side seam did to the finished measurements
     sa = sa_choice(raw)
     if sa is not None:
         set_seam_allowance(G, sa)

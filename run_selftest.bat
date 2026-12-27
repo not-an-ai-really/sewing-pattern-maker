@@ -13,6 +13,8 @@ rem   7b. provenance: every bundled library's licence text, the 3D sources log
 rem   8. safe output: index fit/adjust, shared measurement gate, JPG frames, import order
 rem   9. app helpers: output options, fit merge/clamp, preview, projector geometry, start page
 rem   9b. people: several windows saving one person's file, the versions kept from before
+rem   9c. edges: whole edges and corners pulled out and in on six garments: what is sewn to them goes along
+rem   9d. finished: the finished measurements follow a pulled hem or side seam
 rem  10. design: every option combination of every garment drafts, outline edits, linked seams,
 rem      the editor's model (no window), the front/back garment sketch
 cd /d "%~dp0"
@@ -60,6 +62,10 @@ echo === safe output: index fit/adjust, measurement gate, JPG frames, import ord
 python tools\safe_output_selftest.py || goto fail
 echo === a person's file: several windows saving in turn, the versions kept from before ===
 python tools\people.py --selftest || goto fail
+echo === whole edges and corners: what is sewn to them goes along ===
+python tools\edges.py --selftest || goto fail
+echo === finished measurements that follow the pulled edges ===
+python tools\finished.py --selftest || goto fail
 echo === app helpers: output options, fit merge, preview, projector geometry, start page ===
 python tools\p2_selftest.py || goto fail
 echo === design options + outline edits, and the designer's editing model ===

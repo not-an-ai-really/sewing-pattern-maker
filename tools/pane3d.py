@@ -685,6 +685,8 @@ class Pane:
             self.cloth.move(s)
         else:
             return
+        if s.get("state") == "settled":
+            self._keep_in_view()
         self._dress()
 
     def clear(self):
@@ -742,6 +744,17 @@ class Pane:
         wide = 1.8 * float(np.abs(c.pos[:, [0, 2]]).max())       # (the last of the sleeves may leave the view)
         self.cam.dist = float(np.clip(1.12 * self.cam.F / 2 * max(hi[1] - lo[1] + 60, (wide + 60) * h / w), 700, 7000))
         self._framed = c.key
+        self._view = (self.cam.mid, self.cam.dist, tuple(self.cam.pan))
+
+    def _keep_in_view(self):
+        """A garment that grew out of the view (a longer hem) is framed anew, unless the view was moved or zoomed by hand."""
+        if getattr(self, "_view", None) != (self.cam.mid, self.cam.dist, tuple(self.cam.pan)):
+            return
+        old = self.cam.mid, self.cam.dist, list(self.cam.pan)
+        self._frame_garment()
+        if self.cam.dist < 1.04 * old[1]:
+            self.cam.mid, self.cam.dist, self.cam.pan = old
+            self._view = (old[0], old[1], tuple(old[2]))
 
     # ---- drawing
     def touch(self, fast=False):

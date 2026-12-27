@@ -11,18 +11,20 @@ pocket placements, buttons, grain). On the right: the details that can be switch
 this garment (collar style, zip or buttons and how many, each pocket) and the point that
 is selected.
 
-    click the stitching line      add a point there; drag it to reshape the outline. The edge it
-                                  is sewn to on another piece moves with it (diamond marks), and
+    pull an edge or a corner      all of it moves (1 mm steps; arrow keys nudge, Shift = 5 mm), on the board or on
+                                  the body. The edge it is sewn to on another piece goes with it, and
                                   a sleeve, collar, hood or waistband sewn to a changed edge is
                                   re-drafted to fit; untick "Move the matching seams too" to
                                   move one side only
-    drag a point                  move it (1 mm steps; arrow keys nudge, Shift = 5 mm)
+    Ctrl and pull                 a part of an edge: a point on the stitching line and what lies within its reach
+                                  ("Only a part of it" in the panel does the same without the key)
+    drag the inside of a piece    move it on the board
     drag a pocket or buttons      move a pocket placement (with its words) inside the piece; a row
                                   of buttons moves along itself, and dragging its top or bottom
                                   button respaces the row. Marks you have not moved follow the
                                   outline when it is reshaped near them.
     Reach                         how far along the seam the outline follows the point
-    Delete                        remove the selected point
+    Delete                        put the selected edge back, or remove the selected point
     mouse wheel / right-drag      zoom / pan            F  fit everything in the window
     Ctrl+Z / Ctrl+Y               undo / redo (on a Mac also Cmd+Z / Cmd+Shift+Z, Cmd+S saves)
     Finished (under the sketch)   type the finished chest, length, sleeve ... you want and press
@@ -61,6 +63,7 @@ DEFAULT_REACH = 120.0
 MAC = sys.platform == "darwin"
 UIF = "Helvetica Neue" if MAC else "Segoe UI"   # the window's text
 ALT = 0x10 if MAC else 0x20000                  # Option on a Mac, Alt on Windows (event.state)
+CTRL = 0x8 if MAC else 0x4                      # Command on a Mac, Ctrl on Windows
 
 
 class Model:
@@ -72,6 +75,7 @@ class Model:
         self.printed = printed          # (garment, person data) -> manifest of the print, or None
         self.pos = {}
         self.move = "fit"               # what a pull on a seam does: "fit" (in / out) or "line" (moves the seam)
+        self.whole = True               # a pull takes the whole edge, corner to corner; else the outline round one point
         self.load(key)
 
     def take_over(self, raw, m):
@@ -209,14 +213,41 @@ class Model:
     def set_finished(self, label, target):
         """Change a finished measurement (chest, length, sleeve ...) to `target` mm for this
         garment only (wardrobe.set_finished, on the design as shown): the correction that moves
-        it goes into the person's "adjust_garment". Undoable. Returns (mm now, note)."""
+        it goes into the person's "adjust_garment". A length past that correction's limit is made up by
+        a longer (shorter) hem, a pull like any other. Undoable. Returns (mm now, note)."""
+        import finished
         import wardrobe as W
         self.push()
         cfg = copy.deepcopy(self.live_cfg())
         now, _key, _val, note = W.set_finished(cfg, self.m, self.key, label, float(target))
         self._set_own(((cfg.get("adjust_garment") or {}).get(self.key)) or {})
         self.build()
+        names, edge = finished.HEMS.get(finished.plain(label), ((), None))
+        pc = next((self.piece(n) for n in names if self.piece(n) is not None), None)
+        if pc is not None and edge in pc.edges and abs(float(target) - now) > 1.0:
+            k = self.hem_pull(pc.name, edge, float(target) - now)
+            self.stay_in_shape(k)
+            now = dict(self.G.finished).get(label)
+            note = "the last %.0f mm as a pulled hem" % math.hypot(*self.edits[k]["d"]) if design.counts(self.edits[k]) else note
+            self.sel = None
+            self.tidy()
         return now, note
+
+    def hem_pull(self, name, edge, mm):
+        """Pull a whole edge mm further out of its piece, with the edit that moves it already or a new one. Returns its place."""
+        import edges
+        R = self.rim(name)
+        k = next(k for k, ns in enumerate(R.names) if edge in ns)
+        q = R.S[R.spans[k]]
+        at = edges.along(q, edges.arcs(q), edges.arcs(q)[-1] / 2)[0]
+        undo = list(self.undo)
+        e = self.grab_edge(dict(piece=name, kind="edge", k=k, i=None, at=[float(v) for v in at], names=()), "fit")
+        self.undo = undo                                      # (the caller's step takes it back too)
+        n = self.across(e)
+        n = n if n is not None else R.out(k)
+        self.hold_on(e)
+        self.set_d(e, *(np.array(self.edits[e]["d"]) + n * mm), undoable=False)
+        return e
 
     def option_values(self, key):
         """[(value, label)] to compare for one option: off / on, every choice, or the lowest,
@@ -326,6 +357,27 @@ class Model:
             self.pos[pc.name] = np.array([x - bx0, y - by0])
             x += bx1 - bx0 + GAP
             rowh = max(rowh, by1 - by0)
+
+    def make_room(self, name):
+        """A piece that grew over its neighbours on the board pushes them aside. True when one had to move."""
+        box = lambda pc: np.array(pc.bbox, float) + np.repeat(self.pos[pc.name], 2)
+        todo, moved = [name], False
+        for _ in range(200):
+            if not todo:
+                break
+            a = self.piece(todo.pop(0))
+            for pc in self.G.pieces if a is not None else ():
+                if pc is a or pc.name == name:
+                    continue
+                A, B = box(a), box(pc)
+                over = np.array([A[1] - B[0], B[1] - A[0], A[3] - B[2], B[3] - A[2]])          # to its right, its left, under it, over it
+                if (over <= 2.0).any():
+                    continue
+                way = 0 if over[0] < over[2] and A[0] < B[0] else 2
+                self.pos[pc.name] = self.pos[pc.name] + (np.array([1.0, 0.0]) if way == 0 else np.array([0.0, 1.0])) * (over[way] + GAP / 2)
+                todo.append(pc.name)
+                moved = True
+        return moved
 
     def piece(self, name):
         return next((pc for pc in self.G.pieces if pc.name == name), None)
@@ -489,6 +541,238 @@ class Model:
         self.build()
         return self.sel
 
+    # ---- whole edges and corners (edges.py)
+    def rim(self, name):
+        """A piece's outline as edges between corners: places in it, the same as drafted (seam0) and as shown (seam)."""
+        if getattr(self, "_rims_of", None) is not self.G:
+            self._rims, self._rims_of = {}, self.G
+        if name not in self._rims:
+            import edges
+            self._rims[name] = edges.rim(self.piece(name))
+        return self._rims[name]
+
+    def edge_under(self, name, x, y, tol, corner=0.0):
+        """The edge or corner that a place (x, y) on a piece as shown belongs to, or None. tol: how many mm from the
+        stitching line still count (outside it, all of the seam allowance does); corner: how many from a corner.
+        -> {"piece", "kind": "edge" | "corner" | "fold", "k": which edge, "i": which corner, "at": the place on the outline as
+        drafted, "lines": what is lit up for it}."""
+        pc = self.piece(name)
+        R = self.rim(name) if pc is not None else None
+        if R is None or not R.spans:
+            return None
+        S, p = np.asarray(pc.seam, float), np.array([x, y], float)
+        for i in sorted(R.corners, key=lambda i: math.hypot(*(S[i] - p)))[:1]:
+            ks = [k for k, idx in enumerate(R.spans) if i in (int(idx[0]), int(idx[-1]))]
+            room = min(float(np.hypot(*np.diff(S[R.spans[k]], axis=0).T).sum()) for k in ks)
+            if math.hypot(*(S[i] - p)) <= min(corner, 0.3 * room):
+                near = [S[R.spans[k]] if int(R.spans[k][0]) == i else S[R.spans[k]][::-1] for k in ks]
+                return dict(piece=name, kind="corner", k=ks[0], i=i, at=[float(v) for v in np.asarray(pc.seam0[i])],
+                            lines=[_first(q, 60.0) for q in near], names=set().union(*(R.names[k] for k in ks)))
+        ab = np.roll(S, -1, axis=0) - S
+        t = np.clip(((p - S) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-12), 0.0, 1.0)
+        d = np.hypot(*(S + ab * t[:, None] - p).T)
+        tol = min(tol, 0.3 * min(np.ptp(S[:, 0]), np.ptp(S[:, 1])))     # (the middle of a narrow band is its inside)
+        i = int(np.argmin(d))
+        while math.hypot(*ab[i]) < 1e-6:
+            i = (i + 1) % len(S)
+        outside = R.sign * float(ab[i][0] * (p - S[i])[1] - ab[i][1] * (p - S[i])[0]) < 0
+        if d[i] > (max(tol, pc.sa[i]) if outside else tol):
+            return None
+        k = R.span_at.get(i)
+        if k is None:
+            return None
+        a, b = np.asarray(pc.seam0[i], float), np.asarray(pc.seam0[(i + 1) % len(S)], float)
+        return dict(piece=name, kind="fold" if R.on_fold(k) else "edge", k=k, i=None, at=[float(v) for v in a + (b - a) * t[i]],
+                    lines=[S[R.spans[k]]], names=R.names[k])
+
+    def tidy(self):
+        """Edges that were only taken hold of, never moved, leave the list."""
+        keep = [e for e in self.edits if design.counts(e) or not design.is_whole(e)]
+        gone, self.edits = len(keep) != len(self.edits), keep
+        if gone:
+            self.sel = None
+        return gone
+
+    def grab_edge(self, hit, move=None):
+        """The edit that moves what edge_under() found: one that does it already goes on, else a new one (its move still 0)."""
+        gone, R = self.tidy(), self.rim(hit["piece"])
+        kind, move = hit["kind"], "line" if "yoke seam" in hit["names"] and hit["kind"] == "edge" else move or self.move
+        for k, e in enumerate(self.edits):
+            if not design.is_whole(e) or e["piece"] != hit["piece"] or e["grab"] != kind or e["move"] != move:
+                continue
+            if kind == "corner":
+                same = R.corner_at(np.array(e["at"])) == hit["i"]
+            else:                                             # (a curve goes with the mouse where it is taken hold of: elsewhere it is another pull)
+                same = R.edge_at(e["at"]) == hit["k"] and ((R.straight(hit["k"]) and not any("underarm" in x for x in hit["names"]))
+                                                           or abs(R.share(hit["k"], e["at"]) - R.share(hit["k"], hit["at"])) < 0.15)
+            if same:
+                self.sel = k
+                self._just_made = False
+                if gone:
+                    self.build()
+                return k
+        self.push()
+        self.edits.append({"piece": hit["piece"], "at": list(hit["at"]), "d": [0.0, 0.0], "r": DEFAULT_REACH, "move": move, "grab": kind})
+        self.sel = len(self.edits) - 1
+        self._just_made = True
+        self.build()
+        return self.sel
+
+    def edge_of(self, k):
+        """(piece, its Rim, which edge) of a whole edge that is moved; (piece, Rim, None) of a corner; None when it is gone."""
+        e = self.edits[k]
+        pc = self.piece(e["piece"])
+        R = self.rim(e["piece"]) if pc is not None else None
+        if R is None or not R.spans or R.nearest(np.array(e["at"]))[1] > design.STALE:
+            return None
+        return pc, R, R.edge_at(e["at"]) if e["grab"] == "edge" else None
+
+    def across(self, k):
+        """The one direction an edge moves in (out of the piece), or None: a curve and a corner go where the mouse goes."""
+        got = self.edge_of(k) if design.is_whole(self.edits[k]) else None
+        return got[1].out(got[2]) if got is not None and got[2] is not None and got[1].straight(got[2]) else None
+
+    def set_out(self, k, mm, undoable=True):
+        """An edge that moves straight: this many mm out of its piece (a hem: longer)."""
+        n = self.across(k)
+        if n is not None:
+            self.hold_on(k)
+            self.set_d(k, *(n * float(mm)), undoable=undoable)
+
+    def moved_lines(self, k):
+        """What moves with whole edge or corner k, as shown: [(piece, line, does it move as a whole?)], the edge itself first."""
+        at = [q for q, e in enumerate(self.edits) if not design.is_mark(e)]
+        if k not in at:
+            return []
+        out = []
+        for i, name, idx, whole in self.G.design_whole:
+            pc = self.piece(name) if i == at.index(k) else None
+            if pc is not None and max(idx) < len(pc.seam):
+                out.append((name, np.asarray(pc.seam, float)[idx], whole))
+        return sorted(out, key=lambda q: q[0] != self.edits[k]["piece"])
+
+    def folds(self):
+        return sum("folds over" in n for n in self.G.design_notes)
+
+    def hold_on(self, k):
+        """A pull on a whole edge or corner begins: how things are now (stay_in_shape, held)."""
+        e = self.edits[k]
+        self._from = dict(at=list(e["at"]), d=np.array(e["d"], float), folds=self.folds(), went=self._went(k), seen=[])
+
+    def _follows(self, k):
+        """The share of its pull that an edge or corner has followed since hold_on(); None: hardly pulled."""
+        now, d = self._went(k), np.array(self.edits[k]["d"], float) - self._from["d"]
+        far = math.hypot(*d)
+        if now is None or self._from["went"] is None or far < 3.0:
+            return None
+        return float((now - self._from["went"]) @ d) / far ** 2
+
+    def stay_in_shape(self, k):
+        """A pull was let go: an edge that was pulled further than it goes, or until a piece folds over itself, is set
+        back to the last place that still works. Returns None, or why: "fold" / "room" / "held" (it does not move at all)."""
+        f = getattr(self, "_from", None)
+        if f is None or k is None or k >= len(self.edits) or not design.is_whole(self.edits[k]) or f["at"] != self.edits[k]["at"]:
+            return None
+        e, n = self.edits[k], self.across(k)
+        d1 = np.array(e["d"], float)
+        if math.hypot(*(d1 - f["d"])) < 4.0:
+            return None
+
+        pull = d1 - f["d"]
+        far = math.hypot(*pull)
+
+        def at(s):
+            d = f["d"] + pull * s
+            e["d"] = [float(v) for v in (n * round(float(d @ n)) if n is not None else np.round(d))]
+            self.build()
+            return self.folds() > f["folds"], self._follows(k)
+        fold, share = self.folds() > f["folds"], self._follows(k)
+        if not fold and (share is None or share >= 0.85):
+            return None
+        # what the mouse went through on its way there is known already: (share of the pull, does it fold, does it follow)
+        seen = sorted((float((d - f["d"]) @ pull) / far ** 2, fo, sh) for d, fo, sh in f["seen"]
+                      if abs(float((d - f["d"]) @ [-pull[1], pull[0]])) < 0.17 * max(far * math.hypot(*(d - f["d"])), 1e-9))
+        d1_ = list(e["d"])
+        small = next(((fo, sh) for s, fo, sh in seen if sh is not None and s < 0.5), None) or at(max(0.12, 6.0 / far))
+        if not fold and small[1] is not None and small[1] - share < 0.15:       # it follows by the same share all the way
+            if share > 0.35:
+                e["d"] = d1_
+                self.build()
+                return None
+            why = self.held(k)
+            e["d"] = [float(v) for v in f["d"]]
+            self.build()
+            self._why = why
+            return "held"
+        need = None if small[1] is None else min(0.85, small[1] - 0.1)
+        bad = lambda fo, sh: fo or (need is not None and sh is not None and sh < need)
+        hi = min([s for s, fo, sh in seen if s > 0 and bad(fo, sh)] + [1.0])
+        lo = max([s for s, fo, sh in seen if 0 <= s < hi and not bad(fo, sh)] + [0.0])
+        for _ in range(6):
+            if (hi - lo) * far <= 3.0:
+                break
+            mid = (lo + hi) / 2
+            lo, hi = (lo, mid) if bad(*at(mid)) else (mid, hi)
+        at(lo)
+        return "fold" if fold else "room"
+
+    def _went(self, k):
+        """How far the place where edit k holds its edge or corner has moved from where it was drafted: (x, y), or None."""
+        got = self.edge_of(k) if design.is_whole(self.edits[k]) else None
+        if got is None:
+            return None
+        pc, R, j = got
+        at = np.array(self.edits[k]["at"], float)
+        idx = [R.corner_at(at)] if j is None else R.spans[j]
+        i = int(idx[int(np.argmin(np.hypot(*(R.S[idx] - at).T)))])
+        return np.asarray(pc.seam[i], float) - R.S[i]
+
+    def held(self, k):
+        """Why an edge does not go where it is pulled: a collar is as long as its neckline."""
+        pc, R, j = self.edge_of(k)
+        if j is None:
+            i = R.corner_at(np.array(self.edits[k]["at"]))
+            if any(R.on_fold(n) for n, idx in enumerate(R.spans) if i in (int(idx[0]), int(idx[-1]))):
+                return "this corner lies on the fold and only moves along it"
+        q = R.S[R.spans[j]] if j is not None else R.S[:1]
+        ends = pc.bbox[1] - pc.bbox[0] > 1.5 * (pc.bbox[3] - pc.bbox[2])
+        if ends and abs(q[-1][0] - q[0][0]) > abs(q[-1][1] - q[0][1]):      # the long edge of a band: only its ends hang on another piece
+            return "there is no room for it to go further"
+        for part, to in (("HEM BAND", "the hem"), ("SLEEVE BAND", "the sleeve"), ("CUFF", "the sleeve"), ("WAISTBAND", "the waist"), ("COLLAR", "the neckline"),
+                         ("NECKBAND", "the neckline"), ("HOOD", "the neckline"), ("STAND", "the neckline")):
+            if part in pc.name:
+                return "the %s is as long as %s it is sewn to: pull that, and it follows" % (pc.name.lower(), to)
+        return "there is no room for it to go further"
+
+    def say_whole(self, k):
+        """What moving a whole edge or a corner does, in a few words."""
+        e, got = self.edits[k], self.edge_of(k)
+        d = np.array(e["d"], float)
+        if got is None:
+            return "%+.0f, %+.0f mm" % (d[0], d[1])
+        pc, R, j = got
+        sleeve = "SLEEVE" in pc.name
+        if j is None:
+            i = R.corner_at(np.array(e["at"]))
+            names = [x for x in dict.fromkeys((pc.edges[i - 1], pc.edges[i])) if x]
+            return "corner of the %s %+.0f, %+.0f mm" % (" and the ".join(_plain(x) for x in names), d[0], d[1])
+        names = R.names[j]
+        edge = next((x for x in EDGE_WORDS if x in names), sorted(names)[0] if names else "edge")
+        far = float(d @ R.out(j)) if R.straight(j) else math.copysign(math.hypot(*d), float(d @ self.outward(k)))
+        if edge == "hem":
+            return "%s %.0f mm %s" % ("sleeve" if sleeve else "legs" if "inseam" in pc.edges else "hem", abs(far), "longer" if far >= 0 else "shorter")
+        if edge == "yoke seam":
+            return "yoke seam moved %.0f mm" % abs(far)
+        if e["move"] == "line" and self.is_seam(pc, int(R.spans[j][0])):
+            onto = pc.name if far < 0 else self.partner(k)
+            if self.partner(k) == pc.name:            # a sleeve's one seam: it goes round the arm
+                return "%s moved %.0f mm round the %s" % (_plain(edge), abs(far), "arm" if sleeve else "body")
+            return "%s moved %.0f mm%s" % (_plain(edge), abs(far), " onto the %s" % onto.lower() if abs(far) >= 0.5 and onto else "")
+        if edge == "neck" and not any(x in pc.name for x in ("COLLAR", "BAND", "HOOD")):
+            return "neckline %.0f mm %s" % (abs(far), ("lower" if far < 0 else "higher") if abs(d[1]) >= abs(d[0]) else ("wider" if far < 0 else "closer"))
+        a, b = EDGE_WORDS.get(edge, ("out", "in"))
+        return "%s %.0f mm %s" % ("sleeve" if sleeve and "underarm" in edge else _plain(edge), abs(far), a if far >= 0 else b)
+
     def drop_if_still(self, k):
         """Take back a point that was only touched, never moved."""
         if k < len(self.edits) and self.edits[k]["d"] == [0.0, 0.0] and self.undo and not design.is_part(self.edits[k]):
@@ -500,9 +784,11 @@ class Model:
     def start_drag(self, k, wx=None, wy=None):
         e = self.edits[k]
         hp = self.handle_pos(k)
-        if design.is_mark(e):
-            # a mark follows the mouse from where it was grabbed
+        if design.is_mark(e) or design.is_whole(e):
+            # a mark or a whole edge follows the mouse from where it was grabbed
             self._grab = (np.array(e["d"], float), np.array([wx, wy], float) if wx is not None else hp)
+            if design.is_whole(e):
+                self.hold_on(k)
             self._pushed = getattr(self, "_just_made", False)
             self._just_made = False
             return
@@ -526,6 +812,18 @@ class Model:
                 d = np.round(d / snap) * snap
             self.set_d(k, d[0], d[1], undoable=not getattr(self, "_pushed", True))
             self._pushed = True
+            return
+        if design.is_whole(e):
+            d0, m0 = self._grab
+            d, n = d0 + (np.array([wx, wy], float) - m0), self.across(k)
+            if n is not None:                       # straight across itself
+                far = float(d @ n)
+                d = n * (round(far / snap) * snap if snap else far)
+            elif snap:
+                d = np.round(d / snap) * snap
+            self.set_d(k, d[0], d[1], undoable=not getattr(self, "_pushed", True))
+            self._pushed = True
+            self._from["seen"].append((np.array(self.edits[k]["d"], float), self.folds() > self._from["folds"], self._follows(k)))
             return
         pc = self.piece(e["piece"])
         d = np.array([wx, wy]) - self.pos[pc.name] - np.array(e["at"]) - self._others
@@ -722,9 +1020,9 @@ class Model:
             e = self.edits[k]
             at = parts.shown(self.piece(e["piece"]), e["mark"])
             return self.carry(k, e["piece"], np.array(at) + [dx, dy], free=True, undoable=undoable) if at is not None else None
-        n = math.hypot(dx, dy)
-        if n > design.MAX_MOVE:
-            dx, dy = dx * design.MAX_MOVE / n, dy * design.MAX_MOVE / n
+        n, most = math.hypot(dx, dy), design.MAX_WHOLE if self.edits[k].get("grab") == "edge" else design.MAX_MOVE
+        if n > most:
+            dx, dy = dx * most / n, dy * most / n
         if [dx, dy] == self.edits[k]["d"]:
             return
         if undoable:
@@ -780,6 +1078,9 @@ class Model:
 
     def outward(self, k):
         """Unit direction out of the piece at point k (on the piece)."""
+        n = self.across(k)
+        if n is not None:
+            return n
         pc, i = self._index(self.edits[k])
         a = np.array(pc.seam)
         t = a[(i + 1) % len(a)] - a[i - 1]
@@ -789,7 +1090,7 @@ class Model:
         return s * np.array([t[1], -t[0]])
 
     def set_reach(self, k, r, undoable=True):
-        if design.is_mark(self.edits[k]):
+        if design.is_mark(self.edits[k]) or design.is_whole(self.edits[k]):
             return
         r = max(design.MIN_R, min(design.MAX_R, float(r)))
         if r == self.edits[k]["r"]:
@@ -839,6 +1140,31 @@ class Model:
         self.saved_own = self.saved[3]
         self.sel = None
         self.build()
+
+
+# what an edge that moved out of its piece, or into it, did
+EDGE_WORDS = {"hem": ("longer", "shorter"), "waist": ("higher", "lower"), "neck": ("higher", "lower"), "shoulder": ("higher", "lower"),
+              "side": ("let out", "taken in"), "armhole": ("further out", "further in"), "cap": ("higher", "lower"), "inseam": ("let out", "taken in"),
+              "underarm front": ("let out", "taken in"), "underarm back": ("let out", "taken in"), "crotch": ("let out", "taken in"),
+              "seat seam": ("let out", "taken in"), "cb": ("let out", "taken in"), "cf": ("further over", "further back"),
+              "front edge": ("further over", "further back"), "yoke seam": ("lower", "higher"), "top": ("higher", "lower"), "outer": ("wider", "narrower")}
+
+
+def _plain(edge):
+    """An edge's name for people."""
+    return {"cb": "centre back", "cf": "front edge", "cb end": "centre back end", "cf end": "centre front end", "long edge": "long edge",
+            "neck": "neckline", "side": "side seam", "cap": "sleeve cap", "underarm front": "sleeve seam",
+            "underarm back": "sleeve seam", "outer": "outer edge", "inner": "inner edge"}.get(edge, edge)
+
+
+def _first(Q, mm):
+    """The first mm of a line."""
+    Q = np.asarray(Q, float)
+    c = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(Q, axis=0).T))])
+    n = int(np.searchsorted(c, mm))
+    if n >= len(Q):
+        return Q
+    return np.vstack([Q[:n], [np.interp(mm, c, Q[:, 0]), np.interp(mm, c, Q[:, 1])]])
 
 
 ON_ZIP = 9.0               # mm from a zip in a seam within which it is the zip that is grabbed, not the seam
@@ -1098,6 +1424,72 @@ def selftest():
     check(labs[0].startswith("Stand") and {n: [q is not None for q in ser] for n, ser in rows} ==
           {"STAND COLLAR": [True, False, False], "COLLAR": [False, True, False]},
           "compare the vest's collars: each collar piece only where it belongs, nothing else changes")
+    # whole edges (IMPROVEMENTS.md 46): taken hold of near the line, all of it moves, and what is sewn to it
+    import edges
+    M = Model(copy.deepcopy(raw), m, "tee")
+
+    def near(name, edge, off, share=0.5):
+        """A place `off` mm inside a piece from the middle of an edge."""
+        R = M.rim(name)
+        j = next(j for j, ns in enumerate(R.names) if edge in ns)
+        q = np.asarray(M.piece(name).seam, float)[R.spans[j]]
+        return edges.along(q, edges.arcs(q), edges.arcs(q)[-1] * share)[0] - R.out(j) * off
+
+    def pull(name, edge, mm, move=None, steps=6, share=0.5):
+        p = near(name, edge, 4.0, share)
+        k = M.grab_edge(M.edge_under(name, p[0], p[1], 9.0), move)
+        q0 = p + M.pos[name]
+        M.start_drag(k, *q0)
+        n = M.outward(k)
+        for s in range(1, steps + 1):
+            q = q0 + n * mm * s / steps
+            M.drag_to(k, q[0], q[1])
+        return k
+    fin = lambda what: dict(M.G.finished)[what]
+    long0, wide0 = fin("length, back neck to hem"), fin("chest")
+    hem0 = {n: float(np.max(np.asarray(M.piece(n).seam)[:, 1])) for n in ("FRONT", "BACK")}
+    k = pull("FRONT", "hem", 60)
+    hem1 = {n: float(np.max(np.asarray(M.piece(n).seam)[:, 1])) - hem0[n] for n in hem0}
+    check(M.edits[k]["grab"] == "edge" and all(abs(v - 60) < 1.5 for v in hem1.values()) and abs(fin("length, back neck to hem") - long0 - 60) < 1.5
+          and len(M.undo) == 1 and not M.notes and {q[0] for q in M.moved_lines(k)} == {"FRONT", "BACK"},
+          "the front's hem pulled 60 mm by a place near its line: front %+.0f, back %+.0f mm, finished length %+.0f mm (%s)"
+          % (hem1["FRONT"], hem1["BACK"], fin("length, back neck to hem") - long0, M.say_whole(k)))
+    n_edits = len(M.edits)
+    again = pull("FRONT", "hem", -20, share=0.8)
+    check(again == k and len(M.edits) == n_edits and abs(fin("length, back neck to hem") - long0 - 40) < 1.5,
+          "taken hold of again elsewhere along the hem, the same move goes on (%+.0f mm)" % (fin("length, back neck to hem") - long0))
+    k = pull("FRONT", "side", 15, "fit")
+    check(abs(fin("chest") - wide0 - 60) < 2 and M.say_whole(k) == "side seam 15 mm let out", "the side seam let out 15 mm: the chest is %+.0f mm (%s)" % (fin("chest") - wide0, M.say_whole(k)))
+    M.set_out(k, -10)
+    check(abs(fin("chest") - wide0 + 40) < 2, "a number typed for it: %s" % M.say_whole(k))
+    k = pull("FRONT", "side", -400, "line")
+    why, far = M.stay_in_shape(k), float(np.array(M.edits[k]["d"]) @ M.across(k))
+    check(why in ("fold", "room") and -350 < far < -100 and not M.folds(), "pulled 400 mm across the front, the side seam stops where it still works (%.0f mm)" % far)
+    while M.undo:
+        M.step()
+    k = pull("NECKBAND", "cb end", 20)
+    why = M.stay_in_shape(k)
+    check(why == "held" and "neckline" in M._why and M.edits[k]["d"] == [0.0, 0.0] and M.tidy() and not M.edits, "the end of the neckband stays: %s" % M._why)
+    M.build()
+    pc = M.piece("FRONT")
+    i = next(i for i in M.rim("FRONT").corners if {pc.edges[i], pc.edges[i - 1]} == {"hem", "side"})
+    c0, b0 = np.array(pc.seam[i]), np.asarray(M.piece("BACK").seam, float)
+    k = M.grab_edge(M.edge_under("FRONT", c0[0] - 2, c0[1] - 2, 9.0, 9.0), "fit")
+    M.start_drag(k, *(c0 + M.pos["FRONT"]))
+    M.drag_to(k, *(c0 + [20, 30] + M.pos["FRONT"]))
+    c1 = np.array(M.piece("FRONT").seam[i]) if len(M.piece("FRONT").seam) == len(pc.seam) else min(np.asarray(M.piece("FRONT").seam, float), key=lambda q: math.hypot(*(q - c0 - [20, 30])))
+    check(M.edits[k]["grab"] == "corner" and math.hypot(*(c1 - c0 - [20, 30])) < 1.0 and np.asarray(M.piece("BACK").seam, float)[:, 1].max() > b0[:, 1].max() + 25,
+          "the corner of hem and side seam pulled out and down: both pieces swing there (%s)" % M.say_whole(k))
+    hit = M.edge_under("FRONT", 1.0, 400.0, 9.0)
+    check(hit is not None and hit["kind"] == "fold", "the centre front is the fold: it cannot be pulled")
+    M = Model(copy.deepcopy(raw), m, "tee")
+    now, note = M.set_finished("length, back neck to hem", 1100)
+    check(abs(now - 1100) <= 1 and "pulled hem" in note and len(M.edits) == 1, "a length of 1100 mm typed for the tee, past what the correction allows: %.0f mm, %s" % (now, note))
+    pos0 = dict(M.pos)
+    room = any([M.make_room(n) for n in ("FRONT", "BACK")])
+    box = lambda n: np.array(M.piece(n).bbox) + np.repeat(M.pos[n], 2)
+    lap = [(a, b) for a in M.pos for b in M.pos if a < b and min(box(a)[1], box(b)[1]) > max(box(a)[0], box(b)[0]) + 2 and min(box(a)[3], box(b)[3]) > max(box(a)[2], box(b)[2]) + 2]
+    check(room and not lap and any(not np.allclose(M.pos[n], pos0[n]) for n in pos0), "a piece that grew pushes its neighbours aside on the board")
     check(Model(copy.deepcopy(raw), m, "vest").compare("buttons")[1] == [],
           "compare the vest's button count: no outline changes (only marks)")
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))

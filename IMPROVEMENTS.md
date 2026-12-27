@@ -34,8 +34,9 @@ details in 3D: darts, waistbands, collars, lapels, hoods, cuffs, storm flaps, be
 block and of the 3D view, and it outranks everything below. What it teaches (ease, neckline, shoulder) carries over to
 every garment built on the block.
 
-**In hand since 2026-12-26, asked for by the user: items 46-51** (at the end of this file), in that order. Ten yards of muslin are
-on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is corrected.
+**In hand since 2026-12-26, asked for by the user: items 46-51** (at the end of this file), in that order; 46 (whole edges) is done.
+Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
+corrected.
 
 From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested:
 
@@ -1309,16 +1310,27 @@ vision can design a complete outfit." And: ten yards of muslin are on the way.
 
 ## 46. Take hold of a whole edge
 
-**Missing.** A pull on the stitching line makes a point and moves a bump around it; a hem is lengthened by dragging points one by one.
+**Done 2026-12-26.** `tools/edges.py` (its own test: every edge of six garments out and in, 348 pulls). An outline edit may carry
+`"grab": "edge"` or `"corner"`: the outline between two real corners moves (runs that go on smoothly are one edge), its corners slide along the
+lines that meet it, on a fold they stay on the fold. What is sewn to it goes along on every piece, in the same step: the other side of the seam,
+a facing, a lining, the hem on the other side of the side seams. A corner swings both its edges. A straight edge moves straight across
+itself; a curve (a neckline, an armhole) goes where the mouse goes.
 
-**Direction.** An outline edit can be of the whole edge (`"whole": true`): the outline between two real corners, runs that go on
-smoothly taken together. Its corners slide along the lines that meet it (a side seam pulled out takes the hem with it, a hem pulled down
-goes on along the side seams), on a fold they stay on the fold. A corner can be pulled as well: its two edges swing. The seam sewn to the edge
-goes with it, and a hem pulled takes the hem on the other side of the side seams along. "The whole edge" is what a pull does; Ctrl (or the
-switch in the panel) moves a part of it, by its reach, as before. The edge under the mouse is lit in both views before it is taken.
+In the window the edge under the mouse lights up on the board and on the body before it is taken; it can be taken 12 px beside its line and
+anywhere in the seam allowance. "Takes the whole edge / Only a part of it" in the panel; Ctrl held down does the other one. Taking hold of an
+edge again goes on with the same move. The panel shows one number, how far the edge is out of its piece, and what goes along. A
+pull ends where the edge still goes and no piece folds over itself, and the line below says so; the end of a collar or a
+band says which edge to pull instead. A piece is moved on the board by its inside, and one that grew pushes its neighbours aside; a garment that grew out of the
+view on the body is framed anew.
 
-**Done when.** Every edge of every garment pulled out and in: no outline crosses itself, sewn edges still match, nothing else moves; the
-same pull on the body and on the board gives the same pattern.
+The finished measurements follow (`tools/finished.py`): a hem 60 mm longer is 60 mm in the list, in the booklet and in the comparison with
+clothes that fit. A length typed past what its correction allows is made up by a pulled hem (a T-shirt of 1100 mm is a dress).
+
+Random work on it (`stress.py edges`, `work`, `drape`): 2700 designs with whole edges pulled up to 18 mm left four seams to look at; 182 on
+the body without a fault. Every standard pattern is the same to the last point.
+
+**Left.** The pocket bag of jeans reaches 9 mm past a front that was taken in 15 mm at the centre front (trim it). A front made much longer keeps its
+number of buttons (the option "Front buttons" sets it).
 
 ## 47. Scale and turn everything that is put on
 

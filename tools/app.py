@@ -3286,18 +3286,18 @@ def gui():
          "fields (overlocker, coverstitch, one-step or four-step buttonholes) and the steps name one "
          "method instead of 'zigzag or a serger'."),
         ("Design your own version", "'Design a garment...' on the Make page opens the pattern "
-         "pieces of the selected garment on a drawing board, with a flat sketch of the finished garment "
-         "(front and back) beside it that follows every change. On the right, switch its details: "
+         "pieces of the selected garment on a drawing board and, beside them, the garment sewn on your body. "
+         "On the right, switch its details: "
          "collars, pockets and flaps, zip or buttons and how many, sleeve length, belt loops and more, "
-         "depending on the garment. To reshape an outline, click the dashed stitching line of a piece "
-         "to add a point and drag it; 'Reach' sets how much of the seam follows. The edge it is sewn to "
-         "on the other piece moves with it (diamond marks), and a sleeve, collar, hood or waistband "
-         "sewn to a changed edge is re-drafted to fit. Keep several versions of a design (New, Rename, "
+         "depending on the garment. To change its shape, pull an edge, on the flat pieces or on the body: it lights up "
+         "under the mouse, and all of it moves, a hem, a side seam, a neckline. What it is sewn to goes along, and a "
+         "sleeve, collar, hood or waistband is re-drafted to fit. Pull a corner to swing both its edges; hold "
+         "Ctrl to move only a part of an edge. Keep several versions of a design (New, Rename, "
          "Delete beside the garment); the one shown when you save is the one that is made, in its own "
          "folder. Drag a pocket to move it, or the top or bottom "
          "button to respace the buttons; pockets you have not moved follow a reshaped outline. Under the "
-         "sketch, type the finished chest, length or sleeve length you want and press Enter: it is kept "
-         "for that garment only. 'Compare...' shows one detail across its choices (each collar, each "
+         "garment, the finished chest, length and sleeve length follow every pull; type the number you want and press "
+         "Enter to have exactly that. 'Compare...' shows one detail across its choices (each collar, each "
          "sleeve length), the pieces it changes drawn on top of each other. A red "
          "note tells you when something still does not match. Save, then "
          "make the patterns as usual: pieces, notions and sewing steps all follow the design."),
@@ -3639,18 +3639,56 @@ def gui():
             if seen_:
                 x_, y_ = seen_[len(seen_) // 2]
                 pane_._press(ev_(x_, y_))
-                got_ = w_.body.grab and (w_.body.grab["edge"], w_.body.grab["seam"])
+                got_ = w_.body.grab and (M_.edits[w_.body.grab["k"]].get("grab"), w_.body.grab["seam"])
                 for i_ in range(1, 7):
                     pane_._drag(ev_(x_ + 6 * i_, y_))
                     root.update()
                 pane_._release(ev_(x_ + 36, y_))
-                moved_ = {e_["piece"]: round(float(np_.hypot(*e_["d"])), 1) for e_ in M_.edits + M_.G.design_linked}
+                far_ = lambda pc_: np_.hypot(*(np_.asarray(pc_.seam, float) - np_.asarray(pc_.seam0, float)).T)
+                moved_ = {p_.name: round(float(np_.median(far_(p_)[[i_ for i_, n_ in enumerate(p_.edges) if n_ == "side"]])), 1)
+                          for p_ in M_.G.pieces if "side" in p_.edges}
             n_ = len(M_.edits)
             w_.undo()
             res_.append(("the design window: the T-shirt sewn on the body beside its pieces (%.0f s, %s), its side seam pulled there: %s "
                          "%s, one step to undo" % (took_, pane_.r.name, got_, moved_),
-                         got_ == ("side", True) and set(moved_) == {"FRONT", "BACK"} and min(moved_.values()) > 4 and
+                         got_ == ("edge", True) and set(moved_) == {"FRONT", "BACK"} and min(moved_.values()) > 4 and
                          max(moved_.values()) - min(moved_.values()) < 1.0 and n_ == 1 and not M_.edits and M_.notes == []))
+            # whole edges on the flat pieces (IMPROVEMENTS.md 46): one lights up under the mouse in both views, all of it is pulled
+            step_("design window: whole edges")
+            b_ = w_.board
+            b_.fit()
+
+            def pull_(name_, edge_, dx_, dy_, state_=0):
+                """Drag the middle of an edge of a flat piece by (dx, dy) mm. -> (what lit up, the line under the board)"""
+                run_ = np_.array(max(M_.piece(name_).edge_runs(edge_), key=len))
+                p_ = (run_[0] + run_[-1]) / 2 + M_.pos[name_]
+                at_ = lambda s_: types.SimpleNamespace(x=int(round(b_.SX(p_[0] + dx_ * s_))), y=int(round(b_.SY(p_[1] + dy_ * s_))), state=state_, delta=0, num=0)
+                b_.on_move(at_(0))
+                lit_ = w_.lit and (w_.lit["kind"], sorted(w_.lit["names"]))
+                b_.on_press(at_(0))
+                for i_ in range(1, 5):
+                    b_.on_drag(at_(i_ / 4))
+                    root.update()
+                b_.on_release(at_(1))
+                return lit_, w_.bar.cget("text")
+            long_ = lambda: dict(M_.G.finished)["length, back neck to hem"]
+            l0_ = long_()
+            hem_ = pull_("FRONT", "hem", 0, 50)
+            l1_, field_ = long_(), w_.panel.vdx.get()
+            band_ = pull_("NECKBAND", "cb end", 20, 0)
+            part_ = pull_("BACK", "side", 12, 0, 0x8 if sys.platform == "darwin" else 0x4)
+            kinds_ = [e_.get("grab") for e_ in M_.edits if e_["d"] != [0.0, 0.0]]
+            o_ = M_.pos["SLEEVE"].copy()
+            x_, y_ = b_.SX(np_.mean(M_.piece("SLEEVE").bbox[:2]) + o_[0]), b_.SY(np_.mean(M_.piece("SLEEVE").bbox[2:]) + o_[1])
+            b_.on_press(ev_(x_, y_)), b_.on_drag(ev_(x_ + 30, y_ + 10)), b_.on_release(ev_(x_ + 30, y_ + 10))
+            shoved_ = (M_.pos["SLEEVE"] - o_) * b_.z
+            while M_.undo:
+                w_.undo()
+            res_.append(("the design window: the flat front's hem lights up %s and is pulled 50 mm: %s, the finished length %+.0f mm, the panel says %s; the end of "
+                         "the neckband says why it stays; Ctrl takes a part of an edge %s; a sleeve taken by its middle moves on the board %s"
+                         % (hem_[0], hem_[1], l1_ - l0_, field_, kinds_, shoved_.round().tolist()),
+                         hem_[0] == ("edge", ["hem"]) and abs(l1_ - l0_ - 50) < 3 and abs(float(field_) - 50) < 3 and "neckline" in band_[1] and
+                         kinds_ == ["edge", None] and abs(shoved_[0] - 30) < 1.5 and not M_.edits))
             # a pocket dragged from the strip onto the flat front, then one onto the back on the body (item 32)
             step_("design window: parts")
 

@@ -91,6 +91,9 @@ def _design_of(key, cfg):
     return key + json.dumps(cfg, sort_keys=True, default=str)
 
 
+ODD = "the pieces in this shape cannot be put together on the body. The pattern itself is as the board shows it"
+
+
 class Draper:
     """The worker's side: requests come from recv() / waiting(), pictures go to send()."""
 
@@ -174,7 +177,7 @@ class Draper:
             self.settled = False
         except (DrapeError, ValueError) as ex:
             self.D, self.settled = None, True
-            self.send(dict(what="failed", id=who, why=str(ex)))
+            self.send(dict(what="failed", id=who, why=str(ex) if isinstance(ex, DrapeError) else ODD))
 
     def _keep(self, name):
         self.kept[name] = self.D
@@ -221,7 +224,8 @@ def serve(requests, pictures, m):
                 d.show(req)
             except Exception as ex:                           # noqa: BLE001 - shown in the window
                 d.D, d.settled = None, True
-                pictures.send(dict(what="failed", id=req[0], why="%s: %s" % (type(ex).__name__, ex)))
+                print("%s: %s" % (type(ex).__name__, ex), file=sys.stderr)
+                pictures.send(dict(what="failed", id=req[0], why=ODD))
     except (EOFError, OSError, BrokenPipeError):
         return                                                # the window is gone
 

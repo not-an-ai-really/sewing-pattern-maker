@@ -232,23 +232,22 @@ def hline_inside(poly, y, x0, x1):
     return segs
 
 
-def inside_by(seam, pts):
-    """How far the points lie inside the closed seam line at the closest one (mm); negative
-    when a point is outside it."""
+def depths(seam, pts):
+    """How far each point lies inside the closed seam line (mm); negative outside it."""
     from matplotlib.path import Path as MplPath
     S = np.asarray(seam, float)
     Q = np.asarray(pts, float).reshape(-1, 2)
-    if not len(Q):
-        return float("inf")
     AB = np.roll(S, -1, axis=0) - S
     L2 = np.maximum((AB * AB).sum(axis=1), 1e-12)
-    ins = MplPath(S).contains_points(Q)
-    best = float("inf")
-    for q, i in zip(Q, ins):
-        t = np.clip(((q - S) * AB).sum(axis=1) / L2, 0.0, 1.0)
-        d = float(np.hypot(*(S + AB * t[:, None] - q).T).min())
-        best = min(best, d if i else -d)
-    return best
+    t = np.clip(((Q[:, None] - S) * AB).sum(axis=2) / L2, 0.0, 1.0)
+    G = S + AB * t[..., None] - Q[:, None]
+    return np.hypot(G[..., 0], G[..., 1]).min(axis=1) * np.where(MplPath(S).contains_points(Q), 1.0, -1.0)
+
+
+def inside_by(seam, pts):
+    """How far the points lie inside the closed seam line at the closest one (mm); negative
+    when a point is outside it."""
+    return float(depths(seam, pts).min()) if len(np.asarray(pts, float).reshape(-1, 2)) else float("inf")
 
 
 PLACE_CLEAR = 6.0       # mm: pocket placements are drafted at least this far inside a piece
@@ -408,17 +407,20 @@ class Piece:
         d = (g1 - g0) / L
         side = np.array([-d[1], d[0]])
         t = np.arange(0.0, L + 1e-6, 5.0)
+        S = np.asarray(self.seam, float)
+        level = S @ d
+        room = min(g1 @ d, level.max() - clear) - max(g0 @ d, level.min() + clear)          # no arrow that lies inside is longer
         best = None
         for s in range(0, 201, 10):
             for k in ((s, -s) if s else (0,)):
                 line = g0 + side * k + d * t[:, None]
-                ok = np.array([inside_by(self.seam, [q]) >= clear for q in line])
+                ok = depths(S, line) >= clear
                 run = max((r for r in np.split(np.arange(len(t)), np.where(np.diff(ok.astype(int)) != 0)[0] + 1) if ok[r[0]]), key=len, default=None)
                 if run is not None:
                     score = t[run[-1]] - t[run[0]] - 0.6 * s
                     if best is None or score > best[0]:
                         best = (score, line[run[0]], line[run[-1]])
-            if best is not None and best[0] >= L - 6.0 - 0.6 * s:
+            if best is not None and best[0] >= min(L - 6.0 - 0.6 * s, room - 0.6 * (s + 10)):
                 break
         if best is not None and math.hypot(*(best[2] - best[1])) >= 20.0:
             self.grain = (best[1], best[2])

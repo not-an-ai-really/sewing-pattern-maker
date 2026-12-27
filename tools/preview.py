@@ -789,7 +789,7 @@ def ease_bands(G, V=None):
         s0 = lambda pc: getattr(pc, "seam0", pc.seam)
         now = 2 * (_width_at(bf.seam, y) + _width_at(bb.seam, y))
         drafted = 2 * (_width_at(s0(bf), y) + _width_at(s0(bb), y))
-        fin = next((v for lab, v in G.finished if lab in ("seat", "pants seat", "hip")), None)
+        fin = next((v for lab, v in getattr(G, "drafted", G.finished) if lab in ("seat", "pants seat", "hip")), None)
         h = _Half(bf)
         w = max((b for a, b in hline_inside(h.poly, y + 0.013, 0.0, 1e5)), default=0.0)
         # a set (the pajamas): the trousers are drawn under the top (_view)
@@ -845,7 +845,7 @@ def _top_bands(G, block, body, fr, bk, judge):
     panel = (lambda seam_of, y: _width_at(seam_of(sp), y)) if three else (lambda seam_of, y: 0.0)
     circ_now = lambda yf_, yb_: 2 * (_across(fr.seam, yf_) + _across(bk.seam, yb_) + panel(lambda pc: pc.seam, yf_))
     circ_drafted = lambda yf_, yb_: 2 * (_across(s0(fr), yf_) + _across(s0(bk), yb_) + panel(s0, yf_))
-    fin = dict(G.finished)
+    fin = dict(getattr(G, "drafted", G.finished))
     keys = {"chest": ("chest", "top chest", "bust"), "waist": ("waist",), "hip": ("hip",)}
     if any("inseam" in pc.edges for pc in G.pieces):
         keys = {"chest": keys["chest"]}                 # a set: its waist and hip are the trousers'

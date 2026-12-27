@@ -312,8 +312,8 @@ def mesh_panel(shape, arcs, creases=()):
     for k, y in enumerate(np.arange(lo[1] + H * 0.5, hi[1], H * math.sqrt(3) / 2)):
         x = np.arange(lo[0] + (H / 2 if k % 2 else 0.0), hi[0] + H, H)
         rows.append(np.c_[x, np.full(len(x), y)])
-    Q = np.vstack(rows)
-    Q = Q[path.contains_points(Q)]
+    Q = np.vstack(rows) if rows else np.zeros((0, 2))         # (a band narrower than one row: only its edges)
+    Q = Q[path.contains_points(Q)] if len(Q) else Q
     E0, E1 = B, np.roll(B, -1, axis=0)
     d = E1 - E0
     L2 = np.maximum((d * d).sum(1), 1e-9)

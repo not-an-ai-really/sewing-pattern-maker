@@ -126,7 +126,14 @@ on the person's body.
   sleeves away so the side seams can be reached. Collars, lapels, cuffs, waistbands and hoods
   (worn up) are shown; what is not (facings, linings ...) is named. The mouse on one side is marked on the other. An early preview: the form's depth and the
   cloth's stretch are estimates, and a sewn muslin decides.
-- **Move a seam on the body**: pull it along the cloth and the seam moves, one piece giving what the
+- **Move a whole edge, on the flat pieces or on the body**: the edge under the mouse lights up on both; pull
+  it and all of it moves, corner to corner, with everything that is sewn to it: a hem lengthens front and back,
+  a side seam takes the facing and the lining along, a neckline its collar. Take hold of it near its line or
+  anywhere in the seam allowance. A **corner** can be pulled too: both its edges swing. The panel shows how
+  far the edge is out of its piece, and a number typed there puts it there exactly. A pull ends where the edge
+  still goes, and the line at the bottom says why; the end of a collar or a band says which edge to pull instead.
+  *Only a part of it* in the panel, or Ctrl held down, moves a stretch of the edge round one point.
+- **On the body**, pull a seam along the cloth and it moves, one piece giving what the
   other takes, so the garment's size stays (the side seam forward, the yoke lower, the armhole
   in); pull it away from the body to let it out, or toward it to take it in. Shift gives the other
   of the two. Pockets and buttons can be dragged there too.
@@ -171,12 +178,17 @@ on the person's body.
   | Blouse | short / three-quarter / long sleeves, long with buttoned cuffs or a band |
   | Dress | short / three-quarter / long sleeves, long with buttoned cuffs or a band; add hip patch pockets |
   | Pull-on pants | drawstring |
-- **Outlines** (every garment): click the dashed stitching line of a piece to add a point,
-  drag it (1 mm steps; arrow keys nudge). *Reach* sets how much of the seam follows, so a
-  pulled point makes a fair curve. Points on a PLACE ON FOLD edge only slide along the
-  fold. Seam allowance and notches follow. Delete removes a point, Ctrl+Z undoes. For a seam, the
+- **Outlines** (every garment): a pull moves a whole edge or a corner in 1 mm steps (Alt: free; arrow keys nudge).
+  With *Only a part of it* it adds a point to the stitching line; *Reach* sets how much of the seam follows,
+  so a pulled point makes a fair curve. A PLACE ON FOLD edge stays straight, and what lies on it only slides along the
+  fold. Seam allowance and notches follow. Delete puts an edge back or removes a point, Ctrl+Z undoes. For a seam, the
   switch in the panel says what a pull on the board does: **Moves the seam** (across the garment, its
   size unchanged) or **Takes in / lets out**.
+- **The pieces on the board** can be moved about: take one by its inside. That changes nothing in the pattern. A piece
+  that grew pushes its neighbours aside.
+- **Finished measurements** under the garment on the body follow every pull, and a number typed there
+  changes the garment to it. A length past what the fit corrections allow is made up by a longer or shorter
+  hem, so a T-shirt can be typed to the length of a dress. The booklet prints the same numbers.
 - **Matching seams move together.** The edge a moved edge is sewn to (front side seam and
   back side seam, front edge and facing, the two inseams, a yoke and what hangs from it, a sleeve in
   its armhole ...) moves on its own piece too, shown with a diamond, so the seam still fits. Untick
@@ -472,13 +484,16 @@ tools/wardrobe.py          renders pieces, cutting layouts, step diagrams, bookl
 tools/paper.py             print-at-home PDFs (Letter, A4, A0, 24/36 in rolls)
 tools/labels.py            where the words go on a piece, projected or printed: never on each other or across a join
 tools/design.py            design options per garment + outline edits ("design" in a person's file)
-tools/designer.py          the design window's model: switch details, drag outline points, undo, versions
+tools/designer.py          the design window's model: switch details, pull edges and points, undo, versions
+tools/edges.py             whole edges and corners pulled out and in, with everything that is sewn to them
+tools/finished.py          the finished measurements after the pieces were changed by hand
+tools/people.py            a person's file: read, merged and written so that no window undoes another's work
 tools/design_window.py     the design window: the board, the garment on the body, the sketch, the panel
 tools/pane3d.py            the garment on the body in a window: drawing, and the way back to the flat piece
 tools/live.py              the process that drapes it while it is edited
 tools/trim3d.py            pockets, buttons and zips as they show on the cloth
 tools/parts.py             pockets, buttons and zips put on by hand: where they fit, their pieces and steps
-tools/stress.py            random design work on every garment (a long round: stress.py work / drape / print / seams SEED)
+tools/stress.py            random design work on every garment (a long round: stress.py work / drape / print / seams / edges SEED)
 tools/assemble3d.py        every piece of fabric as cut, and the graph of what is sewn to what
 tools/body3d.py            the dress form from the measurements
 tools/drape.py             the pieces meshed, sewn and hung on the form ("See in 3D")
@@ -534,6 +549,15 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-26** — **whole edges**. In the design window a pull takes a whole edge now, not one point of it, on the flat pieces and on the
+  body: hems, side seams, necklines, armholes, shoulders, and corners. The edge lights up before it is taken and is easier to take hold
+  of. Everything that is sewn to it goes along. The finished measurements follow the pulls, in the window and in the booklet; before,
+  they stayed at the draft's numbers whatever was pulled. Lengths can be typed far past the old limits. When a long sleeve is made short, its slit, pleats and
+  words stay at its new hem and the elbow line goes. Designs made of points stay as they were, and so do all standard patterns.
+- **2026-12-26** — **a saved design was lost at the next Make.** A design saved in its window went into the person's file, and the main window
+  then wrote its older copy over it. Each window now saves only what it changed (`tools/people.py`), and a design
+  window that is open takes over a measurement saved meanwhile. The file as it was before each save is kept
+  (`people\.history`). If a design of yours went missing before 2026-12-26, make it again; it is kept from now on.
 - **2026-12-26** — the crotch of all trousers, and two pieces with a fault in the cutting line.
   **Trousers for a seat over 1020 mm** (pants, jeans, shorts, pajamas, women's pants, fitting pants) get more room through the
   crotch: a body gets deeper with its seat faster than the old rule allowed for, checked against 4082 men and 1986 women
