@@ -619,8 +619,9 @@ class Body(Part):
             c.alias = {n: s for n, s, _ in self.trim.inner}
             drawn = any(s.kind in ("patch", "flap", "welt") for s in self.trim.shapes)
             under = [w for w, k in (("lining", "LINING"), ("facings", "FACING")) if any(k in n for n in c.alias)]
+            under += [w for w in c.left_out if w.startswith("fly") and self.trim.fly]
             left = [w for w in c.left_out if w not in under and (w != "pockets" or not drawn)]
-            self.pane.left_out = left + (["%s (press Inside)" % " and ".join(under)] if under and self.pane.mode != "inside" else [])
+            self.pane.left_out = left + (["%s (press Inside)" % ", ".join(under)] if under and self.pane.mode != "inside" else [])
         self.repaint()
 
     def repaint(self):

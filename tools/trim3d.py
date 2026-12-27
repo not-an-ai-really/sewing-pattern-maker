@@ -237,7 +237,35 @@ def shapes(G):
             run = np.asarray(max(pc.edge_runs("cf"), key=len), float)
             x_in = 1.0 if np.mean([p[0] for p in pc.seam]) > run[:, 0].mean() else -1.0
             out.append(Shape(pc.name, "zip", run + [x_in * ZIP_WIDE / 4, 0.0], None, None, ZIP_WIDE / 2))
-    return out + _lap(G) + _belt_loops(G)
+    return out + _lap(G) + _belt_loops(G) + _snaps(G)
+
+
+def _snaps(G):
+    """The snaps of a storm flap: the half they are on is the one that is seen."""
+    return [Shape(pc.name, "button", [p], None, None, float(r)) for pc in G.pieces if pc.name == "STORM FLAP" for p, r in pc.buttons]
+
+
+def fly(G):
+    """The fly's facing and shield behind the left front, which are drafted by themselves: [(name, the front, outline there)]. Their straight edges lie on the
+    centre front, from the waist down."""
+    by = {pc.name: pc for pc in G.pieces}
+    if "FRONT" not in by or not {"FLY FACING", "FLY SHIELD"} <= set(by) or not by["FRONT"].edge_runs("cf"):
+        return []
+    import pane3d
+    fr, out = by["FRONT"], []
+    cf = np.vstack([np.asarray(r, float) for e in ("cf", "crotch") for r in fr.edge_runs(e)])
+    cf = cf[np.argsort(cf[:, 1])]
+    top = float(cf[0, 1])
+    for name in ("FLY SHIELD", "FLY FACING"):
+        q = np.asarray(by[name].seam, float)
+        if name == "FLY SHIELD":                              # folded lengthwise: half its width
+            w = np.ptp(q[:, 0]) / 2
+            q = np.array([[-w, 0.0], [0.0, 0.0], [0.0, np.ptp(q[:, 1])], [-w, np.ptp(q[:, 1])]])
+        else:
+            q = q - [q[:, 0].max(), q[:, 1].min()]
+        q = pane3d.dense(q, 8.0, closed=True)
+        out.append((name, "FRONT", np.c_[np.interp(top + q[:, 1], cf[:, 1], cf[:, 0]) + q[:, 0], top + q[:, 1]]))
+    return out
 
 
 INSIDE_LIFT = (("BAG", 5.0), ("FACING", 3.6), ("", 2.0))      # mm off the cloth: what lies nearest to the body last, seen from outside
@@ -266,6 +294,7 @@ class Trim:
     def __init__(self, G):
         self.shapes = shapes(G)
         self.inner = inside(G)
+        self.fly = fly(G)                                     # (not among the inner ones: it is not drafted on the front's lines)
         self._made = {}
 
     def behind(self, shell, q):
@@ -278,13 +307,13 @@ class Trim:
         """For Pane.paint(), with the cloth itself pale: every inner piece on it, in its colour."""
         import pane3d
         out = []
-        for name, s, pts in self.inner:
+        for name, s, pts, worn in [(*f, "left") for f in self.fly] + [(*i, None) for i in self.inner]:
             if name not in self._made:
                 self._made[name] = pane3d.filled(pts) + (pane3d.dense(pts, 8.0, closed=True),)
             v, t, line = self._made[name]
             lift = next(h for w, h in INSIDE_LIFT if w in name)
             rgb = np.asarray(colour_of(name))
-            for (k, w), (k2, q) in zip(cloth.from_draft(s, v), cloth.from_draft(s, line)):
+            for (k, w), (k2, q) in zip(cloth.from_draft(s, v, worn), cloth.from_draft(s, line, worn)):
                 P, N = cloth.on_body(k, w)
                 out.append((P + N * lift, N, t, tuple(rgb)))
                 P, N = cloth.on_body(k2, q)
@@ -395,6 +424,20 @@ def selftest():
                 gone = 1 - area(inner[pc.name][1]) / area(np.asarray(pc.seam, float))
                 if gone > (0.35 if "BAG" in pc.name else 0.10):       # (a bag reaches past the front's cut-off corner, a back lining over the fold by its pleat)
                     lost.append("%s %s %.0f%%" % (g, pc.name, 100 * gone))
+    # the fly's pieces, and a storm flap's snaps on the half that is seen
+    from matplotlib.path import Path
+    off, n_fly = [], 0
+    for g in ("pants", "jeans", "shorts"):
+        G = W.build_garment(g, raw2, m2)
+        S = Path(np.asarray(next(p for p in G.pieces if p.name == "FRONT").seam, float))
+        for name, s, q in fly(G):
+            n_fly += 1
+            if S.contains_points(q, radius=0.0).mean() < 0.5 or np.ptp(q[:, 1]) < 200 or not S.contains_points([q.mean(0)])[0] or not S.contains_points(q, radius=1.0).all() and not S.contains_points(
+                    q, radius=-1.0).all():
+                off.append("%s %s" % (g, name))
+    snaps = [(g, sum(s.piece == "STORM FLAP" and s.kind == "button" for s in shapes(W.build_garment(g, raw2, m2)))) for g in ("winter_coat", "work_coat", "vest")]
+    check(n_fly == 6 and not off and snaps[0][1] == snaps[1][1] == 6 and snaps[2][1] == 0, "the fly's facing and shield lie behind the left front of all three trousers %s; a storm flap shows its "
+          "snaps (%s)" % (off or "", snaps))
     check(laid > 60 and not lost and not none, "%d linings, facings and pocket bags of all garments have their place behind the cloth%s" % (
         laid, "" if not lost and not none else ": no place %s; cut off %s" % (none, lost)))
     print("HEADLESS %s" % ("FAIL" if fails else "PASS"))

@@ -1678,7 +1678,8 @@ def _painted(D, names):
     colour = lambda n: pane3d.PALETTE[names.index(n) % len(pane3d.PALETTE)]
     inner = " ".join(n for n, _, _ in trim.inner)
     left = [w for w in D.left_out() if not (w == "pockets" and any(s.kind in ("patch", "flap", "welt") for s in trim.shapes)
-                                            or w == "lining" and "LINING" in inner or w == "facings" and "FACING" in inner)]
+                                            or w == "lining" and "LINING" in inner or w == "facings" and "FACING" in inner
+                                            or w.startswith("fly") and trim.fly)]
 
     def joined(items):
         items = [i for i in items if len(i[2])]
@@ -1707,11 +1708,12 @@ def drape_garment(job):
     of = np.array([names.index(p.inst.piece.name) for p in D.panels])
     paint, inner, left = _painted(D, names)
     import sewn
+    # (the body drawn is the one it hangs on: D.form is pressed in by a waistband, and has a head in a hood)
     return dict(trust=sewn.checked(raw, key), key=key, title=G.title, who=label, pos=D.drawn(D.pos, D.normals()), tri=D.tri, normal=D.normals(), flat=D.flat, piece=of[D.piece],
                 pieces=[n.title() for n in names], paint=paint, inside=inner, stretch=D.stretch, gap=D.gap,
-                seams=D.seam_lines(), body=form.mesh(), problems=D.problems(), seconds=D.seconds, speed=D.speed,
+                seams=D.seam_lines(), body=D.form.mesh(), problems=D.problems(), seconds=D.seconds, speed=D.speed,
                 open=float(D.open_seams.max()), knit=D.rec["fabric"] in ("knit", "fleece"),
-                belt=D.belted and D.belted[2:], levels=form.levels, left_out=left)
+                belt=D.belted and D.belted[2:], levels=D.form.levels, left_out=left)
 
 
 def _try(job):
@@ -1939,8 +1941,11 @@ def _page_whole(r):
           and "pockets" not in r["left_out"])
     q, on2 = get(s["inside"]["pos"], "<f4").reshape(-1, 3), get(s["inside"]["tri"], "<u4")
     ok = ok and len(on2) and on2.max() < len(q) and np.isfinite(q).all()            # (the front pockets' bags)
-    return ok, "the web page of the shorts: %d points of cloth in the window's %d colours, pockets and button painted (%d triangles), left out: %s" % (
-        n, len(PALETTE), len(on) // 3, ", ".join(r["left_out"]) or "nothing")
+    P, V, N = (get(s[k], "<f4").reshape(-1, 3) for k in ("pos", "bpos", "bnor"))    # the waistband lies on the skin that is drawn, not under it
+    near = np.concatenate([((P[i:i + 400, None] - V[None]) ** 2).sum(2).argmin(1) for i in range(0, len(P), 400)])
+    under = int((((P - V[near]) * N[near]).sum(1) < -1.0).sum())
+    return ok and not under and not r["left_out"], ("the web page of the shorts: %d points of cloth in the window's %d colours, %d of them under the skin, pockets and button "
+                                                    "painted (%d triangles), left out: %s" % (n, len(PALETTE), under, len(on) // 3, ", ".join(r["left_out"]) or "nothing"))
 
 
 def _drapes(key):

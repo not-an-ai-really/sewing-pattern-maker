@@ -1378,7 +1378,10 @@ clothes that fit. A length typed past what its correction allows is made up by a
 Random work on it (`stress.py edges`, `work`, `drape`): 2700 designs with whole edges pulled up to 18 mm left four seams to look at; 182 on
 the body without a fault. Every standard pattern is the same to the last point.
 
-**Left.** The pocket bag of jeans reaches 9 mm past a front that was taken in 15 mm at the centre front (trim it). A front made much longer keeps its
+**The jeans' pocket bags (2026-12-27).** They reached past a front that was taken in at the centre front, and it was not only the pulling: on a narrow waist the bags as drafted
+ran up to 4 mm past the seam, so the zip's seam caught them. They end 12 mm before it now, also when the front is taken in by hand (`pockets.trim_bags`).
+
+**Left.** A front made much longer keeps its
 number of buttons (the option "Front buttons" sets it).
 
 ## 47. Scale and turn everything that is put on
@@ -1399,7 +1402,7 @@ test, and pulls, turns and sizes in `stress.py work` (2550 moves without a fault
 pulled hem leaves hanging out is said now.
 
 **Left.** The sport coat's hip flap pockets run across the panel seam and can only be moved; the skirt's in-seam pocket and the trousers' front
-pockets are edges (pull them). Snaps of a storm flap cannot be seen on the body, because the flap is not shown there.
+pockets are edges (pull them). (The snaps of a storm flap are drawn on the body since 2026-12-27.)
 
 ## 48. Linings
 

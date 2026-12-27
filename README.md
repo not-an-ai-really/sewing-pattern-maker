@@ -587,6 +587,11 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-27** — **the jeans' pocket bags on a narrow waist.** The two pocket bags ran up to 4 mm past the centre front seam, where the zip's seam catches them. They end 12 mm before it
+  now. **What to reprint:** *Pocket bag under* and *Pocket bag facing* of the jeans, and only if they changed for you (the design window marks them; bodies whose waist is wide
+  enough keep theirs). Bags already cut: trim the straight inner edge to 2 mm short of the front's stitching line. Everything else is the same to the last point.
+- **2026-12-27** — ***See in 3D* shows trousers with their waistband** (it lay hidden under the skin), and a head in a hood. The snaps of a storm flap show, and *Inside* also has the fly's
+  facing and shield.
 - **2026-12-27** — **the sewn garment as an open file.** *Also export SVG + DXF* also writes `<garment>_garment3d.json`: every piece of fabric, what is sewn to what, where it
   goes on the body, and the body's measurements (not the name), for a program or a script that wants to sew it. Described in `docs/garment3d_format.md`.
 - **2026-12-27** — **does the 3D view show what you sewed?** *I sewed this...* asks, and every 3D view of that garment says how often it was compared with a sewn

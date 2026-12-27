@@ -2340,7 +2340,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     psp.label_rot = -90
 
     bag_side = [q for q in side if q[1] <= 300] + [P(x_at_y(side, 300, last=False), 300)]
-    xr2 = op_top[0] + 120
+    xr2 = min(op_top[0] + 120, cf_w[0] - 12)                    # (its 10 mm allowance ends before the zip's seam, on a narrow waist too)
     bottom = cubic(bag_side[-1], bag_side[-1] + P(0, 60), P(xr2, 380), P(xr2, 300), 10)
     o = Outline(bag_side[0])
     o.path(bag_side, SA, "side")

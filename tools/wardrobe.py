@@ -1580,6 +1580,7 @@ def build_garment(gname, raw, m, style=None, name=None):
         said = parts.add(G, D["edits"], mm)
         pockets.name(G)
         design.apply_edits(G, D["edits"], link=D["link"])
+        pockets.trim_bags(G)
         parts.check(G)
         pockets.check(G)
         G.design_notes = said + G.design_notes

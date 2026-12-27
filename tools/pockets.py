@@ -597,6 +597,26 @@ def follow_pieces(G):
             pc.lines[flap[0]] = ([P(*(q.mean(0) - u * half)), P(*(q.mean(0) + u * half))], pc.lines[flap[0]][1])
 
 
+BAG_SHORT = 12.0                                              # mm a front pocket's bag ends before the centre front seam: 10 of them are its allowance
+
+
+def trim_bags(G):
+    """The front pockets' bags end before the centre front, also when the front was taken in there by hand: else the zip's seam catches them. Both bags
+    alike, so they still fit together. Returns those that were cut narrower."""
+    by = {p.name: p for p in G.pieces}
+    fr, done = by.get("FRONT"), []
+    if fr is None or not getattr(fr, "edited", False) or not fr.edge_runs("cf"):
+        return done
+    mouth = max((float(q[0]) for r in fr.edge_runs("pocket opening") for q in r), default=-1e9)
+    x = max(min(float(q[0]) for r in fr.edge_runs("cf") for q in r) - BAG_SHORT, mouth + 40.0)
+    for pc in (by.get("POCKET BAG UNDER"), by.get("POCKET BAG FACING")):
+        if pc is not None and max(q[0] for q in pc.seam) > x + 0.05:
+            pc.seam = [P(min(float(q[0]), x), float(q[1])) for q in pc.seam]
+            pc.refresh()
+            done.append(pc)
+    return done
+
+
 def bags_out(G):
     """In words, the pockets whose bag hangs out of its piece since the piece was reshaped (a hem pulled up)."""
     out = []
@@ -726,6 +746,22 @@ def selftest():
           and by(J)["FRONT"].cutline is not None and [p.name for p in J.pieces] == [p.name for p in J0.pieces],
           "the jacket's lower pocket 30 mm narrower: its hem and seam allowances as they were, its flap as much narrower")
     check(any("180 x 200" in t and "turned 6 degrees right" in t for t in J.design_info), "said in words: %s" % J.design_info[:1])
+    # the front pockets' bags stay out of the zip's seam, on a narrow waist and when the front is taken in there by hand
+    ends = []
+    for who in ("mens_sample.json", "womens_sample.json", "measurements.json"):
+        for g in ("jeans", "pants", "shorts"):
+            r_, m_ = W.load_measurements(os.path.join(MODELS, who))
+            for d in (0.0, -15.0):
+                G0 = W.build_garment(g, dict(r_, design={}), m_)
+                run = np.asarray(max(by(G0)["FRONT"].edge_runs("cf"), key=len), float)
+                at = [float(v) for v in run.mean(0)]
+                G = W.build_garment(g, dict(r_, design={g: {"options": {}, "edits": [{"piece": "FRONT", "at": at, "d": [d, 0.0], "r": 150.0, "grab": "edge"}] if d else []}}), m_)
+                B = by(G)
+                x = min(q[0] for e in B["FRONT"].edge_runs("cf") for q in e)
+                cut = [x - max(q[0] for q in B[n].cutline) for n in ("POCKET BAG UNDER", "POCKET BAG FACING")]
+                ends.append((min(cut), abs(B["POCKET BAG UNDER"].edge_len("bottom") - B["POCKET BAG FACING"].edge_len("bottom"))))
+    check(min(e for e, _ in ends) > 1.5 and max(b for _, b in ends) < 0.05, "the front pockets' bags end before the zip's seam, allowance and all, as drafted and with the front taken in "
+          "15 mm there (at least %.1f mm); both bags still fit together" % min(e for e, _ in ends))
     # an angle does not drift while the size is changed again and again
     G = build("pants", {})
     e, r0 = {"piece": "BACK", "mark": "WELT POCKET", "d": [0.0, 0.0]}, G.own[("BACK", "WELT POCKET")].now()["rot"]

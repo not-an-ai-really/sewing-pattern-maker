@@ -47,7 +47,7 @@ of phase 5.
 
 **Does every garment show in 3D? Yes, all 23**, with their darts sewn, fronts closed or open as they are worn, waistbands, elastic
 waists, collars and lapels folded over their roll lines, cuffs, storm flaps, belt loops, and hoods worn up. What a view
-leaves out (the fly's facing and shield) is named beside it; linings and facings show under *Inside* (3D-13). Round the chest the draped cloth measures
+leaves out is named beside it; linings, facings and the fly's pieces show under *Inside* (3D-13). Round the chest the draped cloth measures
 what the pattern was drafted to within 3.5%. It has not been compared with a sewn garment yet (3D-16).
 
 **The two suspect seams.** Both were real, and neither was a mistake in the shape of a pattern piece:
@@ -242,7 +242,7 @@ garment and the three sample files (1,167 instances): instance counts equal the 
 whole pieces have twice the half's area within 0.1% and don't cross themselves, every edge has
 its twin the same length, pairs are half mirrored and keep the drafted turning sense; a half
 that crosses its fold line is refused. Every builder's folds passed (one straight run of the
-stitching line, the half on one side). Not yet in the sweep.
+stitching line, the half on one side). The sweep builds them on every body with the seam graph (3D-3).
 
 **Missing.** One object per piece of fabric actually cut, knowing its side and its layer.
 
@@ -509,6 +509,10 @@ nothing that the sketch and its ease bands don't, stop here. Keep 3D-1 (DXF for 
 
 ## Phase 4: cloth simulation
 
+**A fault of the page, found and corrected 2026-12-27.** *See in 3D* drew the plain body, not the one the garment hangs on. So the waistband of every pair of trousers lay under
+the skin (up to 5 mm, 92 to 140 points of cloth) and could not be seen, and a hood was worn without a head. The design window and the Outfit page were right all along. The
+selftest now looks for cloth under the skin that is drawn.
+
 ## 3D-10. Run it outside the app's process
 
 **Missing.** A way to run a long simulation without freezing or crashing the app.
@@ -635,7 +639,7 @@ sweep drape too. New: a layer worn over another (`Over`, the pajama top over its
   5 mm of the pattern's waist. A trouser waist and a body waist can be measured at almost the same height, so a firm
   band presses the form in to the measured trouser waist, by 12% at most (`Form.pressed`), leaning as the band is worn;
   a larger difference is named. Left: the seam of the band is 5 mm open before it is closed (3 mm elsewhere),
-  the fly's facing and shield are not shown. (Belt loops are painted on; a cuff's and a shirt back's pleats are folded in the
+  the fly's facing and shield show under *Inside*. (Belt loops are painted on; a cuff's and a shirt back's pleats are folded in the
   seam graph, `assemble3d.pleats`, both since 2026-12-26.)
 - **e.** *Collars, stands, hoods, cuffs* (**done 2026-12-26**): two layers and interfacing, folded on the drafted roll line with
   a row of mesh points along it, the fall held off the cloth below (`Over`, now for any pair of layers, outside being
@@ -648,8 +652,10 @@ sweep drape too. New: a layer worn over another (`Over`, the pajama top over its
 - **f.** *Pockets, flaps, buttons, zips* drawn on the cloth (item 32.7).
 - **g.** *Layers* (**done 2026-12-27, in another way**): facings, linings and the front pockets' bags are not cloth of their own in the drape; they would add
   much time and little to see. They are drafted on the lines of the piece in front of them, so *Inside* lays all 80 of them behind the draped
-  cloth where they belong (`trim3d.inside`), in the design window and on the page. Left: their weight and stiffness (a lined front hangs stiffer than
-  shown), the fly's facing and shield, bags of welt pockets (the design window draws those when the pocket is selected).
+  cloth where they belong (`trim3d.inside`), in the design window and on the page. The fly's facing and shield lie behind the left front too
+  (`trim3d.fly`, 2026-12-27). Left: bags of welt pockets (the design window draws those when the pocket is selected), and the weight and stiffness of linings.
+  *Measured, and left on purpose:* with 35 % more weight, twice the stiffness or both, the sport coat's cloth moves 1 to 2 mm in the middle, the winter coat's
+  3 to 6 (95 %: 6 and 42 mm, folds that fall elsewhere). A guessed number would change where folds fall, not make them right.
 
 **Done when.** *a and b:* all 23 garments drape for the three sample people in under 30 s each, seams within
 3 mm, nothing more than 2 mm inside the form; the drape selftest places and meshes every one and
