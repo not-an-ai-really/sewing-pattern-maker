@@ -1443,6 +1443,11 @@ button. Outfits are saved with the person.
 
 ## 51. Muslins for ten yards
 
-**Missing.** Nothing says how much muslin the test garments take together, or what they test first.
+**Done 2026-12-27.** `yards.py` (command line and tests) and *How far does my muslin go?* on the Fit page: how much there is and how wide, then three rounds, in
+the order in which each teaches the most: the two fitting muslins cut together; both again with the corrections (they get cloth of their own, because they
+cannot be cut before the first are read); a garment of your own in muslin, unless its cloth stretches. Folded or opened out flat, whichever takes
+clearly less: at 45 inches flat saves half a yard a round. The plan can be opened as a PDF. For the sample man ten yards of 45 inch hold the first two rounds (4.3 yd
+each) with 1.4 yd over; of 60 inch all three with a shirt (2.8, 2.8, 1.8).
 
-**Direction.** Lay the muslins out for this person on muslin of the width there is; say what fits and in which order to sew.
+*Found on the way:* the women's and the men's "Button-up shirt" had the same name in every list. The Projector page, the comparison and the design window always took the
+women's, the Fit page always the men's. They have names of their own now.

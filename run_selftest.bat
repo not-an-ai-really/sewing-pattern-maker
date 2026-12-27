@@ -66,6 +66,8 @@ echo === safe output: index fit/adjust, measurement gate, JPG frames, import ord
 python tools\safe_output_selftest.py || goto fail
 echo === a person's file: several windows saving in turn, the versions kept from before ===
 python tools\people.py --selftest || goto fail
+echo === how far a length of muslin goes ===
+python tools\yards.py --selftest || goto fail
 echo === where the app keeps its files ===
 python tools\folders.py --selftest || goto fail
 echo === which measurements each garment needs ===

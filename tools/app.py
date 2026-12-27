@@ -173,7 +173,14 @@ MUSLINS = [
     ("muslin_pants", "Fitting muslin: trousers", "Trouser legs with balance lines; no fly or waistband.", "Fitting muslins"),
 ]
 ALL_GARMENTS = GARMENTS + MUSLINS
-GLABEL = {k: t for k, t, _, _ in ALL_GARMENTS}
+_TITLES = [t for _, t, _, _ in ALL_GARMENTS]
+# key -> its name in every list and message: two are called "Button-up shirt" on their cards
+GLABEL = {k: t + (" (women's)" if g == "Women's" and _TITLES.count(t) > 1 else "") for k, t, _, g in ALL_GARMENTS}
+
+
+def garment_of(name):
+    """The key of a garment by its name in a list (GLABEL), or None."""
+    return next((k for k, t in GLABEL.items() if t == name), None)
 
 PAPERS = [
     ("letter", "US Letter"), ("a4", "A4"), ("a0", "A0 (tiled pages)"),
@@ -181,8 +188,8 @@ PAPERS = [
 ]
 PAPER_LABEL = dict(PAPERS)
 PAPER_BY_LABEL = {label: key for key, label in PAPERS}
-FIT_TARGETS = ["All garments"] + [title for _, title, _, _ in ALL_GARMENTS]
-FIT_TARGET_KEY = {"All garments": "all", **{title: key for key, title, _, _ in ALL_GARMENTS}}
+FIT_TARGETS = ["All garments"] + list(GLABEL.values())
+FIT_TARGET_KEY = {"All garments": "all", **{title: key for key, title in GLABEL.items()}}
 
 
 def _shrink_argv(shrink):
@@ -370,13 +377,7 @@ def fit_write(raw, target, style, adjust):
 parse_length, format_length, range_text = lengths.parse, lengths.show, lengths.limits
 
 
-def has_bust_block(data):
-    """True when a person's patterns use the women's darted block: chosen on the form
-    ("_block"), or else when any women's measurement is filled in."""
-    b = (data or {}).get("_block")
-    if b in ("darts", "plain"):
-        return b == "darts"
-    return any((data or {}).get(k) is not None for k in ("high_bust", "apex_depth", "apex_span", "waist_hip"))
+from fit import has_bust_block  # noqa: E402
 
 
 def visible_fields(data, keys):
@@ -1009,7 +1010,7 @@ def gui():
     only_row = tk.Frame(sc.inner, bg=C["bg"])
     only_row.pack(fill="x", pady=(0, S(10)))
     lab(only_row, "Show only what I need for", 12).pack(side="left")
-    only_box = ttk.Combobox(only_row, values=[ALL_OF_THEM] + [t for _, t, _, _ in ALL_GARMENTS], state="readonly", width=26, font=F(12))
+    only_box = ttk.Combobox(only_row, values=[ALL_OF_THEM] + list(GLABEL.values()), state="readonly", width=26, font=F(12))
     only_box.set(ALL_OF_THEM)
     only_box.pack(side="left", padx=S(10))
     only_said = lab(only_row, "", 11, colour=C["sub"], wraplength=S(560), justify="left")
@@ -1093,7 +1094,7 @@ def gui():
         import needs
         import wardrobe
         shown = set(visible_fields({"_block": block_var.get()}, [k for k, _, _ in FIELDS]))
-        g_ = next((k for k, t, _, _ in ALL_GARMENTS if t == only_box.get()), None)
+        g_ = garment_of(only_box.get())
         words = ""
         if g_:
             uses = needs.shown(g_, current["data"])
@@ -2518,7 +2519,7 @@ def gui():
         try:
             designs[who] = designer.open_designer(
                 root, person_path(who), sel[0] if sel else "vest",
-                garments=[(k, t) for k, t, _, _ in ALL_GARMENTS], dark=dark, name=who,
+                garments=list(GLABEL.items()), dark=dark, name=who,
                 save=lambda _path, raw, garment: keep("design", raw, who, garment), scale=kdpi, printed=printed_manifest,
                 prefs=settings.setdefault("design_window", {}), on_closed=lambda: save_settings(settings), unit=unit.get(),
                 on_saved=lambda k: (paint_versions(), status.configure(text="Design of the %s saved for %s." % (
@@ -2572,6 +2573,121 @@ def gui():
         return sewn_window.open_window(kit, who, key, GLABEL[key], lambda: load_person(who), save, out_dir(who), unit.get(),
                                        code=lambda d: fitmod.measurement_code(design.stamp_cfg(d, key)), design=lambda d: design.current_version(d, key) or "")
 
+    def open_yards():
+        """How far a length of muslin goes, and what to sew first (yards.py). -> the window, or None."""
+        import tempfile
+
+        import yards
+        who = person.get()
+        if busy["on"]:
+            messagebox.showinfo(APP_NAME, "Still working on the last job - please wait a moment.")
+            return None
+        if not os.path.exists(person_path(who)) or not save_typed():
+            return None
+        first = yards.muslins(load_person(who))
+        if not ready(first):
+            return None
+        metric = unit.get() == "cm"
+        win = tk.Toplevel(root)
+        win.title("How far does my muslin go?")
+        win.configure(bg=C["bg"])
+        win.geometry("%dx%d" % (S(980), S(820)))
+        lab(win, "How far does my muslin go?", 18, "bold", display=True).pack(anchor="w", padx=S(20), pady=(S(18), S(2)))
+        lab(win, "What to sew first, what is cut together, and what is left. The second round waits until the first has been worn and read.",
+            11, colour=C["sub"]).pack(anchor="w", padx=S(20))
+        row = tk.Frame(win, bg=C["bg"])
+        row.pack(fill="x", padx=S(20), pady=S(10))
+        lab(row, "I have", 12).pack(side="left")
+        win.length = ttk.Entry(row, width=6, font=F(12), justify="right")
+        win.length.insert(0, "9" if metric else "10")
+        win.length.pack(side="left", padx=S(6))
+        lab(row, "%s,  this wide:" % ("m" if metric else "yards"), 12).pack(side="left")
+        win.wide = ttk.Entry(row, width=6, font=F(12), justify="right")
+        win.wide.insert(0, "115" if metric else "45")
+        win.wide.pack(side="left", padx=S(6))
+        lab(row, "%s    Then try in muslin:" % ("cm" if metric else "in"), 12).pack(side="left")
+        none_ = "nothing more"
+        titles = [t for k, t in GLABEL.items() if not k.startswith("muslin")]
+        win.then = ttk.Combobox(row, values=[none_] + titles, state="readonly", width=24, font=F(12))
+        win.then.set(GLABEL["womens_shirt" if first[0] == "muslin_bodice" else "shirt"])
+        win.then.pack(side="left", padx=S(6))
+        go = ttk.Button(row, text="Work it out")
+        go.pack(side="left", padx=S(6))
+        view = tk.Label(win, bg="white")
+        view.pack(fill="both", expand=True, padx=S(20), pady=(0, S(8)))
+        win.said = lab(win, "", 11, wraplength=S(930), justify="left")
+        win.said.pack(anchor="w", padx=S(20))
+        foot = tk.Frame(win, bg=C["bg"])
+        foot.pack(fill="x", padx=S(20), pady=S(12))
+        win.got = None
+        win.pdf = os.path.join(out_dir(who), "muslin plan.pdf")
+
+        def run(*_):
+            try:
+                length = yards.parse_length(win.length.get().strip() + (" m" if metric else " yd"))
+                wide = lengths.parse(win.wide.get(), unit.get())
+                if not 300 <= wide <= 4000:
+                    raise ValueError("How wide is the muslin? For example %s." % ("115 cm" if metric else "45 in"))
+            except ValueError as ex:
+                win.said.configure(text=str(ex), fg="#d93025")
+                return
+            then = garment_of(win.then.get())
+            if then and not ready([then]):
+                return
+            go.configure(state="disabled")
+            win.said.configure(text="Laying it out...", fg=C["sub"])
+            res, tmp = {}, tempfile.mkdtemp()
+
+            def job():
+                import wardrobe as W_
+                raw, m = W_.load_measurements(person_path(who))
+                res["no"] = ""
+                last = W_.build_garment(then, raw, m) if then else None
+                if last is not None and not yards.in_muslin(last):
+                    res["no"] = "  %s is cut from a cloth that stretches: muslin would not tell you anything, so it is left out." % GLABEL[then]
+                    last = None
+                rounds, left = yards.plan(raw, m, length, wide, then if last is not None else None, {then: last} if last is not None else None)
+                yards.draw(rounds, left, wide, os.path.join(tmp, "plan.png"), unit.get(), who)
+                os.makedirs(out_dir(who), exist_ok=True)
+                yards.draw(rounds, left, wide, win.pdf, unit.get(), who)
+                res.update(rounds=rounds, left=left)
+                return True
+
+            def done(ok):
+                if not win.winfo_exists():
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    return
+                go.configure(state="normal")
+                if ok:
+                    im = Image.open(os.path.join(tmp, "plan.png")).convert("RGB")
+                    im.thumbnail((max(S(300), view.winfo_width()), max(S(220), view.winfo_height())), Image.LANCZOS)
+                    win.photo = ImageTk.PhotoImage(im)
+                    view.configure(image=win.photo)
+                    say_ = " ".join("%s takes %s%s." % (r_["title"], yards.say(r_["length"], unit.get()), "" if r_["fits"] else ": there is not enough left for it")
+                                    for r_ in res["rounds"])
+                    flat_ = "  " + yards.FLAT if any(r_["flat"] and r_["fits"] for r_ in res["rounds"]) else ""
+                    win.said.configure(text="%s Left over: %s.%s%s" % (say_, yards.say(res["left"], unit.get()), flat_, res["no"]), fg=C["text"])
+                    win.got = res
+                    pdf_b.configure(state="normal")
+                else:
+                    win.said.configure(text="Could not work it out; see Details on the Make page.", fg="#d93025")
+                shutil.rmtree(tmp, ignore_errors=True)
+            work(job, done)
+
+        def make_them():
+            for k in cards:
+                chosen[k] = k in first
+                paint(k)
+            show("make")
+            status.configure(text="The fitting muslins: selected")
+        go.configure(command=run)
+        win.run, win.make_them = run, make_them
+        ttk.Button(foot, text="Choose the first round to make", command=make_them).pack(side="left")
+        pdf_b = ttk.Button(foot, text="Open the plan as a PDF", state="disabled", command=lambda: open_path(win.pdf))
+        pdf_b.pack(side="left", padx=S(8))
+        win.after(200, run)
+        return win
+
     def open_compare():
         import compare as cmp
         win = tk.Toplevel(root)
@@ -2587,7 +2703,7 @@ def gui():
         top.pack(fill="x", padx=S(20), pady=S(10))
         lab(top, "Garment", 12, "bold").pack(side="left")
         gvar = tk.StringVar(value=GLABEL.get("shirt", ALL_GARMENTS[0][1]))
-        ttk.Combobox(top, textvariable=gvar, values=[t for _, t, _, _ in ALL_GARMENTS],
+        ttk.Combobox(top, textvariable=gvar, values=list(GLABEL.values()),
                      state="readonly", width=26, font=F(12)).pack(side="left", padx=(S(8), S(18)))
         lab(top, "Units", 12, "bold").pack(side="left")
         uvar = tk.StringVar(value=unit.get())
@@ -2653,7 +2769,7 @@ def gui():
                 messagebox.showwarning(APP_NAME, "Enter at least one measurement of the garment.",
                                         parent=win)
                 return
-            key = next(k for k, t, _, _ in ALL_GARMENTS if t == gvar.get())
+            key = garment_of(gvar.get())
             who = person.get()
             if not ready([key]):
                 return
@@ -2791,6 +2907,7 @@ def gui():
     for key_, title_, _desc, _grp in MUSLINS:
         ttk.Button(mrow, text="Make a " + title_.split(": ")[-1],
                    command=lambda k=key_: open_muslin(k)).pack(side="left", padx=(0, S(8)))
+    ttk.Button(mrow, text="How far does my muslin go?", command=lambda: open_yards()).pack(side="left", padx=(S(8), 0))
     ttk.Button(mrow, text="Compare with a garment you own", command=lambda: open_compare()).pack(
         side="left", padx=(S(16), 0))
 
@@ -3103,7 +3220,7 @@ def gui():
     g3.pack(fill="x")
     lab(g3, "Garment", 12, "bold").pack(side="left")
     pg = tk.StringVar(value=GLABEL.get(settings.get("pgarment", "skirt"), GLABEL["skirt"]))
-    ttk.Combobox(g3, textvariable=pg, values=[t for _, t, _, _ in ALL_GARMENTS], state="readonly",
+    ttk.Combobox(g3, textvariable=pg, values=list(GLABEL.values()), state="readonly",
                  width=26, font=F(12)).pack(side="left", padx=S(14))
     steps = tk.Frame(c3, bg=C["card"])
     steps.pack(fill="x", pady=(S(16), 0))
@@ -3154,7 +3271,7 @@ def gui():
     def proj_params():
         i, w, h = screen_params()
         geom = geom_args(w, h)
-        settings.update(pstyle=pstyle.get(), pgarment=next(k for k, t, _, _ in ALL_GARMENTS if t == pg.get()),
+        settings.update(pstyle=pstyle.get(), pgarment=garment_of(pg.get()),
                         aim=aim.get(), mat=mat_size.get().strip())
         for key_ in proj_boxes:
             try:
@@ -3277,9 +3394,8 @@ def gui():
     def do_frames():
         """The pattern pieces, live (pieces/*.png, made first if missing)."""
         who = person.get()
-        try:
-            key = next(k for k, t, _, _ in ALL_GARMENTS if t == pg.get())
-        except StopIteration:
+        key = garment_of(pg.get())
+        if key is None:
             return
         import design
         kdir = os.path.join(out_dir(who), *design.folder(load_person(who), key).split("/"))
@@ -3299,9 +3415,8 @@ def gui():
         """The cutting layout of every fabric, live: stepped along the fabric with overlap,
         each step showing where the last one ended (IMPROVEMENTS.md 13.4)."""
         who = person.get()
-        try:
-            key = next(k for k, t, _, _ in ALL_GARMENTS if t == pg.get())
-        except StopIteration:
+        key = garment_of(pg.get())
+        if key is None:
             return
         opts = option_values()
         if opts is None or not ready([key]):
@@ -3759,6 +3874,23 @@ def gui():
                     and len(told_) == 1 and "neck" in told_[0] and "wrist" in told_[0] and "hips" not in told_[0] and shirt_[1] == GLABEL["shirt"]
                     and {"neck", "wrist", "sleeve"} <= shirt_[0] and "inseam" not in shirt_[0] and len(sk_.pieces) > 0
                     and len(fields_()) == len(FIELDS) - len(WOMENS_ONLY)))
+                # how far the muslin goes (51)
+                step_("the muslin plan")
+                import time as time_
+                yw_ = open_yards()
+                t_ = time_.time()
+                while yw_.got is None and time_.time() - t_ < 60:
+                    root.update()
+                    time_.sleep(0.02)
+                shot_(yw_, "muslin plan")
+                got_ = yw_.got or {"rounds": []}
+                yw_.make_them()
+                picked_ = sorted(k_ for k_ in cards if chosen[k_])
+                res_.append(("ten yards of muslin: %s" % yw_.said.cget("text")[:150], len(got_["rounds"]) == 3 and got_["rounds"][0]["fits"] and
+                             picked_ == sorted(got_["rounds"][0]["keys"]) and os.path.getsize(yw_.pdf) > 5000))
+                yw_.destroy()
+                res_.append(("every garment has a name of its own in the lists", len(set(GLABEL.values())) == len(GLABEL) and
+                             all(garment_of(t_) == k_ and FIT_TARGET_KEY[t_] == k_ for k_, t_ in GLABEL.items())))
                 # the numbers on the form are those in the pictures (45)
                 import diagrams
                 block_was_, seen_ = block_var.get(), {}

@@ -500,6 +500,7 @@ tools/more_garments.py     sweatshirt, hoodie, women's button-up shirt (from the
 tools/coats.py             winter coat, summer jacket, work coat (+ hooded), pajamas
 tools/womens.py            skirt, blouse, dress, pull-on pants (bust-darted block)
 tools/muslin.py            fitting muslins: top, bodice, trousers
+tools/yards.py             how far a length of muslin goes, what to sew first
 tools/diagrams.py          the measuring pictures, numbered like the form
 tools/folders.py           where the app keeps its files; the recycle bin
 tools/needs.py             which measurements each garment is drafted from (found by trying, and tested)
@@ -591,6 +592,9 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 - **2026-12-26** — **the projector.** The screens stay on for as long as something is projected (they went dark over a half-traced piece). The
   key **G** checks the scale without leaving the piece: a square of 100 mm (4 in) to measure, and four marks that stay in one place on
   the floor. Put tape under them at the start, and a knocked projector shows at once.
+- **2026-12-27** — **how far does my muslin go?** On the Fit page: what to sew first from the muslin you have, laid out for you, and what is left.
+- **2026-12-27** — **the two button-up shirts.** Where garments are chosen from a list (Projector, Compare, Design, Fit), "Button-up shirt" always meant the same one of the
+  two; the women's is now called "Button-up shirt (women's)" there.
 - **2026-12-27** — **a curve at the knee.** Trousers, jeans, shorts and the trouser muslin: a leg seam that turned a corner at the knee now curves
   there, so it presses flat. Up to 4 mm at the knee and under 1 mm in length; mostly the BACK (with its lining and the jeans' yoke), on some bodies the FRONT.
   No need to print again what you have.

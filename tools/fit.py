@@ -416,6 +416,15 @@ def second_issues(raw, unit="mm"):
     return out
 
 
+def has_bust_block(data):
+    """True when a person's patterns use the women's darted block: chosen on the form
+    ("_block"), or else when any women's measurement is filled in."""
+    b = (data or {}).get("_block")
+    if b in ("darts", "plain"):
+        return b == "darts"
+    return any((data or {}).get(k) is not None for k in ("high_bust", "apex_depth", "apex_span", "waist_hip"))
+
+
 def verification(raw, used=None):
     """(what has been checked, what not yet): measured twice, compared with a garment you own,
     a fitting muslin (corrections recorded). For the cover page and the booklet. used: only these measurements matter (needs.shown)."""
