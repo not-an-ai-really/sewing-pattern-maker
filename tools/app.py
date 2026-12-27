@@ -2084,26 +2084,16 @@ def gui():
             for line in fit_mod.report(issues):
                 print("  [MEASUREMENTS] " + line)
             width_mm = W.parse_width(opts["width"]) if opts["width"] else None
-            for i, k in enumerate(keys, 1):
-                if cancel_ev.is_set():
-                    return False
-                q.put(("progress", (i - 1, total, "Building " + GLABEL[k])))
-                # one draft feeds pieces, PDF and SVG/DXF: they cannot disagree
-                res = pipeline.build_outputs(
-                    k, raw, m, person_out, name=who, nap=opts["nap"], width=width_mm,
+            # one draft feeds pieces, PDF and SVG/DXF: they cannot disagree
+            return pipeline.build_many(
+                keys, raw, m, person_out, dict(
+                    name=who, nap=opts["nap"], width=width_mm,
                     repeat=opts["repeat"], uneven=opts["uneven"], shrink=opts["shrink"],
                     paper_kind=paper_kind, trim=trim_flag, margin=opts["margin"],
                     blanks=opts["blanks"], cols=opts["cols"], unit=opts["unit"],
-                    export_formats=("svg", "dxf", "aama") if opts["export"] else (),
-                    log=lambda s: print(s))
-                if not res["ok"]:
-                    if res["failures"]:
-                        print("%s: %d check(s) failed: %s" % (
-                            res["G"].title, len(res["failures"]),
-                            "; ".join(b[0] for b in res["failures"])))
-                    return False
-                q.put(("progress", (i, total, "Built " + GLABEL[k])))
-            return True
+                    export_formats=("svg", "dxf", "aama") if opts["export"] else ()),
+                begun=lambda n, k: q.put(("progress", (n, total, ("Built " if k else "Building ") + GLABEL[k or keys[0]]))),
+                cancelled=cancel_ev.is_set, log=lambda s: print(s))
 
         def done(ok):
             prog.pack_forget()

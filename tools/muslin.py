@@ -20,7 +20,7 @@ Each builder registers itself in garments.BUILDERS.
 """
 import numpy as np
 
-from drafting import (P, unit, cubic, plen, point_at, x_at_y, Outline, Piece, Garment, block,
+from drafting import (check_hips, hip_depth, P, unit, cubic, plen, point_at, x_at_y, Outline, Piece, Garment, block,
                       body_block, armhole_notch, sleeve_base, one_piece_sleeve)
 import garments
 import womens
@@ -114,7 +114,7 @@ def _write_fitting(G, table, intro):
 # ================================================================== TOP (men's / unisex)
 
 def make_muslin_top(m):
-    g = block(m, "shirt")
+    g = dict(block(m, "shirt"), side_up=0.0, hip_extra=0.0)              # (no shirt tail, no pleat)
     b = body_block(m, g)
     G = Garment("muslin_top", "Fitting muslin: top", "M", {"self": CALICO},
                 "A quick test top in calico with the button-up shirt's ease: back, fronts and long "
@@ -124,7 +124,7 @@ def make_muslin_top(m):
     SA, NSA, HEM, CFSA = 15.0, 10.0, 20.0, 25.0
     hy, wy, sd, xb, xf = b["hy"], b["wy"], b["sd"], b["xb"], b["xf"]
     fd = max(10.0, b["front_drop"])
-    hipy = wy + 200.0
+    hipy = wy + hip_depth(m)
 
     # ---- back on the fold
     sxb = b["side_x"](xb, hy)
@@ -188,7 +188,7 @@ def make_muslin_top(m):
     G.check("muslin shoulder back vs front", bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
     G.check("muslin side seam back vs front", bk.edge_len("side"), fr.edge_len("side"), 2)
     G.check("muslin sleeve cap vs armhole + 10 ease", s["cap_len"], b["ah"] + 10, 2)
-    G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20),
+    G.finished = [("chest", b["Cf"]), *check_hips(G, "muslin top", b, g), ("length, back neck to hem", hy - 20),
                   ("sleeve length from shoulder", s["SL"]), ("armhole", b["ah"])]
     G.notions = ["thread in a contrasting colour (easy to unpick)", "a felt pen", "safety pins or pins",
                  "a helper for the back"]

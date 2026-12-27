@@ -124,31 +124,33 @@ ORDERS = {"area": lambda pc: -(pc.bbox[1] - pc.bbox[0]) * (pc.bbox[3] - pc.bbox[
           "width": lambda pc: -(pc.bbox[1] - pc.bbox[0])}
 
 
-def shelf_pack(pieces, sheet_w, max_h=20000.0, turns=(0,), order="area"):
+def shelf_pack(pieces, sheet_w, max_h=20000.0, turns=(0,), order="area", ways=None):
     """Nest the pieces on a sheet `sheet_w` mm wide that grows downward. Same raster + FFT
     fit as the fabric layouts in wardrobe.py: in the given order (largest first by default),
     each piece as high up the sheet as it fits, then as far left; small pieces fall into the
     gaps beside big ones. Pieces are kept 2 raster cells (10 mm) apart. turns: the quarter
     turns a piece may take (0 = as drafted); each piece takes the one that ends highest on
     the sheet. A piece wider than the sheet widens it. Returns ([(piece, dx, dy)], sheet_w,
-    sheet_h): dx, dy move the piece (a turned copy, see turned()) to its place."""
+    sheet_h): dx, dy move the piece (a turned copy, see turned()) to its place. ways: {} shared by several packings of the
+    same pieces, so that each is turned and rastered once."""
     sheet_w = max(sheet_w, max(pc.bbox[1] - pc.bbox[0] for pc in pieces) + 3 * W.GAP * W.RES)
     # a mask carries GAP cells of padding on each side; the leading pad may hang off the
     # sheet's left edge, the piece itself never passes sheet_w
     rows, cols = int(sheet_w // W.RES) + W.GAP, int(max_h // W.RES)
     occ = np.zeros((rows, cols), np.float32)          # row = across the sheet, col = down it
-    placed = []
+    placed, end, ways = [], 0, {} if ways is None else ways       # end: below it nothing is taken, so no piece goes further down than that
     for pc0 in sorted(pieces, key=ORDERS[order]):
         best = None
         for k in turns:
-            pc = turned(pc0, k)
-            cut = np.array(pc.cutline)
-            lo = cut.min(axis=0)
-            msk = W._raster((cut - lo)[:, ::-1])      # packer x = sheet y (down), y = sheet x
+            if (id(pc0), k) not in ways:
+                pc = turned(pc0, k)
+                cut = np.array(pc.cutline)
+                lo = cut.min(axis=0)
+                ways[id(pc0), k] = pc, W._raster((cut - lo)[:, ::-1]), lo      # packer x = sheet y (down), y = sheet x
+        fits = [v for v in (ways[id(pc0), k] for k in turns) if v[1].shape[0] <= rows and v[1].shape[1] <= cols]
+        reach = min(cols, end + max([v[1].shape[1] for v in fits] or [0]))
+        for (pc, msk, lo), ov in zip(fits, W.overlaps(occ[:, :reach], [v[1] for v in fits])):
             h, w = msk.shape
-            if h > rows:
-                continue
-            ov = W.fftconvolve(occ, msk[::-1, ::-1].astype(np.float32), mode="valid")
             cand = np.argwhere(ov < 0.5)
             if not len(cand):
                 continue
@@ -162,6 +164,7 @@ def shelf_pack(pieces, sheet_w, max_h=20000.0, turns=(0,), order="area"):
         _, pc, msk, r, c, lo = best
         h, w = msk.shape
         occ[r:r + h, c:c + w] += msk
+        end = max(end, c + w)
         dx = (r + W.GAP) * W.RES - lo[0]
         dy = (c + W.GAP) * W.RES - lo[1]
         placed.append((pc, dx, dy))
@@ -174,10 +177,10 @@ def best_pack(pieces, sheet_w, g):
     """The packing (shelf_pack) that prints on the fewest pages: every order with the pieces
     as drafted, and every order with quarter turns allowed. Ties go to the fewest pages
     with something on them, then to pieces as drafted."""
-    best = None
+    best, ways = None, {}
     for turns in ((0,), (0, 2), (0, 1, 2, 3)):
         for order in ORDERS:
-            placed, w, h = shelf_pack(pieces, sheet_w, turns=turns, order=order)
+            placed, w, h = shelf_pack(pieces, sheet_w, turns=turns, order=order, ways=ways)
             cols, rows = page_grid(w, h, g)
             inked = sum(1 for c in range(cols) for r in range(rows) if pieces_on_page(placed, c, r, g))
             score = (cols * rows, inked, len(turns))

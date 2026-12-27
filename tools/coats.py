@@ -20,7 +20,7 @@ import math
 
 import numpy as np
 
-from drafting import (crotch_room, P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rounded_rect_bottom,
+from drafting import (check_hips, crotch_room, P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rounded_rect_bottom,
                       Outline, Piece, Garment, GARMENT_BLOCK, body_block, armhole_notch,
                       sleeve_base, one_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
                       sleeve_size, SLEEVE_WORDS, finish)
@@ -33,13 +33,13 @@ from garments import patch_pocket, pocket_flap, rect_piece, stock_zip, inch, sle
 GARMENT_BLOCK.update({
     # ease = finished chest - body chest; coats go over a sweater
     "winter_coat":   dict(ease=280, waist_ease=200, sd_extra=45, neck_extra=14, fnd_extra=8, sh_ext=25,
-                          sh_drop=50, cb_len=840),
+                          sh_drop=50, cb_len=840, hip_min=80, hem_flare=12),
     "summer_jacket": dict(ease=180, waist_ease=130, sd_extra=25, neck_extra=6, fnd_extra=2, sh_ext=18,
-                          sh_drop=50, cb_len=700),
+                          sh_drop=50, cb_len=700, hip_min=80, hem_flare=6),
     "work_coat":     dict(ease=240, waist_ease=170, sd_extra=35, neck_extra=10, fnd_extra=4, sh_ext=22,
-                          sh_drop=50, cb_len=790),
+                          sh_drop=50, cb_len=790, hip_min=80, hem_flare=8),
     "pajama_top":    dict(ease=220, waist_ease=150, sd_extra=25, neck_extra=8, fnd_extra=10, sh_ext=20,
-                          sh_drop=50, cb_len=780),
+                          sh_drop=50, cb_len=780, hip_min=60, hem_flare=10),
 })
 
 
@@ -369,7 +369,7 @@ def make_winter_coat(m):
 
     zl = hem_y(0) - b["fnd"]
     zin = stock_zip(zl, [22, 24, 26, 28, 30, 32, 36])
-    G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20),
+    G.finished = [("chest", b["Cf"]), *check_hips(G, "coat", b, g), ("length, back neck to hem", hy - 20),
                   ("sleeve length from shoulder", s["SL"]), ("hood height / depth", 360)]
     G.notions = ["%d snaps 15 mm, heavy, for the front" % n_snaps if snaps else "1 separating zip, %d in, heavy (needs %s)" % (zin, inch(zl)),
                  "%s2 eyelets + 1.2 m drawcord + 2 cord locks for the hood" % (
@@ -526,7 +526,7 @@ def make_summer_jacket(m):
 
     zl = hem_y(0) - b["fnd"] + ((STAND - 10) if stand_up else 0.0)      # a stand-up collar: the zip goes up it
     zin = stock_zip(zl, [20, 22, 24, 26, 28, 30])
-    G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20),
+    G.finished = [("chest", b["Cf"]), *check_hips(G, "jacket", b, g), ("length, back neck to hem", hy - 20),
                   ("sleeve length from shoulder", s["SL"]), ("hem (before the cord)", 2 * (sxb + sxf))]
     if stand_up:
         G.finished.append(("collar height", STAND))
@@ -710,7 +710,7 @@ def make_work_coat(m, hood=False):
 
     zl = hem_y(0) - b["fnd"]
     zin = stock_zip(zl, [22, 24, 26, 28, 30, 32])
-    G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20),
+    G.finished = [("chest", b["Cf"]), *check_hips(G, "work coat", b, g), ("length, back neck to hem", hy - 20),
                   ("sleeve length from shoulder", s["SL"])]
     G.notions = ["%d snaps 15 mm, heavy, for the front" % n_snaps if snaps else "1 separating zip, %d in, heavy brass (needs %s)" % (zin, inch(zl)),
                  "; ".join(["6 heavy snaps (15 mm) for the storm flap"] * has_sf +
@@ -993,7 +993,7 @@ def make_pajamas(m):
     G.check("pj pants inseam front vs back", pf.edge_len("inseam"), pb.edge_len("inseam"), 4)
     G.check_min("pj pants waist (pull-on) vs seat + 60", 2 * (Hf + Hb - 25), S + 60)
 
-    G.finished = [("top chest", b["Cf"]), ("top length, back neck to hem", hy - 20),
+    G.finished = [("top chest", b["Cf"]), *[("top " + l_, v) for l_, v in check_hips(G, "pj top", b, g)], ("top length, back neck to hem", hy - 20),
                   ("pants waist, relaxed (before elastic)", 2 * (Hf + Hb - 25)), ("pants seat", S + E),
                   ("pants inseam", m["inseam"]), ("pants hem width", Hmf + Hmb)]
     G.notions = ["%d buttons 15 mm" % nbut, "%.1f m of 32 mm knit elastic (cut to %s + 20 mm)" % (

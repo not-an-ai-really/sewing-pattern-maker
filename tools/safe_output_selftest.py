@@ -192,6 +192,29 @@ def main():
               and os.path.exists(res["pdf"]["out"]) and len(res["files"]) == 1
               and os.path.exists(res["files"][0]))
 
+    # several garments side by side: the same files as one after the other, and a stop leaves the rest
+    with tempfile.TemporaryDirectory() as td:
+        def files(sub):
+            out = {}
+            for at, _, names in os.walk(os.path.join(td, sub)):
+                for n in names:
+                    with open(os.path.join(at, n), "rb") as f:
+                        data = f.read()
+                    out[os.path.relpath(os.path.join(at, n), os.path.join(td, sub))] = None if n.endswith(".pdf") else data      # (a PDF has its time in it)
+            return out
+        keys, opts, said, went = ["skirt", "tee", "muslin_top"], dict(name="Pipeline test", export_formats=("svg",)), {}, []
+        rw, mw = wardrobe.load_measurements(os.path.join(HERE, "..", "models", "womens_sample.json"))
+        good = [pipeline.build_many(keys, rw, mw, os.path.join(td, sub), opts, begun=lambda n, k: went.append(n),
+                                    log=said.setdefault(sub, []).append, workers=w) for sub, w in (("one", 1), ("three", 3))]
+        a, b = files("one"), files("three")
+        drop = lambda lines: [ln for ln in lines if "booklet" not in ln]
+        check("three garments built side by side: the same %d files as one after the other, the same words in the same order" % len(a),
+              all(good) and len(a) > 30 and a == b and drop(said["one"]) == drop(said["three"]) and went == [0, 1, 2, 3] * 2,
+              str((good, sorted(set(a) ^ set(b))[:4], [k for k in a if a[k] != b.get(k)][:4], went)))
+        check("a build that is stopped says so and leaves no half-written folder",
+              not pipeline.build_many(keys, rw, mw, os.path.join(td, "stop"), opts, cancelled=lambda: True, log=lambda s: None)
+              and not [n for n in (os.listdir(os.path.join(td, "stop")) if os.path.isdir(os.path.join(td, "stop")) else []) if n.endswith(".building")])
+
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

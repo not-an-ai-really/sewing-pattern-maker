@@ -584,6 +584,13 @@ Last verified: 2026-12-26, 23 garments (20 catalog + 3 muslins), 178 pieces,
 - **2026-12-26** — **the projector.** The screens stay on for as long as something is projected (they went dark over a half-traced piece). The
   key **G** checks the scale without leaving the piece: a square of 100 mm (4 in) to measure, and four marks that stay in one place on
   the floor. Put tape under them at the start, and a knocked projector shows at once.
+- **2026-12-26** — **unisex tops go over the hips.** T-shirt, sweatshirt, hoodie, shirt, vest, jackets, coats and pajama top were drafted from the
+  chest and the waist alone, so on hips much wider than the chest they came out up to 170 mm smaller than the body, without a word. Now the side seams
+  run out wider where that is needed, just enough to go over the hips with room (20 mm on knits to 80 mm on coats), the finished hip is
+  listed, and the sketch shows it. **Print a top again if your hips are wider than your chest**; the sport coat if they are wider by 40 mm
+  or more. Everyone else's pattern is the same.
+- **2026-12-26** — **making several garments is much quicker.** They are built side by side, and finding the places on the cloth and on the pages
+  takes a thirtieth of the time. Every layout is the same as before.
 - **2026-12-26** — **inches everywhere, with fractions.** Every box takes "1 3/8", "1⅜", "-1/2" or "2,5", and a length in other units ("64.5 cm"
   while the box shows inches). That goes for the Fit page, Preview, Compare, a new person's height, the design window and the
   Projector page too, which had inches only and now has the app's units. With inches chosen, the booklet's steps

@@ -98,15 +98,27 @@ def default_out():
     return os.path.join(PROJECT, "out", "wardrobe")
 
 
-def fftconvolve(a, k, mode="valid"):
-    """2-D 'valid' convolution by FFT (numpy only; replaces scipy.signal.fftconvolve so the
-    packaged app doesn't need scipy)."""
-    assert mode == "valid"
-    a = np.asarray(a, np.float64)
-    k = np.asarray(k, np.float64)
-    s = (a.shape[0] + k.shape[0] - 1, a.shape[1] + k.shape[1] - 1)
-    full = np.fft.irfft2(np.fft.rfft2(a, s) * np.fft.rfft2(k, s), s)
-    return full[k.shape[0] - 1:a.shape[0], k.shape[1] - 1:a.shape[1]]
+def _fast_len(n):
+    """The next length >= n that an FFT is quick at (only the factors 2, 3 and 5)."""
+    while True:
+        k = n
+        for p in (2, 3, 5):
+            while k % p == 0:
+                k //= p
+        if k == 1:
+            return n
+        n += 1
+
+
+def overlaps(occ, masks):
+    """How much of each mask would lie on what is taken, for every place it fits in (rows, columns of its top left cell).
+    By FFT (numpy only; so the packaged app doesn't need scipy). The transform is no larger than `occ`: what wraps round falls outside
+    the places looked at."""
+    s = tuple(_fast_len(n) for n in occ.shape)
+    F = np.fft.rfft2(np.asarray(occ, np.float64), s)
+    for m in masks:
+        h, w = m.shape
+        yield np.fft.irfft2(F * np.fft.rfft2(np.asarray(m[::-1, ::-1], np.float64), s), s)[h - 1:occ.shape[0], w - 1:occ.shape[1]]
 GREY = (0.45, 0.45, 0.45)
 SEW_COLOURS = ["#d62728", "#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b",
                "#e377c2", "#17becf"]
@@ -350,26 +362,36 @@ def _raster(poly):
     return big
 
 
-def _pack_once(order, rows, cols, nap=False, match=None):
+def _ways(pc, how, nap):
+    """The ways a piece may lie, each with the cells it takes: [(mask, outline, transform)]."""
+    out = []
+    for poly, fold_ok, tmap in _oriented(pc, how, nap):
+        if fold_ok:
+            msk = _raster(poly)
+            out.append((msk[GAP:] if how == "fold" else msk, poly, tmap))        # the fold edge sits right on the fold
+    return out
+
+
+def _pack_once(order, rows, cols, nap=False, match=None, ways=None):
     """match: None, or (repeat along the length mm, repeat across mm): each piece's matching
     notch (_match_point) lands on the same phase of the stripes as the notch of the same
     letter on a piece laid out before it (across: not for fold pieces, whose fold fixes it)."""
     occ = np.zeros((rows, cols), np.float32)
     placed = []
     phase = {}                                   # notch letter -> (x phase, y phase)
+    # A piece goes as far left as it can, and just past everything laid so far it always can: no further is looked (stripes:
+    # one repeat further, where every phase comes by). The length of the cloth does not cost time that way.
+    end, more = 0, (int(math.ceil(match[0] / RES)) + 2 if match and match[0] else 0)
     for pc, how in order:
         best = None
         mp = _match_point(pc, phase) if match else None
-        for poly, fold_ok, tmap in _oriented(pc, how, nap):
-            if not fold_ok:
-                continue
-            msk = _raster(poly)
-            if how == "fold":
-                msk = msk[GAP:]            # the fold edge sits right on the fold
+        ways = {} if ways is None else ways
+        if (id(pc), how) not in ways:
+            ways[id(pc), how] = _ways(pc, how, nap)
+        fits = [v for v in ways[id(pc), how] if v[0].shape[0] <= rows and v[0].shape[1] <= cols]
+        reach = min(cols, end + more + max([v[0].shape[1] for v in fits] or [0]))
+        for (msk, poly, tmap), ov in zip(fits, overlaps(occ[:, :reach], [v[0] for v in fits])):
             h, w = msk.shape
-            if h > rows:
-                continue
-            ov = fftconvolve(occ, msk[::-1, ::-1].astype(np.float32), mode="valid")
             free = ov < 0.5
             if how == "fold":
                 free[1:, :] = False
@@ -403,6 +425,7 @@ def _pack_once(order, rows, cols, nap=False, match=None):
             raise RuntimeError("%s does not fit a %.0f mm wide layout" % (pc.ref, rows * RES))
         _, r, c, msk, poly, tmap, corr = best
         occ[r:r + msk.shape[0], c:c + msk.shape[1]] += msk
+        end = max(end, c + msk.shape[1])
         # mask cell (GAP, GAP) is the poly's origin; fold masks lost their first GAP rows; a
         # matched piece is nudged (under half a raster cell) onto the stripe
         off = np.array([(c + GAP) * RES, 0.0 if how == "fold" else (r + GAP) * RES]) + corr
@@ -429,11 +452,11 @@ def pack(items, width_mm, max_len_mm=12000.0, nap=False, match=None):
             lambda it: (-area(it[0]),),
             lambda it: (-span(it[0]),),
             lambda it: (it[1] == "fold", -area(it[0]))]
-    best = None
+    best, ways = None, {}
     for key in keys:
         main = sorted([it for it in items if it[1] in ("pair", "two", "fold")], key=key)
         rest = sorted([it for it in items if it[1] not in ("pair", "two", "fold")], key=lambda it: -area(it[0]))
-        res = _pack_once(main + rest, rows, cols, nap, match)
+        res = _pack_once(main + rest, rows, cols, nap, match, ways)
         if best is None or res[1] < best[1] - 1e-6:
             best = res
     return best

@@ -17,6 +17,8 @@ import sys
 
 import numpy as np
 
+from drafting import hip_depth
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 UNDER = 15.0                # mm under the end of the armhole: where the chest is measured
@@ -114,7 +116,8 @@ def _waist(P):
 
 
 def _hip(P):
-    down = float((getattr(P.G, "body", None) or {}).get("waist_hip") or 200.0)
+    body = getattr(P.G, "body", None) or {}
+    down = hip_depth(body) if body.get("height") else 200.0
     sk = P.get("FRONT AND BACK")
     if sk is not None:
         return 4 * P.width(sk, P.S(sk, True)[P.points(sk, "waist")][:, 1].min() + down, True)

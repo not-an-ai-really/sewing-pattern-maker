@@ -39,12 +39,11 @@ every garment built on the block.
 Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
 corrected.
 
-From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 36, 38, 39, 40.
+From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 38, 39, 40.
 
 | | What | Item | Size |
 |---|---|---|---|
 | 6 | Thigh and crotch length as optional measurements | 37 | medium |
-| 7 | Unisex tops too small for the hips of a pear shape, with no warning (the user's own body is fine) | 35 | medium |
 | 9 | What was sewn and how it fitted, leading to the corrections | 44 | large |
 | 10 | Ask only for the measurements a garment needs | 41 | medium |
 | 11 | Rename, copy, remove, export people; the real Documents folder | 42 | medium |
@@ -1125,6 +1124,13 @@ table and the DXF follow the cut line. **It changes the cut line of printed piec
 stitching lines are the same to the last point as before (hashes).
 
 ## 35. Unisex tops that go over the hips
+
+**Done 2026-12-26.** Every top has a smallest hip ease (`hip_min` in `GARMENT_BLOCK`: 20 mm for knits, 40 for the sport coat with its vent, 60 for
+shirt, vest and pajamas, 80 for jackets and coats). Where the chest and waist do not give it, the side seams run out wider in a straight line from the
+underarm, as for a belly; the sport coat's four panel seams flare below the waist (`drafting.body_block`, `hip_level`). A seam check in every build says
+so, the sketch shows the hip band and the finished hip is listed on every top that reaches the hips. The user's own patterns and the
+sample man's are the same to the last point. *The survey below was wrong in one thing:* it counted the sport coat as roomy at the hips; it has 41 mm on
+the user's body and had 5 mm on the sample woman, whose coat therefore changed.
 
 **Missing.** `drafting.body_block` uses the chest and the waist and never the hips. On the user's body every top has at
 least 89 mm to spare at the hips. On a pear shape (`fit.woman(900, 1650, "pear")`: bust 900, hips 1125 mm; the second number

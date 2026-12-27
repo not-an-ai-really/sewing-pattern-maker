@@ -853,16 +853,19 @@ GARMENT_BLOCK = {
     # sh_ext extends (+) / narrows (-) the shoulder; sh_drop = shoulder slope; cb_len =
     # nape to hem ON THE REFERENCE BODY (LENGTH_REF below): every other body gets
     # garment_length(), so these are not the lengths a person's pattern comes out at.
+    # hip_min: the least a top that reaches the hips is wider than they are (body_block flares the side seams for it);
+    # hem_flare: what the builder adds to each side seam at the hem; side_up: how far above the hem a side seam ends;
+    # hip_extra: other cloth round the hips (the shirt's pleat).
     "tee":       dict(ease=90, waist_ease=60, sd_extra=15, neck_extra=12, fnd_extra=22, sh_ext=10,
-                       sh_drop=50, cb_len=780),
+                       sh_drop=50, cb_len=780, hip_min=20, hem_flare=10),
     "shirt":      dict(ease=150, waist_ease=100, sd_extra=20, neck_extra=2, fnd_extra=0, sh_ext=15,
-                       sh_drop=50, cb_len=800),
+                       sh_drop=50, cb_len=800, hip_min=60, side_up=70, hip_extra=40),
     "vest":       dict(ease=100, waist_ease=80, sd_extra=25, neck_extra=6, fnd_extra=10, sh_ext=-5,
-                       sh_drop=55, cb_len=690),
+                       sh_drop=55, cb_len=690, hip_min=60, hem_flare=8),
     "jacket":     dict(ease=200, waist_ease=150, sd_extra=30, neck_extra=8, fnd_extra=0, sh_ext=20,
-                       sh_drop=50, cb_len=760),
+                       sh_drop=50, cb_len=760, hip_min=80),
     "sport_coat": dict(ease=130, waist_ease=80, sd_extra=10, neck_extra=5, fnd_extra=0, sh_ext=15,
-                       sh_drop=40, cb_len=800),
+                       sh_drop=40, cb_len=800, hip_min=40),
 }
 
 
@@ -891,6 +894,29 @@ def block(m, key):
     if g.get("cb_len"):
         g["cb_len"] = garment_length(m, g["cb_len"])
     return fit.apply_block(m, g)
+
+
+def hip_depth(m):
+    """From the natural waist down to the fullest part of the hips (mm): measured, or 12.3% of the height."""
+    return float(m.get("waist_hip") or 0.123 * m["height"])
+
+
+def hip_level(m, g, wy, end):
+    """(y, the body round there, is it the hips themselves) of the lowest place at which a top must go round the body: the hips, or
+    the garment's end where that is higher, with the body in proportion between waist and hips. None: it ends at the waist."""
+    d = hip_depth(m)
+    if not m.get("seat") or end <= wy + 1.0:
+        return None
+    y = min(wy + d, end)
+    return y, m["waist_body"] + (m["seat"] - m["waist_body"]) * (y - wy) / d, wy + d <= end
+
+
+def check_hips(G, name, b, g):
+    """The seam check that a top goes over the hips, and its finished hip measurement ([("hip", mm)], [] for a top that ends above them)."""
+    if b.get("hip") is None:
+        return []
+    G.check_min("%s hip ease (finished - body)" % name, b["hip"] - b["hip_body"], g["hip_min"] - 1)
+    return [("hip", b["hip"])] if b["at_hips"] else []
 
 
 def body_block(m, g):
@@ -928,12 +954,20 @@ def body_block(m, g):
     # point at height y outward on a straight line from the underarm
     need_half = (m["waist_body"] + g["waist_ease"]) / 2
     belly = max(0.0, (need_half - (xb + xf)) / 2)
+    # hips wider than the chest gives room for flare the side seams in the same way, just enough for the smallest hip ease
+    hip = hip_body = None
+    at = hip_level(m, g, wy, hy - g.get("side_up", 0.0)) if g.get("hip_min") else None
+    if at:
+        yh, hip_body, at_hips = at
+        plain = 2 * (xb + xf) + g.get("hip_extra", 0.0) + 4 * g.get("hem_flare", 0.0) * (yh - sd) / (hy - g.get("side_up", 0.0) - sd)
+        belly = max(belly, (hip_body + g["hip_min"] - plain) / 4 * (wy - sd) / (yh - sd))
+        hip = plain + 4 * belly * (yh - sd) / (wy - sd)
     # a belly also needs front LENGTH or the front hem rides up: extra drop at CF
     front_drop = max(0.0, (m["waist_body"] - C) / 4)
     return dict(C=C, Cf=Cf, sd=sd, bnw=bnw, fnd=fnd, hps=hps, hps_b=hps_b, nape=nape, sp=sp, xb=xb, xf=xf,
                 ub=ub, uf=uf, ab=ab, af=af, back_arm=back_arm, front_arm=front_arm,
                 back_neck=back_neck, front_neck=front_neck, wy=wy, hy=hy, belly=belly,
-                front_drop=front_drop,
+                front_drop=front_drop, hip=hip, hip_body=hip_body, at_hips=bool(at and at[2]),
                 side_x=lambda x, y: x + belly * max(0.0, y - sd) / (wy - sd),
                 back_ah=plen(back_arm), front_ah=plen(front_arm),
                 ah=plen(back_arm) + plen(front_arm))

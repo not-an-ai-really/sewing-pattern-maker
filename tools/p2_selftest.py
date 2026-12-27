@@ -414,6 +414,25 @@ def people_and_shapes():
             room_[g_, s_] = round(float(seam_ - 2 * (r_ - up_) - (201 + 0.397 * (s_ - 1020))))
     check("the crotch seam is as long as people of that seat need, for seats from 900 to 1250 mm (%+d to %+d mm)" % (
         min(room_.values()), max(room_.values())), min(room_.values()) > -34 and max(room_.values()) < 70 and len(room_) == 16, str(room_))
+    # unisex tops go over the hips (IMPROVEMENTS.md, 35), measured on the pieces: the hips themselves, or the garment's end above them
+    import drafting
+    import preview
+    tight_, odd_, shown_ = [], [], 0
+    for who_, mm_ in (("pear 900", fit.woman(900, 1650, "pear")), ("pear 1150", fit.woman(1150, shape="pear")), ("sample woman", json.load(open(os.path.join(PROJECT, "models", "womens_sample.json"))))):
+        raw_ = {k: v for k, v in mm_.items() if not k.startswith("_")}
+        for g_ in ("tee", "sweatshirt", "hoodie", "shirt", "vest", "jacket", "sport_coat", "winter_coat", "summer_jacket", "work_coat", "work_coat_hood", "pajamas"):
+            G_ = W.build_garment(g_, raw_, fit.numeric(raw_))
+            least_ = drafting.GARMENT_BLOCK[preview.BLOCK_OF.get(g_, g_)]["hip_min"]
+            fin_ = next((v for k, v in G_.finished if k in ("hip", "top hip")), None)
+            band_ = next((b_ for b_ in preview.ease_bands(G_) if b_["what"] == "hip"), None)
+            tight_ += ["%s, %s: %s %.0f" % (who_, g_, c_[0], c_[1]) for c_ in G_.checks if "hip ease" in c_[0] and c_[1] < c_[2]]
+            tight_ += ["%s, %s: no check" % (who_, g_)] if not any("hip ease" in c_[0] for c_ in G_.checks) else []
+            if fin_ is not None:
+                shown_ += 1
+                if band_ is None or band_["word"] != "as drafted" or abs(band_["ease"] - (fin_ - raw_["seat"])) > 3 or fin_ - raw_["seat"] < least_ - 1:
+                    odd_.append("%s, %s: finished %.0f, the sketch says %s" % (who_, g_, fin_, band_ and (band_["word"], round(band_["ease"]))))
+    check("every unisex top goes over the hips of a pear shape with its smallest ease; where it reaches them, the sketch shows the band and the "
+          "finished hip is listed (%d of 36), both the same" % shown_, not tight_ and not odd_ and shown_ >= 18, "; ".join((tight_ + odd_)[:6]))
     # the women's fitting bodice: the side seam runs straight for its last stretch over the hem (it hooked in there)
     rj_, mj_ = W.load_measurements(os.path.join(HERE, "..", "models", "womens_sample.json"))
     hook_ = {}

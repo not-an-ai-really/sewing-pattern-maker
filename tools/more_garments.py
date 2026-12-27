@@ -13,7 +13,7 @@ register themselves in garments.BUILDERS like coats.py and womens.py.
 """
 import numpy as np
 
-from drafting import (P, plen, Outline, Piece, Garment, GARMENT_BLOCK, body_block, armhole_notch, block,
+from drafting import (check_hips, P, plen, Outline, Piece, Garment, GARMENT_BLOCK, body_block, armhole_notch, block,
                       SLEEVE_WORDS)
 import design
 import garments
@@ -24,7 +24,7 @@ import linings
 GARMENT_BLOCK.update({
     # a roomy knit top that ends in a rib band at the hip (cb_len: the body, without the band)
     "sweatshirt": dict(ease=160, waist_ease=110, sd_extra=30, neck_extra=14, fnd_extra=25, sh_ext=20,
-                       sh_drop=50, cb_len=690),
+                       sh_drop=50, cb_len=690, hip_min=20),
 })
 
 RIB = ("cotton/elastane rib knit (1x1 or 2x2), about the weight of the body fabric", 500)
@@ -158,7 +158,7 @@ def make_sweatshirt(m, hood=False):
     G.check_min("%s waist ease (finished - body waist)" % key,
                 2 * (b["side_x"](xb, wy) + b["side_x"](xf, wy)) - m["waist_body"], g["waist_ease"] - 1)
 
-    G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 10),
+    G.finished = [("chest", b["Cf"]), *check_hips(G, key, b, g), ("length, back neck to hem", hy - 10),
                   ("length incl. hem band", hy - 10 + HEM_BAND),
                   ("sleeve length from shoulder", send["length"] if send else s["SL"]),
                   ("hem band (relaxed)", 2 * Lband)]

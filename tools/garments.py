@@ -21,7 +21,7 @@ import math
 
 import numpy as np
 
-from drafting import (crotch_room, P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_y, rot,
+from drafting import (check_hips, crotch_room, hip_level, P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_y, rot,
                       hline_inside, rect, rounded_rect_bottom, mirror_x, Outline, Piece,
                       Garment, GARMENT_BLOCK, body_block, armhole_notch, sleeve_base,
                       one_piece_sleeve, two_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
@@ -380,7 +380,7 @@ def make_tee(m):
             nbr * 2 * NLh, 1)
     G.check_min("tee waist ease (finished - body waist)", 2 * (b["side_x"](xb, wy) + b["side_x"](xf, wy)) - m["waist_body"], g["waist_ease"] - 1)
 
-    G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20),
+    G.finished = [("chest", b["Cf"]), *check_hips(G, "tee", b, g), ("length, back neck to hem", hy - 20),
                   ("sleeve length from shoulder", send["length"] if send else s["SL"]), ("neckline", 2 * NLh)]
     G.notions = ["ballpoint or stretch machine needle (75/11 or 80/12)",
                  "%.0f mm of 6 mm clear elastic or stay tape for the shoulders" % (2 * bk.edge_len("shoulder") + 40),
@@ -570,7 +570,7 @@ def make_shirt(m):
     G.check("shirt collar size - neck = ~20 mm ease", 2 * NLh - m["neck"], 20, 12)
     G.check_min("shirt waist ease (finished - body waist)", 2 * (b["side_x"](xb, wy) + b["side_x"](xf, wy)) - m["waist_body"], g["waist_ease"] - 1)
 
-    G.finished = [("chest", b["Cf"]), ("collar size (button to buttonhole)", 2 * NLh),
+    G.finished = [("chest", b["Cf"]), *check_hips(G, "shirt", b, g), ("collar size (button to buttonhole)", 2 * NLh),
                   ("length, back neck to hem (CB)", hy - 20)]
     G.finished += ([("sleeve length from shoulder", s["SL"])] if short_sl else
                    [("sleeve + cuff from shoulder", end["length"]), ("cuff", end["cuff_c"])])
@@ -987,7 +987,7 @@ def make_vest(m):
 
     zl = (hem_y(0) - b["fnd"]) + ((stand - 10) if collar == "stand" else -10)
     zin = stock_zip(zl, [14, 16, 18, 20, 22, 24, 26, 28, 30])
-    G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20), ("armhole", b["ah"])]
+    G.finished = [("chest", b["Cf"]), *check_hips(G, "vest", b, g), ("length, back neck to hem", hy - 20), ("armhole", b["ah"])]
     if collar == "stand":
         G.finished.append(("collar height", stand))
     G.notions = [("1 separating zip, %d in (needs %s: shorten from the top)" % (zin, inch(zl))) if zipped
@@ -1309,7 +1309,7 @@ def make_jacket(m):
     G.check("jacket facing shoulders back vs front", nf.edge_len("shoulder"), ff.edge_len("shoulder"), 1)
     G.check_min("jacket waist ease (finished - body waist)", 2 * (b["side_x"](xb, wy) + b["side_x"](xf, wy)) - m["waist_body"], g["waist_ease"] - 1)
 
-    G.finished = [("chest", b["Cf"]), ("length, back neck to hem", hy - 20),
+    G.finished = [("chest", b["Cf"]), *check_hips(G, "jacket", b, g), ("length, back neck to hem", hy - 20),
                   ("sleeve length from shoulder", s["SL"]), ("armhole", b["ah"])]
     if collar == "stand":
         G.finished.append(("collar height", stand))
@@ -1495,9 +1495,16 @@ def make_sport_coat(m):
         seams = sum(v for k, v in sup0.items() if k != "dart")
         sup = {k: (0.0 if k == "dart" else v * s_max / seams) for k, v in sup0.items()}
     s_back, s_pan_b = sup["back"], sup["pan_b"]
+    # hips wider than the coat: below the waist the four panel seams flare out, just enough for the smallest hip ease
+    at = hip_level(m, g, wy, hy)
+    suppressed = sum(v for k, v in sup.items() if k != "dart")
+    hip_plain = b["Cf"] - 2 * (15.0 + suppressed * f_sup(at[0], ytb)) if at else 0.0       # (15: the centre back seam)
+    flare = max(0.0, (at[1] + g["hip_min"] - hip_plain) / 8) if at else 0.0
+    out = lambda y: flare * (1 - math.cos(math.pi * min(1.0, max(0.0, y - wy) / (at[0] - wy)))) / 2 if flare else 0.0
+    b.update(hip=hip_plain + 8 * flare if at else None, hip_body=at[1] if at else None, at_hips=bool(at and at[2]))
     ys = np.linspace(ytb, hy, 50)
-    back_edge = [P(xcb(y) - s_back * f_sup(y, ytb), y) for y in ys]
-    panel_b_edge = [P(xcb(y) + s_pan_b * f_sup(y, ytb), y) for y in ys]
+    back_edge = [P(xcb(y) - s_back * f_sup(y, ytb) + out(y), y) for y in ys]
+    panel_b_edge = [P(xcb(y) + s_pan_b * f_sup(y, ytb) - out(y), y) for y in ys]
     back_edge[-1] = P(back_edge[-1][0], hy)
     panel_b_edge[-1] = P(panel_b_edge[-1][0], hem_X(panel_b_edge[-1][0]))
 
@@ -1506,8 +1513,8 @@ def make_sport_coat(m):
     Pf = upper_f[-1]
     xcf = lambda y: Pf[0] + 5 * min(1, (y - ytf) / (wy - ytf)) + 5 * max(0, (y - wy) / (hy - wy))
     s_front, s_pan_f = sup["front"], sup["pan_f"]
-    front_edge_f = [P(xcf(y) - s_front * f_sup(y, ytf), y) for y in np.linspace(ytf, hy, 50)]
-    panel_f_edge_X = [P(Wt - (xcf(y) + s_pan_f * f_sup(y, ytf)), y) for y in np.linspace(ytf, hy, 50)]
+    front_edge_f = [P(xcf(y) - s_front * f_sup(y, ytf) + out(y), y) for y in np.linspace(ytf, hy, 50)]
+    panel_f_edge_X = [P(Wt - (xcf(y) + s_pan_f * f_sup(y, ytf)) + out(y), y) for y in np.linspace(ytf, hy, 50)]
     fh = lambda x: hy + fd * (1 - x / (Wt - b["xb"]))
     front_edge_f[-1] = P(front_edge_f[-1][0], fh(front_edge_f[-1][0]))
     panel_f_edge_X[-1] = P(panel_f_edge_X[-1][0], hem_X(panel_f_edge_X[-1][0]))
@@ -1801,7 +1808,7 @@ def make_sport_coat(m):
     elif ksup < 0:
         G.prep.append("No waist shaping and no front dart: the panel seams curve OUT at the "
                       "waist to give %.0f mm of ease over your waist." % g["waist_ease"])
-    G.finished = [("chest", b["Cf"]), ("waist", 2 * waist_half), ("length, back neck to hem", hy - 20),
+    G.finished = [("chest", b["Cf"]), ("waist", 2 * waist_half), *check_hips(G, "coat", b, g), ("length, back neck to hem", hy - 20),
                   ("sleeve length from shoulder", s["SL"]), ("lapel width", Wl)]
     G.notions = ["2 buttons 20 mm (front) + 8 buttons 15 mm (cuff vents, 4 each)",
                  "1 pair tailoring shoulder pads, 10-12 mm", "1 pair sleeve heads",

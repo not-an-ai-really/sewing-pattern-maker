@@ -742,7 +742,7 @@ def _sleeve_circ(G, drafted=False):
 
 def ease_bands(G, V=None):
     """[{"what", "y", "ease", "word", "colour", "step", "spans"}] across the front sketch:
-    - the chest (underarm), the waist (notch A), and the hip when the garment has a hip ease:
+    - the chest (underarm), the waist (notch A), and the hip when the garment reaches it:
       the garment's circumference there, measured on the FRONT and BACK pieces as they are now
       (so a pulled side seam shows), minus the body's (G.body, set by wardrobe.build_garment),
       judged against the ease the garment is drafted with (drafting.GARMENT_BLOCK);
@@ -815,6 +815,7 @@ def _top_bands(G, block, body, fr, bk, judge):
     """ease_bands() at the chest, waist and hip of a top (GARMENT_BLOCK ease). A body of
     three pieces (the sport coat: front, side panel, back, drafted at the same heights) is
     measured across all three: the front and back from their centre lines, the panel whole."""
+    from drafting import hip_depth
     sp = next((pc for pc in G.pieces if pc.name == "SIDE PANEL"), None)
     three = sp is not None and "panel seam" in fr.edges and "panel seam" in bk.edges
     if not (block and (three or ("side" in fr.edges and "side" in bk.edges))):
@@ -835,9 +836,9 @@ def _top_bands(G, block, body, fr, bk, judge):
     if notch_a(fr) is not None and notch_a(bk) is not None:
         levels.append(("waist", notch_a(fr), notch_a(bk), body.get("waist_body"),
                        max(block.get("waist_ease", 0), 60.0)))
-        if block.get("hip_ease") and body.get("seat") and body.get("waist_hip"):
-            levels.append(("hip", notch_a(fr) + body["waist_hip"], notch_a(bk) + body["waist_hip"],
-                           body["seat"], block["hip_ease"]))
+        if (block.get("hip_ease") and body.get("waist_hip") or block.get("hip_min")) and body.get("seat"):
+            down = hip_depth(body)
+            levels.append(("hip", notch_a(fr) + down, notch_a(bk) + down, body["seat"], block.get("hip_ease") or "drafted"))
     # the pieces' raw width overstates the garment where a back pleat, a button extension or
     # a dart drawn inside the piece (the sport coat's) adds cloth: the builder's finished
     # measurement is the truth as drafted, and the geometry gives what changed since (a
@@ -849,7 +850,7 @@ def _top_bands(G, block, body, fr, bk, judge):
     fin = dict(getattr(G, "drafted", G.finished))
     keys = {"chest": ("chest", "top chest", "bust"), "waist": ("waist",), "hip": ("hip",)}
     if any("inseam" in pc.edges for pc in G.pieces):
-        keys = {"chest": keys["chest"]}                 # a set: its waist and hip are the trousers'
+        keys = {"chest": keys["chest"], "hip": ("top hip",)}                 # a set: its waist and seat are the trousers'
     given = {what: next((fin[k] for k in ks if k in fin), None) for what, ks in keys.items()}
     offset = (given["chest"] - circ_drafted(levels[0][1], levels[0][2])) if given.get("chest") else 0.0
     for what, yf, yb, b, ref in levels:
@@ -859,6 +860,8 @@ def _top_bands(G, block, body, fr, bk, judge):
             circ = given[what] + circ_now(yf, yb) - circ_drafted(yf, yb)
         else:
             circ = circ_now(yf, yb) + offset
+        if ref == "drafted":                            # a top that is not drafted from the hips: what it has there as drafted
+            ref = max(20.0, (given.get(what) or circ_drafted(yf, yb) + offset) - b)
         if circ > 0:
             judge(what, yf, circ - b, ref)
 
