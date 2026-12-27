@@ -947,9 +947,18 @@ def block(m, key):
     return fit.apply_block(m, g)
 
 
+def elastic_words(m, key, off, inch):
+    """("1.2 m", "cut to your waist 910 mm (35.8 in) minus 50 mm") for a waist elastic; where that measurement was left out (needs.WORDS), how to
+    find the length on the spot. off: how much shorter (-) or longer (+) than the waist."""
+    more = "" if not off else " %s %d mm" % ("minus" if off < 0 else "plus", abs(off))
+    if key in (m.get("_guessed") or ()):
+        return "%.1f m" % (max(m[key], m["seat"]) / 1000 + 0.1), "measure round your waist where it will sit: cut it to that%s" % more
+    return "%.1f m" % ((m[key] + 100) / 1000), "cut to %s%s%s" % ("your waist " if off < 0 else "", inch(m[key]), more.replace("plus", "+") if off > 0 else more)
+
+
 def hip_depth(m):
     """From the natural waist down to the fullest part of the hips (mm): measured, or 12.3% of the height."""
-    return float(m.get("waist_hip") or 0.123 * m["height"])
+    return float(m.get("waist_hip") or 0.123 * (m.get("height") or 1700.0))
 
 
 def hip_level(m, g, wy, end):

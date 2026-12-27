@@ -1546,10 +1546,14 @@ def build_garment(gname, raw, m, style=None, name=None):
     import design
     st = style if style in fit.FIT_STYLES else fit.style_for(raw, gname)
     D = design.for_garment(raw, gname)
-    mm = fit.prepare(m, raw, gname, st)
+    full, guessed = fit.complete(m, has_womens([gname]) or None)      # (what this garment does not need may be missing: needs.py)
+    mm = fit.prepare(full, raw, gname, st)
     mm["_design"] = D
+    if guessed:
+        mm["_guessed"] = guessed
     G = _draft(gname, mm)
     G.body = dict(m)                       # the body measured (preview.ease_bands compares with it)
+    G.guessed = guessed
     G.fit_style = st
     G.adjust = fit.adjustments(raw, gname)
     G.learnt = sewn.reasons(raw, gname)
@@ -1609,7 +1613,8 @@ def build_garment(gname, raw, m, style=None, name=None):
     G.person = name or fit.person_name(raw)            # (the size of an AAMA export, aama.py)
     G.stamp = fit.stamp(design.stamp_cfg(raw, gname), G.person, st)
     # how far to trust it: what has been checked, and two readings that disagree (item 11)
-    G.checked = fit.verification(raw)
+    import needs
+    G.checked = fit.verification(raw, needs.shown(gname, raw))
     G.measure_warnings = [msg for _, msg in fit.second_issues(raw)]
     if G.version:
         G.stamp += " · " + G.version
@@ -1806,8 +1811,9 @@ def main(argv=None):
 
     women = has_womens(names) or None
     try:
+        import needs
         issues = fit.validate_measurements(raw, "mm", women=women, force=args.force,
-                                           path=args.measurements)
+                                           path=args.measurements, needed=needs.needed(raw, names))
     except fit.MeasurementError as ex:
         for line in fit.report(ex.issues):
             say("  [MEASUREMENTS] " + line)

@@ -20,7 +20,8 @@ import math
 
 import numpy as np
 
-from drafting import (THIGH_BELOW, THIGH_EASE, check_hips, check_legs, crotch_room, fit_legs, leg_width, P, unit, cubic, catmull, plen, point_at, x_at_y, rect, rounded_rect_bottom,
+from drafting import (THIGH_BELOW, THIGH_EASE, check_hips, check_legs, crotch_room, elastic_words, fit_legs, leg_width, P, unit, cubic, catmull, plen, point_at,
+                      x_at_y, rect, rounded_rect_bottom,
                       Outline, Piece, Garment, GARMENT_BLOCK, body_block, armhole_notch,
                       sleeve_base, one_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
                       sleeve_size, SLEEVE_WORDS, finish)
@@ -1011,8 +1012,7 @@ def make_pajamas(m):
     G.finished = [("top chest", b["Cf"]), *[("top " + l_, v) for l_, v in check_hips(G, "pj top", b, g)], ("top length, back neck to hem", hy - 20),
                   ("pants waist, relaxed (before elastic)", 2 * (Hf + Hb - 25)), ("pants seat", S + E), *[("pants " + l_, v) for l_, v in d["legs"]],
                   ("pants inseam", m["inseam"]), ("pants hem width", Hmf + Hmb)]
-    G.notions = ["%d buttons 15 mm" % nbut, "%.1f m of 32 mm knit elastic (cut to %s + 20 mm)" % (
-        (m["pant_waist"] + 100) / 1000, inch(m["pant_waist"])), "1.6 m cotton drawstring",
+    G.notions = ["%d buttons 15 mm" % nbut, "%s of 32 mm knit elastic (%s)" % elastic_words(m, "pant_waist", 20, inch), "1.6 m cotton drawstring",
         "0.3 m light fusible interfacing (collar)", "polyester thread"]
     if send and send["kind"] == "long_cuff":
         G.notions[-1:-1] = ["2 buttons 11 mm for the cuffs (+ 0.2 m fusible interfacing)"]

@@ -986,7 +986,7 @@ def gui():
     bseg = tk.Frame(bar, bg=C["bg"])
     bseg.pack(side="left", padx=(S(24), 0))
     lab(bseg, "Pattern block", 12, colour=C["sub"]).pack(side="left", padx=(0, S(10)))
-    segmented(bseg, block_var, (("plain", "Without bust darts"), ("darts", "With bust darts"))).pack(side="left")
+    segmented(bseg, block_var, (("plain", "No bust darts"), ("darts", "Bust darts"))).pack(side="left")
     vbar = tk.Frame(pm, bg=C["bg"])
     vbar.pack(side="bottom", fill="x", padx=S(32), pady=(0, S(4)))
     msg_val = lab(vbar, "", 11, colour=C["sub"], wraplength=S(980), justify="left")
@@ -1002,9 +1002,21 @@ def gui():
     fit_entries = {}
     flab = {k: l for k, l, _ in FIELDS}
     fhow = {k: h for k, _, h in FIELDS}
+    # only what one garment is drafted from (needs.py)
+    ALL_OF_THEM = "everything"
+    only_row = tk.Frame(sc.inner, bg=C["bg"])
+    only_row.pack(fill="x", pady=(0, S(10)))
+    lab(only_row, "Show only what I need for", 12).pack(side="left")
+    only_box = ttk.Combobox(only_row, values=[ALL_OF_THEM] + [t for _, t, _, _ in ALL_GARMENTS], state="readonly", width=26, font=F(12))
+    only_box.set(ALL_OF_THEM)
+    only_box.pack(side="left", padx=S(10))
+    only_said = lab(only_row, "", 11, colour=C["sub"], wraplength=S(560), justify="left")
+    only_said.pack(side="left", fill="x", expand=True, anchor="w")
+    section_cards = {}
     for title, diagram, keys in SECTIONS:
         outer, body = card(sc.inner)
         outer.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
+        section_cards[title] = outer
         img = asset(diagram + ("_dark" if dark else "") + ".png", 1.2)
         if img:
             tk.Label(body, image=img, bg=C["card"]).pack(side="left", anchor="n", padx=(0, S(20)))
@@ -1042,6 +1054,7 @@ def gui():
     figure_vars, figure_tiles = {}, {}
     outer, body = card(sc.inner)
     outer.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
+    shape_card = outer
     col = tk.Frame(body, bg=C["card"])
     col.pack(side="left", fill="both", expand=True)
     lab(col, "Your shape", 16, "bold", display=True).pack(anchor="w")
@@ -1073,18 +1086,33 @@ def gui():
         return data
 
     def paint_block(*_):
-        """Show only the fields this person's block uses (the women's ones with the darts)."""
+        """Show only the fields this person's block uses (the women's ones with the darts), and with a garment
+        chosen above them only those it is drafted from."""
+        import needs
+        import wardrobe
         shown = set(visible_fields({"_block": block_var.get()}, [k for k, _, _ in FIELDS]))
-        for rows_ in field_rows.values():
+        g_ = next((k for k, t, _, _ in ALL_GARMENTS if t == only_box.get()), None)
+        words = ""
+        if g_:
+            uses = needs.shown(g_, current["data"])
+            shown = set(uses) if wardrobe.has_womens([g_]) else shown & set(uses)
+            say_ = [k for k in needs.WORDS.get(g_, ()) if k in shown]
+            words = "%d of %d.%s" % (len(shown), len(FIELDS), " %s only for the length of its elastic: may stay empty." % fitmod_shape.LABEL[say_[0]] if say_ else "")
+        only_said.configure(text=words)
+        for title_, rows_ in field_rows.items():
             for _k, row_ in rows_:
                 row_.pack_forget()
             for k_, row_ in rows_:
                 if k_ in shown:
                     row_.pack(fill="x", pady=S(5))
+            section_cards[title_].pack_forget()
+            if any(k_ in shown for k_, _ in rows_):
+                section_cards[title_].pack(fill="x", pady=(0, S(16)), padx=(0, S(12)), before=shape_card)
         if "reorder_groups" in globals_:
             globals_["reorder_groups"]()
     globals_ = {}
     block_var.trace_add("write", paint_block)
+    only_box.bind("<<ComboboxSelected>>", paint_block)
 
     def fill_form():
         try:
@@ -1111,6 +1139,7 @@ def gui():
             var.set((d.get("figure") or {}).get(fkey, fitmod_shape.FIG[fkey][3]))
         pages["measure"][1].configure(text="Measurements for %s" % person.get())
         validate_form()
+        paint_block()
         current["form"] = form_now()
 
     def form_now():
@@ -1180,6 +1209,8 @@ def gui():
             d.pop("_size", None)
         if "chest" in d:
             d["bust"] = d["chest"]
+        else:
+            d.pop("bust", None)
         return d, missing
 
     val_job = {"id": None}
@@ -1195,10 +1226,12 @@ def gui():
         for wl in warn_labels.values():
             wl.configure(text="")
         try:
-            d, _ = read_form()
+            d, gaps_ = read_form()
         except ValueError as ex:
             msg_val.configure(text=str(ex), fg="#d93025")
             return
+        gaps_ = "" if not gaps_ else "Empty: %s. A garment asks for those it needs." % (
+            ", ".join(flab[k].lower() for k in gaps_) if len(gaps_) <= 5 else "%d of the measurements" % len(gaps_))
         issues = inline_issues(d)
         bykey = {}
         for level, key, message in issues:
@@ -1216,10 +1249,10 @@ def gui():
         elif warnings:
             left = "%d not measured yet" % len(unsure) if unsure else ""
             other = len([1 for level, key, _ in issues if level == "warning" and key not in unsure])
-            msg_val.configure(text="%s (amber notes); Save is allowed." % "; ".join(t_ for t_ in (left, (
-                "%d worth checking with the tape" % other) if other else "") if t_), fg="#a15c00")
+            msg_val.configure(text="%s (amber notes); Save is allowed. %s" % ("; ".join(t_ for t_ in (left, (
+                "%d worth checking with the tape" % other) if other else "") if t_), gaps_), fg="#a15c00")
         else:
-            msg_val.configure(text="", fg=C["sub"])
+            msg_val.configure(text=gaps_, fg=C["sub"])
 
     def on_unit(*_):
         """The same lengths in the other units: every box has its exact mm beside it (lengths.Field)."""
@@ -1251,18 +1284,15 @@ def gui():
 
     def do_save(quiet=False):
         try:
-            d, missing = read_form()
+            d, _missing = read_form()                     # (gaps are fine: a garment asks for what it needs, needs.py)
         except ValueError as ex:
             validate_form()
             messagebox.showerror(APP_NAME, str(ex))
             return False
         validate_form()
-        if missing:
-            messagebox.showwarning(APP_NAME, "Please fill in: " + ", ".join(flab[k] for k in missing))
-            return False
         import fit
         women = any(d.get(k) is not None for k in ("high_bust", "apex_depth", "apex_span", "waist_hip"))
-        issues = fit.check_measurements(d, "mm", women=women or None)
+        issues = fit.check_measurements(d, "mm", women=women or None, needed=())
         errors = [msg for level, _, msg in issues if level == "error"]
         if errors:
             messagebox.showerror(APP_NAME, "These measurements cannot make a pattern:\n\n" +
@@ -1323,8 +1353,10 @@ def gui():
         kbox.bind("<<ComboboxSelected>>", on_kind)
         res = {}
 
-        def create(sample=False):
-            if sample:
+        def create(sample=False, empty=False):
+            if empty:                                    # only what a garment needs, typed in as it is measured
+                save_person(name, {"_block": "darts" if kind.get() == "women" else "plain"})
+            elif sample:
                 women = kind.get() == "women"
                 if person.get() == ("Sample woman" if women else "Sample man") and not do_save(quiet=True):
                     return                           # what is typed in the form counts, saved or not
@@ -1347,6 +1379,7 @@ def gui():
         ttk.Button(btns, text="Start from this size", style="Accent.TButton", command=create).pack(side="right")
         ttk.Button(btns, text="Use the sample person instead", command=lambda: create(True)).pack(
             side="right", padx=S(8))
+        ttk.Button(btns, text="Start empty", command=lambda: create(empty=True)).pack(side="right")
         ttk.Button(btns, text="Cancel", command=dlg.destroy).pack(side="left")
         dlg.grab_set()
         root.wait_window(dlg)
@@ -1932,7 +1965,7 @@ def gui():
         if not os.path.exists(person_path(who)):
             messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
             return
-        if not save_typed():
+        if not ready(keys):
             return
         store_sa(who)
         store_machine(who)
@@ -2051,7 +2084,7 @@ def gui():
         if not os.path.exists(person_path(who)):
             messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
             return
-        if not save_typed():
+        if not ready(keys):
             return
         store_sa(who)
         store_machine(who)
@@ -2093,13 +2126,14 @@ def gui():
 
         def job():
             import fit as fit_mod
+            import needs
             import pipeline
             import wardrobe as W
             total = len(keys)
             raw, m = W.load_measurements(person_path(who))
             try:
                 issues = fit_mod.validate_measurements(
-                    raw, "mm", women=W.has_womens(keys) or None, path=person_path(who))
+                    raw, "mm", women=W.has_womens(keys) or None, path=person_path(who), needed=needs.needed(raw, keys))
             except fit_mod.MeasurementError as ex:
                 for line in fit_mod.report(ex.issues):
                     print("  [MEASUREMENTS] " + line)
@@ -2215,7 +2249,7 @@ def gui():
         if not os.path.exists(person_path(who)):
             messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
             return
-        if not save_typed():
+        if not ready(keys):
             return
         page = os.path.join(out_dir(who), "3D preview.html")
         for w_ in results.winfo_children():
@@ -2230,10 +2264,11 @@ def gui():
             import tempfile
             import time
             import fit as fit_mod
+            import needs
             import wardrobe as W
             raw, _ = W.load_measurements(person_path(who))
             try:
-                fit_mod.validate_measurements(raw, "mm", women=W.has_womens(keys) or None, path=person_path(who))
+                fit_mod.validate_measurements(raw, "mm", women=W.has_womens(keys) or None, path=person_path(who), needed=needs.needed(raw, keys))
             except fit_mod.MeasurementError as ex:
                 res["errors"] = {}
                 for line in fit_mod.report(ex.issues):
@@ -2345,7 +2380,7 @@ def gui():
         if not os.path.exists(person_path(who)):
             messagebox.showinfo(APP_NAME, "Choose who the patterns are for (left side).")
             return None
-        if not save_typed():                              # what is typed counts, saved or not
+        if not ready(sel[:1]):                              # what is typed counts, saved or not
             return None
         win = designs.get(who)
         if win is not None and win.winfo_exists():        # one window a person: two would undo each other
@@ -2377,7 +2412,7 @@ def gui():
             chosen[k] = (k == key)
             paint(k)
         show("make")
-        status.configure(text="%s selected. Press 'Make my patterns'." % GLABEL[key])
+        status.configure(text="%s: selected" % GLABEL[key].split(": ")[-1].capitalize())
 
     def open_sewn(key):
         """What was made of a garment and how it fits (sewn_window.py). -> the window, or None."""
@@ -2495,6 +2530,8 @@ def gui():
                 return
             key = next(k for k, t, _, _ in ALL_GARMENTS if t == gvar.get())
             who = person.get()
+            if not ready([key]):
+                return
             res.clear()
             apply_btn.state(["disabled"])
             statusc.configure(text="Drafting the comparison...", fg=C["sub"])
@@ -2706,6 +2743,23 @@ def gui():
         """Save what is typed on the Measurements and Fit pages: before anything is made from it, it counts,
         saved or not. False when it cannot be saved (the reason has been shown)."""
         return bool(do_save(quiet=True) and (not fit_typed() or save_fit()))
+
+    def ready(keys):
+        """save_typed(), and the measurements these garments are drafted from are there; else it names them and shows their fields."""
+        if not save_typed():
+            return False
+        import needs
+        data = load_person(person.get())
+        lack = {k: needs.missing(data, k) for k in keys}
+        lack = {k: v for k, v in lack.items() if v}
+        if not lack:
+            return True
+        show("measure")
+        only_box.set(GLABEL[next(iter(lack))])
+        paint_block()
+        messagebox.showinfo(APP_NAME, "Not measured yet:\n\n%s\n\nTheir fields are on the Measurements page now." % "\n".join(
+            "•  %s: %s" % (GLABEL[k], ", ".join(flab[q].lower() for q in v)) for k, v in lack.items()))
+        return False
 
     def may_leave():
         """Before another person is shown or the window closes: ask about what is typed and not saved.
@@ -3105,6 +3159,8 @@ def gui():
         import design
         kdir = os.path.join(out_dir(who), *design.folder(load_person(who), key).split("/"))
         pieces = os.path.join(kdir, "pieces")
+        if not (os.path.isdir(pieces) and os.listdir(pieces)) and not ready([key]):
+            return
 
         def items():
             if not os.path.isdir(pieces) or not os.listdir(pieces):
@@ -3123,7 +3179,7 @@ def gui():
         except StopIteration:
             return
         opts = option_values()
-        if opts is None:
+        if opts is None or not ready([key]):
             return
         show_live(lambda: layout_items(key, who, opts), "the cutting layout of the %s" % GLABEL[key])
 
@@ -3530,6 +3586,40 @@ def gui():
                              and asked_ == (["shoulder_slope"], ["shoulder_drag"]) and got_ == 8 and card_.startswith("Sewn 20") and "1 correction" in card_
                              and "top muslin" in page_ and len(after_["sewn"]["muslin_top"]) == 1 and rec_.get("fabric") == "calico" and len(rec_.get("code", "")) == 6 and kept_photo_
                              and {k_: v_ for k_, v_ in last_.items()} == {k_: v_ for k_, v_ in before_.items()} and sewn_labels["muslin_top"].cget("text") == "I sewed this..."))
+                # only what a garment needs (41): a person with two numbers can have a skirt, and a shirt asks for the rest by name
+                step_("a person with two measurements")
+                was_, told_, real_info_ = person.get(), [], messagebox.showinfo
+                messagebox.showinfo = lambda _t, words, **kw: told_.append(words)
+                fields_ = lambda: {k for rows_ in field_rows.values() for k, r_ in rows_ if r_.winfo_manager() == "pack"}
+                try:
+                    save_person("Two numbers", {"_block": "plain"})
+                    person.set("Two numbers")
+                    fill_form()
+                    only_box.set(GLABEL["skirt"])
+                    paint_block()
+                    skirt_ = fields_()
+                    page0_ = page.get()
+                    show("measure")
+                    shot_(root, "only_skirt")
+                    show(page0_)
+                    put_text(entries["seat"][0], "44 in")
+                    put_text(entries["skirt_length"][0], "24 in")
+                    ok_ = ready(["skirt"]), ready(["shirt"])
+                    shirt_ = fields_(), only_box.get()
+                    import wardrobe as W_
+                    raw_, m_ = W_.load_measurements(person_path("Two numbers"))
+                    sk_ = W_.build_garment("skirt", raw_, m_)
+                finally:
+                    messagebox.showinfo = real_info_
+                    os.remove(person_path("Two numbers"))
+                    person.set(was_)
+                    only_box.set(ALL_OF_THEM)
+                    fill_form()
+                res_.append(("hips and a length are enough for a skirt (%d fields); the shirt then asks for %s" % (
+                    len(skirt_), (told_ or ["nothing"])[0].split("\n\n")[1:2]), skirt_ == {"seat", "skirt_length", "waist_body", "height"} and ok_ == (True, False)
+                    and len(told_) == 1 and "neck" in told_[0] and "wrist" in told_[0] and "hips" not in told_[0] and shirt_[1] == GLABEL["shirt"]
+                    and {"neck", "wrist", "sleeve"} <= shirt_[0] and "inseam" not in shirt_[0] and len(sk_.pieces) > 0
+                    and len(fields_()) == len(FIELDS) - len(WOMENS_ONLY)))
                 # whose numbers these are (36): a click on the note under one says that it is measured
                 put_text(e_, "25 3/8")
                 n0_ = fitmod_shape.unmeasured(read_form()[0])

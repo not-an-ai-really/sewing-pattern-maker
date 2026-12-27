@@ -39,11 +39,10 @@ every garment built on the block.
 Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
 corrected.
 
-From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 37, 38, 39, 40, 44.
+From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 37, 38, 39, 40, 41, 44.
 
 | | What | Item | Size |
 |---|---|---|---|
-| 10 | Ask only for the measurements a garment needs | 41 | medium |
 | 11 | Rename, copy, remove, export people; the real Documents folder | 42 | medium |
 | 12 | Words clear of grain arrows and placements | 43 | medium |
 | 13 | Help and README up to date, form numbers, knee, pocket, build speed | 45 | small each |
@@ -1259,6 +1258,13 @@ booklet writes mm in the steps as "15 mm (5/8 in)" for someone who uses inches, 
 **Done when.** "1 3/8" and "-1/2" are accepted in every length field; with inches chosen, no step has a length in mm without its inches.
 
 ## 41. Ask only for the measurements a garment needs
+
+**Done 2026-12-26.** `needs.py` holds what each garment is drafted from, found by drafting: eight bodies, every option, each measurement changed by itself;
+its test finds it again and compares. The form saves with gaps, "Show only what I need for" leaves the fields of one garment, a new person can start
+empty, and Make, the design window, the preview, 3D and the projector name what a chosen garment still lacks. A skirt needs the hips and a
+length (its elastic is measured on the spot), pull-on pants three numbers, trousers four, a T-shirt eight (the arm and wrist only with long
+sleeves). *Corrected from the survey below:* the waist and the hips count for every top, on a round body and on a pear. What is missing for the
+dress form is worked out from the others and named as an estimate.
 
 **Missing.** Save refuses until all 13 measurements are filled in, and Make saves first. Tried on the sample woman, each measurement
 changed by 25 mm: the skirt's pattern depends on one of the 13 (the hips, and on the skirt length), the pull-on pants on 3, trousers on 4,

@@ -28,6 +28,8 @@ sys.path.insert(0, HERE)
 
 import numpy as np
 
+import fit
+
 CELL = 8.0                      # mm, the distance grid
 ARM_ANGLE = math.radians(35.0)  # from straight down
 _T = np.linspace(0.0, 2 * math.pi, 721)
@@ -98,12 +100,11 @@ class Tube:
 class Form:
     def __init__(self, m):
         self.m = m = {k: float(v) for k, v in m.items() if isinstance(v, (int, float))}
-        need = ("height", "chest", "waist_body", "seat", "neck", "shoulder", "nape_waist", "sleeve", "bicep", "wrist",
-                "inseam", "rise")
-        missing = [k.replace("_", " ") for k in need if not m.get(k)]
-        if missing:
-            raise ValueError("the dress form needs these measurements too: %s" % ", ".join(missing))
-        self.notes, self.estimated = [], ["how deep the body is for its girth", "the curve of the back",
+        if not any(m.get(k) for k in ("chest", "bust", "waist_body", "seat")):
+            raise ValueError("the dress form needs at least the chest, the waist or the hips")
+        self.m, guessed = fit.complete(m)                 # what was not measured: worked out from the others
+        m = self.m
+        self.notes, self.estimated = [], ([fit.LABEL[k].lower() for k in guessed]) + ["how deep the body is for its girth", "the curve of the back",
                                           "height of the nape", "knee, calf and ankle" if m.get("thigh") else "thigh, knee, calf and ankle", "elbow"]
         H = m["height"]
         self.H, k = H, H / 1750.0

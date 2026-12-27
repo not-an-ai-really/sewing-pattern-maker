@@ -24,7 +24,7 @@ import math
 
 import numpy as np
 
-from drafting import (P, unit, cubic, catmull, plen, split_at_y, rect, Outline, Piece, Garment,
+from drafting import (elastic_words, P, unit, cubic, catmull, plen, split_at_y, rect, Outline, Piece, Garment,
                       GARMENT_BLOCK, body_block, armhole_notch, sleeve_base, one_piece_sleeve,
                       MM_PER_IN, block, sleeve_size, SLEEVE_WORDS, finish)
 from fit import scaled_ease, extra
@@ -267,8 +267,7 @@ def make_skirt(m):
     G.check("skirt side seam = CF length", sk.edge_len("side"), Lsk + top, 1.0)
     G.finished = [("hip", 4 * xt), ("waist, relaxed (before elastic)", 4 * xt),
                   ("length, waist to hem", Lsk), ("hem circumference", 4 * (xt + flare))]
-    G.notions = ["%.1f m of 32 mm knit elastic (cut to your waist %s minus 50 mm)" % (
-        (w["waist_body"] + 100) / 1000, inch(w["waist_body"])), "a large safety pin to thread the elastic",
+    G.notions = ["%s of 32 mm knit elastic (%s)" % elastic_words(w, "waist_body", -50, inch), "a large safety pin to thread the elastic",
         "polyester thread"]
     G.prep = ["Seam allowances: 15 mm side seams, %s30 mm hem. The skirt's top edge has no " % (
         "10 mm pockets, " if has_pk else "") +
@@ -545,8 +544,7 @@ def make_womens_pants(m):
     G.check_min("pants waist (pull-on) vs hip + 60", 2 * (d["Hf"] + d["Hb"] - 25), w["seat"] + 60)
     G.finished = [("waist, relaxed (before elastic)", 2 * (d["Hf"] + d["Hb"] - 25)),
                   ("hip", d["S"] + d["E"]), *d["legs"], ("inseam", w["inseam"]), ("hem width", d["Hmf"] + d["Hmb"])]
-    G.notions = ["%.1f m of 32 mm knit elastic (cut to your waist %s minus 50 mm)" % (
-        (w["waist_body"] + 100) / 1000, inch(w["waist_body"]))] + [
+    G.notions = ["%s of 32 mm knit elastic (%s)" % elastic_words(w, "waist_body", -50, inch)] + [
         "1.5 m drawstring or cord", "a scrap of fusible interfacing for the drawstring holes"] * has_ds + [
         "polyester thread"]
     G.prep = ["Seam allowances: 15 mm seams, 30 mm hems; the top edge has no allowance: above the FOLD "

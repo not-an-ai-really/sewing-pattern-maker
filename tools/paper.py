@@ -1045,8 +1045,9 @@ def main(argv=None):
     import fit
     names = args.only or list(BUILDERS)
     try:
+        import needs
         issues = fit.validate_measurements(raw, "mm", women=W.has_womens(names) or None,
-                                           force=args.force, path=args.measurements)
+                                           force=args.force, path=args.measurements, needed=needs.needed(raw, names))
     except fit.MeasurementError as ex:
         for line in fit.report(ex.issues):
             print("  [MEASUREMENTS] " + line)

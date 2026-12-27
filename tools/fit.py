@@ -369,6 +369,28 @@ def numeric(raw):
     return m
 
 
+def complete(m, women=None):
+    """(the measurements with every one of REQUIRED filled in, [those that were]): what a garment does not need (needs.py) is worked out from
+    what is there, as on an average person of that chest (or hips, or waist) and height. A complete set comes back as it is."""
+    gone = [k for k in REQUIRED if not m.get(k)]
+    if not gone:
+        return m, []
+    women = any(m.get(k) for k in ("high_bust", "apex_depth", "apex_span", "skirt_length", "dress_length")) if women is None else women
+    body = woman if women else man
+    one = body(1000.0, 1700.0)                                    # what each measurement is for a chest of 1000 and a height of 1700
+    girth = next((float(m[k]) / one[k] * 1000.0 for k in ("chest", "bust", "seat", "waist_body", "pant_waist") if m.get(k)), 1070.0 if women else 1020.0)
+    tall = next((float(m[k]) / one[k] * 1700.0 for k in ("height", "inseam", "nape_waist", "sleeve") if m.get(k)), 1630.0 if women else 1780.0)
+    guess = body(max(700.0, min(1700.0, girth)), max(1300.0, min(2200.0, tall)))
+    if m.get("waist_body") and "pant_waist" in gone:
+        guess["pant_waist"] = 1.03 * float(m["waist_body"])
+    if m.get("pant_waist") and "waist_body" in gone:
+        guess["waist_body"] = float(m["pant_waist"]) / 1.03
+    out = dict(m)
+    for k in gone:
+        out[k] = round(guess[k], 1)
+    return out, gone
+
+
 def second_issues(raw, unit="mm"):
     """[(key, message)] for measurements whose two readings disagree (more than SECOND_REL,
     and more than SECOND_ABS mm, apart)."""
@@ -394,10 +416,12 @@ def second_issues(raw, unit="mm"):
     return out
 
 
-def verification(raw):
+def verification(raw, used=None):
     """(what has been checked, what not yet): measured twice, compared with a garment you own,
-    a fitting muslin (corrections recorded). For the cover page and the booklet."""
+    a fitting muslin (corrections recorded). For the cover page and the booklet. used: only these measurements matter (needs.shown)."""
     raw = raw or {}
+    if used is not None:
+        raw = {k: v for k, v in raw.items() if k in used or k not in LABEL}
     sec = raw.get("_second") or {}
     have = [k for k in REQUIRED if k in raw]
     twice = bool(have) and sum(1 for k in have if k in sec) >= 0.8 * len(have)
@@ -436,11 +460,11 @@ def _fmt(mm, unit):
     return "%.0f mm" % mm
 
 
-def check_measurements(m, unit="mm", women=None):
+def check_measurements(m, unit="mm", women=None, needed=None):
     """-> [(level, key, message)], level "error" (the pattern would be nonsense; fix it) or
     "warning" (possible, but worth a second look with the tape). `unit` is what the person
     typed in ("in", "cm"; "mm" for a json file) so a number in the wrong unit can be named.
-    women=None: check the women's measurements only if present."""
+    women=None: check the women's measurements only if present. needed: the measurements that must be there (default: all of REQUIRED)."""
     out = []
     raw_ = m
     m = {k: v for k, v in m.items() if not str(k).startswith("_")}
@@ -481,7 +505,7 @@ def check_measurements(m, unit="mm", women=None):
                 elif not ulo <= f2 <= uhi:
                     out.append(("warning", k, "%s (second reading): %s is unusual (most adults: %s to %s)." % (
                         LABEL[k], _fmt(f2, unit), _fmt(ulo, unit), _fmt(uhi, unit))))
-    for k in REQUIRED:
+    for k in REQUIRED if needed is None else needed:
         if k not in vals and not any(i[1] == k for i in out):
             out.append(("error", k, "%s is missing." % LABEL[k]))
     if women:
@@ -563,13 +587,13 @@ class MeasurementError(ValueError):
         super().__init__("measurements need fixing%s" % ((" in " + path) if path else ""))
 
 
-def validate_measurements(m, unit="mm", women=None, force=False, path=None):
+def validate_measurements(m, unit="mm", women=None, force=False, path=None, needed=None):
     """Run check_measurements and refuse impossible values unless force is set.
 
     Returns the issue list (warnings included) so every entry point can print the same
     advisory lines. Raises MeasurementError with the full issue list on errors.
     """
-    issues = check_measurements(m, unit, women=women)
+    issues = check_measurements(m, unit, women=women, needed=needed)
     if has_errors(issues) and not force:
         raise MeasurementError(issues, path)
     return issues
