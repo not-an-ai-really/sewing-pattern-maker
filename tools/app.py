@@ -3550,7 +3550,7 @@ def gui():
          "fabric' shows finished measurements and yardage before anything is written. 'See in 3D' sews the "
          "chosen garments on a dress form with your measurements and "
          "opens them in your web browser, to turn round and to see where they are loose or stretched: with collars, hoods, cuffs, "
-         "waistbands, pockets, buttons and zips on them. Facings and linings are named beside the picture, not shown. It is a "
+         "waistbands, pockets, buttons and zips on them; 'Inside' shows facings and linings. It is a "
          "preview: a sewn muslin still decides. "
          "Long builds show "
          "one garment at a time and a Cancel button. Say what your machine can do beside the fabric "
@@ -3565,7 +3565,8 @@ def gui():
          "sleeve, collar, hood or waistband is re-drafted to fit. Pull a corner to swing both its edges; hold "
          "Ctrl to move only a part of an edge. Keep several versions of a design (New, Rename, "
          "Delete beside the garment); the one shown when you save is the one that is made, in its own "
-         "folder. Drag pockets, buttons and zips from the strip above onto the garment, and off it to remove them. "
+         "folder. Drag pockets, buttons and zips from the strip above onto the garment, and off it to remove them; sleeves, "
+         "collars and linings too (a flat piece comes off when it is dropped on the strip). 'Inside' shows what lies behind the cloth. "
          "Click a pocket or a button, then pull a corner for its size or the round knob to turn it. Drag the top or bottom "
          "button to respace a row; pockets you have not moved follow a reshaped outline. Under the "
          "garment, the finished chest, length and sleeve length follow every pull; type the number you want and press "
@@ -4322,6 +4323,32 @@ def gui():
                         w_.undo()
                 got3_ = M_.options["collar"]
                 shot_(dw, "design strip")
+                while M_.undo:
+                    w_.undo()
+                # what lies behind the cloth: seen, named and taken off (3D-13 g)
+                w_.panel.change("lining", "body")
+                root.update()
+                settled_()
+                outside_ = list(pane_.left_out)
+                pane_.set_mode("inside")
+                pane_.draw()
+                root.update()
+                shot_(dw, "design inside")
+                seen_ = {}
+                for y_ in range(6, pane_.cv.winfo_height() - 6, 9):
+                    for x_ in range(6, pane_.cv.winfo_width() - 6, 9):
+                        h_ = pane_.at(x_, y_)
+                        if h_ is not None:
+                            seen_.setdefault(w_.body.place(h_)[0], []).append((x_, y_))
+                half_ = [q_ for q_ in seen_.get("FRONT LINING", [(5, 5)]) if q_[0] < pane_.cv.winfo_width() / 2] or [(5, 5)]      # one half, its middle
+                x_, y_ = min(half_, key=lambda q_: np_.hypot(*(np_.array(q_) - np_.mean(half_, axis=0))))
+                w_.body.hover(pane_.at(x_, y_), types.SimpleNamespace(x=x_, y=y_, state=0))
+                told_ = w_.bar.cget("text")
+                pull_(pane_.cv, x_, y_, 8, pane_.cv.winfo_height() - 8)
+                res_.append(("... Inside shows %s (outside: not shown, %s); \"%s\"; dragged off the body the lining is %s" % (
+                    ", ".join(sorted(seen_)), "; ".join(outside_), told_[:60], M_.options["lining"]),
+                    {"FRONT LINING", "FRONT FACING"} <= set(seen_) and any("press Inside" in q_ for q_ in outside_) and "behind the front" in told_ and M_.options["lining"] == "none"))
+                pane_.set_mode("fabric")
                 while M_.undo:
                     w_.undo()
                 w_.show_garment("tee")

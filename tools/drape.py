@@ -1612,19 +1612,25 @@ class Drape:
 # ------------------------------------------------------------------ making the preview
 
 def _painted(D, names):
-    """Pockets, buttons, zips, belt loops on the cloth, as in the design window: (points, directions, colours, triangles),
-    and what is still left out."""
+    """Pockets, buttons, zips, belt loops on the cloth, as in the design window: (points, directions, colours, triangles), the same for
+    the linings and facings behind it, and what is still left out."""
     import live
     import pane3d
     import trim3d
     cloth, trim = pane3d.Cloth(live.scene(D, 0, "settled")), trim3d.Trim(D.G)
-    items = [i for i in trim.items(cloth, lambda n: pane3d.PALETTE[names.index(n) % len(pane3d.PALETTE)]) if len(i[2])]
-    left = [w for w in D.left_out() if w != "pockets" or not any(s.kind in ("patch", "flap", "welt") for s in trim.shapes)]
-    if not items:
-        return None, left
-    o = np.cumsum([0] + [len(i[0]) for i in items])
-    return (np.vstack([i[0] for i in items]), np.vstack([i[1] for i in items]),
-            np.vstack([np.broadcast_to(i[3], (len(i[0]), 3)) for i in items]), np.vstack([i[2] + k for i, k in zip(items, o)])), left
+    colour = lambda n: pane3d.PALETTE[names.index(n) % len(pane3d.PALETTE)]
+    inner = " ".join(n for n, _, _ in trim.inner)
+    left = [w for w in D.left_out() if not (w == "pockets" and any(s.kind in ("patch", "flap", "welt") for s in trim.shapes)
+                                            or w == "lining" and "LINING" in inner or w == "facings" and "FACING" in inner)]
+
+    def joined(items):
+        items = [i for i in items if len(i[2])]
+        if not items:
+            return None
+        o = np.cumsum([0] + [len(i[0]) for i in items])
+        return (np.vstack([i[0] for i in items]), np.vstack([i[1] for i in items]),
+                np.vstack([np.broadcast_to(i[3], (len(i[0]), 3)) for i in items]), np.vstack([i[2] + k for i, k in zip(items, o)]))
+    return joined(trim.items(cloth, colour)), joined(trim.inside_items(cloth, colour)), left
 
 
 def drape_garment(job):
@@ -1642,9 +1648,9 @@ def drape_garment(job):
     D = Drape(G, form).run()
     names = [p.name for p in G.pieces]                       # (one colour a piece, the design window's: a left and a right front alike)
     of = np.array([names.index(p.inst.piece.name) for p in D.panels])
-    paint, left = _painted(D, names)
+    paint, inner, left = _painted(D, names)
     return dict(key=key, title=G.title, who=label, pos=D.drawn(D.pos, D.normals()), tri=D.tri, normal=D.normals(), flat=D.flat, piece=of[D.piece],
-                pieces=[n.title() for n in names], paint=paint, stretch=D.stretch, gap=D.gap,
+                pieces=[n.title() for n in names], paint=paint, inside=inner, stretch=D.stretch, gap=D.gap,
                 seams=D.seam_lines(), body=form.mesh(), problems=D.problems(), seconds=D.seconds, speed=D.speed,
                 open=float(D.open_seams.max()), knit=D.rec["fabric"] in ("knit", "fleece"),
                 belt=D.belted and D.belted[2:], levels=form.levels, left_out=left)
@@ -1873,6 +1879,8 @@ def _page_whole(r):
     ok = (n and tri.max() < n and own.max() < len(r["pieces"]) and all(np.isfinite(get(s[k], "<f4")).all() for k in ("pos", "nor", "stretch", "gap"))
           and len(on) and on.max() < len(q) and np.isfinite(q).all() and "%%%d;return i==0?" % len(PALETTE) in text and "/*" not in text[:a].split("<script")[1]
           and "pockets" not in r["left_out"])
+    q, on2 = get(s["inside"]["pos"], "<f4").reshape(-1, 3), get(s["inside"]["tri"], "<u4")
+    ok = ok and len(on2) and on2.max() < len(q) and np.isfinite(q).all()            # (the front pockets' bags)
     return ok, "the web page of the shorts: %d points of cloth in the window's %d colours, pockets and button painted (%d triangles), left out: %s" % (
         n, len(PALETTE), len(on) // 3, ", ".join(r["left_out"]) or "nothing")
 

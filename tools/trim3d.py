@@ -240,13 +240,56 @@ def shapes(G):
     return out + _lap(G) + _belt_loops(G)
 
 
+INSIDE_LIFT = (("BAG", 5.0), ("FACING", 3.6), ("", 2.0))      # mm off the cloth: what lies nearest to the body last, seen from outside
+
+
+def inside(G):
+    """What lies behind the cloth, on the piece it lies behind: [(its name, that piece, its outline there)]. Linings and facings (and the front
+    pockets' bags) are drafted on their shell's own lines, so their place on the body is the shell's (3D-13 g)."""
+    names = {pc.name: pc for pc in G.pieces}
+    pairs = dict((f, s) for f, s in reversed(design.POCKET_TWINS) if f in names and s in names and "FACING" not in f and "BAG" in f and s != "POCKET SIDE PIECE")
+    for ln, twins in design.lining_twins(G).items():
+        pairs[ln] = getattr(names[ln], "behind", None) or next((t for t in twins if "FACING" not in t), twins[0])
+    pairs.update(design.facing_twins(G))
+    pairs.update({"POCKET BAG": s for s in ("FRONT AND BACK",) if "POCKET BAG" in names and s in names})      # the skirt's, on its side seam
+    out = []
+    for name, s in pairs.items():
+        if s in names:
+            out.append((name, s, _on_the_piece(names[s], np.asarray(names[name].seam, float))))
+    return sorted(out, key=lambda q: (next(k for k, (w, _) in enumerate(INSIDE_LIFT) if w in q[0]), q[0]), reverse=True)
+
+
 class Trim:
     """The shapes of one garment, put on its cloth. The flat side is worked out once; the cloth may
     move under it."""
 
     def __init__(self, G):
         self.shapes = shapes(G)
+        self.inner = inside(G)
         self._made = {}
+
+    def behind(self, shell, q):
+        """The piece that lies nearest to the body behind place q of a piece, or None."""
+        from matplotlib.path import Path
+        got = [n for n, s, pts in self.inner if s == shell and Path(pts).contains_points([q])[0]]
+        return got[-1] if got else None
+
+    def inside_items(self, cloth, colour_of):
+        """For Pane.paint(), with the cloth itself pale: every inner piece on it, in its colour."""
+        import pane3d
+        out = []
+        for name, s, pts in self.inner:
+            if name not in self._made:
+                self._made[name] = pane3d.filled(pts) + (pane3d.dense(pts, 8.0, closed=True),)
+            v, t, line = self._made[name]
+            lift = next(h for w, h in INSIDE_LIFT if w in name)
+            rgb = np.asarray(colour_of(name))
+            for (k, w), (k2, q) in zip(cloth.from_draft(s, v), cloth.from_draft(s, line)):
+                P, N = cloth.on_body(k, w)
+                out.append((P + N * lift, N, t, tuple(rgb)))
+                P, N = cloth.on_body(k2, q)
+                out.append(pane3d.ribbon(P, N, 2.0, lift + 1.0, closed=True) + (tuple(rgb * 0.42),))
+        return out
 
     def _flat(self, s):
         import pane3d
@@ -334,6 +377,26 @@ def selftest():
     check(len(loops) == 7 and far[0] < 8 and all(far[i + 1] - far[i] < 4 for i in (1, 3, 5)) and n("skirt", "loop") == 0,
           "the jeans their seven belt loops, the same distances from the centre back on both halves (%s mm)" % far)
     check(n("dress", "zip") == 1 and n("hoodie", "patch") == 1 and not got["skirt"], "the dress its back zip, the hoodie its front pocket, the skirt nothing")
+    # linings and facings lie on the lines of the piece in front of them (3D-13 g)
+    from womens import WOMENS
+    area = lambda q: abs(float(np.sum(q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1]))) / 2
+    laid, lost, none = 0, [], []
+    for g in BUILDERS:
+        raw3, m3 = W.load_measurements(os.path.join(HERE, "..", "models", ("womens" if g in WOMENS else "mens") + "_sample.json"))
+        full = {o[0]: o[4][-1][0] for o in design.OPTIONS.get(g, []) if "lining" in o[0]}
+        raw3["design"] = {g: {"current": "lined", "versions": {"lined": {"options": full, "edits": []}}}}
+        G = W.build_garment(g, raw3, m3)
+        inner = {n: (s, q) for n, s, q in inside(G)}
+        none += ["%s %s" % (g, pc.name) for pc in G.pieces if pc.name.endswith((" LINING", " FACING")) and pc.name not in inner
+                 and not any(w in pc.name for w in ("FLY", "POCKET"))]
+        for pc in G.pieces:
+            if pc.name in inner:
+                laid += 1
+                gone = 1 - area(inner[pc.name][1]) / area(np.asarray(pc.seam, float))
+                if gone > (0.35 if "BAG" in pc.name else 0.10):       # (a bag reaches past the front's cut-off corner, a back lining over the fold by its pleat)
+                    lost.append("%s %s %.0f%%" % (g, pc.name, 100 * gone))
+    check(laid > 60 and not lost and not none, "%d linings, facings and pocket bags of all garments have their place behind the cloth%s" % (
+        laid, "" if not lost and not none else ": no place %s; cut off %s" % (none, lost)))
     print("HEADLESS %s" % ("FAIL" if fails else "PASS"))
     return 1 if fails else 0
 

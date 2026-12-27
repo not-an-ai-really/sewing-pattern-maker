@@ -522,7 +522,7 @@ class Body(Part):
         p.on_press, p.on_drag, p.on_release, p.on_hover, p.on_double, p.on_wheel = self.press, self.dragged, self.release, self.hover, self.double, w.spin
         w.edit_keys(p.cv)
         old = p.set_mode
-        p.set_mode = lambda m: (old(m), self.repaint())
+        p.set_mode = lambda m: (old(m), self.refresh())
         for (group, text), chip in p.chips.items():
             if group == "mode":
                 for ev in ("<Button-1>", "<Return>", "<space>"):
@@ -612,10 +612,13 @@ class Body(Part):
         if self.trim_of is not self.M.G and not (pulling and self.trim is not None):
             import trim3d
             self.trim, self.trim_of = trim3d.Trim(self.M.G), self.M.G
-            c = self.pane.cloth
-            if c is not None:                                 # pockets are painted on, so they are shown
-                drawn = any(s.kind in ("patch", "flap", "welt") for s in self.trim.shapes)
-                self.pane.left_out = [w for w in c.left_out if w != "pockets" or not drawn]
+        c = self.pane.cloth
+        if c is not None and self.trim is not None:           # pockets are painted on, linings and facings can be seen under Inside
+            c.alias = {n: s for n, s, _ in self.trim.inner}
+            drawn = any(s.kind in ("patch", "flap", "welt") for s in self.trim.shapes)
+            under = [w for w, k in (("lining", "LINING"), ("facings", "FACING")) if any(k in n for n in c.alias)]
+            left = [w for w in c.left_out if w not in under and (w != "pockets" or not drawn)]
+            self.pane.left_out = left + (["%s (press Inside)" % " and ".join(under)] if under and self.pane.mode != "inside" else [])
         self.repaint()
 
     def repaint(self):
@@ -630,7 +633,10 @@ class Body(Part):
             q = M.behind(M.sel)
             if q is not None:
                 bag = self.line_on(c, e["piece"], q, self.accent(), 1.5, worn=self._worn(M.sel))
-        items = self.trim.items(c, self.pane.colour_of, fills=self.pane.mode == "fabric", chosen=chosen) + bag
+        if self.pane.mode == "inside":
+            items = self.trim.inside_items(c, self.pane.colour_of) + bag
+        else:
+            items = self.trim.items(c, self.pane.colour_of, fills=self.pane.mode == "fabric", chosen=chosen) + bag
         items += self.seam_now(c) + self.lit_now(c) + self.ghost_now(c)
         self.pane.paint(items)
         self.handles()
@@ -791,10 +797,15 @@ class Body(Part):
 
     # ---- the mouse on the body
     def place(self, hit):
-        """(piece name, place on the drafted piece, panel) of at()'s answer."""
+        """(piece name, place on the drafted piece, panel) of at()'s answer. Under Inside it is the lining or facing there: it lies on the
+        same lines as the cloth, so everything else goes on as with the cloth itself."""
         c = self.pane.cloth
         q = c.to_draft(hit["panel"], hit["flat"])[0]
-        return c.panels[hit["panel"]]["name"], q, hit["panel"]
+        name = c.panels[hit["panel"]]["name"]
+        if self.pane.mode == "inside" and self.trim is not None:
+            inner = self.trim.behind(name, q)
+            name = inner if inner is not None and self.M.piece(inner) is not None else name
+        return name, q, hit["panel"]
 
     def near(self, x, y, hit):
         """at(), or the nearest cloth within a few pixels (a hem is grabbed from just beside it)."""
@@ -828,7 +839,10 @@ class Body(Part):
         pc = M.piece(name)
         if pc is None:
             return
-        txt, cur, lit = "%s, on the body" % pc.ref, "", None
+        txt, cur, lit = "%s, %s" % (pc.ref, "behind the %s" % c.alias[name].lower() if name in c.alias else "on the body"), "", None
+        if self.pane.mode != "inside" or name in c.alias:
+            if M.without(name)[0] is not None:
+                txt += ": drag it off the garment to take it off"
         whole = self.w.takes_whole(e)
         s = None if whole else M.seam_at(name, q[0], q[1], self.S(PICK_PX) * hit["mm"])
         mark = M.mark_at(*(q + M.pos[name]), alone=bool(e.state & CTRL))

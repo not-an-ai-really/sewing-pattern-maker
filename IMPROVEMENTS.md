@@ -43,7 +43,6 @@ From the review of the whole app on 2026-12-26 (items 33-45), in the order sugge
 
 | | What | Item | Size |
 |---|---|---|---|
-| 14 | Facings, linings and pockets as cloth in 3D (they are named beside the view) | 3D-13 g | large, little to see |
 
 **Decided by the user and done 2026-12-26:** the women's fitting bodice's side seam runs straight to the hem; the sport coat's
 side panel and its lining have the full 15 mm at the sharp tip (`drafting._square_tip`, which holds for tips that a pull
@@ -1428,10 +1427,14 @@ It was older than item 48.
 
 ## 49. Everything by hand, in both views
 
-**Missing.** Sleeves, collars, closures and lengths are chosen in lists only; linings and facings cannot be reached on the body.
+**Done 2026-12-27.** The strip goes on after the pockets and buttons with what this garment can have and has not now (`Model.details`): sleeves, cuffs, collars, zip or
+buttons in front, linings, storm flap, loops, pockets that are switched off. A tile dropped anywhere on the garment, on the board or on the body, puts it on. A piece
+dragged onto the strip, or off the body, comes off with the change that takes away least (`Model.without`: a cuff leaves the long sleeve, a shirt's collar its
+stand, a sleeve's lining the lined body); what belongs to the garment says so and goes back to its place.
 
-**Direction.** The strip shows what this garment can take (sleeves, collar, closure, lining, pockets, buttons); a tile dropped on the garment
-puts it on, dragged off takes it off. Pieces are moved by their inside. Every gesture works on the board and on the body.
+*Inside*, a new button under the body (and on the *See in 3D* page), shows facings, linings and front pocket bags where they lie behind the cloth
+(`trim3d.inside`), each with its name; every pull and drag works on them as on the cloth, because they are drafted on its lines (3D-13 g). Lengths are pulled
+at the hem (46). **Left:** a garment made without sleeves is no option yet (it would need armhole facings and a check of the armhole).
 
 ## 50. A whole outfit from body measurements
 

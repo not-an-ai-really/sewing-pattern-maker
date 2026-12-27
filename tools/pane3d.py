@@ -29,7 +29,8 @@ PALETTE = [(0.36, 0.53, 0.70), (0.80, 0.62, 0.38), (0.47, 0.65, 0.52), (0.62, 0.
 SKIN_RGB = (0.80, 0.76, 0.71)
 KNOB_OFF = 45.0            # mm: a knob stands off the cloth, so it shows even where the cloth beside it is a little nearer
 VIEWS = {"Front": (0.0, 0.05), "Side": (math.pi / 2, 0.05), "Back": (math.pi, 0.05)}
-MODES = {"Pieces": "fabric", "Room": "gap", "Stretch": "stretch"}
+MODES = {"Pieces": "fabric", "Inside": "inside", "Room": "gap", "Stretch": "stretch"}
+PALE = (0.90, 0.90, 0.92)                                  # the cloth while what lies behind it is shown
 
 
 def ramp(t, stops):
@@ -88,6 +89,7 @@ class Cloth:
 
     def __init__(self, s):
         self.key, self.title, self.panels, self.left_out = s["key"], s["title"], s["panels"], s["left_out"]
+        self.alias = {}                                       # {lining or facing: the piece it lies behind, in the same coordinates}
         self.tri, self.piece, self.seams, self.knit, self.belt = s["tri"], s["piece"], s["seams"], s["knit"], s["belt"]
         self._tris = [np.where(self.piece[self.tri[:, 0]] == k)[0] for k in range(len(self.panels))]
         self.gap, self.problems = None, []
@@ -137,6 +139,7 @@ class Cloth:
         """[(panel, points on it)] of drafted points q on every copy of the piece (both halves of a
         whole one); worn: only the wearer's "left" or "right"."""
         q, out = np.asarray(q, float).reshape(-1, 2), []
+        name = self.alias.get(name, name)
         for k, p in enumerate(self.panels):
             if p["name"] != name:
                 continue
@@ -708,13 +711,15 @@ class Pane:
         c = self.cloth
         if c is None:
             return self.touch()
-        if self.mode == "fabric" or (self.mode == "gap" and c.gap is None):
+        if self.mode == "inside":
+            rgb = np.broadcast_to(np.array(PALE), c.pos.shape)
+        elif self.mode == "fabric" or (self.mode == "gap" and c.gap is None):
             rgb = np.array([self.colour_of(p["name"]) for p in c.panels])[c.piece]
         elif self.mode == "gap":
             rgb = ramp(np.clip(c.gap / 60.0, 0, 1), ROOM)
         else:
             rgb = ramp(np.clip(c.stretch / (0.20 if c.knit else 0.03), 0, 1), TIGHT)
-        if self.mode != "fabric" and c.state != "settled":      # its numbers are still changing
+        if self.mode in ("gap", "stretch") and c.state != "settled":      # its numbers are still changing
             rgb = 0.45 * rgb + 0.55 * 0.72
         tri, seams = c.tri, c.seams
         if not self.arms and self.sleeves():
@@ -812,7 +817,7 @@ class Pane:
         left = [] if c is None else c.left_out if self.left_out is None else self.left_out
         if left:
             y = words(S(12), y, anchor="sw", text="Not shown: " + ", ".join(left) + ".", width=max(80, w - S(24)), fill=C["sub"], font=(self.font, 9))[1] - S(6)
-        if c is not None and self.mode != "fabric":
+        if c is not None and self.mode in ("gap", "stretch"):
             stops, ends = (ROOM, ("touching", "60 mm of room")) if self.mode == "gap" else (
                 TIGHT, ("relaxed", "20% stretched" if c.knit else "3% stretched"))
             n, bw = 24, S(170)

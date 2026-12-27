@@ -43,11 +43,11 @@ Sizes are focused working days with AI help, at least 2x either way. Phase 4 is 
 runs long (stability bugs). Very roughly 5-12M tokens to the end of phase 3, 25-60M to the end
 of phase 5.
 
-## Where it stands (2026-12-26)
+## Where it stands (2026-12-27)
 
 **Does every garment show in 3D? Yes, all 23**, with their darts sewn, fronts closed or open as they are worn, waistbands, elastic
 waists, collars and lapels folded over their roll lines, cuffs, storm flaps, belt loops, and hoods worn up. What a view
-leaves out (facings, linings, pockets as cloth) is named beside it: see 3D-13. Round the chest the draped cloth measures
+leaves out (the fly's facing and shield) is named beside it; linings and facings show under *Inside* (3D-13). Round the chest the draped cloth measures
 what the pattern was drafted to within 3.5%. It has not been compared with a sewn garment yet (3D-16).
 
 **The two suspect seams.** Both were real, and neither was a mistake in the shape of a pattern piece:
@@ -621,7 +621,10 @@ sweep drape too. New: a layer worn over another (`Over`, the pajama top over its
   its own now, on a thin shoulder slope, and reads within 7%. The edge of a buttoned front is drawn where
   it laps over the other one (`trim3d._lap`).
 - **f.** *Pockets, flaps, buttons, zips* drawn on the cloth (item 32.7).
-- **g.** *Layers* last: facings, linings, a coat's interfacing, pockets as cloth.
+- **g.** *Layers* (**done 2026-12-27, in another way**): facings, linings and the front pockets' bags are not cloth of their own in the drape; they would add
+  much time and little to see. They are drafted on the lines of the piece in front of them, so *Inside* lays all 80 of them behind the draped
+  cloth where they belong (`trim3d.inside`), in the design window and on the page. Left: their weight and stiffness (a lined front hangs stiffer than
+  shown), the fly's facing and shield, bags of welt pockets (the design window draws those when the pocket is selected).
 
 **Done when.** *a and b:* all 23 garments drape for the three sample people in under 30 s each, seams within
 3 mm, nothing more than 2 mm inside the form; the drape selftest places and meshes every one and

@@ -6,8 +6,8 @@ them with the browser's own WebGL; no 3D library is used.
 
     view3d.write(path, results)        results: what drape.drape_garment returns
 
-Drag to turn, wheel to zoom, right-drag to move. Add #front, #side or #back, and ,gap or
-,stretch to the address to open it that way (used for test pictures).
+Drag to turn, wheel to zoom, right-drag to move. Add #front, #side or #back, and ,gap,
+,stretch or ,inside to the address to open it that way (used for test pictures).
 """
 import base64
 import json
@@ -20,6 +20,10 @@ def _b64(a, kind):
     return base64.b64encode(np.ascontiguousarray(a).astype(kind).tobytes()).decode("ascii")
 
 
+def _paint(p):
+    return None if p is None else dict(pos=_b64(p[0], "<f4"), nor=_b64(p[1], "<f4"), rg=_b64(p[2][:, :2], "<f4"), b=_b64(p[2][:, 2], "<f4"), tri=_b64(p[3], "<u4"))
+
+
 def _scene(r):
     V, T, N = r["body"]
     return dict(title=r["title"], who=r["who"], pieces=r["pieces"], knit=bool(r["knit"]), belt=bool(r["belt"]), problems=r["problems"],
@@ -27,8 +31,7 @@ def _scene(r):
                 pos=_b64(r["pos"], "<f4"), nor=_b64(r["normal"], "<f4"), flat=_b64(r["flat"], "<f4"),
                 piece=_b64(r["piece"], "<f4"), stretch=_b64(100 * r["stretch"], "<f4"), gap=_b64(r["gap"], "<f4"),
                 tri=_b64(r["tri"], "<u4"), seams=_b64(r["seams"], "<u4"),
-                paint=None if r.get("paint") is None else dict(pos=_b64(r["paint"][0], "<f4"), nor=_b64(r["paint"][1], "<f4"), rg=_b64(r["paint"][2][:, :2], "<f4"),
-                                                               b=_b64(r["paint"][2][:, 2], "<f4"), tri=_b64(r["paint"][3], "<u4")),
+                paint=_paint(r.get("paint")), inside=_paint(r.get("inside")),
                 bpos=_b64(V, "<f4"), bnor=_b64(N, "<f4"), btri=_b64(T, "<u4"), height=float(V[:, 1].max()))
 
 
@@ -96,7 +99,8 @@ for(const s of S){const p=dec(s.pos,Float32Array),n=dec(s.nor,Float32Array),f=de
 s.st=vao([["p",p,3],["n",n,3],["f",f,2],["k",k,1],["v",dec(s.stretch,Float32Array),1]],t);
 s.gp=vao([["p",p,3],["n",n,3],["f",f,2],["k",k,1],["v",dec(s.gap,Float32Array),1]],t);
 s.sm=vao([["p",p,3],["n",n,3]],dec(s.seams,Uint32Array));
-if(s.paint)s.pt=vao([["p",dec(s.paint.pos,Float32Array),3],["n",dec(s.paint.nor,Float32Array),3],["f",dec(s.paint.rg,Float32Array),2],["k",dec(s.paint.b,Float32Array),1]],dec(s.paint.tri,Uint32Array));
+const pv=q=>vao([["p",dec(q.pos,Float32Array),3],["n",dec(q.nor,Float32Array),3],["f",dec(q.rg,Float32Array),2],["k",dec(q.b,Float32Array),1]],dec(q.tri,Uint32Array));
+if(s.paint)s.pt=pv(s.paint);if(s.inside)s.it=pv(s.inside);
 s.bd=vao([["p",dec(s.bpos,Float32Array),3],["n",dec(s.bnor,Float32Array),3]],dec(s.btri,Uint32Array));
 let lo=1e9,hi=-1e9;for(let i=1;i<p.length;i+=3){lo=Math.min(lo,p[i]);hi=Math.max(hi,p[i])}s.mid=(lo+hi)/2;s.tall=hi-lo}
 let cur=0,mode="fabric",yaw=.5,pitch=.08,dist=2400,pan=[0,0],show={body:true,garment:true,seams:true,details:true,grid:true};
@@ -109,26 +113,27 @@ const V=new Float32Array([R[0],T[0],B[0],0,R[1],T[1],B[1],0,R[2],T[2],B[2],0,-dt
 const Q=new Float32Array([f*h/w,0,0,0,0,f,0,0,shift,0,(z+n)/(n-z),-1,0,0,2*z*n/(n-z),0]);
 gl.uniformMatrix4fv(U("M"),false,mul(Q,V));gl.uniform3f(U("eye"),...E);gl.uniform1f(U("lift"),0);
 if(show.body){gl.uniform1i(U("mode"),0);gl.uniform3f(U("base"),.80,.76,.71);gl.bindVertexArray(s.bd.v);gl.drawElements(gl.TRIANGLES,s.bd.n,gl.UNSIGNED_INT,0)}
-if(show.garment){gl.uniform1i(U("grid"),show.grid?1:0);gl.uniform1i(U("mode"),mode=="fabric"?1:mode=="gap"?2:3);
+if(show.garment){gl.uniform1i(U("grid"),show.grid?1:0);gl.uniform1i(U("mode"),mode=="fabric"?1:mode=="inside"?0:mode=="gap"?2:3);gl.uniform3f(U("base"),.90,.90,.92);
 if(mode=="gap")gl.uniform2f(U("range"),0,60);else gl.uniform2f(U("range"),0,s.knit?20:3);
 const g=mode=="gap"?s.gp:s.st;gl.bindVertexArray(g.v);gl.drawElements(gl.TRIANGLES,g.n,gl.UNSIGNED_INT,0);
-if(show.details&&s.pt&&mode=="fabric"){gl.uniform1i(U("grid"),0);gl.uniform1i(U("mode"),4);gl.bindVertexArray(s.pt.v);gl.drawElements(gl.TRIANGLES,s.pt.n,gl.UNSIGNED_INT,0)}
+const pt=mode=="inside"?s.it:mode=="fabric"&&show.details?s.pt:null;
+if(pt){gl.uniform1i(U("grid"),0);gl.uniform1i(U("mode"),4);gl.bindVertexArray(pt.v);gl.drawElements(gl.TRIANGLES,pt.n,gl.UNSIGNED_INT,0)}
 if(show.seams){gl.uniform1i(U("mode"),0);gl.uniform1f(U("lift"),1.5);gl.uniform3f(U("base"),.10,.10,.13);gl.bindVertexArray(s.sm.v);gl.drawElements(gl.LINES,s.sm.n,gl.UNSIGNED_INT,0)}}}
 const views={Front:[0,.05],"Three-quarter":[.6,.08],Side:[Math.PI/2,.05],Back:[Math.PI,.05]};
 function btn(box,label,on,f){const b=document.createElement("button");b.textContent=label;b.className=on?"on":"";b.setAttribute("aria-pressed",on);b.onclick=()=>{f();ui()};$(box).append(b)}
-function pick(i){cur=i;pan=[0,0];dist=Math.max(1700,S[i].tall*3.6)}
+function pick(i){cur=i;if(mode=="inside"&&!S[i].it)mode="fabric";pan=[0,0];dist=Math.max(1700,S[i].tall*3.6)}
 function ui(){for(const b of["garments","modes","views","shows"])$(b).textContent="";const s=S[cur];$("title").textContent=s.title;$("who").textContent="Measurements: "+s.who;
 S.forEach((g,i)=>btn("garments",g.title,i==cur,()=>pick(i)));
-for(const[k,l]of[["fabric","Pieces"],["gap","Room"],["stretch","Stretch"]])btn("modes",l,mode==k,()=>mode=k);
+for(const[k,l]of[["fabric","Pieces"],...(s.it?[["inside","Inside"]]:[]),["gap","Room"],["stretch","Stretch"]])btn("modes",l,mode==k,()=>mode=k);
 for(const k in views)btn("views",k,false,()=>{[yaw,pitch]=views[k]});
 for(const[k,l]of[["body","Body"],["garment","Garment"],["seams","Seams"],["details","Pockets, buttons"],["grid","50 mm grid"]])btn("shows",l,show[k],()=>show[k]=!show[k]);
-$("legend").style.display=mode=="fabric"?"none":"block";const c=mode=="gap"?"#ede0c2,#73b3b8 40%,#244580":"#c73329,#edcc6b 33%,#6ba86b 60%,#3d73b8";
+$("legend").style.display=mode=="fabric"||mode=="inside"?"none":"block";const c=mode=="gap"?"#ede0c2,#73b3b8 40%,#244580":"#c73329,#edcc6b 33%,#6ba86b 60%,#3d73b8";
 $("bar").style.background="linear-gradient(to right,"+c+")";const L=mode=="gap"?["touching","25 mm","60 mm away"]:s.knit?["20% stretched","","relaxed"]:["3% stretched","","relaxed"];
 $("lo").textContent=L[0];$("mid").textContent=L[1];$("hi").textContent=L[2];$("belt").style.display=s.belt?"block":"none";$("left").textContent=s.left?"Not shown: "+s.left+".":"";$("warn").textContent=s.problems.length?"Check: "+s.problems.join("; ")+".":"";draw()}
 let drag=null;cv.onpointerdown=e=>{drag=[e.clientX,e.clientY,e.button||e.shiftKey];cv.setPointerCapture(e.pointerId)};cv.onpointerup=()=>drag=null;cv.oncontextmenu=e=>e.preventDefault();
 cv.onpointermove=e=>{if(!drag)return;const x=e.clientX-drag[0],y=e.clientY-drag[1];if(drag[2]){const k=dist/(1.3*cv.clientHeight);pan[0]-=x*k;pan[1]+=y*k}else{yaw-=x*.008;pitch=Math.max(-1.5,Math.min(1.5,pitch+y*.008))}drag[0]=e.clientX;drag[1]=e.clientY;draw()};
 cv.addEventListener("wheel",e=>{e.preventDefault();dist=Math.max(400,Math.min(7000,dist*Math.exp(e.deltaY*.001)));draw()},{passive:false});
 addEventListener("resize",draw);
-if(S.length){pick(0);for(const h of location.hash.slice(1).split(",")){if(+h<S.length&&h!=="")pick(+h);for(const k in views)if(k.toLowerCase()==h)[yaw,pitch]=views[k];if(h=="gap"||h=="stretch")mode=h}ui()}
+if(S.length){pick(0);for(const h of location.hash.slice(1).split(",")){if(+h<S.length&&h!=="")pick(+h);for(const k in views)if(k.toLowerCase()==h)[yaw,pitch]=views[k];if(h=="gap"||h=="stretch"||h=="inside"&&S[cur].it)mode=h}ui()}
 </script></body></html>
 """
