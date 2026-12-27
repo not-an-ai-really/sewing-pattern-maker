@@ -39,11 +39,10 @@ every garment built on the block.
 Ten yards of muslin are on the way, so the muslins come before the rest of this table. The fault that lost a saved design (33) is
 corrected.
 
-From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44.
+From the review of the whole app on 2026-12-26 (items 33-45), in the order suggested. **Done since:** 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45 (but the chest pocket's place, for the user to decide).
 
 | | What | Item | Size |
 |---|---|---|---|
-| 13 | Help and README up to date, form numbers, knee, pocket, build speed | 45 | small each |
 | 14 | Facings, linings and pockets as cloth in 3D (they are named beside the view) | 3D-13 g | large, little to see |
 
 **Decided by the user and done 2026-12-26:** the women's fitting bodice's side seam runs straight to the hem; the sport coat's
@@ -1343,18 +1342,16 @@ The answers are also what 3D-16 needs.
 
 ## 45. Small things
 
-- **Help and README behind the app.** Help says that 3D leaves out collars and pockets, and describes the design window with a sketch
-  beside the pieces; the body view, moving seams and drag and drop are not in it. The licence line leaves out moderngl. The README says 15
-  corrections; there are 17. `version.py` still says 2026.12.03, so logs cannot tell builds apart: set it when the .exe is built.
-- **The men's form is numbered 1, 3, 4, 7, 8,** and the picture shows arrows 2, 5 and 6 with no field. Number what is shown, and
-  draw the picture for the block chosen.
-- **The knee.** The trousers' back has a corner of 8 degrees in the inseam and 5 in the side seam at the knee line. A short curve there
-  presses flatter; seam lengths and the J and K notches have to stay.
+**Done 2026-12-27**, all but the shirt's chest pocket, which is for the user to decide.
+
+- **Help and README behind the app.** Done: 3D, the design window, "I sewed this", the short form, the menu beside the person; moderngl in the licence line;
+  `version.py` 2026.12.27 (set it again when the .exe is built).
+- **The men's form was numbered 1, 3, 4, 7, 8.** Done: `diagrams.py` draws the picture for the fields that are shown, and both count 1, 2, 3.
+- **The knee.** Done: where a leg edge turns more than 4 degrees at the knee it is a curve of up to 60 mm each way (`garments.round_knee`); seams at most
+  0.7 mm shorter, back and front trued to each other as before, the J and K notches on the knee line. The inseam of the back turned 8 to 14 degrees.
 - **The shirt's chest pocket** is 75 mm from the centre front and 20 mm from the armhole's stitching on the user's body. Shop shirts usually
   leave more at the armhole. To be decided by the user, on the muslin.
-- **Building is slow for no good reason.** A shirt takes 12 s on this PC, half of it finding places for the cutting layout
-  (`wardrobe._pack_once`, 192 convolutions). Garments are built one after another; side by side in processes, as the test suite does,
-  would make a wardrobe several times faster. The layouts must stay the same.
+- **Building was slow for no good reason.** Done with 35: several garments are laid out side by side, with the same layouts.
 
 # Added 2026-12-26: asked for by the user
 

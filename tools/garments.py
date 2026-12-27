@@ -1973,6 +1973,35 @@ def trouser_draft(m, inseam=None, se0=60.0, thigh_ease=THIGH_EASE):
     return fit_legs(m, lambda more, wider: _trouser_draft(m, inseam, se0, more, wider), thigh_ease, -85.0)
 
 
+KNEE_FROM, KNEE_FULL, KNEE_REACH = 4.0, 8.0, 60.0         # degrees, degrees, mm: see round_knee
+
+
+def round_knee(pts):
+    """A leg edge (its last point the hem, the one before it the knee) with a short curve in place of a corner at the knee: from 4 degrees on, and
+    reaching 60 mm up and down from 8 degrees on. The seam is less than a millimetre shorter for it."""
+    pts = [np.asarray(p, float) for p in pts]
+    knee, hem = pts[-2], pts[-1]
+    a, b = unit(knee - pts[-3]), unit(hem - knee)
+    turn = math.degrees(abs(math.atan2(a[0] * b[1] - a[1] * b[0], a @ b)))
+    r = KNEE_REACH * min(1.0, (turn - KNEE_FROM) / (KNEE_FULL - KNEE_FROM))
+    if r <= 0.5:
+        return pts
+    up = pts[:-1]
+    L = plen(up)
+    start, way = point_at(up, L - r), unit(point_at(up, L - r + 1.0) - point_at(up, L - r - 1.0))
+    end = knee + b * r
+    c = way[0] * b[1] - way[1] * b[0]                     # the curve's two tangents meet here
+    mid = start + way * (((end - start)[0] * b[1] - (end - start)[1] * b[0]) / c) if abs(c) > 1e-6 else (start + end) / 2
+    acc, keep = 0.0, [up[0]]
+    for p, q in zip(up, up[1:]):
+        acc += math.hypot(*(q - p))
+        if acc >= L - r - 1.0:
+            break
+        keep.append(q)
+    t = np.linspace(0.0, 1.0, 13)[:, None]
+    return keep + list((1 - t) ** 2 * start + 2 * t * (1 - t) * mid + t ** 2 * end) + [hem]
+
+
 def _trouser_draft(m, inseam, se0, more, wider):
     """The trouser legs, shared by the trousers, the shorts and the trouser muslin: front and
     back side seams, crotch / seat curves and inseams (seam lines, mm, y down from the waist
@@ -1991,6 +2020,7 @@ def _trouser_draft(m, inseam, se0, more, wider):
 
     def leg(pts):
         """A leg edge drafted to the full length, cut square at the shorts hem."""
+        pts = round_knee(pts)
         if not short:
             return pts
         return [q for q in pts if q[1] < yhem - 1e-6] + [P(x_at_y(pts, yhem, last=False), yhem)]

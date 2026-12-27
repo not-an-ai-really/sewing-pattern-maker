@@ -472,7 +472,7 @@ FIELDS = [  # (key, label, how to measure)
 ]
 WOMENS_ONLY = {"high_bust", "apex_depth", "apex_span", "waist_hip", "skirt_length", "dress_length"}
 MAY_BE_EMPTY = WOMENS_ONLY | {"thigh", "crotch_length"}
-SECTIONS = [  # (title, diagram, field keys in diagram-number order: see make_assets.DIAGRAMS)
+SECTIONS = [  # (title, picture (diagrams.DIAGRAMS), field keys in the order of their numbers)
     ("Upper body", "body_upper", ["chest", "high_bust", "neck", "shoulder", "apex_depth", "apex_span",
                                   "bicep", "wrist"]),
     ("Waist, hips and legs", "body_lower", ["waist_body", "seat", "pant_waist", "waist_hip", "rise", "thigh", "crotch_length"]),
@@ -1014,14 +1014,14 @@ def gui():
     only_box.pack(side="left", padx=S(10))
     only_said = lab(only_row, "", 11, colour=C["sub"], wraplength=S(560), justify="left")
     only_said.pack(side="left", fill="x", expand=True, anchor="w")
-    section_cards = {}
+    section_cards, pictures, num_labels = {}, {}, {}       # (the pictures get their arrows and the rows their numbers in paint_block)
     for title, diagram, keys in SECTIONS:
         outer, body = card(sc.inner)
         outer.pack(fill="x", pady=(0, S(16)), padx=(0, S(12)))
         section_cards[title] = outer
-        img = asset(diagram + ("_dark" if dark else "") + ".png", 1.2)
-        if img:
-            tk.Label(body, image=img, bg=C["card"]).pack(side="left", anchor="n", padx=(0, S(20)))
+        pic_ = tk.Label(body, bg=C["card"])
+        pic_.pack(side="left", anchor="n", padx=(0, S(20)))
+        pictures[title] = (pic_, diagram)
         col = tk.Frame(body, bg=C["card"])
         col.pack(side="left", fill="both", expand=True)
         lab(col, title, 16, "bold", display=True).pack(anchor="w", pady=(0, S(8)))
@@ -1029,8 +1029,8 @@ def gui():
             row = tk.Frame(col, bg=C["card"])
             row.pack(fill="x", pady=S(5))
             field_rows.setdefault(title, []).append((k, row))
-            tk.Label(row, text=str(n), font=F(10, "bold"), fg=C["on_accent"], bg=C["accent"], width=2).pack(
-                side="left", anchor="n", pady=S(4))
+            num_labels[k] = tk.Label(row, text=str(n), font=F(10, "bold"), fg=C["on_accent"], bg=C["accent"], width=2)
+            num_labels[k].pack(side="left", anchor="n", pady=S(4))
             txt = tk.Frame(row, bg=C["card"])
             txt.pack(side="left", fill="x", expand=True, padx=S(12))
             lab(txt, flab[k] + ("" if k not in WOMENS_ONLY or "(women)" in flab[k] else "  (women)"), 12,
@@ -1104,9 +1104,18 @@ def gui():
         for title_, rows_ in field_rows.items():
             for _k, row_ in rows_:
                 row_.pack_forget()
+            here_ = tuple(k_ for k_, _ in rows_ if k_ in shown)
             for k_, row_ in rows_:
                 if k_ in shown:
+                    num_labels[k_].configure(text=str(here_.index(k_) + 1))
                     row_.pack(fill="x", pady=S(5))
+            pic_, diagram_ = pictures[title_]
+            if here_ and ("m", diagram_, here_) not in imgs:
+                import diagrams
+                size_ = tuple(int(q * 1.2 * kdpi * 0.8) for q in (260, 460))
+                imgs[("m", diagram_, here_)] = ImageTk.PhotoImage(diagrams.picture(diagram_, here_, C["accent"], size_))
+            if here_:
+                pic_.configure(image=imgs[("m", diagram_, here_)])
             section_cards[title_].pack_forget()
             if any(k_ in shown for k_, _ in rows_):
                 section_cards[title_].pack(fill="x", pady=(0, S(16)), padx=(0, S(12)), before=shape_card)
@@ -3406,12 +3415,17 @@ def gui():
     sch.pack(fill="both", expand=True, padx=(S(32), S(12)))
     HELP = [
         ("1   Measure", "Choose a person on the left, or press '+ New person'. Fill in the measurements "
-         "(the pictures show where each one goes). The form checks ranges and ratios as you type and puts "
+         "(the pictures show where each one goes), or choose a garment under 'Show only what I need for' and fill in "
+         "just those. The form checks ranges and ratios as you type and puts "
          "a red note under a number that cannot make a pattern; amber notes are worth a second look but "
-         "do not block Save. Lengths for the women's patterns are only needed for those."),
+         "do not block Save. A number that is only an estimate, or still the sample's, says so until you click the note or type "
+         "your own. The button beside the person renames, copies or removes them, and saves them to a file for "
+         "another computer."),
         ("2   Fit and corrections", "Sew a calico muslin, pin out the folds, and read it with the booklet. "
          "Record what you changed on 'Fit and corrections': a fit style (slim, regular or relaxed) for "
-         "all garments or one garment, and corrections such as more chest room or a longer sleeve. You "
+         "all garments or one garment, and corrections such as more chest room or a longer sleeve. Or press 'I sewed "
+         "this...' on a garment's card: click the pictures of what you see on it (it pulls here, it gapes there), and the app proposes the "
+         "correction and how much. You "
          "can also copy the fit of a favourite garment you own: lay it flat, measure it, and compare."),
         ("3   Make the patterns", "On 'Make patterns', tab to a garment card and press Space (or click "
          "it), then press 'Make my patterns'. Each garment gets a print PDF and sewing instructions with "
@@ -3420,8 +3434,9 @@ def gui():
          "ASTM pattern DXF for pattern CAD and 3D garment programs). 'Preview fit + "
          "fabric' shows finished measurements and yardage before anything is written. 'See in 3D' sews the "
          "chosen garments on a dress form with your measurements and "
-         "opens them in your web browser, to turn round and to see where they are loose or stretched (an early "
-         "preview: it names what it leaves out, such as collars and pockets, and a sewn muslin still decides). "
+         "opens them in your web browser, to turn round and to see where they are loose or stretched: with collars, hoods, cuffs, "
+         "waistbands, pockets, buttons and zips on them. Facings and linings are named beside the picture, not shown. It is a "
+         "preview: a sewn muslin still decides. "
          "Long builds show "
          "one garment at a time and a Cancel button. Say what your machine can do beside the fabric "
          "fields (overlocker, coverstitch, one-step or four-step buttonholes) and the steps name one "
@@ -3476,8 +3491,8 @@ def gui():
     o, c = card(sch.inner)
     o.pack(fill="x", pady=(0, S(12)), padx=(0, S(12)))
     lab(c, "Licences", 15, "bold", display=True).pack(anchor="w")
-    lab(c, "%s %s is made with Python, Tcl/Tk, numpy, matplotlib, Pillow, sv-ttk, pypdfium2 (PDFium) and "
-        "pypdf. Each keeps its own licence; the button shows them all." % (APP_NAME, APP_VERSION), 12,
+    lab(c, "%s %s is made with Python, Tcl/Tk, numpy, matplotlib, Pillow, sv-ttk, pypdfium2 (PDFium), pypdf and "
+        "moderngl. Each keeps its own licence; the button shows them all." % (APP_NAME, APP_VERSION), 12,
         colour=C["sub"], wraplength=S(780), justify="left").pack(anchor="w", pady=(S(4), S(8)))
     ttk.Button(c, text="Show the licences", command=lambda: show_licences()).pack(anchor="w")
 
@@ -3744,6 +3759,17 @@ def gui():
                     and len(told_) == 1 and "neck" in told_[0] and "wrist" in told_[0] and "hips" not in told_[0] and shirt_[1] == GLABEL["shirt"]
                     and {"neck", "wrist", "sleeve"} <= shirt_[0] and "inseam" not in shirt_[0] and len(sk_.pieces) > 0
                     and len(fields_()) == len(FIELDS) - len(WOMENS_ONLY)))
+                # the numbers on the form are those in the pictures (45)
+                import diagrams
+                block_was_, seen_ = block_var.get(), {}
+                for b_ in ("plain", "darts"):
+                    block_var.set(b_)
+                    root.update_idletasks()
+                    seen_[b_] = [[int(num_labels[k_].cget("text")) for k_, r_ in rows_ if r_.winfo_manager()] for rows_ in field_rows.values()]
+                block_var.set(block_was_)
+                res_.append(("every form counts its fields 1, 2, 3 and its pictures have an arrow for each: %s" % seen_, seen_["plain"] != seen_["darts"] and all(
+                    q_ == list(range(1, len(q_) + 1)) and q_ for v_ in seen_.values() for q_ in v_) and all(
+                    set(keys_) == {i_[0] for i_ in diagrams.DIAGRAMS[d_]} for _, d_, keys_ in SECTIONS)))
                 # the menu beside the person (42)
                 step_("rename, copy, remove, to a file and back")
                 import folders
