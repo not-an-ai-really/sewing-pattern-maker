@@ -1597,3 +1597,17 @@ tacked to the waist seam at the sides. `waist_seam.follow` fans it with the skir
   darts as drafted on the edge as drafted (`pc.darts0`); `shapes_selftest.waist_line`.
 
 **Left:** no one has sewn them. One pleat a side, not two; none for the pull-on pants. `wear.py` speaks of single measures; it does not know that a waist is too high or a crotch too short.
+
+## 57. The design window on a small screen
+
+**Done 2026-12-28.** GitHub's Windows machine has a screen of 1024 x 768; the design window opens at 944 x 648 there, its board 337 x 436. Two checks of `ui_selftest.py` failed on it and on no other computer.
+- *Names* (`design_window.Board._clear_names`): they moved across their piece only. They go along it too, up to a line beside it, and on two lines where one has no room; those that find no place
+  choose first in the next round (`_arrange`). A name that the board's edge would cut off goes elsewhere.
+- *Picking a piece up*: the reach of an edge was held to a part of the piece's box, which for a curved facing is much wider than the facing. It goes by the widest place inside the piece now
+  (`designer.Model.deep`). On a piece only its own edges count, not those of the one beside it (`Board.edge_at`). Four pieces could not be moved at all on that board.
+- The test took the sleeve's lining 74 mm below the cap, which was the cap's edge there. It takes pieces by their middle.
+
+`ui_selftest.py --screen 1024x768` (`SPM_SCREEN`) opens the windows as on such a screen, and the design window is tested at that size on every computer with a larger one. Names measured on all 23 garments,
+plain and lined, both samples, at 1024 x 768, 1366 x 768 and 1920 x 1080: none over another.
+
+**Left:** the pieces are laid out in wide rows whatever the shape of the board, so a tall narrow one is two thirds empty and everything on it is small.

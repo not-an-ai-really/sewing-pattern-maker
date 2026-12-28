@@ -638,6 +638,24 @@ class Model:
             self._rims[name] = edges.rim(self.piece(name))
         return self._rims[name]
 
+    def deep(self, name):
+        """How far a piece's innermost place is from its stitching line, in mm: half the width of a strip, a curved one too."""
+        self.rim(name)                                        # (begins anew when the pieces do)
+        got = self._rims.setdefault("deep", {})
+        if name not in got:
+            S = np.asarray(self.piece(name).seam, float)
+            A, ab = S, np.roll(S, -1, axis=0) - S
+            n = 28
+            u = (np.arange(n) + 0.5) / n
+            Q = np.stack(np.meshgrid(*(S[:, i].min() + np.ptp(S[:, i]) * u for i in (0, 1))), axis=-1).reshape(-1, 1, 2)
+            y, y0, y1 = Q[:, :, 1], A[:, 1], A[:, 1] + ab[:, 1]
+            over = (y0 > y) != (y1 > y)
+            at = A[:, 0] + (y - y0) * ab[:, 0] / np.where(ab[:, 1] == 0, 1.0, ab[:, 1])
+            t = np.clip(((Q - A) * ab).sum(2) / np.maximum((ab * ab).sum(1), 1e-12), 0.0, 1.0)
+            d = np.hypot(*np.moveaxis(A + ab * t[:, :, None] - Q, 2, 0)).min(1)
+            got[name] = float(d[(over & (at > Q[:, :, 0])).sum(1) % 2 == 1].max(initial=0.0))
+        return got[name]
+
     def edge_under(self, name, x, y, tol, corner=0.0):
         """The edge or corner that a place (x, y) on a piece as shown belongs to, or None. tol: how many mm from the
         stitching line still count (outside it, all of the seam allowance does); corner: how many from a corner.
@@ -658,7 +676,7 @@ class Model:
         ab = np.roll(S, -1, axis=0) - S
         t = np.clip(((p - S) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-12), 0.0, 1.0)
         d = np.hypot(*(S + ab * t[:, None] - p).T)
-        tol = min(tol, 0.3 * min(np.ptp(S[:, 0]), np.ptp(S[:, 1])))     # (the middle of a narrow band is its inside)
+        tol = min(tol, 0.3 * min(np.ptp(S[:, 0]), np.ptp(S[:, 1])), 0.6 * self.deep(name))     # (the middle of a narrow band is its inside, of a curved one too)
         i = int(np.argmin(d))
         while math.hypot(*ab[i]) < 1e-6:
             i = (i + 1) % len(S)

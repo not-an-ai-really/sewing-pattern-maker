@@ -3813,6 +3813,9 @@ def gui():
     paint_versions()
     paint_sa()
     paint_machine()
+    if os.environ.get("SPM_SCREEN"):          # test hook: the windows as large as on another screen ("1024x768")
+        wide_, high_ = (int(v) for v in os.environ["SPM_SCREEN"].split("x"))
+        tk.Misc.winfo_screenwidth, tk.Misc.winfo_screenheight = lambda self: wide_, lambda self: high_
     w0, h0 = min(S(1240), root.winfo_screenwidth() - 40), min(S(860), root.winfo_screenheight() - 80)
     root.geometry("%dx%d+%d+%d" % (w0, h0, (root.winfo_screenwidth() - w0) // 2,
                                    max(0, (root.winfo_screenheight() - h0) // 2 - S(20))))
@@ -4423,22 +4426,25 @@ def gui():
                         time_.sleep(0.01)
                     pane_.draw()
                     root.update()
+                def middle_(name_):                           # where one takes hold of a piece to move it
+                    x0_, x1_, y0_, y1_ = M_.piece(name_).bbox
+                    return np_.array([(x0_ + x1_) / 2, (y0_ + y1_) / 2]) + M_.pos[name_]
                 opts0_, offers_ = dict(M_.options), [t_.detail for t_ in w_.tray.extra]
                 give_(("sleeves", "long"), b_.cv)
                 give_(("lining", "full"), pane_.cv)
                 b_.fit()
                 got1_ = (M_.options["sleeves"], M_.options["lining"], [t_.detail for t_ in w_.tray.extra])
-                c_ = np_.asarray(M_.piece("SLEEVE LINING").seam).mean(axis=0) + M_.pos["SLEEVE LINING"]
+                c_ = middle_("SLEEVE LINING")
                 f_ = w_.tray.frame
                 pull_(b_.cv, b_.SX(c_[0]), b_.SY(c_[1]), 60, f_.winfo_rooty() + 12 - b_.cv.winfo_rooty())
                 got2_ = (M_.options["sleeves"], M_.options["lining"])
-                c_ = np_.asarray(M_.piece("SLEEVE").seam).mean(axis=0) + M_.pos["SLEEVE"]
+                c_ = middle_("SLEEVE")
                 pull_(b_.cv, b_.SX(c_[0]), b_.SY(c_[1]), 60, f_.winfo_rooty() + 12 - b_.cv.winfo_rooty())
                 bare_ = (M_.options["sleeves"], M_.piece("SLEEVE") is None, ("sleeves", "short") in [t_.detail for t_ in w_.tray.extra])
                 b_.fit()
                 settled_()
                 shot_(dw, "design no sleeves")
-                c_ = np_.asarray(M_.piece("ARMHOLE BAND").seam).mean(axis=0) + M_.pos["ARMHOLE BAND"]
+                c_ = middle_("ARMHOLE BAND")
                 was_ = np_.array(M_.pos["ARMHOLE BAND"])
                 pull_(b_.cv, b_.SX(c_[0]), b_.SY(c_[1]), 60, f_.winfo_rooty() + 12 - b_.cv.winfo_rooty())
                 stays_ = np_.allclose(M_.pos["ARMHOLE BAND"], was_) and M_.options["sleeves"] == "none"
@@ -4502,9 +4508,10 @@ def gui():
                              and got2_ == ("long", "body") and bare_ == ("none", True, True) and stays_ and back_ and len(hits_) > 0 and got3_ == "none" and M_.key == "tee" and not M_.dirty))
                 res_.append(("... a V-neck dropped on the body: its band is mitred and it hangs without trouble, the crew neck is offered instead, Undo puts it back (%s)" % (vee_,),
                              vee_ == ("v", True, True, False, "crew")))
-                # every name on the board clear of the notches' letters and of the other names; the panel's words in full
-                full_, muddle_ = [], []
-                for g_ in ("shirt", "jeans", "sweatshirt", "sport_coat"):
+                # every name on the board clear of the notches' letters and of the other names, and in view; every piece can be taken hold of,
+                # not only its edges or those beside it (on a small screen too: tools/ui_selftest.py); the panel's words in full
+                full_, muddle_, stuck_ = [], [], []
+                for g_ in ("shirt", "jeans", "sweatshirt", "sport_coat", "pants", "shorts", "jacket", "blouse", "hoodie"):
                     w_.show_garment(g_)
                     root.update()
                     b_.fit()
@@ -4515,6 +4522,13 @@ def gui():
                     full_.append(len(names_) == len(M_.G.pieces))
                     muddle_ += [(g_, p_[0], q_[0]) for n_, p_ in enumerate(boxes_) for q_ in boxes_[n_ + 1:] if len(p_[0] + q_[0]) > 4
                                 and p_[1][0] < q_[1][2] and q_[1][0] < p_[1][2] and p_[1][1] < q_[1][3] and q_[1][1] < p_[1][3]]
+                    muddle_ += [(g_, t_, "cut off") for t_, q_ in boxes_ if q_[0] < 0 or q_[1] < 0 or q_[2] > b_.cv.winfo_width() or q_[3] > b_.cv.winfo_height()]
+                    for p_ in M_.G.pieces:
+                        (x0_, x1_, y0_, y1_), o_ = p_.bbox, M_.pos[p_.name]
+                        x0_, x1_, y0_, y1_ = (int(round(v_)) for v_ in (b_.SX(x0_ + o_[0]), b_.SX(x1_ + o_[0]), b_.SY(y0_ + o_[1]), b_.SY(y1_ + o_[1])))
+                        if not any((b_.piece_at(b_.WX(x_), b_.WY(y_)) or (None,))[0] is p_ and b_.edge_at(x_, y_) is None and M_.mark_at(b_.WX(x_), b_.WY(y_)) is None
+                                   for y_ in range(y0_, y1_ + 1, max(1, (y1_ - y0_) // 24)) for x_ in range(x0_, x1_ + 1, max(1, (x1_ - x0_) // 24))):
+                            stuck_.append((g_, p_.ref))
                     shot_(dw, "design board " + g_)
                 w_.status("about the coat")
                 w_.show_garment("tee")
@@ -4525,8 +4539,8 @@ def gui():
                     rows_ += q_.winfo_children()
                 short_ = [q_.cget("text") for q_ in rows_ if q_.winfo_class() in ("TRadiobutton", "TButton") and q_.winfo_ismapped() and q_.winfo_width() < q_.winfo_reqwidth()]
                 short_ += ["the version"] if w_.panel.vbox.winfo_width() < w_.panel.vbox.winfo_reqwidth() else []
-                res_.append(("... every piece's name on the board is clear of letters and other names %s, and the panel's choices are written in full %s" % (
-                    muddle_[:3], short_), all(full_) and not muddle_ and not short_ and not stale_))
+                res_.append(("... every piece's name on the board is in view and clear of letters and other names %s, every piece can be taken hold of %s, and the panel's "
+                             "choices are written in full %s" % (muddle_[:3], stuck_[:3], short_), all(full_) and not muddle_ and not stuck_ and not short_ and not stale_))
                 w_.tab("sketch")
                 proc_ = w_.body.worker.process
                 dw.destroy()

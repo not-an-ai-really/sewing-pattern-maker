@@ -591,6 +591,9 @@ Last verified: 2026-12-27, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-28** — **the design window on a small screen.** The names of the pieces no longer lie over each other or run off the edge of the board when there is little room: they move along
+  their piece, or go on two lines. And every piece can be picked up and moved: the blouse's facings, the dress's front facing and the shirt's band interfacing could not, on a small board their edges, or
+  those of the piece beside them, were always taken instead.
 - **2026-12-27** — **necklines, legs and skirts to choose from.** In the design window, or by *Compare*: a scoop or V-neck T-shirt, a V-neck sweatshirt; blouse and dress with a scoop, V,
   square or boat neckline; slim, wide or flared trousers and jeans, slim or wide pull-on pants; a straight, flared or gathered skirt; an A-line dress. Facings, neckband (a V-neck's is mitred at
   the point), linings, steps, notions and the 3D view go with them. The widths of the new legs follow the person's seat and thigh. **Nothing changes unless you choose one.** No one has sewn

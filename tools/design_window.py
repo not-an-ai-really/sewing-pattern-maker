@@ -175,22 +175,68 @@ class Board(Part):
 
     def _clear_names(self, names, taken):
         """The pieces' names off the letters and words (taken: their boxes) and off each other: a little up or down inside
-        the piece, or beside a narrow one. names: [(text item, the piece's box, written upright)]."""
-        cv = self.cv
-        for t, piece, upright in names:
+        the piece, or beside a narrow one; where that is not enough (many pieces on a small board) along the piece too, and on two
+        lines. A name always stays at its piece. names: [(text item, the piece's box, written upright)]."""
+        cv, two = self.cv, {}
+        for t, _, _ in names:
             cv.tag_raise(t)
-            box, k = cv.bbox(t), 0 if upright else 1           # k: the way across the words
-            tall, spots = box[k + 2] - box[k], [0.0]
-            for n in range(1, 7):
-                spots += [d for d in (-n * tall / 2, n * tall / 2) if box[k] + d > piece[k] and box[k + 2] + d < piece[k + 2]]
-            spots += [piece[k + 2] + 1 - box[k], piece[k] - 1 - box[k + 2]]
-            for d in spots:
-                b = list(box)
-                b[k], b[k + 2] = b[k] + d, b[k + 2] + d
-                if not any(b[0] < o[2] and o[0] < b[2] and b[1] < o[3] and o[1] < b[3] for o in taken):
-                    cv.move(t, *((d, 0) if upright else (0, d)))
-                    break
-            taken.append(cv.bbox(t))
+        spots = [self._name_spots(cv.bbox(t), piece, 0 if upright else 1) for t, piece, upright in names]
+        one = [len(B) for B, _ in spots]
+        stuck, put = self._arrange(spots, taken, 6)
+        if stuck:                                             # each of them may go on two lines then, where one does not do
+            for i, (t, piece, upright) in enumerate(names):
+                text = cv.itemcget(t, "text")
+                j = min((j for j, c in enumerate(text) if c == " " and text[j + 1:j + 2] != " "), key=lambda j: abs(2 * j - len(text)))
+                two[i] = text[:j].rstrip() + "\n" + text[j + 1:]
+                cv.itemconfigure(t, text=two[i], justify="center")
+                spots[i] = tuple(np.concatenate(q) for q in zip(spots[i], self._name_spots(cv.bbox(t), piece, 0 if upright else 1)))
+                cv.itemconfigure(t, text=text)
+            stuck, put = self._arrange(spots, taken, 12)
+        for i, (t, _, _) in enumerate(names):
+            B, late = spots[i][0], put[i] >= one[i]
+            if late:
+                cv.itemconfigure(t, text=two[i])
+            cv.move(t, *(B[put[i]] - B[one[i] if late else 0])[:2])
+
+    @staticmethod
+    def _arrange(spots, taken, tries):
+        """A place for every name: (those without a clear one, {name: which of its spots})."""
+        order, best = list(range(len(spots))), None
+        for _ in range(tries):                                # those that found no room choose first the next time
+            boxes, put, stuck = np.array(taken, float).reshape(-1, 4), {}, []
+            for i in order:
+                B, cost = spots[i]
+                over = np.clip(np.minimum(B[:, None, 2:], boxes[None, :, 2:]) - np.maximum(B[:, None, :2], boxes[None, :, :2]), 0, None).prod(2).sum(1) + cost
+                put[i] = int(np.argmin(over))                 # (the first one that is clear, or the one least covered)
+                if over[put[i]] > 0:
+                    stuck.append(i)
+                boxes = np.vstack([boxes, B[put[i]]])
+            if best is None or len(stuck) < len(best[0]):
+                best = stuck, put
+            if not stuck:
+                break
+            order = stuck + [i for i in order if i not in stuck]
+        return best
+
+    def _name_spots(self, box, piece, k):
+        """Where a piece's name can go, the best place first: (its boxes there, how much of each the board's edge cuts off)."""
+        a, tall, wide = 1 - k, box[k + 2] - box[k], box[3 - k] - box[1 - k]      # k: the way across the words, a: along them
+        across = [0.0]
+        for n in range(1, 1 + max(6, int(2 * (piece[k + 2] - piece[k]) / tall))):
+            across += [d for d in (-n * tall / 2, n * tall / 2) if box[k] + d > piece[k] and box[k + 2] + d < piece[k + 2]]
+        n = sum(abs(d) <= 3 * tall for d in across)
+        across = across[:n] + [piece[k + 2] + 1 - box[k], piece[k] - 1 - box[k + 2]] + across[n:]
+        ends = sorted((piece[a], piece[a + 2] - wide))        # it slides inside its piece; one longer than that, from end to end
+        moves = [(0.0, d) for d in across]
+        across += [d + s * n * tall / 2 for n in (1, 2) for d, s in ((piece[k + 2] + 1 - box[k], 1), (piece[k] - 1 - box[k + 2], -1))]     # (a line further off at most)
+        moves += sorted(((s - box[a], d) for s in np.linspace(*ends, 13) for d in across), key=lambda q: math.hypot(*q))
+        d = np.round(np.array(moves)[:, ::-1] if k == 0 else np.array(moves))
+        B = np.array(box, float) + np.hstack([d, d])
+        w, h = self.cv.winfo_width(), self.cv.winfo_height()
+        if not (piece[0] >= 0 and piece[1] >= 0 and piece[2] <= w and piece[3] <= h):
+            return B, np.zeros(len(B))                        # (a piece that is not all in view: its name may be cut off as well)
+        seen = np.clip(np.minimum(B[:, 2:], [w, h]) - np.maximum(B[:, :2], 0), 0, None).prod(1)
+        return B, (B[:, 2:] - B[:, :2]).prod(1) - seen
 
     def _handles(self):
         cv, C, M, SX, SY = self.cv, self.C, self.M, self.SX, self.SY
@@ -343,8 +389,8 @@ class Board(Part):
     def edge_at(self, x, y):
         """The whole edge or corner under a place of the board (designer.edge_under), or None."""
         M, wx, wy, best = self.M, self.WX(x), self.WY(y), None
-        px = self.S(1.0) if self.S(1.0) > 1 else 1.0
-        for pc in M.G.pieces:
+        px, on = self.S(1.0) if self.S(1.0) > 1 else 1.0, self.piece_at(wx, wy)
+        for pc in M.G.pieces if on is None else on[:1]:       # (on a piece: its own edges, not those of the one beside it)
             o, (x0, x1, y0, y1) = M.pos[pc.name], pc.bbox
             far = EDGE_PX * px / self.z
             if not (x0 - far <= wx - o[0] <= x1 + far and y0 - far <= wy - o[1] <= y1 + far):
