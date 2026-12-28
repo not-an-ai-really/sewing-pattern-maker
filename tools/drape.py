@@ -912,6 +912,12 @@ class Drape:
     def __init__(self, G, form, log=None):
         self.G, self.form, self.log = G, form, log or (lambda s: None)
         rec = RECIPES.get(G.key)
+        places = getattr(G, "freeform_places", None) or {}
+        if places:
+            rec = dict(rec or dict(fabric="woven", pieces={}))
+            rec["pieces"] = dict(rec["pieces"])
+            for name, place in places.items():
+                rec["pieces"].setdefault(name, place)
         if rec is None:
             raise DrapeError("%s cannot be draped yet" % G.title)
         self.rec = rec

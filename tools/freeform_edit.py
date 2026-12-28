@@ -1,0 +1,712 @@
+#!/usr/bin/env python3
+"""freeform_edit.py - vector edits to a free-form piece (IMPROVEMENTS.md, 59).
+
+These are the geometry operations behind the board's drawing tools and the saved
+pattern-making operations.  They work on `pattern_doc` pieces: a curve stays a curve when
+it can, and every segment keeps its edge name and seam allowance.  Nothing here touches a
+window or a garment; freeform.py stores the result as an undoable design change.
+"""
+import copy
+import math
+
+import numpy as np
+
+import pattern_doc
+
+
+TOL = 0.15
+
+
+def _d(d):
+    return pattern_doc.normalize_piece(d)
+
+
+def _meta(seg, default_edge=None, default_sa=10.0):
+    return {"edge": str(seg.get("edge") if seg.get("edge") is not None else (default_edge or "edge")),
+            "sa": float(seg.get("sa") if seg.get("sa") is not None else default_sa)}
+
+
+def _with_meta(seg, old):
+    out = dict(seg)
+    for k in ("edge", "sa"):
+        if k in old:
+            out[k] = old[k]
+    return out
+
+
+def _line(a, b, old=None, edge=None, sa=10.0):
+    out = {"kind": "line", "to": pattern_doc.xy(b)}
+    if old is not None:
+        out.update(_meta(old))
+    else:
+        out.update(edge=str(edge or "edge"), sa=float(sa))
+    return out
+
+
+def _end(seg, start):
+    if "to" in seg:
+        return np.asarray(seg["to"], float).reshape(2)
+    if seg.get("kind") == "arc" and "center" in seg:
+        r = seg.get("r", seg.get("radius", 1.0))
+        rx, ry = (float(r), float(r)) if isinstance(r, (int, float)) else (float(r[0]), float(r[1]))
+        a = math.radians(float(seg.get("end", 0)))
+        c = np.asarray(seg["center"], float).reshape(2)
+        return np.array([c[0] + rx * math.cos(a), c[1] + ry * math.sin(a)])
+    return np.asarray(start, float)
+
+
+def canonical_path(d):
+    """The piece's path with one segment per anchor and an explicit closing segment.
+
+    Every segment carries `edge` and `sa`. An existing curve keeps its line/cubic/arc
+    shape; a path without one is made from the piece's polyline.
+    """
+    d = _d(d)
+    P = np.asarray(d["seam"], float).reshape(-1, 2)
+    if not d.get("path"):
+        n = len(P)
+        return {"start": pattern_doc.xy(P[0]), "closed": True,
+                "segments": [_line(P[i], P[(i + 1) % n], edge=d["edges"][i], sa=d["sa"][i])
+                             for i in range(n)]}
+    path = copy.deepcopy(d["path"])
+    start = np.asarray(path.get("start", [0, 0]), float).reshape(2)
+    segs = list(path.get("segments") or [])
+    if not segs:
+        return {"start": pattern_doc.xy(start), "closed": True, "segments": []}
+    # an arc with a centre is easier to edit when its end point is explicit too
+    cur = start.copy()
+    for i, seg in enumerate(segs):
+        end = _end(seg, cur)
+        seg.setdefault("to", pattern_doc.xy(end))
+        seg.setdefault("edge", d["edges"][min(i, len(d["edges"]) - 1)] if d["edges"] else "edge %d" % (i + 1))
+        seg.setdefault("sa", float(d["sa"][min(i, len(d["sa"]) - 1)]) if d["sa"] else 10.0)
+        cur = end
+    if math.hypot(*(cur - start)) > 1e-7:
+        segs.append(_line(cur, start, edge=(segs[-1].get("edge") if segs else "edge"),
+                          sa=(segs[-1].get("sa", 10.0) if segs else 10.0)))
+    else:
+        segs[-1]["to"] = pattern_doc.xy(start)
+    path["start"] = pattern_doc.xy(start)
+    path["closed"] = True
+    path["segments"] = segs
+    return path
+
+
+def anchors(d):
+    """[anchor points] of a piece, one per path segment (the closing point is not repeated)."""
+    path = canonical_path(d)
+    segs = path["segments"]
+    if not segs:
+        return []
+    start = np.asarray(path["start"], float).reshape(2)
+    pts = [start]
+    cur = start
+    for seg in segs[:-1]:
+        cur = _end(seg, cur)
+        pts.append(cur)
+    return [pattern_doc.xy(p) for p in pts]
+
+
+def _path_doc(d, path):
+    out = _d(d)
+    out["path"] = path
+    return _d(out)
+
+
+def _path_start(path):
+    return np.asarray(path["start"], float).reshape(2)
+
+
+def _path_anchors(path):
+    segs = path["segments"]
+    start = _path_start(path)
+    if not segs:
+        return [start]
+    pts = [start]
+    cur = start
+    for seg in segs[:-1]:
+        cur = _end(seg, cur)
+        pts.append(cur)
+    return pts
+
+
+def _set_anchors(path, pts):
+    """Same segments, new anchor positions (the segment's own end moves with its anchor)."""
+    path = copy.deepcopy(path)
+    path["start"] = pattern_doc.xy(pts[0])
+    for i, seg in enumerate(path["segments"]):
+        seg["to"] = pattern_doc.xy(pts[(i + 1) % len(pts)])
+    return path
+
+
+def _split_cubic(seg, start, end, t):
+    p0 = np.asarray(start, float)
+    p3 = np.asarray(end, float)
+    p1 = np.asarray(seg.get("c1", p0 + (p3 - p0) / 3), float)
+    p2 = np.asarray(seg.get("c2", p0 + 2 * (p3 - p0) / 3), float)
+    p01, p12, p23 = (p0 + p1) / 2, (p1 + p2) / 2, (p2 + p3) / 2
+    p012, p123 = (p01 + p12) / 2, (p12 + p23) / 2
+    p = (p012 + p123) / 2
+    a = {"kind": "cubic", "c1": pattern_doc.xy(p01), "c2": pattern_doc.xy(p012), "to": pattern_doc.xy(p)}
+    b = {"kind": "cubic", "c1": pattern_doc.xy(p123), "c2": pattern_doc.xy(p23), "to": pattern_doc.xy(p3)}
+    return [_with_meta(a, seg), _with_meta(b, seg)]
+
+
+def _as_cubic(seg, start, end):
+    if seg.get("kind") == "cubic":
+        return dict(seg)
+    p0, p3 = np.asarray(start, float), np.asarray(end, float)
+    if seg.get("kind") == "quad":
+        q = np.asarray(seg.get("c", (p0 + p3) / 2), float)
+        c1, c2 = p0 + 2 * (q - p0) / 3, p3 + 2 * (q - p3) / 3
+    else:
+        c1, c2 = p0 + (p3 - p0) / 3, p0 + 2 * (p3 - p0) / 3
+    return _with_meta({"kind": "cubic", "c1": pattern_doc.xy(c1), "c2": pattern_doc.xy(c2),
+                       "to": pattern_doc.xy(p3)}, seg)
+
+
+def _split_segment(seg, start, end, t=0.5):
+    """[segments] of seg with a new anchor at parameter t (line/cubic stay curves)."""
+    t = min(0.999999, max(0.000001, float(t)))
+    kind = seg.get("kind", "line")
+    if kind == "line":
+        q = np.asarray(start, float) + (np.asarray(end, float) - start) * t
+        return [_line(start, q, seg), _line(q, end, seg)]
+    if kind in ("cubic", "quad"):
+        return _split_cubic(_as_cubic(seg, start, end), start, end, t)
+    # an arc (or an unknown segment): keep its shape as a fine polyline and split that
+    flat = pattern_doc.flatten_path({"start": start, "closed": False, "segments": [seg]}, 0.1)
+    P = np.asarray(flat, float)
+    if len(P) < 2:
+        P = np.array([start, end], float)
+    lens = np.r_[0.0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
+    want = t * lens[-1]
+    j = int(np.clip(np.searchsorted(lens, want) - 1, 0, len(P) - 2))
+    u = (want - lens[j]) / max(lens[j + 1] - lens[j], 1e-9)
+    q = P[j] + (P[j + 1] - P[j]) * u
+    pts = list(P[:j + 1]) + [q] + list(P[j + 1:])
+    return [_line(a, b, seg) for a, b in zip(pts, pts[1:])]
+
+
+def add_anchor(d, index, t=0.5):
+    """The piece with one more anchor in segment `index` (0 = first anchor -> next)."""
+    path = canonical_path(d)
+    segs = path["segments"]
+    if not segs:
+        raise ValueError("this piece has no outline")
+    i = int(index) % len(segs)
+    a = _path_anchors(path)
+    start, end = a[i], a[(i + 1) % len(a)]
+    segs[i:i + 1] = _split_segment(segs[i], start, end, t)
+    return _path_doc(d, path)
+
+
+def _merged(prev, nxt, start, via, end):
+    if prev.get("kind", "line") == "line" and nxt.get("kind", "line") == "line":
+        return _line(start, end, prev)
+    a = _as_cubic(prev, start, via)
+    b = _as_cubic(nxt, via, end)
+    out = {"kind": "cubic", "c1": a["c1"], "c2": b["c2"], "to": pattern_doc.xy(end)}
+    return _with_meta(out, prev)
+
+
+def delete_anchor(d, index):
+    """The piece without anchor `index`; its two neighbours are joined (curves stay curves)."""
+    path = canonical_path(d)
+    A = _path_anchors(path)
+    n = len(A)
+    if n <= 3:
+        raise ValueError("a piece needs at least three corners")
+    i = int(index) % n
+    keep = [k for k in range(n) if k != i]
+    segs = path["segments"]
+    new = []
+    for j, a in enumerate(keep):
+        b = keep[(j + 1) % len(keep)]
+        if (a + 1) % n == b:
+            new.append(copy.deepcopy(segs[a]))
+        else:                                     # the gap left by the removed anchor
+            new.append(_merged(segs[a], segs[i], A[a], A[i], A[b]))
+    path["start"] = pattern_doc.xy(A[keep[0]])
+    path["segments"] = new
+    return _path_doc(d, path)
+
+
+def move_anchor(d, index, xy):
+    """Move one anchor; the handles next to it move with it, so curves do not kink."""
+    path = canonical_path(d)
+    A = _path_anchors(path)
+    i = int(index) % len(A)
+    old, new = np.asarray(A[i], float), np.asarray(xy, float).reshape(2)
+    if not np.isfinite(new).all():
+        raise ValueError("that point is not on the board")
+    delta = new - old
+    A[i] = new
+    segs = path["segments"]
+    if segs[i - 1].get("kind") == "cubic":
+        segs[i - 1]["c2"] = pattern_doc.xy(np.asarray(segs[i - 1]["c2"], float) + delta)
+    if segs[i].get("kind") == "cubic":
+        segs[i]["c1"] = pattern_doc.xy(np.asarray(segs[i]["c1"], float) + delta)
+    path = _set_anchors(path, A)
+    return _path_doc(d, path)
+
+
+def smooth_anchor(d, index):
+    """A smooth anchor: the two handles lie on the tangent through its neighbours."""
+    path = canonical_path(d)
+    A = _path_anchors(path)
+    n = len(A)
+    i = int(index) % n
+    prev, nxt = A[(i - 1) % n], A[(i + 1) % n]
+    tangent = np.asarray(nxt, float) - np.asarray(prev, float)
+    length = math.hypot(*tangent)
+    if length < 1e-9:
+        raise ValueError("this point has no direction")
+    tangent = tangent / length
+    li = math.hypot(*(A[i] - prev)) / 3.0
+    lo = math.hypot(*(nxt - A[i])) / 3.0
+    segs = path["segments"]
+    a = _as_cubic(segs[i - 1], prev, A[i])
+    b = _as_cubic(segs[i], A[i], nxt)
+    a["c2"] = pattern_doc.xy(A[i] - tangent * li)
+    b["c1"] = pattern_doc.xy(A[i] + tangent * lo)
+    segs[i - 1], segs[i] = a, b
+    return _path_doc(d, path)
+
+
+def corner_anchor(d, index):
+    """A corner anchor: the two segments leave it straight, not on a shared tangent."""
+    path = canonical_path(d)
+    A = _path_anchors(path)
+    n = len(A)
+    i = int(index) % n
+    segs = path["segments"]
+    segs[i - 1] = _line(A[(i - 1) % n], A[i], segs[i - 1])
+    segs[i] = _line(A[i], A[(i + 1) % n], segs[i])
+    return _path_doc(d, path)
+
+
+def curve_segment(d, index, bend=20.0):
+    """Turn segment `index` into a Bézier with its handles `bend` mm to the left."""
+    path = canonical_path(d)
+    A = _path_anchors(path)
+    n = len(A)
+    i = int(index) % n
+    start, end = A[i], A[(i + 1) % n]
+    seg = path["segments"][i]
+    old = dict(seg)
+    seg = _as_cubic(seg, start, end)
+    v = np.asarray(end, float) - np.asarray(start, float)
+    length = math.hypot(*v)
+    if length < 1e-9:
+        raise ValueError("this segment has no length")
+    normal = np.array([-v[1], v[0]]) / length
+    c1 = np.asarray(seg["c1"], float) + normal * float(bend)
+    c2 = np.asarray(seg["c2"], float) + normal * float(bend)
+    seg["c1"], seg["c2"] = pattern_doc.xy(c1), pattern_doc.xy(c2)
+    seg.update(_meta(old))
+    path["segments"][i] = seg
+    return _path_doc(d, path)
+
+
+def set_handle(d, index, which, xy):
+    """Put one Bézier handle (which = 'c1' or 'c2') of segment `index` at xy."""
+    if which not in ("c1", "c2"):
+        raise ValueError("a handle is c1 or c2")
+    path = canonical_path(d)
+    A = _path_anchors(path)
+    n = len(A)
+    i = int(index) % n
+    seg = _as_cubic(path["segments"][i], A[i], A[(i + 1) % n])
+    seg[which] = pattern_doc.xy(xy)
+    path["segments"][i] = seg
+    return _path_doc(d, path)
+
+
+def smooth_outline(d):
+    """A closed smooth Bézier outline through the piece's anchors (for a drawn curve)."""
+    path = canonical_path(d)
+    A = _path_anchors(path)
+    n = len(A)
+    if n < 3:
+        raise ValueError("a piece needs at least three corners")
+    segs = path["segments"]
+    for i, seg in enumerate(segs):
+        p0, p3 = A[i], A[(i + 1) % n]
+        c1 = p0 + (A[(i + 1) % n] - A[(i - 1) % n]) / 6.0
+        c2 = p3 - (A[(i + 2) % n] - A[i]) / 6.0
+        # Keep the fabric fold straight even when smoothing its neighbouring seams.
+        for fold in d.get("fold", []):
+            span = [fold["a"], fold["b"]]
+            if all(pattern_doc.dist_to_closed(span, p) < 1e-5 for p in (p0, p3)):
+                c1, c2 = (2 * p0 + p3) / 3, (p0 + 2 * p3) / 3
+                break
+        segs[i] = _with_meta({"kind": "cubic", "c1": pattern_doc.xy(c1),
+                              "c2": pattern_doc.xy(c2), "to": pattern_doc.xy(p3)}, seg)
+    return _path_doc(d, path)
+
+
+def handles(d):
+    """[(segment index, anchor, c1, c2, edge)] for the Bézier handles of a piece."""
+    path = canonical_path(d)
+    A = _path_anchors(path)
+    out = []
+    for i, seg in enumerate(path["segments"]):
+        cubic = _as_cubic(seg, A[i], A[(i + 1) % len(A)])
+        out.append((i, pattern_doc.xy(A[i]), cubic["c1"], cubic["c2"],
+                    cubic.get("edge", "")))
+    return out
+
+
+# ------------------------------------------------------------------ whole-piece operations
+
+def transform_doc(d, fn):
+    """Apply a point map to a piece and everything drawn on it; curves stay curves where
+    the map can take their controls (an arc becomes a fine line/curve approximation)."""
+    d = _d(d)
+    point_map = fn
+    def fn(p):                                               # noqa: E731 - the name the body below uses
+        return np.asarray(point_map(np.asarray(p, float).reshape(2)), float).reshape(2)
+    out = copy.deepcopy(d)
+    if d.get("path"):
+        path = canonical_path(d)
+        A = _path_anchors(path)
+        segs = []
+        for i, seg in enumerate(path["segments"]):
+            start, end = A[i], A[(i + 1) % len(A)]
+            kind = seg.get("kind", "line")
+            if kind == "line":
+                new = _line(fn(start), fn(end), seg)
+            elif kind == "cubic":
+                new = _with_meta({"kind": "cubic", "c1": pattern_doc.xy(fn(seg["c1"])),
+                                  "c2": pattern_doc.xy(fn(seg["c2"])),
+                                  "to": pattern_doc.xy(fn(end))}, seg)
+            elif kind == "quad":
+                new = _with_meta({"kind": "quad", "c": pattern_doc.xy(fn(seg["c"])),
+                                  "to": pattern_doc.xy(fn(end))}, seg)
+            else:
+                flat = pattern_doc.flatten_path({"start": start, "closed": False,
+                                                 "segments": [seg]}, 0.15)
+                Q = [fn(p) for p in flat]
+                segs.extend(_line(a, b, seg) for a, b in zip(Q, Q[1:]))
+                continue
+            segs.append(new)
+        path["start"] = pattern_doc.xy(fn(A[0]))
+        path["segments"] = segs
+        out["path"] = path
+        out = _d(out)
+    else:
+        out["seam"] = [pattern_doc.xy(fn(p)) for p in d["seam"]]
+    out["notches"] = [dict(q, at=pattern_doc.xy(fn(q["at"]))) for q in d.get("notches", [])]
+    out["lines"] = [{"points": [pattern_doc.xy(fn(p)) for p in q["points"]], "style": q["style"]}
+                    for q in d.get("lines", [])]
+    out["texts"] = [dict(q, at=pattern_doc.xy(fn(q["at"]))) for q in d.get("texts", [])]
+    out["buttons"] = [dict(q, at=pattern_doc.xy(fn(q["at"]))) for q in d.get("buttons", [])]
+    out["holes"] = [{"a": pattern_doc.xy(fn(q["a"])), "b": pattern_doc.xy(fn(q["b"]))}
+                    for q in d.get("holes", [])]
+    out["fold"] = [{"a": pattern_doc.xy(fn(q["a"])), "b": pattern_doc.xy(fn(q["b"]))}
+                   for q in d.get("fold", [])]
+    out["grain"] = (None if not d.get("grain") else
+                    {"a": pattern_doc.xy(fn(d["grain"]["a"])), "b": pattern_doc.xy(fn(d["grain"]["b"]))})
+    if d.get("label_at"):
+        out["label_at"] = pattern_doc.xy(fn(d["label_at"]))
+    return _d(out)
+
+
+def mirror_doc(d, axis=0, about=None):
+    """Mirror a piece left/right (axis 0) or up/down (axis 1), curves included."""
+    P = np.asarray(_d(d)["seam"], float)
+    c = float(np.mean(P[:, axis])) if about is None else float(about)
+    def flip(p):
+        q = np.array(p, float)
+        q[axis] = 2 * c - q[axis]
+        return q
+    out = transform_doc(d, flip)
+    out["name"] = str(_d(d)["name"]) + " MIRROR"
+    return out
+
+
+def duplicate_doc(d, name=None, dx=20.0, dy=20.0):
+    out = copy.deepcopy(_d(d))
+    out["name"] = str(name or (_d(d)["name"] + " COPY"))
+    out["id"] = str(_d(d)["id"]) + "C"
+    return transform_doc(out, lambda p: np.asarray(p, float) + [dx, dy])
+
+
+def spread_doc(d, axis=0, at=0.0, amount=20.0, width=40.0, side=1):
+    """Slash-and-spread: one side of `at` moves by `amount`, eased over `width` mm.
+
+    The cut line is at coordinate `at` on axis 0 (x) or 1 (y); side 1 is the positive
+    side, -1 the negative. It is a vector deformation: no outline or mark is rasterised.
+    """
+    axis = 0 if str(axis).lower() in ("0", "x", "vertical") else 1
+    width = max(1.0, abs(float(width)))
+    amount = float(amount)
+    def move(p):
+        q = np.array(p, float)
+        t = np.clip((q[axis] - float(at)) / width, 0.0, 1.0) if side > 0 else np.clip((float(at) - q[axis]) / width, 0.0, 1.0)
+        t = t * t * (3 - 2 * t)
+        q[axis] += (1 if side > 0 else -1) * amount * t
+        return q
+    return transform_doc(d, move)
+
+
+def lengthen_doc(d, at=0.0, amount=20.0, axis=1, width=30.0, side=1):
+    """Lengthen (positive) or shorten (negative) past a line across the piece."""
+    return spread_doc(d, axis=axis, at=at, amount=amount, width=width, side=side)
+
+
+def _edge_run(P, edges, name):
+    """(points, first index, segment indices) of the longest run of an edge, in outline order."""
+    n = len(P)
+    idx = [i for i, e in enumerate(edges) if e == name]
+    if not idx:
+        return None
+    start = next((i for i in range(n) if edges[i] != name), 0)
+    runs, cur = [], []
+    for k in range(n):
+        i = (start + 1 + k) % n
+        if edges[i] == name:
+            if not cur:
+                cur = [i]
+            cur.append(i)
+        elif cur:
+            runs.append(cur)
+            cur = []
+    if cur:
+        runs.append(cur)
+    run = max(runs, key=len)
+    pts = [P[run[0]]] + [P[(i + 1) % n] for i in run]
+    return np.asarray(pts, float), run[0], run
+
+
+def flare_doc(d, edge, amount=40.0, mode="flare"):
+    """Add flare at the hem or gathers at an edge (mode='flare' or 'gather')."""
+    d = _d(d)
+    P = np.asarray(d["seam"], float)
+    got = _edge_run(P, d["edges"], str(edge))
+    if got is None:
+        raise ValueError("this piece has no %s edge" % edge)
+    R, _start, _idx = got
+    mid = R.mean(axis=0)
+    centre = P.mean(axis=0)
+    inward = centre - mid
+    if math.hypot(*inward) < 1e-6:
+        inward = np.array([0.0, 1.0])
+    depth = max(1.0, float(np.max((P - mid) @ inward / math.hypot(*inward))))
+    if mode == "gather":
+        along = R[-1] - R[0]
+        L = math.hypot(*along)
+        if L < 1e-6:
+            raise ValueError("this edge has no length")
+        u = along / L
+        def move(p):
+            q = np.asarray(p, float)
+            t = np.clip((q - mid) @ inward / math.hypot(*inward) / depth, 0.0, 1.0)
+            fall = (1.0 - t) ** 2
+            return q + u * ((q - mid) @ u) * (float(amount) / L) * fall
+    else:
+        u = np.array([-inward[1], inward[0]]) / math.hypot(*inward)
+        side = (P - centre) @ u
+        scale = max(1.0, float(np.max(np.abs(side))))
+        def move(p):
+            q = np.asarray(p, float)
+            t = np.clip((q - mid) @ inward / math.hypot(*inward) / depth, 0.0, 1.0)
+            s = (q - centre) @ u / scale
+            return q + u * (float(amount) / 2.0) * t * (1.0 if s >= 0 else -1.0)
+    return transform_doc(d, move)
+
+
+def _clean_polygon(P, eps=1e-7):
+    out = []
+    for p in P:
+        q = np.asarray(p, float).reshape(2)
+        if not out or math.hypot(*(q - out[-1])) > eps:
+            out.append(q)
+    if len(out) > 1 and math.hypot(*(out[-1] - out[0])) <= eps:
+        out.pop()
+    return out
+
+
+def _clip(P, normal, c, keep_negative=True):
+    """Sutherland-Hodgman against n·p <= c (or >= c)."""
+    n = np.asarray(normal, float)
+    P = [np.asarray(p, float) for p in P]
+    out = []
+    for a, b in zip(P, P[1:] + P[:1]):
+        da, db = float(a @ n - c), float(b @ n - c)
+        ina = da <= 1e-7 if keep_negative else da >= -1e-7
+        inb = db <= 1e-7 if keep_negative else db >= -1e-7
+        if ina:
+            out.append(a)
+        if ina != inb:
+            t = da / (da - db) if abs(da - db) > 1e-12 else 0.0
+            out.append(a + (b - a) * t)
+    return _clean_polygon(out)
+
+
+def _seg_meta_near(d, a, b):
+    """(edge, sa) of the original segment the new segment a->b lies on, else a cut edge."""
+    P = np.asarray(d["seam"], float)
+    A, B = P, np.roll(P, -1, axis=0)
+    mid = (np.asarray(a, float) + np.asarray(b, float)) / 2
+    ab = B - A
+    L2 = np.maximum((ab * ab).sum(1), 1e-12)
+    t = np.clip(((mid - A) * ab).sum(1) / L2, 0.0, 1.0)
+    Q = A + ab * t[:, None]
+    dist = np.hypot(*(Q - mid).T)
+    k = int(np.argmin(dist))
+    if dist[k] <= 0.25:
+        return d["edges"][k], d["sa"][k]
+    near = int(np.argmin(np.hypot(*(P - mid).T)))
+    return "split", float(d["sa"][near] if d["sa"] else 10.0)
+
+
+def _from_polygon(d, P, suffix=""):
+    d = _d(d)
+    P = _clean_polygon(P)
+    if len(P) < 3 or abs(pattern_doc.signed_area(P)) < 1.0:
+        raise ValueError("the cut leaves too little of the piece")
+    sa, edges = [], []
+    for a, b in zip(P, P[1:] + P[:1]):
+        e, s = _seg_meta_near(d, a, b)
+        sa.append(s)
+        edges.append(e)
+    out = {k: copy.deepcopy(v) for k, v in d.items()
+           if k not in ("path", "seam", "sa", "edges", "cut", "notches", "lines", "texts",
+                        "buttons", "holes", "fold", "grain", "label_at")}
+    out.update(name=str(d["name"]) + suffix, seam=pattern_doc.points(P), sa=sa, edges=edges,
+               notches=[], lines=[], texts=[], buttons=[], holes=[], fold=[],
+               grain=copy.deepcopy(d.get("grain")), label_at=copy.deepcopy(d.get("label_at")))
+    out["id"] = str(d["id"]) + ("A" if suffix.strip().endswith("A") else "B")
+    return _d(out)
+
+
+def split_doc(d, normal=(1.0, 0.0), at=0.0, names=None):
+    """Split a piece by the line n·p = at into two pieces."""
+    d = _d(d)
+    P = np.asarray(d["seam"], float)
+    n = np.asarray(normal, float)
+    if math.hypot(*n) < 1e-9:
+        raise ValueError("the cut line has no direction")
+    n = n / math.hypot(*n)
+    left = _clip(P, n, float(at), True)
+    right = _clip(P, n, float(at), False)
+    if len(left) < 3 or len(right) < 3:
+        raise ValueError("the cut line does not cross the piece")
+    a = _from_polygon(d, left, " A")
+    b = _from_polygon(d, right, " B")
+    for part, negative in ((a, True), (b, False)):
+        for fold in d["fold"]:
+            span = _clip([fold["a"], fold["b"]], n, float(at), negative)
+            if len(span) == 2:
+                part["fold"].append(dict(a=pattern_doc.xy(span[0]), b=pattern_doc.xy(span[1])))
+        # A panel away from the fold needs both mirrored halves cut separately.
+        if not part["fold"]:
+            for cut in part["cuts"]:
+                if cut["how"] == "fold":
+                    cut.update(how="pair", count=2 * cut["count"])
+        problems = pattern_doc.validate_piece(part)
+        if problems:
+            raise ValueError("choose a cut that makes two simple panels: " + problems[0])
+    if names:
+        a["name"], b["name"] = str(names[0]), str(names[1])
+    return a, b
+
+
+def join_docs(da, db, edge_a, edge_b):
+    """Join two pieces along the named edges; returns one piece.
+
+    The second piece is placed with its edge exactly on the first's (reversed), and the
+    shared outline is removed. The first piece supplies the default cut instructions.
+    """
+    da, db = _d(da), _d(db)
+    Pa, Pb = np.asarray(da["seam"], float), np.asarray(db["seam"], float)
+    ra, rb = _edge_run(Pa, da["edges"], edge_a), _edge_run(Pb, db["edges"], edge_b)
+    if ra is None or rb is None:
+        raise ValueError("both pieces need the chosen edges")
+    Ra, start_a, idx_a = ra
+    Rb, start_b, idx_b = rb
+    La = float(np.hypot(*np.diff(Ra, axis=0).T).sum())
+    Lb = float(np.hypot(*np.diff(Rb, axis=0).T).sum())
+    if La < 1e-6 or Lb < 1e-6 or abs(La - Lb) > max(3.0, 0.03 * max(La, Lb)):
+        raise ValueError("the two edges are not the same length")
+    ea = Ra[-1] - Ra[0]
+    eb = Rb[-1] - Rb[0]
+    ua, ub = ea / math.hypot(*ea), eb / math.hypot(*eb)
+    na, nb = np.array([-ua[1], ua[0]]), np.array([-ub[1], ub[0]])
+    # b0 -> a1, b1 -> a0: the shared edges lie on each other in opposite directions
+    scale = La / Lb
+    def place(p):
+        q = np.asarray(p, float) - Rb[0]
+        return Ra[-1] - ua * ((q @ ub) * scale) - na * (q @ nb)
+    db2 = transform_doc(db, place)
+    Pb2 = np.asarray(db2["seam"], float)
+    rb2 = _edge_run(Pb2, db2["edges"], edge_b)
+    if rb2 is None:
+        raise ValueError("the second edge moved unexpectedly")
+
+    def ordered(P, start, run):
+        n = len(P)
+        idx = list(range(start, start + len(run)))
+        idx = [i % n for i in idx]
+        rest = [i for i in range(start + len(run), start + n) if i % n not in idx]
+        order = idx + [i % n for i in rest]
+        return order
+    oa = ordered(Pa, start_a, idx_a)
+    ob = ordered(Pb2, rb2[1], rb2[2])
+    # segment metadata in polygon order
+    def segs_for(d, order):
+        P = np.asarray(d["seam"], float)
+        out = []
+        for a, b in zip(order, order[1:] + order[:1]):
+            out.append((P[a], P[b], d["edges"][a], d["sa"][a]))
+        return out
+    sa = segs_for(da, oa)
+    sb = segs_for(db2, ob)
+    # drop the shared runs; reverse the outer paths and join them
+    outer_a = list(reversed(sa[len(idx_a):]))
+    outer_b = list(reversed(sb[len(idx_b):]))
+    boundary = []
+    for a, b, e, s in outer_a + outer_b:
+        boundary.append((np.asarray(b, float), np.asarray(a, float), e, s))
+    P = _clean_polygon([q[1] for q in boundary])
+    if len(P) < 3:
+        raise ValueError("these pieces do not make one outline")
+    # `_clean_polygon` can drop a point; rebuild the metadata from the nearest source segment
+    sa_out, edges = [], []
+    for a, b in zip(P, P[1:] + P[:1]):
+        mid = (a + b) / 2
+        best = None
+        for x, y, e, s in boundary:
+            m = (x + y) / 2
+            dist = min(float(np.hypot(*(mid - m))), float(np.hypot(*(mid - x))), float(np.hypot(*(mid - y))))
+            if best is None or dist < best[0]:
+                best = (dist, e, s)
+        sa_out.append(float(best[2] if best[2] is not None else 10.0))
+        edges.append(best[1] or "join")
+    out = {k: copy.deepcopy(v) for k, v in da.items()
+           if k not in ("path", "seam", "sa", "edges", "cut", "notches", "lines", "texts",
+                        "buttons", "holes", "fold", "grain", "label_at", "cuts")}
+    out.update(name=str(da["name"]) + " + " + str(db["name"]), seam=pattern_doc.points(P),
+               sa=sa_out, edges=edges, cuts=copy.deepcopy(da["cuts"]),
+               notches=[], lines=[], texts=[], buttons=[], holes=[], fold=[],
+               grain=copy.deepcopy(da.get("grain")), label_at=copy.deepcopy(da.get("label_at")))
+    out["id"] = str(da["id"]) + "J"
+    folds = da["fold"] + db2["fold"]
+    if folds:
+        points = np.array([f[end] for f in folds for end in ("a", "b")])
+        distances = np.linalg.norm(points[:, None] - points, axis=2)
+        i, j = np.unravel_index(distances.argmax(), distances.shape)
+        a, b = points[i], points[j]
+        if (abs(sum(np.linalg.norm(x - y) for x, y in points.reshape(-1, 2, 2))
+                - distances[i, j]) > 1e-5 or
+                any(pattern_doc.dist_to_closed(P, p) > 0.25 for p in (a, b, (a + b) / 2))):
+            raise ValueError("the join does not leave a single fold on the outside edge")
+        out["fold"] = [dict(a=pattern_doc.xy(a), b=pattern_doc.xy(b))]
+        if not da["fold"]:
+            out["cuts"] = copy.deepcopy(db2["cuts"])
+    problems = pattern_doc.validate_piece(out)
+    if problems:
+        raise ValueError(problems[0])
+    return _d(out)

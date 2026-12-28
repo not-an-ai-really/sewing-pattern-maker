@@ -25,6 +25,9 @@ step "measurement checks: models/womens_sample.json" "$PY" tools/fit.py models/w
 step "words, notches and grain arrows on the projected pieces" "$PY" tools/labels.py --selftest
 step "paper selftest" "$PY" tools/paper.py --selftest
 step "export selftest: SVG + DXF read back" "$PY" tools/export.py --selftest
+step "common piece document: pieces and garment documents, curves, validation" "$PY" tools/pattern_doc.py --selftest
+step "free-form pieces and operations: custom pieces, a moved dart, a blank board" "$PY" tools/freeform.py --selftest
+step "free-form vector edits, split and join, and sewing steps" "$PY" tools/freeform_selftest.py
 step "AAMA / ASTM pattern DXF read back" "$PY" tools/aama.py --selftest
 step "provenance: licences of everything bundled, the 3D sources log" "$PY" tools/provenance.py --selftest
 step "3D: every piece of fabric as cut, and the seam graph" "$PY" tools/assemble3d.py --selftest

@@ -1617,3 +1617,75 @@ plain and lined, both samples, at 1024 x 768, 1366 x 768 and 1920 x 1080: none o
   board. `ui_selftest.py` opens one window for two cores (`--at-once`), says how long each part took, and when one fails how far it came.
 
 **Left:** the pieces are laid out in wide rows whatever the shape of the board, so a tall narrow one is two thirds empty and everything on it is small.
+
+## 59. Free-form editing: draw and alter, not only choose options
+
+**Priority:** P0, after a small common geometry layer (60). **Missing.** The designer can pull
+edges, corners, marks and sewn-on parts, and can switch the options a builder offers, but it
+cannot make a new piece, move a dart, slash and spread, or split a piece. That is the biggest
+remaining difference from Seamly2D/Valentina and from the newer browser CAD tools. An imported
+piece must also be editable, or import/export is only a viewer.
+
+**Started 2026-12-28.** `docs/freeform.md` describes the data and the window. `tools/pattern_doc.py` is the common piece/garment document: cut and
+stitch lines, per-edge allowances, line/arc/quadratic/cubic paths (flattened only for the renderer),
+notches, grain, folds, internal lines, text, fabric/quantity, stable ids, and the steps/seam
+graph; `python tools/pattern_doc.py --selftest` round-trips a drafted piece and a whole garment
+and refuses a crossing outline. `tools/freeform.py` stores custom pieces and operations in the
+design version (`freeform`, beside `edits`): `add_pieces` puts them in the draft, `apply_ops`
+moves a dart, and `add_steps` writes their seams/darts/hems with the usual machine wording.
+Custom pieces are ordinary `Piece` objects, so the board's edge/corner pulls, labels, layouts,
+PDF/SVG/DXF, the seam graph and `garment3d.json` see them; `drape` gets a runtime recipe from
+their `place` (`front`, `back`, `waistband`, ...). The design window has Draw piece, Move dart,
+Add seam, Delete piece, Piece options (fabric, cut count, grain, fold, place) and Blank board; a
+blank `custom` garment is supported by `wardrobe.build_garment`. Tests:
+`python tools/freeform.py --selftest` covers a dart moved to the shoulder and undone, custom
+pieces saved/reopened, a piece cut on the fold, a four-seam gathered skirt on the blank board,
+its cutting layout and tiled PDF, and the seam graph sound. **Also now in the working tree:**
+`tools/freeform_edit.py` and the rest of `freeform.py` add vector anchor/curve editing, smooth
+and corner points, mirror/duplicate, per-edge allowances, notches and marks, slash-and-spread,
+lengthen/shorten, flare/gather, split/join, and steps that can be edited and reordered.
+`python tools/freeform_selftest.py` checks vector edits, both sample bodies, fold-aware
+splits and joins, and seams after step edits. It uses converted pattern documents.
+Still open are hinged spread, arbitrary cut angles in the window, preserving internal marks
+through split/join, notch and layer handling in 3D, and real imports with item 60.
+
+**Where.** `drafting.Piece` (`seam`, per-edge allowances, notches, grain, folds, marks), `design.py`
+(the saved edits, `apply_edits`, `seam_pairs`, `linked_edits`), `edges.py`, `designer.Model`,
+`design_window.Board`, `assemble3d.seam_graph` (what is sewn to what), `wardrobe.write_booklet`
+(steps and cut table). `export.py` already has a piece-to-SVG/DXF mapping to reuse.
+
+**Direction.**
+- [x] **A common piece document.** Add `tools/pattern_doc.py`: an import/export-neutral description
+  of a piece (cut outline, stitch line, per-edge allowances, Bézier/arc segments, notches, grain,
+  fold, internal lines, text, fabric, quantity, stable id) and of a garment (pieces + an explicit
+  seam/assembly graph). Convert `Piece` to/from it. Keep curves as curves, with a flatten
+  tolerance for our polyline renderer and for machines.
+- [x] **A custom-piece path.** Let a design hold pieces that no builder made. Store them as data
+  in the person's design/version, with their own ids, so undo, stamps, versions, print and 3D all
+  see them. A custom piece must carry fabric, cut count, grain, fold, notches and a name.
+- [ ] **Drawing tools on the board.** New piece from polygon/curve; add/delete/move point; corner
+  and smooth point; line/Bézier handle; close outline; mirror/duplicate; set grain and fold; set
+  per-edge seam allowance; add notch, button/buttonhole, text and a straight or curved internal
+  line. Snap to grid, existing points, edges, folds and the 10 mm/1 in rulers; type exact mm.
+- [ ] **Pattern-making operations.** Move/rotate a dart (close it where it is, open it at the
+  chosen seam); slash-and-spread with the hinge point and amount shown; lengthen/shorten along
+  any drawn line; add flare/gathers along an edge; split a piece along a line and join two pieces
+  along a seam. Each becomes a saved, undoable operation, not a destructive bitmap.
+- [ ] **Seam/assembly editor.** For custom and imported pieces, choose two edges or stretches,
+  set direction, match points/notches, layer/facing/lining role, and the order of sewing. Suggest
+  likely partners by length and shape, but require a click. This is what lets the 3D seam graph,
+  the booklet steps, the checks and the cut list understand a new piece.
+- [ ] **Steps and checks.** Generate a default step for each seam/hem/dart with the existing
+  machine-specific wording; let the user edit or reorder it and keep those edits with the design.
+  Refuse an open outline, a self-intersection, a seam with no partner and a piece with no fabric,
+  with the same plain reasons the designer gives now.
+- [ ] **Interchange first, then polish.** Start with one operation (move a dart), then one custom
+  piece, then slash-and-spread. Keep the existing option-based builders unchanged for standard
+  garments; a user can always convert a standard piece to a custom one, with a note that it will
+  no longer follow builder updates.
+
+**Done when.** Starting from a blank board, a user can draw a simple gathered skirt with a
+waistband, set its grain/fold/allowances, pair its seams, add steps, save/reopen it, and get a
+booklet, PDF, projector pieces and a draped 3D view, all with the normal checks. On a copy of a
+blouse, a bust dart can be moved to the shoulder and back, with undo and no stale-output warning
+on any view. Every operation has a headless test on at least two bodies and one imported piece.

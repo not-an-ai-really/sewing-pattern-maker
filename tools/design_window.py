@@ -71,6 +71,13 @@ class Board(Part):
         self.reins = None                                   # (its piece, line, where the mouse took hold): the edge that is pulled
         self.spot = None                                    # (piece, place) pointed at on the body
         self.grip = None                                    # what is pulled of the selected pocket: a corner, its knob (designer.grips)
+        self.poly = None                                    # free-form: the polygon being drawn, world mm
+        self.poly_cursor = None
+        self.poly_curve = False
+        self.edit_points = None                         # free-form: piece whose anchors are being edited
+        self.point_sel = None
+        self.point_drag = None
+        self.handle_drag = None
         self.cv = cv = self.tk.Canvas(parent, bg=self.C["board"], highlightthickness=0, cursor="crosshair", takefocus=1)
         cv.bind("<Motion>", self.on_move)
         cv.bind("<Leave>", lambda e: (w.body.point(None), w.light(None)))
@@ -85,6 +92,11 @@ class Board(Part):
             cv.bind(ev, self.on_wheel)
         cv.bind("<Configure>", lambda e: self.redraw())
         cv.bind("<f>", lambda e: self.fit())
+        cv.bind("<Return>", lambda e: self.finish_polygon())
+        cv.bind("<Escape>", lambda e: self.cancel_polygon() if self.poly is not None else self.stop_point_edit())
+        cv.bind("<Delete>", lambda e: self.delete_point())
+        cv.bind("<a>", lambda e: self.add_point_at_cursor())
+        cv.bind("<A>", lambda e: self.add_point_at_cursor())
         w.edit_keys(cv)
 
     SX = lambda self, x: x * self.z + self.px
@@ -107,6 +119,175 @@ class Board(Part):
         x0, y0, x1, y1 = self.M.extent()
         if self.SX(x0) < 0 or self.SY(y0) < 0 or self.SX(x1) > self.cv.winfo_width() or self.SY(y1) > self.cv.winfo_height():
             self.fit()
+
+    def start_polygon(self, curve=False):
+        """Draw a new piece: click its corners, Enter closes it, Escape leaves it.
+
+        curve: the corners become a smooth closed Bézier outline; its handles can then be
+        pulled with Edit points."""
+        self.poly, self.poly_cursor, self.poly_curve = [], None, bool(curve)
+        self.drag = self.pan = self.hold = None
+        self.cv.focus_set()
+        self.w.status("Draw a %spiece: click each corner, Enter when it is closed, Escape to stop. "
+                      "Alt leaves the 10 mm grid." % ("curved " if curve else ""))
+        self.redraw()
+
+    def cancel_polygon(self):
+        if self.poly is None:
+            return
+        self.poly = self.poly_cursor = None
+        self.poly_curve = False
+        self.w.status("Drawing stopped.")
+        self.redraw()
+
+    def finish_polygon(self):
+        if self.poly is None:
+            return
+        pts, self.poly, self.poly_cursor = self.poly, None, None
+        curve, self.poly_curve = self.poly_curve, False
+        if len(pts) < 3:
+            self.w.status("A piece needs at least three corners.", warn=True)
+            self.redraw()
+            return
+        name = self.M.add_freeform_polygon(pts, curve=curve)
+        if name is None:
+            why = getattr(self.M, "_last_error", None)
+            self.w.status("That outline could not be made into a piece%s." % (": " + why if why else ""), warn=True)
+            self.redraw()
+            return
+        self.w.all_new()
+        self.w.status("%s: a custom piece. Pull its edges, and give it seams with Add a seam." % name)
+
+    # ---- point and Bézier-handle editing on the board
+    def start_point_edit(self, name):
+        self.edit_points = name
+        self.point_sel = None
+        self.point_drag = self.handle_drag = None
+        self.poly = None
+        self.cv.focus_set()
+        self.w.status("Edit points: drag a corner or a round Bézier handle; A adds a point, "
+                      "Delete removes the selected corner, Esc leaves.")
+        self.redraw()
+
+    def stop_point_edit(self):
+        if self.edit_points is None:
+            return
+        self.edit_points = self.point_sel = self.point_drag = self.handle_drag = None
+        self.w.status("Point editing finished.")
+        self.redraw()
+
+    def _edit_doc(self):
+        if self.edit_points is None:
+            return None
+        return self.M.freeform_piece(self.edit_points)
+
+    def _edit_runtime_name(self):
+        return getattr(self.M.G, "freeform_names", {}).get(self.edit_points, self.edit_points)
+
+    def _anchor_world(self, name, index):
+        doc = self._edit_doc()
+        if doc is None:
+            return None
+        import freeform_edit
+        A = freeform_edit.anchors(doc)
+        if not (0 <= int(index) < len(A)):
+            return None
+        off = self.M.pos.get(name, (0.0, 0.0))
+        return np.asarray(A[int(index)], float) + off
+
+    def _anchor_at(self, x, y):
+        """(anchor index, distance px) of the nearest anchor of the edited piece."""
+        doc = self._edit_doc()
+        if doc is None:
+            return None
+        import freeform_edit
+        A = freeform_edit.anchors(doc)
+        off = self.M.pos.get(self._edit_runtime_name(), (0.0, 0.0))
+        best = None
+        for i, p in enumerate(A):
+            q = np.asarray(p, float) + off
+            d = math.hypot(self.SX(q[0]) - x, self.SY(q[1]) - y)
+            if best is None or d < best[0]:
+                best = (d, i)
+        return None if best is None or best[0] > max(12, self.S(12)) else best
+
+    def _handle_at(self, x, y):
+        """(segment, 'c1'/'c2', distance px) of a Bézier handle under the mouse."""
+        doc = self._edit_doc()
+        if doc is None:
+            return None
+        import freeform_edit
+        off = self.M.pos.get(self._edit_runtime_name(), (0.0, 0.0))
+        best = None
+        for i, _a, c1, c2, _e in freeform_edit.handles(doc):
+            for which, p in (("c1", c1), ("c2", c2)):
+                q = np.asarray(p, float) + off
+                d = math.hypot(self.SX(q[0]) - x, self.SY(q[1]) - y)
+                if best is None or d < best[0]:
+                    best = (d, i, which)
+        return None if best is None or best[0] > max(10, self.S(10)) else best
+
+    def add_point_at_cursor(self):
+        """A: put an anchor in the segment nearest the mouse (or the selected anchor's next segment)."""
+        if self.edit_points is None:
+            return
+        doc = self._edit_doc()
+        if doc is None:
+            return
+        import freeform_edit
+        A = freeform_edit.anchors(doc)
+        off = self.M.pos.get(self._edit_runtime_name(), (0.0, 0.0))
+        wx, wy = self.WX(self.cv.winfo_pointerx() - self.cv.winfo_rootx()), self.WY(self.cv.winfo_pointery() - self.cv.winfo_rooty())
+        p = np.array([wx, wy]) - off
+        best = None
+        for i in range(len(A)):
+            a, b = np.asarray(A[i], float), np.asarray(A[(i + 1) % len(A)], float)
+            ab = b - a
+            t = float(np.clip((p - a) @ ab / max(ab @ ab, 1e-9), 0.05, 0.95))
+            q = a + ab * t
+            d = math.hypot(*(self.flat([q], off) - np.array(self.flat([p + off], (0, 0)))))
+            if best is None or d < best[0]:
+                best = (d, i, t)
+        if best is None:
+            return
+        try:
+            self.M.freeform_point(self.edit_points, "add_anchor", best[1], t=best[2])
+        except ValueError as ex:
+            self.w.status("Not added: %s" % ex, warn=True)
+            return
+        self.point_sel = best[1] + 1
+        self.w.update()
+        self.w.status("Point added. Drag it, or A for another.")
+
+    def delete_point(self):
+        if self.edit_points is None or self.point_sel is None:
+            return
+        try:
+            self.M.freeform_point(self.edit_points, "delete_anchor", self.point_sel)
+        except ValueError as ex:
+            self.w.status("Not deleted: %s" % ex, warn=True)
+            return
+        self.point_sel = None
+        self.w.update()
+        self.w.status("Point deleted. Undo puts it back.")
+
+    def _snap_world(self, wx, wy, alt=False):
+        """The clicked point, snapped to nearby anchors/edges or to the 10 mm grid."""
+        if alt:
+            return np.array([wx, wy]), ""
+        best = None
+        for pc in self.M.G.pieces:
+            off = self.M.pos.get(pc.name, (0, 0))
+            for p in pc.seam:
+                q = np.asarray(p, float) + off
+                d = math.hypot(self.SX(q[0]) - self.SX(wx), self.SY(q[1]) - self.SY(wy))
+                if d <= max(9, self.S(9)) and (best is None or d < best[0]):
+                    best = (d, q, "point")
+        if best is not None:
+            return best[1], "snapped to a point"
+        step = 10.0
+        q = np.array([round(wx / step) * step, round(wy / step) * step])
+        return q, "10 mm grid"
 
     def flat(self, pts, off):
         out = []
@@ -287,6 +468,41 @@ class Board(Part):
         self.show_light()
         self.show_spot()
         self.show_ghost()
+        self.show_point_edit()
+        if self.poly is not None:
+            pts = list(self.poly) + ([self.poly_cursor] if self.poly_cursor is not None else [])
+            if len(pts) >= 2:
+                cv.create_line(self.flat(pts, (0.0, 0.0)), fill=C["accent"], width=2)
+            if len(self.poly) >= 3:
+                cv.create_line(self.flat([self.poly[-1], self.poly[0]], (0.0, 0.0)),
+                               fill=C["accent"], width=2, dash=(4, 3))
+            for p in self.poly:
+                x_, y_ = SX(p[0]), SY(p[1])
+                cv.create_oval(x_ - 3, y_ - 3, x_ + 3, y_ + 3, fill=C["accent"], outline="")
+
+    def show_point_edit(self):
+        """The anchors and Bézier handles of the custom piece being edited."""
+        if self.edit_points is None:
+            return
+        doc = self._edit_doc()
+        if doc is None:
+            return
+        import freeform_edit
+        cv, C, off = self.cv, self.C, self.M.pos.get(self._edit_runtime_name(), (0.0, 0.0))
+        A = freeform_edit.anchors(doc)
+        for i, _a, c1, c2, _e in freeform_edit.handles(doc):
+            a = np.asarray(A[i], float) + off
+            for p in (c1, c2):
+                q = np.asarray(p, float) + off
+                cv.create_line(self.flat([a - off, q - off], off), fill=C["sub"], dash=(2, 3))
+                cv.create_oval(self.SX(q[0]) - 3, self.SY(q[1]) - 3, self.SX(q[0]) + 3,
+                               self.SY(q[1]) + 3, fill=C["board"], outline=C["accent"])
+        for i, p in enumerate(A):
+            q = np.asarray(p, float) + off
+            r = 5 if i == self.point_sel else 4
+            cv.create_rectangle(self.SX(q[0]) - r, self.SY(q[1]) - r, self.SX(q[0]) + r,
+                                self.SY(q[1]) + r, fill=C["accent"] if i == self.point_sel else C["piece"],
+                                outline=C["accent"], width=2)
 
     def show_grips(self, k, off):
         """What the size of the selected pocket or button is pulled by, the knob that turns it, and the bag behind an opening."""
@@ -405,6 +621,24 @@ class Board(Part):
 
     def on_move(self, e):
         M, wx, wy = self.M, self.WX(e.x), self.WY(e.y)
+        if self.poly is not None:
+            q, how = self._snap_world(wx, wy, bool(e.state & ALT))
+            self.poly_cursor = q
+            self.w.status("Click the next corner (%d so far); Enter closes the piece, Escape stops. %s" %
+                          (len(self.poly), how))
+            self.redraw()
+            return
+        if self.edit_points is not None:
+            h, a = self._handle_at(e.x, e.y), self._anchor_at(e.x, e.y)
+            if h is not None:
+                self.w.status("Bézier handle: drag it to change the curve.")
+            elif a is not None:
+                self.w.status("Corner %d: drag it, Delete removes it, A adds a point." % (a[1] + 1))
+            else:
+                self.w.status("Edit points of %s: drag a corner or a round Bézier handle; A adds, Delete removes, Esc leaves."
+                              % self.edit_points)
+            self.redraw()
+            return
         if self.over_grip(e):
             return
         if self.w.takes_whole(e):
@@ -461,6 +695,30 @@ class Board(Part):
     def on_press(self, e):
         self.cv.focus_set()
         M, wx, wy = self.M, self.WX(e.x), self.WY(e.y)
+        if self.poly is not None:
+            q, _how = self._snap_world(wx, wy, bool(e.state & ALT))
+            self.poly.append(q)
+            self.poly_cursor = None
+            self.redraw()
+            return
+        if self.edit_points is not None:
+            h = self._handle_at(e.x, e.y)
+            if h is not None:
+                self.M.push()
+                self.handle_drag = (h[1], h[2])
+                self.point_sel = h[1]
+                self.redraw()
+                return
+            a = self._anchor_at(e.x, e.y)
+            if a is not None:
+                self.point_sel = a[1]
+                self.M.push()
+                self.point_drag = (self.edit_points, a[1])
+                self.redraw()
+                return
+            self.point_sel = None
+            self.redraw()
+            return
         self.w.grabbed()
         g = self.grip_at(e.x, e.y)
         if g is not None:
@@ -523,6 +781,26 @@ class Board(Part):
         self.cv.create_line(self.flat(q + (d if n is None else n * float(d @ n)), self.M.pos[name]), fill=self.C["accent"], width=2, dash=(6, 3), tags="reins")
 
     def on_drag(self, e):
+        if self.point_drag is not None:
+            name, index = self.point_drag
+            off = self.M.pos.get(name, (0.0, 0.0))
+            q, _ = self._snap_world(self.WX(e.x), self.WY(e.y), bool(e.state & ALT))
+            try:
+                self.M.preview_freeform_point(name, index, q - off)
+            except ValueError:
+                pass
+            self.w.update()
+            return
+        if self.handle_drag is not None:
+            name = self.edit_points
+            off = self.M.pos.get(name, (0.0, 0.0))
+            q, _ = self._snap_world(self.WX(e.x), self.WY(e.y), bool(e.state & ALT))
+            try:
+                self.M.preview_freeform_handle(name, self.handle_drag[0], self.handle_drag[1], q - off)
+            except ValueError:
+                pass
+            self.w.update()
+            return
         if self.drag is not None:
             if self.reins is not None:
                 self.follow(e)
@@ -551,7 +829,13 @@ class Board(Part):
         self.w.update(pulling=True)
 
     def on_release(self, e):
+        if self.poly is not None:
+            return
         self.w.now()
+        if self.point_drag is not None or self.handle_drag is not None:
+            self.point_drag = self.handle_drag = None
+            self.w.update()
+            return
         held = self.hold
         k, self.drag, self.pan, self.grip, self.hold, self.reins = self.drag, None, None, None, None, None
         self.cv.configure(cursor="crosshair")
@@ -630,8 +914,8 @@ class Body(Part):
         if self.worker is None:
             return
         cfg = self.M.live_cfg()
-        now = (self.M.key, repr((self.M.options, [e for e in self.M.edits if not design.is_mark(e)], self.M.link, cfg.get("adjust_garment"),
-                                 cfg.get("fit"), cfg.get("adjust"))))
+        now = (self.M.key, repr((self.M.options, [e for e in self.M.edits if not design.is_mark(e)], self.M.link,
+                                 self.M.freeform, cfg.get("adjust_garment"), cfg.get("fit"), cfg.get("adjust"))))
         if now != self.asked:
             if self.asked is None or self.asked[0] != now[0]:
                 self.pane.clear()
@@ -1284,6 +1568,49 @@ class Panel(Part):
         self.L(drow, "Details", True).pack(side="left")
         self.optf = tk.Frame(side, bg=C["card"])
         self.optf.pack(fill="x", **pad)
+        self.L(side, "Free-form", True).pack(fill="x", pady=(S(10), S(2)), **pad)
+        ffrow = tk.Frame(side, bg=C["card"])
+        ffrow.pack(fill="x", **pad)
+        ttk.Button(ffrow, text="Draw piece", style="Design.TButton", command=lambda: w.board.start_polygon()).pack(
+            side="left")
+        ttk.Button(ffrow, text="Draw curve", style="Design.TButton", command=lambda: w.board.start_polygon(curve=True)).pack(
+            side="left", padx=S(4))
+        ffrow2 = tk.Frame(side, bg=C["card"])
+        ffrow2.pack(fill="x", pady=(S(4), 0), **pad)
+        ttk.Button(ffrow2, text="Edit points", style="Design.TButton", command=self.free_points).pack(
+            side="left")
+        ttk.Button(ffrow2, text="Add seam…", style="Design.TButton", command=self.free_seam).pack(
+            side="left", padx=S(4))
+        ffrow3 = tk.Frame(side, bg=C["card"])
+        ffrow3.pack(fill="x", pady=(S(4), 0), **pad)
+        ttk.Button(ffrow3, text="Dart…", style="Design.TButton", command=self.free_dart).pack(
+            side="left")
+        ttk.Button(ffrow3, text="Delete", style="Design.TButton", command=self.free_delete).pack(
+            side="left", padx=S(4))
+        ffrow4 = tk.Frame(side, bg=C["card"])
+        ffrow4.pack(fill="x", pady=(S(4), 0), **pad)
+        ttk.Button(ffrow4, text="Piece options…", style="Design.TButton", command=self.free_options).pack(
+            side="left")
+        ttk.Button(ffrow4, text="Marks…", style="Design.TButton", command=self.free_marks).pack(
+            side="left", padx=S(4))
+        ffrow5 = tk.Frame(side, bg=C["card"])
+        ffrow5.pack(fill="x", pady=(S(4), 0), **pad)
+        ttk.Button(ffrow5, text="Ops…", style="Design.TButton", command=self.free_ops).pack(
+            side="left")
+        ttk.Button(ffrow5, text="Steps…", style="Design.TButton", command=self.free_steps).pack(
+            side="left", padx=S(4))
+        ffrow6 = tk.Frame(side, bg=C["card"])
+        ffrow6.pack(fill="x", pady=(S(4), 0), **pad)
+        ttk.Button(ffrow6, text="Mirror", style="Design.TButton", command=self.free_mirror).pack(
+            side="left")
+        ttk.Button(ffrow6, text="Duplicate", style="Design.TButton", command=self.free_duplicate).pack(
+            side="left", padx=S(4))
+        ffrow7 = tk.Frame(side, bg=C["card"])
+        ffrow7.pack(fill="x", pady=(S(4), 0), **pad)
+        ttk.Button(ffrow7, text="Allowances…", style="Design.TButton", command=self.free_sa).pack(
+            side="left")
+        ttk.Button(ffrow7, text="Blank board", style="Design.TButton", command=self.free_blank).pack(
+            side="left", padx=S(4))
         self.L(side, "A pull", True).pack(fill="x", pady=(S(10), S(2)), **pad)
         wrow = tk.Frame(side, bg=C["card"])
         wrow.pack(fill="x", **pad)
@@ -1413,6 +1740,706 @@ class Panel(Part):
                 M.set_move(M.sel, self.pull)
                 self.w.update()
 
+    # ---- free-form pieces and operations
+    def _custom_names(self):
+        return [d["name"] for d in self.M.freeform.get("pieces", [])]
+
+    def _pick_custom(self, title, action, extra=None):
+        """A small dialog: choose a custom piece, then `action(name)`."""
+        names = self._custom_names()
+        if not names:
+            self.w.messagebox.showinfo("Design", "Draw a custom piece first.", parent=self.w.win)
+            return
+        dw = self.tk.Toplevel(self.w.win)
+        dw.title(title)
+        dw.configure(bg=self.C["card"])
+        dw.transient(self.w.win)
+        pv = self.tk.StringVar()
+        box = self.ttk.Combobox(dw, textvariable=pv, state="readonly", width=32, values=names)
+        box.current(0)
+        box.pack(padx=self.S(14), pady=self.S(12))
+        if extra:
+            extra(dw, pv)
+        row = self.tk.Frame(dw, bg=self.C["card"])
+        row.pack(fill="x", padx=self.S(14), pady=self.S(12))
+
+        def ok():
+            name = pv.get()
+            try:
+                action(name)
+            except (TypeError, ValueError) as ex:
+                self.w.status("Not changed: %s" % ex, warn=True)
+                return
+            dw.destroy()
+            self.w.all_new()
+        self.ttk.Button(row, text="OK", style="Design.Accent.TButton", command=ok).pack(side="right")
+        self.ttk.Button(row, text="Cancel", style="Design.TButton", command=dw.destroy).pack(side="right", padx=self.S(6))
+
+    def free_points(self):
+        """Choose a custom piece, then edit its anchors and Bézier handles on the board."""
+        names = self._custom_names()
+        if not names:
+            self.w.messagebox.showinfo("Design", "Draw a custom piece first.", parent=self.w.win)
+            return
+        dw = self.tk.Toplevel(self.w.win)
+        dw.title("Edit points")
+        dw.configure(bg=self.C["card"])
+        dw.transient(self.w.win)
+        self.L(dw, "Which custom piece?").pack(anchor="w", padx=self.S(14), pady=(self.S(12), self.S(2)))
+        pv = self.tk.StringVar()
+        box = self.ttk.Combobox(dw, textvariable=pv, state="readonly", width=30, values=names)
+        box.current(0)
+        box.pack(padx=self.S(14))
+        row = self.tk.Frame(dw, bg=self.C["card"])
+        row.pack(fill="x", padx=self.S(14), pady=self.S(8))
+
+        def board():
+            name = pv.get()
+            dw.destroy()
+            self.w.board.start_point_edit(name)
+        self.ttk.Button(row, text="Edit on board", style="Design.Accent.TButton", command=board).pack(side="left")
+        self.ttk.Button(row, text="Smooth outline", style="Design.TButton",
+                        command=lambda: (self.M.freeform_smooth_outline(pv.get()), dw.destroy(), self.w.all_new())).pack(
+                            side="left", padx=self.S(4))
+        row2 = self.tk.Frame(dw, bg=self.C["card"])
+        row2.pack(fill="x", padx=self.S(14), pady=(0, self.S(4)))
+        self.L(row2, "corner").pack(side="left")
+        iv = self.tk.StringVar(value="1")
+        self.ttk.Entry(row2, textvariable=iv, width=5).pack(side="left", padx=self.S(4))
+        bv = self.tk.StringVar(value=self.w.number(20))
+        self.L(row2, "bend").pack(side="left")
+        self.ttk.Entry(row2, textvariable=bv, width=5).pack(side="left", padx=self.S(4))
+        self.L(row2, self.w.unit, colour=self.C["sub"]).pack(side="left")
+
+        def point_op(action):
+            try:
+                i = max(0, int(iv.get()) - 1)
+                if action == "curve_segment":
+                    self.M.freeform_curve(pv.get(), i, bend=self.w.read(bv.get(), 20.0))
+                else:
+                    self.M.freeform_point(pv.get(), action, i)
+            except (TypeError, ValueError) as ex:
+                self.w.status("Not changed: %s" % ex, warn=True)
+                return
+            dw.destroy()
+            self.w.all_new()
+        for text, action in (("Smooth", "smooth_anchor"), ("Corner", "corner_anchor"),
+                             ("Curve segment", "curve_segment")):
+            self.ttk.Button(row2, text=text, style="Design.TButton",
+                            command=lambda a=action: point_op(a)).pack(side="left", padx=self.S(4))
+        self.L(dw, "On the board: drag a corner or a round Bézier handle; A adds, Delete removes, Esc leaves.",
+               colour=self.C["sub"], wraplength=self.S(330)).pack(anchor="w", padx=self.S(14), pady=(0, self.S(10)))
+
+    def free_mirror(self):
+        self._pick_custom("Mirror a custom piece", lambda name: self.M.mirror_freeform_piece(name, axis=0, copy=True))
+
+    def free_duplicate(self):
+        self._pick_custom("Duplicate a custom piece", lambda name: self.M.duplicate_freeform_piece(name))
+
+    def free_ops(self):
+        """Slash-and-spread, lengthen/shorten, flare/gathers, split, join."""
+        names = [pc.name for pc in self.M.G.pieces]
+        if not names:
+            return
+        dw = self.tk.Toplevel(self.w.win)
+        dw.title("Pattern operation")
+        dw.configure(bg=self.C["card"])
+        dw.transient(self.w.win)
+        op = self.tk.StringVar(value="Slash and spread")
+        ops = ["Slash and spread", "Lengthen / shorten", "Add flare", "Add gathers", "Split piece", "Join two pieces"]
+        self.L(dw, "What to do").pack(anchor="w", padx=self.S(14), pady=(self.S(12), self.S(2)))
+        ob = self.ttk.Combobox(dw, textvariable=op, state="readonly", width=30, values=ops)
+        ob.pack(padx=self.S(14))
+        self.L(dw, "Piece").pack(anchor="w", padx=self.S(14), pady=(self.S(8), self.S(2)))
+        pv = self.tk.StringVar()
+        box = self.ttk.Combobox(dw, textvariable=pv, state="readonly", width=30, values=names)
+        box.current(0)
+        box.pack(padx=self.S(14))
+        row = self.tk.Frame(dw, bg=self.C["card"])
+        row.pack(fill="x", padx=self.S(14), pady=(self.S(8), 0))
+        self.L(row, "axis").pack(side="left")
+        av = self.tk.StringVar(value="x")
+        self.ttk.Combobox(row, textvariable=av, state="readonly", width=4, values=["x", "y"]).pack(side="left", padx=self.S(4))
+        self.L(row, "at").pack(side="left")
+        atv = self.tk.StringVar(value="0")
+        self.ttk.Entry(row, textvariable=atv, width=7).pack(side="left", padx=self.S(4))
+        self.L(row, "amount").pack(side="left")
+        amv = self.tk.StringVar(value=self.w.number(20))
+        self.ttk.Entry(row, textvariable=amv, width=7).pack(side="left", padx=self.S(4))
+        row2 = self.tk.Frame(dw, bg=self.C["card"])
+        row2.pack(fill="x", padx=self.S(14), pady=(self.S(4), 0))
+        self.L(row2, "width").pack(side="left")
+        wv = self.tk.StringVar(value=self.w.number(40))
+        self.ttk.Entry(row2, textvariable=wv, width=7).pack(side="left", padx=self.S(4))
+        self.L(row2, "edge").pack(side="left")
+        ev = self.tk.StringVar()
+        eb = self.ttk.Combobox(row2, textvariable=ev, width=12)
+        eb.pack(side="left", padx=self.S(4))
+        self.L(row2, "second piece").pack(side="left")
+        b2v = self.tk.StringVar()
+        b2 = self.ttk.Combobox(row2, textvariable=b2v, state="readonly", width=12)
+        b2.pack(side="left", padx=self.S(4))
+        self.L(row2, "its edge").pack(side="left")
+        b2e = self.tk.StringVar()
+        b2eb = self.ttk.Combobox(row2, textvariable=b2e, width=12)
+        b2eb.pack(side="left", padx=self.S(4))
+
+        def fill(*_):
+            pc = self.M.piece(pv.get())
+            vals = sorted({e for e in pc.edges if e}) if pc is not None else []
+            eb.configure(values=vals)
+            if vals:
+                ev.set("hem" if "hem" in vals else "waist" if "waist" in vals else vals[0])
+            others = [n for n in names if n != pv.get()]
+            b2.configure(values=others)
+            if others:
+                b2v.set(others[0])
+                fill_b2()
+        def fill_b2(*_):
+            pc = self.M.piece(b2v.get())
+            vals = sorted({e for e in pc.edges if e}) if pc is not None else []
+            b2eb.configure(values=vals)
+            if vals:
+                b2e.set(vals[0])
+        box.bind("<<ComboboxSelected>>", fill)
+        b2.bind("<<ComboboxSelected>>", fill_b2)
+        fill()
+        self.L(dw, "Enter the position on the chosen axis, amount and width in %s. "
+               "Split and join remove internal marks and can change seams. Check the result before cutting." % self.w.unit,
+               colour=self.C["sub"], wraplength=self.S(420)).pack(anchor="w", padx=self.S(14), pady=(self.S(8), 0))
+        row3 = self.tk.Frame(dw, bg=self.C["card"])
+        row3.pack(fill="x", padx=self.S(14), pady=self.S(12))
+
+        def ok():
+            name, which = pv.get(), op.get()
+            axis = 0 if av.get() == "x" else 1
+            try:
+                at = self.w.read(atv.get(), 0.0)
+                amount = self.w.read(amv.get(), 20.0)
+                width = self.w.read(wv.get(), 40.0)
+                if which == "Slash and spread":
+                    self.M.slash_spread(name, axis=axis, at=at, amount=amount, width=width)
+                elif which == "Lengthen / shorten":
+                    self.M.lengthen_shorten(name, at=at, amount=amount, axis=axis, width=width)
+                elif which == "Add flare":
+                    self.M.flare_piece(name, ev.get(), amount=amount)
+                elif which == "Add gathers":
+                    self.M.flare_piece(name, ev.get(), amount=amount, gather=True)
+                elif which == "Split piece":
+                    self.M.split_freeform_piece(name, normal=(1.0, 0.0) if axis == 0 else (0.0, 1.0), at=at)
+                elif which == "Join two pieces":
+                    if not b2v.get() or b2v.get() == name:
+                        self.w.status("Choose two different pieces to join.", warn=True)
+                        return
+                    self.M.join_freeform_pieces(name, ev.get(), b2v.get(), b2e.get())
+            except (TypeError, ValueError) as ex:
+                self.w.status("Not done: %s" % ex, warn=True)
+                return
+            dw.destroy()
+            self.w.all_new()
+            self.w.status("%s: the operation is saved with the design; Undo puts it back." % which)
+        self.ttk.Button(row3, text="Do it", style="Design.Accent.TButton", command=ok).pack(side="right")
+        self.ttk.Button(row3, text="Cancel", style="Design.TButton", command=dw.destroy).pack(side="right", padx=self.S(6))
+
+    def free_marks(self):
+        """Add a notch, button, buttonhole, text or an internal line to a custom piece."""
+        import freeform
+        names = self._custom_names()
+        if not names:
+            self.w.messagebox.showinfo("Design", "Draw a custom piece first.", parent=self.w.win)
+            return
+        dw = self.tk.Toplevel(self.w.win)
+        dw.title("Marks on a piece")
+        dw.configure(bg=self.C["card"])
+        dw.transient(self.w.win)
+        pv = self.tk.StringVar()
+        box = self.ttk.Combobox(dw, textvariable=pv, state="readonly", width=30, values=names)
+        box.current(0)
+        box.pack(padx=self.S(14), pady=(self.S(12), self.S(4)))
+        kv = self.tk.StringVar(value="notch")
+        kinds = ["notch", "internal line", "text", "button", "buttonhole"]
+        kb = self.ttk.Combobox(dw, textvariable=kv, state="readonly", width=30, values=kinds)
+        kb.pack(padx=self.S(14))
+        row = self.tk.Frame(dw, bg=self.C["card"])
+        row.pack(fill="x", padx=self.S(14), pady=self.S(6))
+        xv, yv = (self.tk.StringVar(value=self.w.number(20)) for _ in range(2))
+        for label, var in (("x", xv), ("y", yv)):
+            self.L(row, label).pack(side="left")
+            self.ttk.Entry(row, textvariable=var, width=7).pack(side="left", padx=self.S(4))
+        self.L(row, self.w.unit, colour=self.C["sub"]).pack(side="left")
+        tv = self.tk.StringVar()
+        self.L(row, "text/letter").pack(side="left", padx=(self.S(8), 0))
+        self.ttk.Entry(row, textvariable=tv, width=10).pack(side="left", padx=self.S(4))
+        row2 = self.tk.Frame(dw, bg=self.C["card"])
+        row2.pack(fill="x", padx=self.S(14))
+        sv = self.tk.StringVar(value=self.w.number(10))
+        self.L(row2, "size/radius").pack(side="left")
+        self.ttk.Entry(row2, textvariable=sv, width=6).pack(side="left", padx=self.S(4))
+        lv = self.tk.StringVar(value="0,0; %s,0" % self.w.number(100))
+        self.L(row2, "line: x,y; x,y").pack(side="left", padx=(self.S(8), 0))
+        self.ttk.Entry(row2, textvariable=lv, width=20).pack(side="left", padx=self.S(4))
+        self.L(dw, "Coordinates are in %s from the piece's original top-left corner." % self.w.unit,
+               colour=self.C["sub"], wraplength=self.S(380)).pack(anchor="w", padx=self.S(14), pady=self.S(6))
+        row3 = self.tk.Frame(dw, bg=self.C["card"])
+        row3.pack(fill="x", padx=self.S(14), pady=self.S(12))
+
+        def points():
+            out = []
+            for part in lv.get().split(";"):
+                x, y = part.split(",")
+                out.append([self.w.read(x, 0.0), self.w.read(y, 0.0)])
+            return out
+
+        def ok():
+            name, kind = pv.get(), kv.get()
+            try:
+                x, y = self.w.read(xv.get(), 20.0), self.w.read(yv.get(), 20.0)
+                size = self.w.read(sv.get(), 10.0)
+                if kind == "notch":
+                    self.M.edit_freeform(freeform.add_notch, name, [x, y],
+                                         letter=tv.get().strip() or None)
+                elif kind == "internal line":
+                    self.M.edit_freeform(freeform.add_internal_line, name, points(), style="mark")
+                elif kind == "text":
+                    self.M.edit_freeform(freeform.add_text, name, [x, y], tv.get() or "TEXT", size=size)
+                elif kind in ("button", "buttonhole"):
+                    self.M.edit_freeform(freeform.add_button, name, [x, y], r=size,
+                                         hole=kind == "buttonhole")
+            except (TypeError, ValueError) as ex:
+                self.w.status("Not added: %s" % ex, warn=True)
+                return
+            dw.destroy()
+            self.w.all_new()
+        self.ttk.Button(row3, text="Add", style="Design.Accent.TButton", command=ok).pack(side="right")
+        self.ttk.Button(row3, text="Cancel", style="Design.TButton", command=dw.destroy).pack(side="right", padx=self.S(6))
+
+    def free_sa(self):
+        """The allowance of every edge of a custom piece, in the person's units."""
+        import freeform
+        names = self._custom_names()
+        if not names:
+            self.w.messagebox.showinfo("Design", "Draw a custom piece first.", parent=self.w.win)
+            return
+        dw = self.tk.Toplevel(self.w.win)
+        dw.title("Edge seam allowances")
+        dw.configure(bg=self.C["card"])
+        dw.transient(self.w.win)
+        pv = self.tk.StringVar()
+        box = self.ttk.Combobox(dw, textvariable=pv, state="readonly", width=30, values=names)
+        box.current(0)
+        box.pack(padx=self.S(14), pady=self.S(10))
+        outer = self.tk.Frame(dw, bg=self.C["card"])
+        outer.pack(fill="both", expand=True, padx=self.S(14))
+        cv = self.tk.Canvas(outer, bg=self.C["card"], highlightthickness=0, height=self.S(300))
+        sb = self.ttk.Scrollbar(outer, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        cv.pack(side="left", fill="both", expand=True)
+        rows = self.tk.Frame(cv, bg=self.C["card"])
+        cv.create_window(0, 0, anchor="nw", window=rows)
+        rows.bind("<Configure>", lambda _e: cv.configure(scrollregion=cv.bbox("all")))
+        entries = []
+
+        def load(*_):
+            for w in rows.winfo_children():
+                w.destroy()
+            entries.clear()
+            d = freeform.piece(self.M.freeform, pv.get())
+            if d is None:
+                return
+            groups = []
+            for i, edge in enumerate(d["edges"]):
+                if edge not in [g[0] for g in groups]:
+                    groups.append([edge, []])
+                next(g for g in groups if g[0] == edge)[1].append(i)
+            for r, (edge, idx) in enumerate(groups):
+                self.L(rows, "%s  (%d segment%s)" % (edge, len(idx), "s" if len(idx) != 1 else "")).grid(
+                    row=r, column=0, sticky="w", padx=(0, self.S(8)), pady=self.S(1))
+                var = self.tk.StringVar(value=self.w.number(d["sa"][idx[0]]))
+                self.ttk.Entry(rows, textvariable=var, width=8).grid(row=r, column=1, pady=self.S(1))
+                self.L(rows, self.w.unit, colour=self.C["sub"]).grid(row=r, column=2, sticky="w")
+                entries.append((var, idx))
+        box.bind("<<ComboboxSelected>>", load)
+        load()
+        row = self.tk.Frame(dw, bg=self.C["card"])
+        row.pack(fill="x", padx=self.S(14), pady=self.S(12))
+
+        def save():
+            try:
+                d = freeform.piece(self.M.freeform, pv.get())
+                vals = list(d["sa"])
+                for var, idx in entries:
+                    if var.get().strip() == self.w.number(d["sa"][idx[0]]):
+                        continue
+                    value = self.w.read(var.get(), d["sa"][idx[0]])
+                    for i in idx:
+                        vals[i] = value
+                self.M.edit_freeform(freeform.set_edge_allowances, pv.get(), vals)
+            except (TypeError, ValueError) as ex:
+                self.w.status("Not changed: %s" % ex, warn=True)
+                return
+            dw.destroy()
+            self.w.all_new()
+        self.ttk.Button(row, text="Save", style="Design.Accent.TButton", command=save).pack(side="right")
+        self.ttk.Button(row, text="Cancel", style="Design.TButton", command=dw.destroy).pack(side="right", padx=self.S(6))
+
+    def free_steps(self):
+        """Edit, reorder, add and remove the custom pieces' sewing steps."""
+        import freeform
+        def steps():
+            return freeform.materialize_steps(self.M.G, self.M.freeform, self.M.m)["steps"]
+        dw = self.tk.Toplevel(self.w.win)
+        dw.title("Sewing steps")
+        dw.configure(bg=self.C["card"])
+        dw.transient(self.w.win)
+        self.L(dw, "These are the steps for the custom pieces. The garment builder's own steps stay as they are.",
+               colour=self.C["sub"], wraplength=self.S(420)).pack(anchor="w", padx=self.S(14), pady=(self.S(12), self.S(6)))
+        lb = self.tk.Listbox(dw, width=62, height=12, bg=self.C["bg"], fg=self.C["text"], font=(UIF, 10))
+        lb.pack(padx=self.S(14), pady=self.S(4))
+
+        def refresh():
+            lb.delete(0, "end")
+            items = steps()
+            for i, st in enumerate(items):
+                lb.insert("end", "%d. %s — %s" % (i + 1, st.get("title", "Sew"),
+                                                    " ".join(st.get("body", []))[:70]))
+            lb.selection_clear(0, "end")
+            if items:
+                lb.selection_set(min(getattr(refresh, "at", 0), len(items) - 1))
+        refresh()
+        row = self.tk.Frame(dw, bg=self.C["card"])
+        row.pack(fill="x", padx=self.S(14), pady=self.S(8))
+
+        def chosen():
+            sel = lb.curselection()
+            return int(sel[0]) if sel else None
+
+        def edit():
+            i = chosen()
+            if i is None:
+                return
+            st = steps()[i]
+            title = self.w.simpledialog.askstring("Step", "Title:", initialvalue=st.get("title", "Sew"), parent=self.w.win)
+            if title is None:
+                return
+            body = self.w.simpledialog.askstring("Step", "Instructions (use | between lines):",
+                                                 initialvalue=" | ".join(st.get("body", [])), parent=self.w.win)
+            if body is None:
+                return
+            self.M.edit_freeform_step(i, title=title, body=[q.strip() for q in body.split("|") if q.strip()])
+            refresh.at = i
+            refresh()
+            self.w.update()
+
+        def move(d):
+            i = chosen()
+            if i is not None:
+                refresh.at = max(0, i + d)
+                self.M.move_freeform_step(i, d)
+                refresh()
+                self.w.update()
+
+        def delete():
+            i = chosen()
+            if i is not None:
+                refresh.at = max(0, i - 1)
+                self.M.remove_freeform_step(i)
+                refresh()
+                self.w.update()
+
+        def add():
+            title = self.w.simpledialog.askstring("New step", "Title:", initialvalue="Sew", parent=self.w.win)
+            if not title:
+                return
+            body = self.w.simpledialog.askstring("New step", "Instructions (use | between lines):", parent=self.w.win)
+            if body is None:
+                return
+            self.M.add_freeform_step(title=title, body=[q.strip() for q in body.split("|") if q.strip()])
+            refresh.at = len(self.M.freeform.get("steps", [])) - 1
+            refresh()
+            self.w.update()
+        for text, cmd in (("Edit", edit), ("Up", lambda: move(-1)), ("Down", lambda: move(1)),
+                          ("Delete", delete), ("Add step", add)):
+            self.ttk.Button(row, text=text, style="Design.TButton", command=cmd).pack(side="left", padx=self.S(2))
+        self.ttk.Button(row, text="Close", style="Design.Accent.TButton", command=dw.destroy).pack(side="right")
+
+    def free_dart(self):
+        """Move one of the garment's darts to another seam of its piece."""
+        import freeform
+        M = self.M
+        ttk = self.ttk
+        darts = [(pc.name, i) for pc in M.G.pieces for i in range(len(freeform.dart_lines(pc)))]
+        if not darts:
+            self.w.messagebox.showinfo("Design", "This design has no dart to move.", parent=self.w.win)
+            return
+        dw = self.tk.Toplevel(self.w.win)
+        dw.title("Move a dart")
+        dw.configure(bg=self.C["card"])
+        dw.transient(self.w.win)
+        self.L(dw, "Which dart?").pack(anchor="w", padx=self.S(14), pady=(self.S(12), self.S(2)))
+        pv = self.tk.StringVar()
+        which = ttk.Combobox(dw, textvariable=pv, state="readonly", width=34,
+                             values=["%s — dart %d" % (n, i + 1) for n, i in darts])
+        which.current(0)
+        which.pack(padx=self.S(14))
+        self.L(dw, "To which seam?").pack(anchor="w", padx=self.S(14), pady=(self.S(10), self.S(2)))
+        ev = self.tk.StringVar()
+        edges = ttk.Combobox(dw, textvariable=ev, state="readonly", width=34)
+        edges.pack(padx=self.S(14))
+
+        def edge_values(*_):
+            pc = M.piece(darts[which.current()][0])
+            vals = sorted({e for e in pc.edges if e})
+            edges.configure(values=vals)
+            if vals:
+                ev.set("shoulder" if "shoulder" in vals else vals[0])
+        which.bind("<<ComboboxSelected>>", edge_values)
+        edge_values()
+        row_turn = self.tk.Frame(dw, bg=self.C["card"])
+        row_turn.pack(fill="x", padx=self.S(14))
+        self.L(row_turn, "Turn it").pack(side="left")
+        ang = self.tk.StringVar(value="0")
+        ttk.Entry(row_turn, textvariable=ang, width=6).pack(side="left", padx=self.S(4))
+        self.L(row_turn, "degrees (0 keeps the dart straight)", colour=self.C["sub"]).pack(side="left")
+        row = self.tk.Frame(dw, bg=self.C["card"])
+        row.pack(fill="x", padx=self.S(14), pady=self.S(12))
+
+        def ok():
+            name, i = darts[which.current()]
+            edge = ev.get()
+            if not edge:
+                return
+            try:
+                turn = float(ang.get() or 0.0)
+            except ValueError:
+                turn = 0.0
+            M.move_dart(name, i, edge, angle=turn)
+            dw.destroy()
+            self.w.all_new()
+            self.w.status("The dart is on the %s%s. Undo puts it back." %
+                          (edge, " and turned" if turn else ""))
+        ttk.Button(row, text="Move", style="Design.Accent.TButton", command=ok).pack(side="right")
+        ttk.Button(row, text="Cancel", style="Design.TButton", command=dw.destroy).pack(side="right", padx=self.S(6))
+
+    def free_seam(self):
+        """Sew two edges of custom or drafted pieces together."""
+        M = self.M
+        ttk = self.ttk
+        names = [pc.name for pc in M.G.pieces]
+        if len(names) < 2:
+            self.w.messagebox.showinfo("Design", "Draw two pieces first.", parent=self.w.win)
+            return
+        dw = self.tk.Toplevel(self.w.win)
+        dw.title("Add a seam")
+        dw.configure(bg=self.C["card"])
+        dw.transient(self.w.win)
+        av, bv, aev, bev = self.tk.StringVar(), self.tk.StringVar(), self.tk.StringVar(), self.tk.StringVar()
+        combos = {}
+        for label, pv, ev, first in (("First piece", av, aev, 0), ("Second piece", bv, bev, 1)):
+            self.L(dw, label).pack(anchor="w", padx=self.S(14), pady=(self.S(10), self.S(2)))
+            box = ttk.Combobox(dw, textvariable=pv, state="readonly", width=30, values=names)
+            box.current(first)
+            box.pack(padx=self.S(14))
+            eb = ttk.Combobox(dw, textvariable=ev, state="readonly", width=30)
+            eb.pack(padx=self.S(14), pady=(self.S(2), 0))
+
+            def fill(pv=pv, ev=ev, eb=eb):
+                pc = M.piece(pv.get())
+                vals = sorted({e for e in pc.edges if e}) if pc is not None else []
+                eb.configure(values=vals)
+                if vals:
+                    ev.set(vals[0])
+            box.bind("<<ComboboxSelected>>", lambda _e, f=fill: f())
+            fill()
+            combos[label] = (pv, ev, eb)
+        extra = self.tk.Frame(dw, bg=self.C["card"])
+        extra.pack(fill="x", padx=self.S(14), pady=(self.S(8), 0))
+        self.L(extra, "Direction").pack(side="left")
+        direction = self.tk.StringVar(value="as drawn")
+        ttk.Combobox(extra, textvariable=direction, state="readonly", width=11,
+                     values=["as drawn", "reverse"]).pack(side="left", padx=self.S(4))
+        self.L(extra, "Match").pack(side="left")
+        match = self.tk.StringVar()
+        ttk.Entry(extra, textvariable=match, width=8).pack(side="left", padx=self.S(4))
+        self.L(extra, "layer").pack(side="left")
+        role = self.tk.StringVar()
+        ttk.Combobox(extra, textvariable=role, width=10,
+                     values=["", "shell", "lining", "facing", "interfacing"]).pack(side="left", padx=self.S(4))
+
+        def suggest():
+            got = M.freeform_suggestions(av.get())
+            if not got:
+                self.w.status("No likely partner found for %s." % av.get(), warn=True)
+                return
+            best = got[0]
+            bv.set(best["b"]["piece"])
+            bev.set(best["b"]["edge"])
+            aev.set(best["a"]["edge"])
+            for pv, ev, eb in combos.values():
+                pc = M.piece(pv.get())
+                vals = sorted({e for e in pc.edges if e}) if pc is not None else []
+                eb.configure(values=vals)
+            self.w.status("Suggested: %s %s to %s %s (%.0f%% of the length)." %
+                          (best["a"]["piece"], best["a"]["edge"], best["b"]["piece"],
+                           best["b"]["edge"], 100 * best["ratio"]))
+        row = self.tk.Frame(dw, bg=self.C["card"])
+        row.pack(fill="x", padx=self.S(14), pady=self.S(12))
+
+        def ok():
+            if (av.get(), aev.get()) == (bv.get(), bev.get()):
+                self.w.status("A seam needs two different edges.", warn=True)
+                return
+            M.add_freeform_seam(av.get(), aev.get(), bv.get(), bev.get(),
+                                title="%s to %s" % (av.get(), bv.get()),
+                                direction=direction.get(),
+                                match=[q.strip() for q in match.get().replace(",", " ").split()],
+                                role=role.get())
+            dw.destroy()
+            self.w.all_new()
+            self.w.status("Seam added: %s %s to %s %s." % (av.get(), aev.get(), bv.get(), bev.get()))
+        ttk.Button(row, text="Add seam", style="Design.Accent.TButton", command=ok).pack(side="right")
+        ttk.Button(row, text="Suggest", style="Design.TButton", command=suggest).pack(side="right", padx=self.S(6))
+        ttk.Button(row, text="Cancel", style="Design.TButton", command=dw.destroy).pack(side="right", padx=self.S(6))
+
+    def free_delete(self):
+        M = self.M
+        ttk = self.ttk
+        names = [p["name"] for p in M.freeform.get("pieces", [])]
+        if not names:
+            self.w.messagebox.showinfo("Design", "This design has no custom piece to delete.", parent=self.w.win)
+            return
+        dw = self.tk.Toplevel(self.w.win)
+        dw.title("Delete a custom piece")
+        dw.configure(bg=self.C["card"])
+        dw.transient(self.w.win)
+        self.L(dw, "Which custom piece?").pack(anchor="w", padx=self.S(14), pady=(self.S(12), self.S(2)))
+        pv = self.tk.StringVar()
+        box = ttk.Combobox(dw, textvariable=pv, state="readonly", width=32, values=names)
+        box.current(0)
+        box.pack(padx=self.S(14))
+        row = self.tk.Frame(dw, bg=self.C["card"])
+        row.pack(fill="x", padx=self.S(14), pady=self.S(12))
+
+        def ok():
+            M.remove_freeform_piece(pv.get())
+            dw.destroy()
+            self.w.all_new()
+            self.w.status("%s deleted. Undo puts it back." % pv.get())
+        ttk.Button(row, text="Delete", style="Design.Accent.TButton", command=ok).pack(side="right")
+        ttk.Button(row, text="Cancel", style="Design.TButton", command=dw.destroy).pack(side="right", padx=self.S(6))
+
+    def free_options(self):
+        """Name, fabric, cut, place, grain and fold of a custom piece."""
+        import freeform
+        M = self.M
+        ttk = self.ttk
+        docs = M.freeform.get("pieces", [])
+        if not docs:
+            self.w.messagebox.showinfo("Design", "Draw a custom piece first.", parent=self.w.win)
+            return
+        dw = self.tk.Toplevel(self.w.win)
+        dw.title("Custom piece")
+        dw.configure(bg=self.C["card"])
+        dw.transient(self.w.win)
+        pv = self.tk.StringVar()
+        box = ttk.Combobox(dw, textvariable=pv, state="readonly", width=30,
+                           values=[d["name"] for d in docs])
+        box.current(0)
+        box.pack(padx=self.S(14), pady=(self.S(12), self.S(6)))
+        nv, fv, cv, hv, plv, gv, fov, rv = (self.tk.StringVar() for _ in range(8))
+        for label, var in (("Name", nv), ("Fabric", fv), ("Place in the 3D view", plv)):
+            self.L(dw, label).pack(anchor="w", padx=self.S(14), pady=(self.S(4), 0))
+            ttk.Entry(dw, textvariable=var, width=32).pack(padx=self.S(14))
+        row = self.tk.Frame(dw, bg=self.C["card"])
+        row.pack(fill="x", padx=self.S(14), pady=(self.S(4), 0))
+        self.L(row, "Cut").pack(side="left")
+        ttk.Spinbox(row, from_=1, to=20, textvariable=cv, width=4).pack(side="left", padx=self.S(4))
+        how = ttk.Combobox(row, textvariable=hv, state="readonly", width=10,
+                           values=["single", "pair", "two", "fold", "bias"])
+        how.pack(side="left", padx=self.S(4))
+        row2 = self.tk.Frame(dw, bg=self.C["card"])
+        row2.pack(fill="x", padx=self.S(14), pady=(self.S(4), 0))
+        self.L(row2, "Grain").pack(side="left")
+        grain = ttk.Combobox(row2, textvariable=gv, state="readonly", width=12,
+                             values=["as drawn", "lengthwise", "crosswise"])
+        grain.pack(side="left", padx=self.S(4))
+        self.L(row2, "Fold edge").pack(side="left", padx=(self.S(8), 0))
+        fold = ttk.Combobox(row2, textvariable=fov, state="readonly", width=12)
+        fold.pack(side="left", padx=self.S(4))
+        self.L(row2, "Role").pack(side="left", padx=(self.S(8), 0))
+        ttk.Combobox(row2, textvariable=rv, state="readonly", width=10,
+                     values=["shell", "lining", "facing", "interfacing", "other"]).pack(side="left", padx=self.S(4))
+
+        def load(*_):
+            d = freeform.piece(M.freeform, pv.get())
+            if d is None:
+                return
+            nv.set(d["name"])
+            fv.set(d["cuts"][0]["fabric"])
+            cv.set(str(d["cuts"][0]["count"]))
+            hv.set(d["cuts"][0]["how"])
+            plv.set(d.get("place") or "")
+            rv.set(d.get("role") or "shell")
+            gv.set("as drawn")
+            edges = sorted({e for e in d["edges"] if e})
+            fold.configure(values=["none"] + edges)
+            fov.set("none")
+        box.bind("<<ComboboxSelected>>", load)
+        load()
+        row3 = self.tk.Frame(dw, bg=self.C["card"])
+        row3.pack(fill="x", padx=self.S(14), pady=self.S(12))
+
+        def save():
+            d = freeform.piece(M.freeform, pv.get())
+            if d is None:
+                return
+            if hv.get() == "fold" and fov.get() == "none":
+                self.w.status("A piece cut on the fold needs its fold edge.", warn=True)
+                return
+            kw = {"cuts": [(fv.get().strip() or "self", max(1, int(cv.get() or 1)), hv.get())],
+                  "place": plv.get().strip(), "role": rv.get().strip() or "shell"}
+            if nv.get().strip() and nv.get().strip() != d["name"]:
+                kw["name"] = nv.get().strip()
+            P = np.asarray(d["seam"], float)
+            lo, hi = P.min(axis=0), P.max(axis=0)
+            mid = (lo + hi) / 2
+            if gv.get() == "lengthwise":
+                ln = max(20.0, 0.45 * (hi[1] - lo[1]))
+                kw["grain"] = {"a": [float(mid[0]), float(mid[1] - ln / 2)],
+                               "b": [float(mid[0]), float(mid[1] + ln / 2)]}
+            elif gv.get() == "crosswise":
+                ln = max(20.0, 0.45 * (hi[0] - lo[0]))
+                kw["grain"] = {"a": [float(mid[0] - ln / 2), float(mid[1])],
+                               "b": [float(mid[0] + ln / 2), float(mid[1])]}
+            if fov.get() != "none":
+                got = freeform.fold_edge(d, fov.get())
+                if got is not None:
+                    kw["fold"] = [got[0]]
+                    sa = list(d["sa"])
+                    for i in got[1]:
+                        sa[i] = 0.0
+                    kw["sa"] = sa
+            try:
+                M.set_freeform_piece(d["name"], **kw)
+            except (TypeError, ValueError) as ex:
+                self.w.status("Not changed: %s" % ex, warn=True)
+                return
+            dw.destroy()
+            self.w.all_new()
+            self.w.status("%s: its fabric, cut and place are changed." % (kw.get("name") or d["name"]))
+        ttk.Button(row3, text="Save", style="Design.Accent.TButton", command=save).pack(side="right")
+        ttk.Button(row3, text="Cancel", style="Design.TButton", command=dw.destroy).pack(side="right", padx=self.S(6))
+
+    def free_blank(self):
+        """A new empty board: pieces drawn there make a garment of their own."""
+        w = self.w
+        if "custom" not in w.titles:
+            w.garments.append(("custom", "Blank / custom"))
+            w.titles["custom"] = "Blank / custom"
+            self.gbox.configure(values=[t for _, t in w.garments])
+        self.gbox.set(w.titles["custom"])
+        self.on_garment()
+
     # ---- the details that can be switched
     def build_options(self):
         tk, ttk, S, M = self.tk, self.ttk, self.S, self.M
@@ -1476,7 +2503,8 @@ class Panel(Part):
     def edits_unsaved(self):
         M = self.M
         live = [e for e in M.edits if design.counts(e)]
-        return (M.options, live, M.link or not live) != (M.saved[0], M.saved[1], M.saved[2] or not M.saved[1])
+        return ((M.options, live, M.link or not live) != (M.saved[0], M.saved[1], M.saved[2] or not M.saved[1])
+                or M.freeform != (M.saved[4] if len(M.saved) > 4 else {}))
 
     def on_version(self, *_):
         M, new = self.M, None if self.vbox.get() == STD else self.vbox.get()
@@ -2155,7 +3183,7 @@ class DesignWindow:
 
     def say_hit(self, hit, body=False):
         """What the mouse is over, and what a pull there does."""
-        M, pc = self.M, self.M.piece(hit["piece"])
+        pc = self.M.piece(hit["piece"])
         if hit["kind"] == "fold":
             return "%s: %s" % (pc.ref, FOLD)
         if hit["kind"] == "corner":

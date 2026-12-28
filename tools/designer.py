@@ -135,6 +135,7 @@ class Model:
         self.key = key
         D = design.for_garment(self.raw, key, version)
         self.options, self.edits, self.link = D["options"], D["edits"], D["link"]
+        self.freeform = D.get("freeform") or {}
         self.version = D["version"] if version == design.CURRENT else version
         self.saved = self.state()
         self.saved_version = design.current_version(self.raw, key)
@@ -158,7 +159,8 @@ class Model:
         """A new version, a copy of what is shown now (unsaved changes included). Returns its name."""
         saved = self.saved_version
         n = design.new_version(self.raw, self.key, name, copy_of=None)
-        design.store(self.raw, self.key, self.options, self.edits, link=self.link, version=n)
+        design.store(self.raw, self.key, self.options, self.edits, link=self.link, version=n,
+                     freeform=self.freeform)
         self.load(self.key, n)
         self.saved_version = saved
         return n
@@ -182,10 +184,12 @@ class Model:
             self._renamed = True
 
     def state(self):
-        """What undo and Save compare: the design, and this garment's own corrections from a
-        changed finished measurement (set_finished)."""
+        """What undo and Save compare: the design (options, outline edits, custom pieces and
+        operations), and this garment's own corrections from a changed finished measurement
+        (set_finished)."""
         return copy.deepcopy((self.options, self.edits, self.link,
-                              ((self.raw.get("adjust_garment") or {}).get(self.key) or {})))
+                              ((self.raw.get("adjust_garment") or {}).get(self.key) or {}),
+                              self.freeform))
 
     def _set_own(self, own):
         allg = self.raw.setdefault("adjust_garment", {})
@@ -197,8 +201,8 @@ class Model:
             self.raw.pop("adjust_garment", None)
 
     def push(self):
-        options, edits, link, own = self.state()                  # (a pocket that is only selected is no step)
-        self.undo.append((options, [e for e in edits if design.counts(e) or not design.is_mark(e)], link, own))
+        options, edits, link, own, freeform = self.state()         # (a pocket that is only selected is no step)
+        self.undo.append((options, [e for e in edits if design.counts(e) or not design.is_mark(e)], link, own, freeform))
         del self.undo[:-100]
         self.redo = []
 
@@ -207,7 +211,7 @@ class Model:
         if not src:
             return False
         dst.append(self.state())
-        self.options, self.edits, self.link, own = src.pop()
+        self.options, self.edits, self.link, own, self.freeform = src.pop()
         self._set_own(own)
         self.sel = None
         self.build()
@@ -219,6 +223,7 @@ class Model:
         return ((self.options, live, self.link or not live) != (
             self.saved[0], self.saved[1], self.saved[2] or not self.saved[1])
             or self.state()[3] != getattr(self, "saved_own", self.state()[3])
+            or self.freeform != (self.saved[4] if len(self.saved) > 4 else {})
             or self.version != self.saved_version or getattr(self, "_renamed", False))
 
     def live_cfg(self):
@@ -226,7 +231,8 @@ class Model:
         cfg = {k: v for k, v in self.raw.items() if k != "design"}
         v = self.version or design.OLD_NAME
         cfg["design"] = {self.key: {"current": v, "versions": {
-            v: {"options": self.options, "edits": self.edits, "link": self.link}}}}
+            v: {"options": self.options, "edits": self.edits, "link": self.link,
+                "freeform": self.freeform}}}}
         return cfg
 
     def finished(self):
@@ -313,6 +319,203 @@ class Model:
                 rows.append((n, series))
         return [lab for _, lab in vals], rows
 
+    # ---- free-form pieces and operations (freeform.py)
+    def freeform_piece(self, name):
+        import freeform
+        return freeform.piece(self.freeform, name)
+
+    def add_freeform_piece(self, doc):
+        """A custom piece from a pattern_doc piece (or a polygon description). Undoable."""
+        import freeform
+        name = str(doc.get("name") or "PIECE")
+        if any(pc.name == name for pc in self.G.pieces):
+            doc = dict(doc, name=name + " CUSTOM")
+        new = freeform.add_piece(self.freeform, doc)         # (before the undo step: it may be refused)
+        self._last_error = None
+        self.push()
+        self.freeform = new
+        self.sel = None
+        self.build(relayout=True)
+        return self.freeform["pieces"][-1]["name"]
+
+    def add_freeform_polygon(self, pts, name="PIECE", curve=False, **kw):
+        """A polygon drawn on the board (world mm) as a new custom piece.
+
+        curve: a smooth closed Bézier through the clicked corners (handles on the board).
+        """
+        import freeform
+        import freeform_edit
+        P = np.asarray(pts, float).reshape(-1, 2)
+        if len(P) > 1 and np.hypot(*(P[-1] - P[0])) < 1e-6:
+            P = P[:-1]
+        if len(P) < 3:
+            return None
+        P = P - P.min(axis=0)
+        used = {pc.name for pc in self.G.pieces} | {p["name"] for p in self.freeform.get("pieces", [])}
+        base, k = str(name), 2
+        while name in used:
+            name, k = "%s %d" % (base, k), k + 1
+        if self.key == "custom" and not kw.get("place"):
+            kw["place"] = ("front", "back", "waistband", "skirt")[min(len(self.freeform.get("pieces", [])), 3)]
+        try:
+            doc = freeform.new_piece(name, P, **kw)
+            if curve:
+                doc = freeform_edit.smooth_outline(doc)
+            return self.add_freeform_piece(doc)
+        except ValueError as ex:
+            self._last_error = str(ex)
+            return None
+
+    def remove_freeform_piece(self, name):
+        import freeform
+        if freeform.piece(self.freeform, name) is None:
+            return False
+        self.push()
+        self.freeform = freeform.remove_piece(self.freeform, name)
+        self.sel = None
+        self.build(relayout=True)
+        return True
+
+    def set_freeform_piece(self, name, **kw):
+        import freeform
+        if freeform.piece(self.freeform, name) is None:
+            return False
+        self.push()
+        self.freeform = freeform.set_piece(self.freeform, name, **kw)
+        self.build(relayout=True)
+        return True
+
+    def move_dart(self, piece_name, dart=0, edge="shoulder", at=None, angle=0.0):
+        """Move (and turn) a dart of a piece to another seam, as a saved operation (undoable)."""
+        import freeform
+        if self.piece(piece_name) is None:
+            return False
+        self.push()
+        self.freeform = freeform.move_dart(self.freeform, piece_name, dart, edge, at, angle)
+        self.build()
+        return True
+
+    def add_freeform_seam(self, a_piece, a_edge, b_piece, b_edge, title="Seam", body=(),
+                          direction="as drawn", match=(), role=""):
+        import freeform
+        self.push()
+        self.freeform = freeform.add_seam(self.freeform, a_piece, a_edge, b_piece, b_edge,
+                                          title, body, direction=direction, match=match, role=role)
+        self.build()
+        return True
+
+    def remove_freeform_seam(self, k):
+        import freeform
+        if not 0 <= int(k) < len(self.freeform.get("seams", [])):
+            return False
+        self.push()
+        self.freeform = freeform.remove_seam(self.freeform, k)
+        self.build()
+        return True
+
+    def freeform_suggestions(self, name=None):
+        import freeform
+        pc = self.piece(name) if name else next((p for p in self.G.pieces if getattr(p, "custom", False)), None)
+        return [] if pc is None else freeform.suggest_seams(self.G, pc.name)
+
+    def edit_freeform(self, fn, *args, relayout=False, **kw):
+        """A free-form change (the function may refuse it), as one undo step."""
+        new = fn(self.freeform, *args, **kw)
+        self.push()
+        self.freeform = new
+        self.sel = None
+        self.build(relayout=relayout)
+        return True
+
+    def freeform_point(self, name, action, index, **kw):
+        import freeform
+        return self.edit_freeform(freeform.edit_piece, name, action, index=int(index), **kw)
+
+    def preview_freeform_point(self, name, index, xy):
+        """While dragging a point: no undo step per mouse move (the caller pushed one)."""
+        import freeform
+        self.freeform = freeform.edit_piece(self.freeform, name, "move_anchor", index=index,
+                                            xy=xy, audit=False)
+        self.build()
+
+    def freeform_curve(self, name, index, bend=20.0):
+        import freeform
+        return self.edit_freeform(freeform.edit_piece, name, "curve_segment", index=index, bend=bend)
+
+    def freeform_handle(self, name, index, which, xy):
+        import freeform
+        return self.edit_freeform(freeform.edit_piece, name, "set_handle", index=index, which=which, xy=xy)
+
+    def preview_freeform_handle(self, name, index, which, xy):
+        import freeform
+        self.freeform = freeform.edit_piece(self.freeform, name, "set_handle", index=index,
+                                            which=which, xy=xy, audit=False)
+        self.build()
+
+    def freeform_smooth_outline(self, name):
+        import freeform
+        return self.edit_freeform(freeform.edit_piece, name, "smooth_outline")
+
+    def mirror_freeform_piece(self, name, axis=0, copy=True):
+        import freeform
+        return self.edit_freeform(freeform.mirror_piece, name, axis=axis, copy=copy)
+
+    def duplicate_freeform_piece(self, name, new_name=None):
+        import freeform
+        return self.edit_freeform(freeform.duplicate_piece, name, new_name=new_name)
+
+    def slash_spread(self, name, axis=0, at=0.0, amount=20.0, width=40.0, side=1):
+        import freeform
+        return self.edit_freeform(freeform.slash_spread, name, axis=axis, at=at, amount=amount,
+                                  width=width, side=side)
+
+    def lengthen_shorten(self, name, at=0.0, amount=20.0, axis=1, width=30.0, side=1):
+        import freeform
+        return self.edit_freeform(freeform.lengthen_shorten, name, at=at, amount=amount,
+                                  axis=axis, width=width, side=side)
+
+    def flare_piece(self, name, edge, amount=40.0, gather=False):
+        import freeform
+        return self.edit_freeform(freeform.gather if gather else freeform.flare,
+                                  name, edge, amount=amount)
+
+    def split_freeform_piece(self, name, normal=(1.0, 0.0), at=0.0, names=None):
+        import freeform
+        return self.edit_freeform(freeform.split_piece, name, normal=normal, at=at, names=names)
+
+    def join_freeform_pieces(self, a_piece, a_edge, b_piece, b_edge):
+        import freeform
+        return self.edit_freeform(freeform.join_pieces, a_piece, a_edge, b_piece, b_edge)
+
+    def materialize_freeform_steps(self):
+        import freeform
+        self.push()
+        self.freeform = freeform.materialize_steps(self.G, self.freeform, self.m)
+        self.build()
+        return self.freeform
+
+    def _change_steps(self, fn, *args, **kw):
+        import freeform
+        def change(ff):
+            return fn(freeform.materialize_steps(self.G, ff, self.m), *args, **kw)
+        return self.edit_freeform(change)
+
+    def edit_freeform_step(self, index, title=None, body=None):
+        import freeform
+        return self._change_steps(freeform.edit_step, index, title=title, body=body)
+
+    def move_freeform_step(self, index, delta):
+        import freeform
+        return self._change_steps(freeform.move_step, index, delta)
+
+    def remove_freeform_step(self, index):
+        import freeform
+        return self._change_steps(freeform.remove_step, index)
+
+    def add_freeform_step(self, title="Sew", body=(), sew=(), show=()):
+        import freeform
+        return self._change_steps(freeform.append_step, title=title, body=body, sew=sew, show=show)
+
     def build(self, relayout=False):
         import wardrobe as W
         self.G = W.build_garment(self.key, self.live_cfg(), self.m, name=self.name)
@@ -355,6 +558,9 @@ class Model:
     def layout(self):
         """Pieces in rows on the drawing board, tallest first; positions stay put while editing."""
         pcs = sorted(self.G.pieces, key=lambda p: -(p.bbox[3] - p.bbox[2]))
+        if not pcs:                                            # a blank board, before the first piece
+            self.pos = {}
+            return
         area = sum((p.bbox[1] - p.bbox[0] + GAP) * (p.bbox[3] - p.bbox[2] + GAP) for p in pcs)
         limit = max(max(p.bbox[1] - p.bbox[0] for p in pcs) + 1, 1.5 * math.sqrt(area))
         self.pos = {}
@@ -408,6 +614,8 @@ class Model:
 
     def extent(self):
         xs, ys = [], []
+        if not self.G.pieces:
+            return 0.0, 0.0, 400.0, 400.0
         for pc in self.G.pieces:
             bx0, bx1, by0, by1 = pc.bbox
             o = self.pos[pc.name]
@@ -884,7 +1092,7 @@ class Model:
             if not design.counts(self.edits[k]):
                 self.tidy()
         elif k < len(self.edits) and self.edits[k]["d"] == [0.0, 0.0] and self.undo:
-            self.options, self.edits, self.link, own = self.undo.pop()
+            self.options, self.edits, self.link, own, self.freeform = self.undo.pop()
             self._set_own(own)
             self.sel = None
             self.build()
@@ -1496,14 +1704,17 @@ class Model:
         which = lambda e: (e["piece"], e.get("mark"), e.get("end"), e.get("grab"), None if design.is_mark(e) else tuple(np.round(e["at"], 1)))
         chosen = which(self.edits[self.sel]) if self.sel is not None and self.sel < len(self.edits) else None
         if v is None and (self.options != design.defaults(self.key) or
-                          any(design.counts(e) for e in self.edits)):
+                          any(design.counts(e) for e in self.edits) or
+                          any(self.freeform.get(k) for k in ("pieces", "seams", "steps", "ops"))):
             v = design.new_version(self.raw, self.key, design.OLD_NAME, copy_of=None)
         if v is None:
             design.select_version(self.raw, self.key, None)
         else:
-            design.store(self.raw, self.key, self.options, self.edits, link=self.link, version=v)
+            design.store(self.raw, self.key, self.options, self.edits, link=self.link, version=v,
+                         freeform=self.freeform)
         D = design.for_garment(self.raw, self.key)
         self.options, self.edits, self.link = D["options"], D["edits"], D["link"]
+        self.freeform = D.get("freeform") or {}
         self.version = self.saved_version = D["version"]
         self._renamed = False
         self.saved = self.state()

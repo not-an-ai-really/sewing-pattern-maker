@@ -69,6 +69,11 @@ def data(G, g=None):
     from version import APP_VERSION
     g = g or assemble3d.seam_graph(G)
     rec = drape.RECIPES.get(G.key) or dict(fabric="woven", pieces={})
+    if getattr(G, "freeform_places", None):
+        rec = dict(rec)
+        rec["pieces"] = dict(rec["pieces"])
+        for name, place in G.freeform_places.items():
+            rec["pieces"].setdefault(name, place)
     where, pieces = sides(g, rec["pieces"]), []
     for i in g.instances:
         n = len(i.outline)

@@ -1539,7 +1539,12 @@ def _draft(gname, mm):
     import pickle
     key = gname + json.dumps({k: (v if k != "_design" else v["options"]) for k, v in mm.items()}, sort_keys=True, default=repr)
     if key not in _DRAFTS:
-        G = BUILDERS[gname](mm)
+        if gname == "custom":                              # the free-form blank board (59)
+            from drafting import Garment
+            G = Garment("custom", "Custom pattern", "X", {"self": ("main fabric", 1500.0)},
+                        "Pieces drawn on the blank board.")
+        else:
+            G = BUILDERS[gname](mm)
         try:
             blob = pickle.dumps(G, protocol=pickle.HIGHEST_PROTOCOL)
         except Exception:                                 # noqa: BLE001 - not kept, then
@@ -1574,6 +1579,9 @@ def build_garment(gname, raw, m, style=None, name=None):
     G.design_notes, G.design_info = [], []
     G.design_linked = []
     added = [e for e in D["edits"] if design.is_part(e)]
+    import freeform
+    ff = D.get("freeform") or freeform.empty()
+    ff_notes = freeform.add_pieces(G, ff) if ff.get("pieces") else []
     import pockets
     if D["edits"]:
         import parts
@@ -1586,6 +1594,10 @@ def build_garment(gname, raw, m, style=None, name=None):
         G.design_notes = said + G.design_notes
     else:
         pockets.name(G)
+    ff_notes += freeform.apply_ops(G, ff)
+    if ff.get("pieces") or ff.get("seams") or ff.get("steps"):
+        ff_notes += freeform.add_steps(G, ff, mm)
+    G.design_notes = ff_notes + G.design_notes
     import finished
     finished.update(G)                     # what a pulled hem or side seam did to the finished measurements
     G.wear_notes = []
@@ -1600,7 +1612,8 @@ def build_garment(gname, raw, m, style=None, name=None):
     for pc in G.pieces:
         pc.keep_grain_inside()
     own_design = design.describe(gname, D["options"])
-    if own_design or D["edits"]:
+    own_free = bool(ff.get("pieces") or ff.get("seams") or ff.get("ops") or ff.get("steps"))
+    if own_design or D["edits"] or own_free:
         # the booklet's "before you sew" list says what was changed and what to watch for
         n_out = sum(1 for e in D["edits"] if not design.is_mark(e))
         moved = list(dict.fromkeys(e["mark"].lower() for e in D["edits"] if design.is_mark(e) and not design.is_part(e)))
@@ -1608,6 +1621,9 @@ def build_garment(gname, raw, m, style=None, name=None):
             own_design + (["%d hand-moved outline point(s)" % n_out] if n_out else [])
             + (["moved by hand: %s" % ", ".join(moved)] if moved else [])
             + (["added: %s" % ", ".join("%s on the %s" % (e["mark"].lower(), e["piece"].lower()) for e in added)] if added else []))]
+        if ff.get("pieces"):
+            G.prep = list(G.prep) + ["Drawn on the blank board: %s." %
+                                     ", ".join(p["name"] for p in ff["pieces"])]
         G.prep += G.design_notes
     # the machine the steps are written for (IMPROVEMENTS.md 28): one method, not "or a serger"
     G.machine = fit.machine(raw)

@@ -377,6 +377,7 @@ def clean_edits(edits):
 
 OLD_NAME = "my design"      # what a design saved before there were versions is called
 CURRENT = "<current>"       # for_garment / store: the version the person's file has selected
+UNSET = object()            # store(freeform=...): leave the version's free-form part as it is
 
 
 def _entry(cfg, garment):
@@ -387,7 +388,7 @@ def _entry(cfg, garment):
         vers = {str(k): (v or {}) for k, v in (d.get("versions") or {}).items()}
         cur = d.get("current")
         return (cur if cur in vers else None), vers
-    if any(k in d for k in ("options", "edits", "link")):
+    if any(k in d for k in ("options", "edits", "link", "freeform")):
         return OLD_NAME, {OLD_NAME: d}
     return None, {}
 
@@ -455,21 +456,33 @@ def for_garment(cfg, garment, version=CURRENT):
     cur, vers = _entry(cfg, garment)
     v = cur if version == CURRENT else version
     d = vers.get(v) or {} if v else {}
+    import freeform
     return {"options": clean_options(garment, d.get("options")), "edits": clean_edits(d.get("edits")),
-            "link": d.get("link", True) is not False, "version": v if v in vers else None}
+            "link": d.get("link", True) is not False, "version": v if v in vers else None,
+            "freeform": freeform.clean(d.get("freeform"))}
 
 
-def store(cfg, garment, options, edits, link=True, version=CURRENT):
+def store(cfg, garment, options, edits, link=True, version=CURRENT, freeform=UNSET):
     """Write a design into a person's data (in place) as the given version (default: the
     selected one; a design saved while the standard design is selected becomes OLD_NAME) and
     select it. Defaults are not stored. The unnamed design (OLD_NAME) is dropped when it is
-    the standard design again; a version you named is kept even then."""
+    the standard design again; a version you named is kept even then.
+
+    freeform: the custom pieces and operations (freeform.py). UNSET leaves the version's
+    free-form part as it is, so callers that only change options or outline edits cannot
+    lose it."""
     cur, vers = _entry(cfg, garment)
     v = cur if version == CURRENT else version
     dflt = defaults(garment)
     opts = {k: v_ for k, v_ in clean_options(garment, options).items() if v_ != dflt.get(k)}
     edits = [e for e in clean_edits(edits) if counts(e)]
-    if opts or edits or (v and v != OLD_NAME):
+    if freeform is UNSET:
+        ff = (vers.get(v) or {}).get("freeform") if v else None
+    else:
+        import freeform as freeform_mod
+        ff = freeform_mod.clean(freeform)
+    has_ff = bool(ff and (ff.get("pieces") or ff.get("seams") or ff.get("steps") or ff.get("ops")))
+    if opts or edits or has_ff or (v and v != OLD_NAME):
         v = v or OLD_NAME
         d = {}
         if opts:
@@ -483,6 +496,8 @@ def store(cfg, garment, options, edits, link=True, version=CURRENT):
                 for e in edits]
             if not link:
                 d["link"] = False
+        if has_ff:
+            d["freeform"] = ff
         vers[v] = d
         cur = v
     elif v:
