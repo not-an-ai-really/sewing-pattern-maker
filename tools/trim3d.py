@@ -186,7 +186,7 @@ def shapes(G):
     welts = [p for p in G.pieces if "WELT" in p.name and "top" in p.edges and any(st == "fold" for _, st in p.lines)]
     zipped = any("separating zip" in n for n in G.notions)
     seen = {"FRONT", "BACK", "YOKE", "TOP FRONT", "TOP BACK", "SLEEVE", "TOP SLEEVE", "UNDER SLEEVE", "CUFF", "SIDE PANEL", "PANTS FRONT",
-            "PANTS BACK", "FRONT AND BACK", "BACK YOKE", "POCKET SIDE PIECE", "COLLAR STAND"}
+            "PANTS BACK", "FRONT AND BACK", "SKIRT FRONT", "SKIRT BACK", "BACK YOKE", "POCKET SIDE PIECE", "COLLAR STAND"}
     for pc in G.pieces:
         if pc.name not in seen:
             continue

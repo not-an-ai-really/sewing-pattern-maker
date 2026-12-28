@@ -74,7 +74,7 @@ RECIPES = {
     "shirt": dict(fabric="shirting", pieces=dict(TOP, YOKE="back", CUFF="band")),
     "womens_shirt": dict(fabric="shirting", pieces=dict(TOP, CUFF="band", **{"SLEEVE BAND": "band"})),
     "blouse": dict(fabric="shirting", pieces=dict(TOP, CUFF="band", **{"SLEEVE BAND": "band"})),
-    "dress": dict(fabric="woven", pieces=dict(TOP, CUFF="band", **{"SLEEVE BAND": "band"})),
+    "dress": dict(fabric="woven", pieces=dict(TOP, CUFF="band", **{"SLEEVE BAND": "band", "SKIRT FRONT": "hung front", "SKIRT BACK": "hung back"})),
     "vest": dict(fabric="twill", pieces=TOP),
     "jacket": dict(fabric="twill", pieces=TOP),
     "summer_jacket": dict(fabric="woven", pieces=TOP),
@@ -99,7 +99,7 @@ RECIPES = {
 for _r in RECIPES.values():
     if any(k in ("front", "back") for k in _r["pieces"].values()):
         _r["pieces"] = dict(_r["pieces"], **{"COLLAR STAND": "stand", "STAND COLLAR": "stand", "COLLAR": "collar", "HOOD": "hood",
-                                             "STORM FLAP": "flap"})
+                                             "STORM FLAP": "flap", "FLAT COLLAR": "flat"})
 COLLAR_THICK = 2.4e-3                                      # m from the middle of a collar's fall to the cloth below it
 HOOD_CLOTH = dict(weight=2.0, bend=8.0, reach=1.6)      # double, or lined: two layers that hold each other up
 FIRM_CLOTH = dict(weight=2.4, bend=12.0, reach=1.7)                   # two layers and interfacing, against one; stretch: 2
@@ -188,6 +188,8 @@ class Shape:
         if len(hits) < 2 or hits[-1][0] - hits[0][0] < 1.0:
             return None
         cum = np.r_[0.0, np.cumsum(np.hypot(*np.diff(Q, axis=0).T))]
+        if keep == "small" and len(hits) > 2:                 # (a pocket's edge that runs along the side seam crosses it more than once: its main stretch)
+            hits = max(zip(hits, hits[1:]), key=lambda h: h[1][0] - h[0][0])
         (ua, ia, va), (ub, ib, vb) = hits[0], hits[-1]
         at = lambda u: np.array([np.interp(u, cum, Q[:, c]) for c in (0, 1)])
         pts = [at(ua)] + [Q[k] for k in range(1, len(Q) - 1) if ua + 0.5 < cum[k] < ub - 0.5] + [at(ub)]
@@ -507,7 +509,9 @@ def place_leg(pn, group, form, side, sgn, y_crotch, sag=0.0, high=1.0):
     girth = np.abs(xi - xs)
     a = np.maximum(a, girth / math.pi) + 12
     X, Z = _ring(t * math.pi, a, np.maximum(d, girth / math.pi) + 14, 2.1)
-    Q = np.c_[np.maximum(X + cx + 6, 3.0), h, cz + s * Z]
+    # a leg wider than the room between the shin and the middle hangs further out: flattened against the middle its hem stays creased
+    out = np.maximum(0.0, a + 4.0 - (cx + 6)) * _smooth(form.crotch - h, 150.0, 350.0)
+    Q = np.c_[np.maximum(X + cx + 6 + out, 3.0), h, cz + s * Z]
     w = _smooth(y, y_crotch - 90, y_crotch)[:, None] * _smooth(t, 0.2, 1.0)[:, None]
     w = np.where(top[:, None], w, 1.0)
     low = _smooth(y, y_crotch - 90, y_crotch)[:, None]
@@ -525,6 +529,23 @@ def place_skirt(pn, form, side):
     X, Z = _round(1 - np.abs(x) / w, np.maximum(a, big) + 20, np.maximum(d, big * 0.8) + 24)
     X = X * np.sign(x)
     return np.c_[X, h, cz + (Z if side == "front" else -Z)]
+
+
+def place_hung(pn, form, side, sgn):
+    """A skirt sewn to a bodice, in the bodice's drawing (waist_seam.py): it goes on where that ends. One cut as a part of a ring is put
+    round the body along the ring."""
+    x, y = drafted_x(pn), pn.xy[:, 1]
+    ring = getattr(pn.inst.piece, "ring", None)
+    if ring:
+        mid, r, turn = ring
+        far = np.hypot(x, y - mid)
+        t = np.arctan2(np.abs(x), y - mid) / turn
+        y, wide = mid + r + (far - r) * math.sqrt(max(0.2, 1 - (2 * turn / math.pi) ** 2)), far * turn
+    else:
+        wide = _edge_x([pn], y, ("side",))
+        t = np.abs(x) / wide
+    t = np.clip(t, 0.0, 1.0) * 0.5
+    return place_torso(y, t if side == "front" else 1 - t, wide, form, sgn)
 
 
 def place_band(k, panels, X, seams, form):
@@ -638,6 +659,43 @@ def place_collar(k, panels, X, seams, form, folds, lapel=None, front=None):
         w = _smooth(xd, e + 0.6 * lapel.neck, e + lapel.neck + lapel.cross)[:, None]
         P = P * (1 - w) + (front(q) + np.where(over, 6.0, 0.0)[:, None] * out) * w
     return P
+
+
+def _in_mesh(xy, tri, at):
+    """Where places of a flat piece are in its mesh: (the three points of the triangle each lies in or next to, their shares, how far outside
+    the farthest one is)."""
+    a, b, c = (xy[tri[:, i]] for i in range(3))
+    det = (b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]
+    T, U, far = np.zeros((len(at), 3), int), np.zeros((len(at), 3)), 0.0
+    for k, p in enumerate(at):
+        d = p - a
+        v = (d[:, 0] * (c - a)[:, 1] - d[:, 1] * (c - a)[:, 0]) / det
+        w = ((b - a)[:, 0] * d[:, 1] - (b - a)[:, 1] * d[:, 0]) / det
+        u = np.clip(np.stack([1 - v - w, v, w], 1), 0.0, 1.0)
+        u /= u.sum(1)[:, None]
+        q = a * u[:, :1] + b * u[:, 1:2] + c * u[:, 2:]
+        gap = np.hypot(*(q - p).T)
+        i = int(np.argmin(gap))
+        T[k], U[k], far = tri[i], u[i], max(far, float(gap[i]))
+    return T, U, far
+
+
+def place_flat(k, panels, X, seams, form, on):
+    """A flat collar, where it was drafted: on the front before the shoulder seam, on the back behind it. on(points, side, "front" / "back"):
+    where drafted places of those are on the body. Sets pn.label: 2, it lies over the garment."""
+    pn = panels[k]
+    there = [X[q][j] for ka, ia, kb, ib in seams for p, q, j in ((ka, kb, ib), (kb, ka, ia)) if p == k and q != k and X[q] is not None]
+    if not there:
+        raise DrapeError("%s is not sewn to anything placed" % pn.inst.piece.name)
+    s = np.full(len(pn.xy), np.sign(np.vstack(there)[:, 0].mean()) or 1.0)
+    laid = pn.inst.piece.flat["laid"]
+    q = np.c_[drafted_x(pn), pn.xy[:, 1]]
+    behind = laid.behind(q)
+    w = _smooth(behind, -12.0, 12.0)[:, None]
+    P = on(q, s, "front") * (1 - w) + on(np.array([laid.back(p) for p in q]), s, "back") * w
+    d = np.array([max(0.0, laid.frame(p)[2]) for p in q])
+    pn.label = np.where(d > 1.0, 2, 0)
+    return P + np.minimum(d, 6.0)[:, None] * form.distance(P)[1]
 
 
 def place_flap(k, panels, X, seams, form):
@@ -930,6 +988,9 @@ class Drape:
         if not q:
             return None
         f = q[0]
+        if i.whole and np.hypot(*np.subtract(on_piece(i, f[0]), on_piece(i, f[0], "b"))) > np.hypot(
+                *np.subtract(on_piece(i, f[-1]), on_piece(i, f[-1], "b"))):
+            f = f[::-1]                                       # (from the fold of the cloth outward: a V-neck's band is on the fold at CB)
         half = [on_piece(i, p) for p in f]
         if i.whole:
             half = [on_piece(i, p, "b") for p in f[::-1]] + half[1:]
@@ -984,7 +1045,10 @@ class Drape:
                 j = next(j for j in insts if j.piece.name == corner[1] and j.mirrored == i.mirrored)
                 r = assemble3d.edge_runs(j, corner[2])[0]
                 q = np.array([assemble3d._drafted(j, p) for p in r.pts])
-                e = shapes[id(i)].cut("corner", _long([on_piece(i, p) for p in q], 6.0), "small")      # (its ends lie on the edges)
+                for far in (6.0, 20.0, 45.0):                 # (its ends lie on the edges, or near them after a pull)
+                    e = shapes[id(i)].cut("corner", _long([on_piece(i, p) for p in q], far), "small")
+                    if e is not None:
+                        break
                 if e is None:
                     raise DrapeError("%s does not fill the corner of %s" % corner[:2])
                 s = steps(min(e.length, r.length))
@@ -1104,6 +1168,8 @@ class Drape:
                 group = [p for p in at(kind[n]) if p.inst.mirrored == pn.inst.mirrored]
                 yc = max(np.asarray(q)[:, 1].min() for p in group for q in p.inst.piece.edge_runs("inseam"))
                 X[n] = place_leg(pn, group, form, kind[n][4:], -sgn, yc, self.sag[kind[n][4:]], getattr(self, "leg_top", {}).get(kind[n][4:], 1.0))      # (drafted: the wearer's right front)
+            elif kind[n] in ("hung front", "hung back"):
+                X[n] = place_hung(pn, form, kind[n][5:], sgn)
         for k, pn in enumerate(at("skirt")):
             X[panels.index(pn)] = place_skirt(pn, form, "front" if k == 0 else "back")
         # ---- sleeves: which arm, and which way round, from what the cap is sewn to
@@ -1132,6 +1198,10 @@ class Drape:
                 if kind[n] == what:
                     X[n] = place_collar(n, panels, X, self.seams, form, what == "collar", *fronts.get(bool(pn.inst.mirrored), ()))
         for n, pn in enumerate(panels):
+            if kind[n] == "flat":
+                on = lambda q, s, w: place_torso(q[:, 1], (lambda t: t if w == "front" else 1 - t)(share[w] * np.abs(q[:, 0]) / wide[w]),
+                                                 wide[w] if not panel else total / 2, form, s)
+                X[n] = place_flat(n, panels, X, self.seams, form, on)
             if kind[n] == "flap":
                 X[n] = place_flap(n, panels, X, self.seams, form)
             if kind[n] == "hood":
@@ -1139,6 +1209,9 @@ class Drape:
         self.label = np.concatenate([getattr(p, "label", np.zeros(len(p.xy), int)) for p in panels])
         self.crease = np.concatenate([p.crease for p in panels])
         self.pins = [(int(o) + p.pin[0], p.pin[1]) for p, o in zip(panels, np.cumsum([0] + [len(p.xy) for p in panels])) if getattr(p, "pin", None)]
+        # a hood's own seam goes over the middle of the head: whoever puts it on sets it straight
+        self.middle = [int(o) + int(i) for n, (p, o) in enumerate(zip(panels, np.cumsum([0] + [len(p.xy) for p in panels]))) if kind[n] == "hood"
+                       for r, _, _ in p.shape.ring if r.name == "cb" for i in p.own[id(r)][1]]
         self.skin = np.concatenate([np.full(len(p.xy), SKIN) for p in panels])
         size = np.concatenate([np.full(len(p.xy), k in (self.rec.get("over") or ())) for p, k in zip(panels, kind)])
         # what is worn over what: [(points, the points under them)]
@@ -1187,7 +1260,7 @@ class Drape:
         self.cloth = [FABRICS["rib"] if p.inst.fabric == "rib" else dict(FABRICS[self.rec["fabric"]], **own) for p in self.panels]
         self.firm = [n for n, p in enumerate(self.panels) if self.rec["pieces"][p.inst.piece.name] == "waistband"]
         for n, p in enumerate(self.panels):
-            if n in self.firm or self.rec["pieces"][p.inst.piece.name] in ("stand", "collar") or p.inst.piece.name == "CUFF":
+            if n in self.firm or self.rec["pieces"][p.inst.piece.name] in ("stand", "collar", "flat") or p.inst.piece.name == "CUFF":
                 self.cloth[n] = {k: v * FIRM_CLOTH.get(k, 2.0) for k, v in self.cloth[n].items()}
             elif self.rec["pieces"][p.inst.piece.name] == "hood":
                 self.cloth[n] = {k: v * HOOD_CLOTH.get(k, 2.0) for k, v in self.cloth[n].items()}
@@ -1358,6 +1431,7 @@ class Drape:
             fe = on[self.E[:, 0]] & on[self.E[:, 1]] & (E[:, 0] != E[:, 1])
             h["firm"] = (fe, Springs(E[fe], np.ones(fe.sum()), np.ones(fe.sum()), one, push=0.02)) if fe.any() else None
             h["pins"] = [(int(w[i]), p * 1e-3) for i, p in self.pins]
+            h["middle"] = np.unique(w[self.middle]) if self.middle else None
             legs = np.zeros(len(self.flat))                   # (which side of the middle a trouser leg's cloth belongs to)
             for k, p in enumerate(self.panels):
                 if self.rec["pieces"][p.inst.piece.name].startswith("leg"):
@@ -1390,9 +1464,50 @@ class Drape:
 
     HELD = 3.0                                                # how hard (times its weight) a collar's fall is held down while it is sewn
 
-    def _stage(self, X, V, h, seconds, gravity, drag, tag, sew=None, tick=None, rest_at=None, dt=1 / 900.0, held=None):
+    LAID = 0.2                                                # how much of the way back to its place a flat collar goes in a step while it is sewn
+
+    def _laid(self):
+        """The points of a flat collar and the places of front and back they were drafted on: (its points, the points of the cloth under each,
+        their shares), or None. Until the seams are closed the collar goes with the cloth under it; left to itself it starts
+        up as the shoulder closes, and may stay up."""
+        kind = [self.rec["pieces"][p.inst.piece.name] for p in self.panels]
+        on, tri, share = [], [], []
+        for k, pn in enumerate(self.panels):
+            if kind[k] != "flat":
+                continue
+            X, laid = self.start[self.off[k]:self.off[k + 1]], pn.inst.piece.flat["laid"]
+            s = np.sign(X[:, 0].mean()) or 1.0
+            q = np.c_[drafted_x(pn), pn.xy[:, 1]]
+            w = _smooth(laid.behind(q), -12.0, 12.0)
+            got = []
+            for what, at in (("front", q), ("back", np.array([laid.back(p) for p in q]))):
+                best = None
+                for n, b in enumerate(self.panels):
+                    if kind[n] != what:
+                        continue
+                    for half in ("a", "b") if b.inst.whole else ("a",):
+                        t, u, far = _in_mesh(b.xy, b.tri, np.array([on_piece(b.inst, p, half) for p in at]))
+                        if np.sign((self.start[t + self.off[n]] * u[:, :, None]).sum(1)[:, 0].mean()) == s and (best is None or far < best[0]):
+                            best = far, t + self.off[n], u
+                got.append(best)
+            if None in got:
+                raise DrapeError("%s: there is nothing under it" % pn.inst.piece.name)
+            on.append(np.arange(self.off[k], self.off[k + 1]))
+            tri.append(np.hstack([got[0][1], got[1][1]]))
+            share.append(np.hstack([got[0][2] * (1 - w)[:, None], got[1][2] * w[:, None]]))
+        if not on:
+            return None
+        on, tri, share = np.concatenate(on), np.vstack(tri), np.vstack(share)
+        keep = self.label[on] == 2
+        return on[keep], tri[keep], share[keep]
+
+    def _lie(self, X, laid, n, off=3.5e-3):
+        """Where the points of a flat collar are when it lies on the garment. n: straight out of the body, for each point."""
+        return (X[laid[1]] * laid[2][:, :, None]).sum(1) + off * n[laid[0]]
+
+    def _stage(self, X, V, h, seconds, gravity, drag, tag, sew=None, tick=None, rest_at=None, dt=1 / 900.0, held=None, laid=None):
         """seconds of cloth time. tick(tag, how far, X) every 30 steps; rest_at: stop once nine tenths
-        of the cloth moves slower than this (mm/s). held: points held down, for a collar not to turn up."""
+        of the cloth moves slower than this (mm/s). held: points held down, for a collar not to turn up; laid: see _laid."""
         w, spr, bend, over = 1.0 / h["mass"], h["spr"], h["bend"], h["over"]
         pins = h.get("pins", ())
         skin, floor, grip, firm = h["skin"], h["floor"] * 1e-3, h.get("grip"), h.get("firm")
@@ -1434,8 +1549,12 @@ class Drape:
                 if s % o.EVERY == 0:
                     o.find(X, n)
                 o.solve(X, w)
+            if laid is not None:
+                X[laid[0]] += self.LAID * (self._lie(X, laid, n) - X[laid[0]])
             for i, p in pins:
                 X[i] = P[i] + (p - P[i]) * min(1.0, 0.02 if sew is not None else 1.0)
+            if h.get("middle") is not None:
+                X[h["middle"], 0] = 0.0
             V = (X - P) / dt
             if s % 30 == 29:
                 if not np.isfinite(X).all():
@@ -1460,9 +1579,13 @@ class Drape:
                      bend=Springs(self.B, self.brest, 1.0 / np.minimum(self.bstiff, 3 * FABRICS[self.rec["fabric"]]["bend"]), w),
                      over=[Over(a, b, self.tri, *d) for a, b, *d in self.over])      # (a stiff collar is worked while it is sewn)
         gap0 = np.linalg.norm(X[self.sew[:, 0]] - X[self.sew[:, 1]], axis=1)
-        falls = np.where(self.label == 2)[0]
+        falls, laid = np.where(self.label == 2)[0], self._laid()
         X, V = self._stage(X, np.zeros_like(X), loose, sew_time, 0.05, 6.0, "sewing",
-                           Springs(self.sew, gap0, np.full(len(self.sew), 1e-6), w), tick, held=falls if len(falls) else None)
+                           Springs(self.sew, gap0, np.full(len(self.sew), 1e-6), w), tick, held=falls if len(falls) else None, laid=laid)
+        if laid is not None:                                  # the seams are closed: laid out once more, and smoothed down
+            n = self.form.distance(X * 1000)[1]
+            X[laid[0]] = self._lie(X, laid, n)
+            V[laid[0]] = 0.0
         self.open_seams = np.sort(1000 * np.linalg.norm(X[self.sew[:, 0]] - X[self.sew[:, 1]], axis=1))
         self.open_seams = self.open_seams[:-3]                # (one corner where four edges meet is no open seam)
         h = self._hang_up()
@@ -1663,6 +1786,14 @@ class Drape:
             p.append("a seam still %.0f mm open when it was closed" % self.open_seams.max())
         if self.speed > 60:
             p.append("not settled (%.0f mm/s)" % self.speed)
+        for k, q in enumerate(self.panels):                       # a flat collar lies on the garment, all the way round
+            if self.rec["pieces"][q.inst.piece.name] == "flat":
+                X, lab = self.pos[self.off[k]:self.off[k + 1]], self.label[self.off[k]:self.off[k + 1]]
+                body = [n for n, b in enumerate(self.panels) if self.rec["pieces"][b.inst.piece.name] in ("front", "back")]
+                under = self.pos[np.isin(self.piece, body)]
+                far = np.sqrt(np.array([((under - v) ** 2).sum(1).min() for v in X[lab == 2][::3]]))
+                if np.percentile(far, 90) > 20.0:
+                    p.append("the flat collar stands %.0f mm off the garment" % np.percentile(far, 90))
         return p
 
 

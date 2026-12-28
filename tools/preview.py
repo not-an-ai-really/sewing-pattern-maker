@@ -43,7 +43,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from drafting import catmull, plen, point_at
+from drafting import catmull, cubic, plen, point_at, unit
 
 DETAIL = ("place", "pocket", "dart", "roll", "slit", "crease")
 P = lambda x, y: np.array([float(x), float(y)])
@@ -177,6 +177,9 @@ def _attach(pc, edge, onto, onto_edge):
     return first
 
 
+PLEAT_FALL = 160.0        # mm below the waist: from there on a trouser pleat is drawn open
+
+
 class _Half:
     """One body piece seen as half of a view: x mapped so the centre is 0 and the piece lies
     at x >= 0. A centre back seam that is shaped (a swayback) is drawn straight: each height
@@ -189,6 +192,7 @@ class _Half:
         self.pc, self.M, self.keep = pc, M, keep
         self.bottom = "inseam" in pc.edges
         self.axis, self.flip, self.cbx = 0.0, 1.0, None
+        self.pleat = getattr(pc, "pleat", None)           # (x of its fold, width): folded at the waist, as it is worn
         if self.bottom:
             for e in ("cf", "crotch", "seat seam"):
                 pts = _edge_pts(pc, e)
@@ -209,6 +213,10 @@ class _Half:
             return self.M(p)
         p = np.asarray(p, float)
         x0 = float(np.interp(p[1], *self.cbx)) if self.cbx else self.axis
+        if self.pleat:
+            x, w = self.pleat
+            w *= max(0.0, 1.0 - p[1] / PLEAT_FALL) ** 2
+            x0 -= w * min(1.0, max(0.0, (x - p[0]) / self.pleat[1]))
         return np.array([self.flip * (p[0] - x0), p[1]])
 
     def arm_runs(self):
@@ -346,7 +354,13 @@ def _sleeve_dims(by):
     bw = sum(np.ptp([p[0] for p in _edge_pts(pc, "cap")]) for pc in parts) / 2
     hem_y = float(np.mean([p[1] for p in _edge_pts(parts[0], "hem")]))
     d = dict(bw=float(bw), ch=float(max(ch, 20.0)), L=hem_y - top[1],
-             hw=sum(pc.edge_len("hem") for pc in parts) / 2, seam=None, buttons=[])
+             hw=sum(pc.edge_len("hem") for pc in parts) / 2, seam=None, buttons=[], puff=float(getattr(parts[0], "gathered", 0.0) or 0.0), side=None)
+    if d["puff"]:                                             # flat it is wider than it looks: the gathers stand up
+        d["bw"], d["hw"] = d["bw"] - d["puff"] / 2, d["hw"] - d["puff"] / 2
+    under = sorted(_edge_pts(parts[0], "underarm back"), key=lambda p: p[1]) if len(parts) == 1 else []
+    if len(under) > 2:                                        # flared from the elbow: its own line, and its curved hem
+        d["side"] = [(abs(p[0]), p[1] - top[1]) for p in under[1:]]
+        d["hem"] = [(abs(p[0]), p[1] - top[1]) for p in sorted(_edge_pts(parts[0], "hem"), key=lambda p: -p[0]) if p[0] >= 0][1:]
     if len(parts) == 2 and _edge_pts(parts[0], "back seam"):
         bt = min(_edge_pts(parts[0], "back seam"), key=lambda p: p[1])
         d["seam"] = float(np.clip(abs(bt[0] - top[0]) / max(d["bw"], 1e-9), 0.2, 0.8))
@@ -390,7 +404,27 @@ def _sleeve(d, arm, back, cuff=None):
     R = lambda x, y: np.array([c_ * x - s_ * y, s_ * x + c_ * y]) + sp
     L, hw = d["L"], d["hw"]
     out = []
-    if cuff:
+    ticks = lambda at, way, n, far: [("line", [at(t), at(t) + way(t) * far], "ink") for t in np.linspace(0.12, 0.88, n)]
+    if cuff and (d["puff"] or hw - cuff[1] > 60):             # full: round over its band, with its gathers
+        cd, cw, bw, ch = cuff[0], min(cuff[1], hw), d["bw"], d["ch"]
+        if d["puff"]:
+            under = cubic(R(-bw, ch), R(-bw - 25, ch + 0.5 * (L - ch)), R(-cw - 45, L - 4), R(-cw, L), 12)
+            top = cubic(R(0, L), R(34, L - 2), R(46, 0.1 * L), R(0, 0), 16)
+        else:
+            under = cubic(R(-bw, ch), R(-0.98 * hw, ch + 0.75 * (L - ch)), R(-hw - 6, L - 2), R(-cw, L), 16)
+            top = cubic(R(0, L), R(14, L - 2), R(12, 0.8 * L), R(0, 0.62 * L), 10) + [R(0, 0)]
+        poly = list(arm) + under[1:] + top[:-1]
+        band = [R(0, L), R(-cw, L), R(-cw, L + cd), R(0, L + cd)]
+        out += [("fill", poly, "sleeve"), ("line", poly + [poly[0]], "ink")]
+        out += ticks(lambda t: R(-cw * t, L), lambda t: unit(R(-cw * t + 0.25 * (0.5 - t), L - 1) - R(-cw * t, L)), 6, min(30.0, 0.16 * L))
+        if d["puff"]:
+            near = [p for p in arm if np.hypot(*(p - sp)) < 0.6 * np.hypot(*(ua - sp))]
+            out += ticks(lambda t: point_at(near, t * plen(near)), lambda t: unit(R(0, L) - R(0, 0)), 5, 30.0)
+        out += [("fill", band, "collar"), ("line", band + [band[0]], "ink")]
+    elif d["side"]:
+        poly = list(arm) + [R(-x, y) for x, y in d["side"]] + [R(-x, y) for x, y in d["hem"]] + ([R(0, L)] if d["hem"][-1][0] > 1 else [])
+        out += [("fill", poly, "sleeve"), ("line", poly + [poly[0]], "ink")]
+    elif cuff:
         cd, cw = cuff[0], min(cuff[1], hw)
         tail = [R(-hw, L - min(30.0, 0.12 * L)), R(-cw, L)] if cw < hw - 5 else [R(-hw, L)]
         poly = list(arm) + tail + [R(0, L)]
@@ -531,6 +565,32 @@ def _storm_flap(sf, nk):
         [("dot", [P((a + b) / 2, y0 + p[1] - top)], r) for p, r in sf.buttons]
 
 
+def _hung(pc, bodice):
+    """A skirt sewn to a bodice, as it hangs: its top as wide as the bodice's waist (the gathers, the darts), below it wider and
+    wider, in folds."""
+    S = np.asarray(pc.seam, float)
+    y0 = min(p[1] for p in pc.edge_runs("waist")[0]) if not getattr(pc, "ring", None) else sum(pc.ring[:2])
+    y1 = max(p[1] for r in pc.edge_runs("hem") for p in r)
+    w0 = max(abs(p[0]) for r in bodice.pc.edge_runs("waist") for p in r)
+    ring = getattr(pc, "ring", None)
+    if ring:
+        wide = lambda p: (math.atan2(abs(p[0]), p[1] - ring[0]) / ring[2], math.hypot(p[0], p[1] - ring[0]) - ring[1])
+        full = lambda t: w0 + t * 0.5 * ring[2]
+    else:
+        top = max(abs(p[0]) for r in pc.edge_runs("waist") for p in r)
+        side = np.array(sorted((q for r in pc.edge_runs("side") for q in r), key=lambda q: q[1]))
+        wide = lambda p: (abs(p[0]) / float(np.interp(p[1], side[:, 1], side[:, 0])), p[1] - y0)
+        full = lambda t: w0 + (0.30 * (top - w0)) * (1 - math.exp(-max(t, 0.0) / 60.0)) + 0.10 * t
+
+    def T(p):
+        u, down = wide(np.asarray(p, float))
+        return np.array([u * full(down), y0 + down])
+    out = _Half(pc, M=T)
+    if not ring:                                              # the gathers
+        out.ticks = [[P(x, y0), P(x * 1.03, y0 + (34.0 if k % 2 else 22.0))] for k, x in enumerate(np.linspace(0.06, 0.94, 11) * w0)]
+    return out
+
+
 def _view(G, back):
     shapes = []
     by = {pc.name: pc for pc in G.pieces}
@@ -538,6 +598,9 @@ def _view(G, back):
             pc.name in (("BACK", "TOP BACK", "FRONT AND BACK") if back else ("FRONT", "TOP FRONT", "FRONT AND BACK"))]
     if back and "YOKE" in by:
         tops.append(by["YOKE"])
+    hung = by.get("SKIRT BACK" if back else "SKIRT FRONT")        # a bodice, and the skirt sewn on at its waist
+    if hung is not None:
+        tops = [by["BACK" if back else "FRONT"]]
     bottoms = [pc for pc in G.pieces if _has(pc, "inseam") and
                (("seat seam" in pc.edges) if back else ("crotch" in pc.edges))]
     flaps = [pc for pc in G.pieces if "FLAP" in pc.name and "STORM" not in pc.name and "top" in pc.edges]
@@ -557,6 +620,8 @@ def _view(G, back):
         else:
             half = _Half(body)
         halves = [half] + [_Half(pc) for pc in tops[1:]]
+        if hung is not None:
+            halves.append(_hung(hung, half))
         # a side panel: the part of it in front of the side seam point (U) shows in the
         # front view, laid on the front's panel seam; the rest in the back view
         panel = by.get("SIDE PANEL")
@@ -612,6 +677,8 @@ def _view(G, back):
             vt = min(vent, key=lambda p: p[1])
             ext = min(40.0, float(np.ptp([p[0] for p in vent])))
             shapes.append(("line", [P(0, vt[1]), P(-ext, vt[1] + ext)], "ink"))
+        for q in getattr(halves[-1], "ticks", ()):
+            shapes += [("line", q, "ink"), ("line", _mir(q), "ink")]
         for h in halves:
             both, left, right, dots = h.details(flaps, welts, skip=("roll",) if roll is not None and h is half else ())
             for kind, q, st in both:
@@ -631,6 +698,11 @@ def _view(G, back):
             drop = float(np.ptp([p[1] for p in bn])) if bn else 20.0
             for kind, q, st in _lapel(body, half, r0, r1, rkeep, by.get("COLLAR"), drop):
                 shapes += [(kind, q, st), (kind, _mir(q), st)]
+        elif nk and "FLAT COLLAR" in by:
+            import flat_collar
+            leaf = [half.T(p) for p in flat_collar.on_garment(by["FLAT COLLAR"])[1 if back else 0]]
+            for q in (leaf, _mir(leaf)):
+                shapes += [("fill", q, "collar"), ("line", q + [q[0]], "ink")]
         elif nk and collars and hood is None:
             fold_over = any(pc.name == "COLLAR" for pc in collars)
             hps, cf = nk[0], nk[-1]
@@ -888,6 +960,12 @@ def _top_bands(G, block, body, fr, bk, judge):
             ref = max(20.0, (given.get(what) or circ_drafted(yf, yb) + offset) - b)
         if circ > 0:
             judge(what, yf, circ - b, ref)
+    skirt = next((pc for pc in G.pieces if pc.name == "SKIRT FRONT"), None)
+    if skirt is not None and body.get("waist_body") and body.get("seat"):      # cut at the waist: the finished numbers are measured on the pieces
+        import waist_seam
+        now, y = dict(G.finished), min(p[1] for p in _edge_pts(skirt, "waist") if abs(p[0]) < 1.0)
+        judge("waist", y, now["waist"] - body["waist_body"], waist_seam.EASE)
+        judge("hip", y + hip_depth(body), now["hip"] - body["seat"], max(20.0, fin["hip"] - body["seat"]))
 
 
 def draw(ax, shapes, x, y, w, h, ink="black", fills=None, lw=1.0, bands=None):

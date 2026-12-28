@@ -1223,14 +1223,14 @@ class Panel(Part):
         self.gbox.set(w.titles[M.key])
         self.gbox.pack(fill="x", **pad)
         # versions of this garment's design: the one shown is the one that gets built
+        self.vbox = ttk.Combobox(side, state="readonly", font=FS, width=12)      # a row of its own: beside its buttons there was no room to read it
+        self.vbox.pack(fill="x", pady=(S(6), 0), **pad)
         vrow = tk.Frame(side, bg=C["card"])
-        vrow.pack(fill="x", pady=(S(6), 0), **pad)
-        self.b_vdel = ttk.Button(vrow, text="Delete", width=6, command=self.ver_delete)
-        self.b_vren = ttk.Button(vrow, text="Rename", width=7, command=self.ver_rename)
-        for b_ in (self.b_vdel, self.b_vren, ttk.Button(vrow, text="New", width=4, command=self.ver_new)):      # buttons first: they keep their size
+        vrow.pack(fill="x", pady=(S(4), 0), **pad)
+        self.b_vdel = ttk.Button(vrow, text="Delete", width=6, style="Design.TButton", command=self.ver_delete)
+        self.b_vren = ttk.Button(vrow, text="Rename", width=7, style="Design.TButton", command=self.ver_rename)
+        for b_ in (self.b_vdel, self.b_vren, ttk.Button(vrow, text="New version", style="Design.TButton", command=self.ver_new)):
             b_.pack(side="right", padx=(S(4), 0))
-        self.vbox = ttk.Combobox(vrow, state="readonly", font=FS, width=12)
-        self.vbox.pack(side="left", fill="x", expand=True)
         self.vbox.bind("<<ComboboxSelected>>", self.on_version)
         drow = tk.Frame(side, bg=C["card"])
         drow.pack(fill="x", pady=(S(10), S(2)), **pad)
@@ -1381,8 +1381,7 @@ class Panel(Part):
             return
         for k, label, kind, d, extra in spec:
             extra = design.choices(M.key, k, M.options) if kind == "choice" else extra
-            cond = design.WHEN.get(M.key, {}).get(k)
-            off = cond is not None and M.options.get(cond[0]) != cond[1]
+            off = not design.applies(M.key, k, M.options)
             row = tk.Frame(self.optf, bg=self.C["card"])
             row.pack(fill="x", pady=S(2))
             if kind == "bool":
@@ -1409,7 +1408,7 @@ class Panel(Part):
 
     def change(self, k, value):
         M = self.M
-        before = M.state()
+        before, was = M.state(), dict(M.options)
         try:
             M.set_option(k, value)
         except Exception as ex:                     # a combination that does not draft
@@ -1417,6 +1416,9 @@ class Panel(Part):
             M.build(relayout=True)
             self.w.messagebox.showerror("Design", "That combination could not be drafted:\n%s" % ex, parent=self.w.win)
         self.w.win.after_idle(lambda: (self.build_options(), self.w.board.fit(), self.w.update()))
+        gone = M.went_with(was)
+        if gone:
+            self.w.win.after_idle(lambda: self.w.status(gone + "."))
 
     # ---- versions and garments
     def paint_versions(self):
@@ -1718,11 +1720,57 @@ class Tray(Part):
         if key == "sleeves":
             long_ = {"short": 13, "three_quarter": 19}.get(v, 25)
             at = lambda y: (y - 5) * 0.14
+            if v in ("puff", "bell", "bishop"):
+                x = {"puff": (7, 7, 4, 9, 4, 14, 9, 17, 9, 20, 21, 20, 21, 17, 26, 14, 26, 9, 23, 7, 19, 4, 11, 4, 7, 7),
+                     "bell": (7, 7, 10, 16, 5, 26, 15, 27.5, 25, 26, 20, 16, 23, 7, 15, 3, 7, 7),
+                     "bishop": (7, 7, 5, 20, 10, 24, 10, 28, 20, 28, 20, 24, 25, 20, 23, 7, 15, 3, 7, 7)}[v]
+                line(*x)
+                if v != "bell":
+                    line(9, 17, 21, 17) if v == "puff" else line(10, 24, 20, 24)
+                    for k in (12, 15, 18):
+                        line(k, 5, k, 9, width=1) if v == "puff" else line(k, 20, k, 24, width=1)
+                return
             line(7 + at(long_), long_, 7, 7, 15, 3, 23, 7, 23 - at(long_), long_, 7 + at(long_), long_)
             if v in ("long_cuff", "long_band"):
                 line(9, 21, 21, 21)
             if v == "long_cuff":
                 cv.create_oval(18 * s, 22 * s, 20 * s, 24 * s, outline=ink)
+        elif key == "neck":
+            line(3, 9, 9, 4)
+            line(21, 4, 27, 9)
+            line(3, 9, 3, 26)
+            line(27, 9, 27, 26)
+            way = {"v": (9, 4, 15, 19, 21, 4), "square": (9, 4, 10, 15, 20, 15, 21, 4), "boat": (9, 4, 12, 7, 18, 7, 21, 4),
+                   "scoop": (9, 4, 9.5, 11, 12, 15.5, 15, 17, 18, 15.5, 20.5, 11, 21, 4)}.get(v, (9, 4, 10, 8, 12.5, 10.5, 15, 11, 17.5, 10.5, 20, 8, 21, 4))
+            line(*way, width=2 * wide)
+        elif key == "leg":
+            k, h = {"slim": (10, 11), "wide": (6, 5), "flared": (10, 5)}.get(v, (8, 8.5))        # the outer edge at knee and hem
+            for s_ in (1, -1):
+                x = lambda a: 15 + s_ * (a - 15)
+                line(15, 11, x(14), 27, x(h), 27, x(k), 17, x(7), 9, x(8), 3, 15, 3)
+        elif key == "front":                                  # a trouser top, its fly, and the pleats beside it
+            line(4, 27, 7, 7, 23, 7, 26, 27)
+            line(7, 7, 7, 3, 23, 3, 23, 7)
+            line(15, 3, 15, 27)
+            if v == "pleats":
+                for x in (11, 19):
+                    line(x, 7, x + (x - 15) * 0.25, 18)
+                    line(x, 7, x + (x - 15) * 0.6, 12, width=1)
+        elif key == "shape":
+            top, low = (8, 26) if self.M.key == "skirt" else (10, 27)
+            out = {"a_line": 5, "flared": 1.5, "gathered": 3}.get(v, 8 if self.M.key == "skirt" else 9)
+            if v.startswith("waist"):                         # a bodice, and the skirt on it
+                line(9, 3, 21, 3, 19.5, 12, 10.5, 12, 9, 3)
+                top, up, out = 10.5, 12, 1.5 if v == "waist_flared" else 3
+                line(top, up, 30 - top, up, 30 - out, low, out, low, top, up)
+                if v == "waist_gathered":
+                    for x in (12.5, 15, 17.5):
+                        line(x, up, 15 + 1.7 * (x - 15), low - 6, width=1)
+                return
+            line(top, 5, 30 - top, 5, 30 - out, low, out, low, top, 5)
+            if v == "gathered":
+                for x in (11, 15, 19):
+                    line(x, 5, 15 + 1.5 * (x - 15), low - 6, width=1)
         elif key == "collar":
             if v == "point":
                 line(5, 9, 15, 13, 25, 9, 28, 19, 21, 21, 15, 13, 9, 21, 2, 19, 5, 9)
@@ -1824,9 +1872,13 @@ class Tray(Part):
         why = None
         if does is not None:
             if does[1]:
+                was = dict(M.options)
                 w.panel.change(does[1], does[2])
                 if "detail" in held:
-                    w.win.after_idle(lambda: w.status("%s: on. Drag it off, or Undo, to take it off again." % held["words"]))
+                    back = "Undo, or the old one's tile above, changes it back." if held["detail"][0] in ("neck", "leg", "shape", "front") else \
+                        "Drag it off, or Undo, to take it off again."
+                    gone = M.went_with(was)
+                    w.win.after_idle(lambda: w.status("%s: on. %s" % (held["words"], gone + "." if gone else back)))
                 return
             why = does[0]
         elif g is not None:

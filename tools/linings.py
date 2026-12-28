@@ -28,7 +28,7 @@ sys.path.insert(0, HERE)
 
 import numpy as np
 
-from drafting import P, Piece, depths, plen, signed_area
+from drafting import P, Piece, curved_end, depths, plen, signed_area
 
 SEAM = 15.0           # mm: the allowance of a lining's seam to a facing, on both
 PLEAT = 10.0          # mm more on either side of the centre back: a lining needs room to give when the arms reach forward
@@ -371,17 +371,21 @@ def prep(G, m=None, thick="the relaxed fit"):
 
 # ------------------------------------------------------------------ dress and blouse: cut to the neck facings, free at the hem
 
-def dressed(G, words, bk, fr, bf, ff, sl=None, up=25.0):
+def dressed(G, words, bk, fr, bf, ff, sl=None, up=25.0, skirt=None):
     """The lining of a dress or blouse: BACK LINING and FRONT LINING from the outer edges of the neck facings down, darted and
-    shaped as the shell, their hem `up` mm above its hem; with the sleeve `sl` a SLEEVE LINING. -> (bk, fr, sl or None)"""
+    shaped as the shell, their hem `up` mm above its hem; with the sleeve `sl` a SLEEVE LINING. skirt: (its back, its front), sewn on at
+    the waist, where the lining of the bodice then ends: they get a lining of their own. -> (bk, fr, sl or None, sb, sf or None)"""
     out = []
     for shell, facing, fold in ((bk, bf, "cb"), (fr, ff, "cf")):
         join(facing, "outer edge")
-        s = Shape(shell).cut(edge_of(facing, "outer edge"), "facing seam", "neck").lift("hem", up)
+        s = Shape(shell).cut(edge_of(facing, "outer edge"), "facing seam", "neck")
+        if not skirt:
+            s.lift("hem", up)
         how = next((n, h) for f, n, h in shell.cuts if h in ("pair", "fold"))
-        pc = s.piece(G, shell.name + " LINING", how, {"hem": FREE, "facing seam": SEAM}, fold=fold if how[1] == "fold" else None,
-                     twins=[shell.name, facing.name])
-        hem_line(pc)
+        pc = s.piece(G, shell.name + " LINING", how, dict({} if skirt else {"hem": FREE}, **{"facing seam": SEAM}),
+                     fold=fold if how[1] == "fold" else None, twins=[shell.name, facing.name])
+        if not skirt:
+            hem_line(pc)
         out.append(pc)
         G.check("%s lining: %s vs the facing it is sewn to" % (words, shell.name.lower()), pc.edge_len("facing seam"), facing.edge_len("outer edge"), 1)
         G.check("%s lining and facing: %s shoulder as the shell's" % (words, shell.name.lower()), pc.edge_len("shoulder") + facing.edge_len("shoulder"),
@@ -392,7 +396,16 @@ def dressed(G, words, bk, fr, bf, ff, sl=None, up=25.0):
     if lsl is not None:
         G.check("%s lining: sleeve cap vs armhole, as the sleeve" % words, lsl.edge_len("cap") - lfr.edge_len("armhole") - lbk.edge_len("armhole"),
                 sl.edge_len("cap") - fr.edge_len("armhole") - bk.edge_len("armhole"), 1)
-    return SimpleNamespace(bk=lbk, fr=lfr, sl=lsl)
+    under = [None, None]
+    for i, (shell, top, on) in enumerate(((skirt[0], lbk, bk), (skirt[1], lfr, fr)) if skirt else ()):
+        under[i] = pc = like(G, shell, up=up, free=True, fold="cf" if shell.fold else None)
+        pc.ring, pc.info = shell.ring, list(shell.info) + list(pc.info)
+        G.seam3d(top, "waist", pc, "waist", mode="stretch")
+        G.check("%s lining: %s's waist as the shell's" % (words, shell.name.lower()), pc.edge_len("waist"), shell.edge_len("waist"), 0.5)
+        G.check("%s lining: %s bodice's waist as the shell's" % (words, on.name.lower()), top.edge_len("waist"), on.edge_len("waist"), 0.5)
+    if skirt:
+        G.check("%s lining: skirt side seam back vs front" % words, under[0].edge_len("side"), under[1].edge_len("side"), 1)
+    return SimpleNamespace(bk=lbk, fr=lfr, sl=lsl, sb=under[0], sf=under[1])
 
 
 def dart_line(L):
@@ -414,7 +427,8 @@ def facing_sew(L, ff, bf):
 def end_line(L, end, hem=25):
     """How a lining sleeve is closed at its end. end: what garments.sleeve_with_end says of the cuff or band (None: a hem)."""
     if end is None:
-        return ("Sleeves: press the sleeve's hem up %.0f mm and leave its raw edge as it is. Reach in from below, between garment and lining, and "
+        curved = curved_end(L.sl)
+        return ((curved + " " if curved else "") + "Sleeves: press the sleeve's hem up %.0f mm and leave its raw edge as it is. Reach in from below, between garment and lining, and "
                 "sew the lining sleeve's edge to that raw edge, right sides together, at 10 mm, underarm seams together, nothing twisted. There "
                 "is more lining than it needs to reach that seam: what is over drops as a soft fold above the hem." % hem)
     slip = "Pull each lining sleeve down inside its sleeve, wrong sides together, underarm seams matching"
@@ -493,6 +507,10 @@ def trousers(G, words, fr, back, bk_twins, corner, up, seat_sa, tol):
     BACK LINING from the whole back (`back`: a Piece-like outline with its dart; jeans have it in two pieces)."""
     s = Shape(fr).fill("pocket opening", corner).lift("hem", up)
     lfr = s.piece(G, "FRONT LINING", (2, "pair"), {"hem": FREE}, skip=("P",), twins=["FRONT", "POCKET BAG UNDER"])
+    if getattr(fr, "pleat", None):
+        lfr.pleat = fr.pleat
+        lfr.lines += [([p.copy() for p in pts], st) for pts, st in fr.lines if st == "dart"]
+        lfr.texts += [t for t in fr.texts if t[1] == "PLEAT"]
     s = Shape(back).lift("hem", up)
     lbk = s.piece(G, "BACK LINING", (2, "pair"), {"hem": FREE, "seat seam": seat_sa}, twins=bk_twins)
     for pc in (lfr, lbk):
@@ -508,8 +526,10 @@ def legs_step(G, L, fr, back, kind, what):
            ["Sew the dart of each %s (or lay it in a pleat). Sew a %s to a %s at the side and the inseam, 15 mm, for each leg; press open. "
             "Turn the hems up 10 mm twice and stitch: they end %s." % (
                 L.bk.ref, L.fr.ref, L.bk.ref, "20 mm above the %s'" % what if kind == "full" else "just below the knee"),
-            "Put each half in its leg, wrong sides together, side seams and inseams matching, the pocket bags between the two. Baste its waist "
-            "to the %s at 8 mm, but leave the last 40 mm before the CB free." % what,
+            "%sPut each half in its leg, wrong sides together, side seams and inseams matching, the pocket bags between the two. Baste its waist "
+            "to the %s at 8 mm, but leave the last 40 mm before the CB free." % (
+                "Fold and baste the pleat of each %s, toward the CF this time, so that it does not lie on the front's. " % L.fr.ref if getattr(L.fr, "pleat", None) else "",
+                what),
             "At the front press the lining's edge under from the waist to the Z notch so that it lies beside the zip, and fell it down: on the "
             "left to the fly facing, on the right to the zip tape."],
            sew=[[(L.fr, "side"), (L.bk, "side")], [(L.fr, "inseam"), (L.bk, "inseam")], [(L.fr, "waist")], [(L.bk, "waist")],
@@ -813,7 +833,7 @@ def _garment_test(g):
                     except Exception as ex:              # noqa: BLE001
                         bad.append("%s: %s of %s by %+.0f: CRASH %s: %s" % (g, e, t, by, type(ex).__name__, ex))
                         continue
-                    said = [x for x in G.design_notes if "sewn together" in x or "folds over" in x or "now ends" in x or "too " in x]
+                    said = [x for x in G.design_notes if "sewn together" in x or "folds over" in x or "now ends" in x or "too " in x and x not in G.wear_notes]
                     bad += ["%s: %s of %s by %+.0f: %s" % (g, e, t, by, x) for x in said[:2]]
                     a, b = ({p.name: p for p in q.pieces} for q in (G0, G))
                     if e == "side" and t != pc.name and "side" in pc.edges and tw.name == pc.behind and "pocket opening" not in tw.edges:

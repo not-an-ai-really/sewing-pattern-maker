@@ -662,6 +662,12 @@ FINISHED_EDIT = {
     "hip": "hip_ease", "seat": "seat_ease", "pants seat": "seat_ease",
     "inseam": "leg_length", "pants inseam": "leg_length", "length, waist to hem": "skirt_length",
 }
+WAISTED = ("sport_coat", "blouse", "dress", "womens_shirt", "muslin_bodice")       # tops drafted to a waist: their "waist" can be typed too
+
+
+def edit_key(garment, label):
+    """The correction that moves a garment's finished measurement, or None: it cannot be typed. (The waist of trousers comes from the body's.)"""
+    return "waist_ease" if label == "waist" and garment in WAISTED else FINISHED_EDIT.get(label)
 
 
 def adjustments(cfg, garment=None):

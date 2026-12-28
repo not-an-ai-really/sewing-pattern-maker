@@ -1404,11 +1404,12 @@ def pull(G, table, edits, links):
     X = {name: orig + disp for name, (orig, disp) in table.items()}
     stale, went, by = [], [], {}
     G.design_slid = {}
-    for i, e in edits:
+    for i, e, last in [(i, e_, e_ is es[-1]) for i, e in edits for es in [_square(G, X, rims, e, links)] for e_ in es]:
         P = Pull(G, X, rims, e, links)
         out = P.go()
         if out is None:
-            stale.append(e)
+            if last:
+                stale.append(e)
             continue
         for name, f in out.items():
             X[name] = X[name] + f
@@ -1422,6 +1423,30 @@ def pull(G, table, edits, links):
     for name in X:
         table[name] = [rims[name].S, X[name] - rims[name].S]
     return stale, went, notes
+
+
+def _square(G, X, rims, e, links):
+    """A corner of a folded band pulled: its two edges, each moved whole. The band stays a rectangle, so its ends, which are sewn to each
+    other or to the next band, stay as long as each other."""
+    import design
+    pc = next((pc for pc in G.pieces if pc.name == e["piece"]), None)
+    if e.get("grab") != "corner" or pc is None or not design.fold_axis(pc, pc.seam):
+        return [e]
+    R = Pull(G, X, rims, e, links).rim(pc.name)
+    if len(R.spans) != 4 or any(arcs(R.S[s])[-1] - math.hypot(*(R.S[s[-1]] - R.S[s[0]])) > 0.05 for s in R.spans):
+        return [e]
+    at = np.asarray(e["at"], float)
+    k = min(range(4), key=lambda j: math.hypot(*(R.S[R.spans[j][0]] - at)))
+    if math.hypot(*(R.S[R.spans[k][0]] - at)) > 30.0:
+        return [e]
+    out = []
+    for j in (k, (k - 1) % 4):
+        Q = R.S[R.spans[j]]
+        n, mid = R.out(j), along(Q, arcs(Q), arcs(Q)[-1] / 2)[0]
+        d = n * float(n @ np.asarray(e["d"], float))
+        if math.hypot(*d) > 0.05:
+            out.append(dict(e, at=[float(v) for v in mid], d=[float(v) for v in d], grab="edge"))
+    return out or [e]
 
 
 def _pleats(G, by, linings, pcs, rims):

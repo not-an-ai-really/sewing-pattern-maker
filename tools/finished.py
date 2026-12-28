@@ -59,10 +59,23 @@ class Pieces:
         S0 = self.S(pc, True)
         return float(self.S(pc)[min(idx, key=lambda i: abs(S0[i][0]))][1]) if idx else None
 
+    def darts(self, pc, edge):
+        """What the darts take out of an edge: the width of every mouth that lies on it."""
+        S, n = self.S(pc), len(pc.seam)
+        on = lambda p: any(_off(p, S[i], S[(i + 1) % n]) < 3.0 for i in self.segs(pc, edge))
+        lines = getattr(pc, "darts0", pc.lines) if self.drafted else pc.lines       # (the edge as drafted: the darts as drafted)
+        return sum(math.hypot(q[-1][0] - q[0][0], q[-1][1] - q[0][1]) for q, st in lines if st == "dart" and len(q) == 3 and on(q[0]) and on(q[-1]))
+
     def width(self, pc, y, from_centre):
         """The width of a piece at height y (off its centre line, where a front laps over)."""
         from drafting import hline_inside
         return sum(b - a for a, b in hline_inside([tuple(p) for p in self.S(pc)], y + 0.013, 0.0 if from_centre else -1e5, 1e5))
+
+
+def _off(p, a, b):
+    """How far a point lies from the line from a to b."""
+    p, d = np.asarray(p, float) - a, b - a
+    return float(np.hypot(*(p - d * np.clip(p @ d / max(d @ d, 1e-9), 0.0, 1.0))))
 
 
 def _under(P, pc):
@@ -100,6 +113,8 @@ def _chest(P):
 
 
 def _waist(P):
+    if P.get("SKIRT FRONT") is not None:                          # a bodice cut at the waist: its edge, the darts closed
+        return 2 * sum(P.long(pc, "waist") - P.darts(pc, "waist") for pc in _top(P)[:2])
     fr, bk = _trousers(P)
     if fr is not None and "inseam" in fr.edges:
         a, b = P.get("WAISTBAND LEFT"), P.get("WAISTBAND RIGHT")
@@ -117,6 +132,8 @@ def _waist(P):
 def _hip(P):
     body = getattr(P.G, "body", None) or {}
     down = hip_depth(body) if body.get("height") else 200.0
+    if P.get("SKIRT FRONT") is not None:
+        return 2 * sum(P.width(pc, P.centre(pc, "waist") + down, True) for pc in (P.get("SKIRT FRONT"), P.get("SKIRT BACK")))
     sk = P.get("FRONT AND BACK")
     if sk is not None:
         return 4 * P.width(sk, P.S(sk, True)[P.points(sk, "waist")][:, 1].min() + down, True)
@@ -152,11 +169,13 @@ def _length(P):
         return None
     if yoke is not None and "yoke seam" in bk.edges:
         return P.centre(bk, "hem") - P.centre(bk, "yoke seam") + P.centre(yoke, "yoke seam") - P.centre(yoke, "neck")
+    if P.get("SKIRT BACK") is not None:
+        return _skirt(P, "SKIRT BACK") + P.centre(bk, "waist") - P.centre(bk, "neck")
     return P.centre(bk, "hem") - P.centre(bk, "neck")
 
 
-def _skirt(P):
-    sk = P.get("FRONT AND BACK", "FRONT")
+def _skirt(P, *names):
+    sk = P.get(*names or ("FRONT AND BACK", "FRONT"))
     return P.centre(sk, "hem") - P.centre(sk, "waist") if sk is not None and "waist" in sk.edges else None
 
 
@@ -179,7 +198,7 @@ def _end(P):
 
 def _outseam(P):
     fr, bk = _trousers(P)
-    return P.long(bk, "side") + P.long(P.get("BACK YOKE"), "side") + P.long(P.get("WAISTBAND LEFT"), "cb end")
+    return P.long(bk, "side") + P.long(P.get("BACK YOKE"), "side") + P.long(P.get("WAISTBAND LEFT"), "cb end") / 2      # (folded in half)
 
 
 def _legs(P, edge):
@@ -212,7 +231,7 @@ RULES = {
 }
 FIXED = {"lapel width", "hood height / depth"}
 # the lengths a pulled hem changes: label -> (its piece, its edge)
-HEMS = {"length, back neck to hem": (("BACK", "TOP BACK"), "hem"), "length, back neck to hem (CB)": (("BACK",), "hem"),
+HEMS = {"length, back neck to hem": (("SKIRT BACK", "BACK", "TOP BACK"), "hem"), "length, back neck to hem (CB)": (("BACK",), "hem"),
         "length, waist to hem": (("FRONT AND BACK", "FRONT"), "hem"), "inseam": (("PANTS FRONT", "FRONT"), "hem"),
         "sleeve length": (("SLEEVE", "TOP SLEEVE"), "hem"), "sleeve length from shoulder": (("SLEEVE", "TOP SLEEVE"), "hem"),
         "sleeve + cuff from shoulder": (("SLEEVE",), "hem")}
@@ -311,6 +330,23 @@ def selftest():
     G2 = W.build_garment("tee", cfg, m)
     check(abs(dict(G2.finished)["length, back neck to hem"] - dict(G.finished)["length, back neck to hem"] - 30) <= 1.0 and abs(val - 30) <= 1.0,
           "a length typed for a tee whose hem was pulled counts from the pulled hem")
+    # the waist of a top that has one can be typed, down to what it needs; that of trousers is the body's
+    import copy
+    import fit
+    raw, m = people["womens"]
+    off = []
+    for g in fit.WAISTED:
+        for by in (35.0, -400.0):
+            cfg = copy.deepcopy(raw)
+            v0 = dict(W.build_garment(g, cfg, m).finished)["waist"]
+            now, key, val, note = W.set_finished(cfg, m, g, "waist", v0 + by)
+            again, _, val2, note2 = W.set_finished(cfg, m, g, "waist", v0 + by)
+            if by > 0 and (abs(now - v0 - by) > 1.0 or note) or by < 0 and (now > v0 or now < m["waist_body"] + 25 or "%.0f mm is the least" % now not in note):
+                off.append("%s: %.0f typed %.0f gives %.0f (%s)" % (g, v0, v0 + by, now, note))
+            if now == v0 and val or abs(again - now) > 1.0 or val2 != val or note2 != note:
+                off.append("%s: %.0f for a waist of %.0f, typed again %.0f for %.0f" % (g, val, now, val2, again))
+    check(not off and not [g for g in ("pants", "jeans", "shorts") if fit.edit_key(g, "waist")],
+          "the waist of %d tops can be typed, down to the room it needs %s" % (len(fit.WAISTED), off))
     raw, m = people["mens"]
     G = W.build_garment("tee", raw, m)
     check(G.finished == G.drafted and not changes(G), "a garment without changes keeps the builder's numbers")

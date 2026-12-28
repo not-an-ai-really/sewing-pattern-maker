@@ -33,8 +33,8 @@ import numpy as np
 
 from drafting import MM_PER_IN, P, PLACE_CLEAR, PLACE_MIN, rounded_rect_bottom
 
-HOSTS = ("FRONT", "BACK", "TOP FRONT", "TOP BACK", "PANTS FRONT", "PANTS BACK", "FRONT AND BACK", "SIDE PANEL", "YOKE", "BACK YOKE",
-         "SLEEVE", "TOP SLEEVE", "UNDER SLEEVE")
+HOSTS = ("FRONT", "BACK", "TOP FRONT", "TOP BACK", "PANTS FRONT", "PANTS BACK", "FRONT AND BACK", "SKIRT FRONT", "SKIRT BACK", "SIDE PANEL", "YOKE",
+         "BACK YOKE", "SLEEVE", "TOP SLEEVE", "UNDER SLEEVE")
 ZIPS = (4, 5, 6, 7, 8, 9)                 # in: closed-end zips in the shops, for a pocket
 # title in the tray, name on the pattern, (width, smallest, largest), (depth, smallest, largest)
 KINDS = {

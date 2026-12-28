@@ -5,6 +5,7 @@ rem      a bought PDF pattern: its layers, its true size through a tilted projec
 rem   2. pattern_tool: rendered skirt / vest / collar / jacket geometry vs drafted dimensions
 rem   3. wardrobe: seam-length checks for every garment (no files written)
 rem   4. sweep: every garment for ~50 made-up bodies (sizes, shapes, fit styles); lengths follow height
+rem   4b. shapes: every neckline, leg and skirt shape on twelve bodies: seams, what its name promises, 3D
 rem   5. fit: the sample measurement files pass the measurement checks
 rem   6. paper: page scale 1:1, nesting without overlaps, a 2-piece PDF, a 36 in roll
 rem   7. export: SVG + DXF of the shirt read back: sizes true, same layout in both;
@@ -33,6 +34,8 @@ python tools\wardrobe.py --check --measurements models\womens_sample.json || got
 python tools\wardrobe.py --check --measurements models\mens_sample.json || goto fail
 echo === size sweep: ~50 made-up bodies x every garment x fit styles ===
 python tools\sweep.py || goto fail
+echo === necklines, legs and skirts: every shape on twelve bodies, measured, in 3D ===
+python tools\shapes_selftest.py || goto fail
 echo === lengths typed and shown in in, cm and mm ===
 python tools\lengths.py --selftest || goto fail
 echo === measurement checks: the three sample files ===
@@ -80,6 +83,7 @@ echo === which measurements each garment needs ===
 python tools\needs.py --selftest || goto fail
 echo === what was sewn, what one sees on it, and the corrections that follow ===
 python tools\sewn.py --selftest || goto fail
+python tools\wear.py --selftest || goto fail
 echo === whole edges and corners: what is sewn to them goes along ===
 python tools\edges.py --selftest || goto fail
 echo === finished measurements that follow the pulled edges ===

@@ -87,24 +87,40 @@ import numpy as np
 #   collar  stand: garments.stand_collar; point: garments.point_collar (vest, jacket) and
 #           coats.point_collar (coats, pajamas; within 0.5 mm of the first, kept apart so
 #           printed patterns stay as they are); classic / band: the shirt's collar on a stand
+#   neck    drafting.neck_shape, in the block: facings, bands, linings and steps follow it (crew / round: the garment's own)
+#   leg     garments.leg_shape: how wide a trouser leg is at the knee and the hem (regular: as it has always been drafted)
+#   skirt   womens.make_skirt, and the dress from the hips down
 SLEEVE_KINDS = [("none", "No sleeves"), ("short", "Short sleeves"), ("three_quarter", "Three-quarter sleeves"), ("long", "Long sleeves")]
 PARTS = {"sleeve": dict(SLEEVE_KINDS + [("long_cuff", "Long sleeves with buttoned cuffs"),
-                                        ("long_band", "Long sleeves with a band")]),
+                                        ("long_band", "Long sleeves with a band"), ("puff", "Short puff sleeves"),
+                                        ("bell", "Long bell sleeves"), ("bishop", "Full sleeves with a band")]),
          "collar": {"stand": "Stand-up collar", "point": "Point collar (folds over)",
                     "none": "No collar (faced neckline)", "classic": "Collar on a stand",
-                    "band": "Band collar (stand only)"}}
+                    "band": "Band collar (stand only)", "flat": "Flat collar, round ends", "flat_point": "Flat collar, pointed ends"},
+         "neck": {"crew": "Crew neck", "round": "Round neckline", "scoop": "Scoop neck", "v": "V-neck", "square": "Square neckline",
+                  "boat": "Boat neck"},
+         "leg": {"regular": "Regular leg", "slim": "Slim leg", "wide": "Wide leg", "flared": "Flared from the knee"},
+         "skirt": {"a_line": "A-line", "straight": "Straight", "flared": "Flared", "gathered": "Gathered, full", "shift": "Straight (shift)",
+                   "waist_gathered": "Waist seam, gathered skirt", "waist_flared": "Waist seam, flared skirt"}}
 _WOVEN_SLEEVES = ["none", "short", "three_quarter", "long", "long_cuff", "long_band"]
+_FULL_SLEEVES = ["puff", "bell", "bishop"]              # gathered or flared: for the thin cloth of a blouse or a dress
 TAKES = {
-    "tee": {"sleeve": ["none", "short", "three_quarter", "long", "long_band"]},     # a knit band, stretched on
-    "blouse": {"sleeve": _WOVEN_SLEEVES},
-    "dress": {"sleeve": _WOVEN_SLEEVES},
+    "tee": {"sleeve": ["none", "short", "three_quarter", "long", "long_band"],     # a knit band, stretched on
+            "neck": ["crew", "scoop", "v"]},
+    "blouse": {"sleeve": _WOVEN_SLEEVES + _FULL_SLEEVES, "neck": ["round", "scoop", "v", "square", "boat"], "collar": ["none", "flat", "flat_point"]},
+    "dress": {"sleeve": _WOVEN_SLEEVES + _FULL_SLEEVES, "neck": ["round", "scoop", "v", "square", "boat"], "skirt": ["shift", "a_line", "waist_gathered", "waist_flared"],
+              "collar": ["none", "flat", "flat_point"]},
+    "skirt": {"skirt": ["a_line", "straight", "flared", "gathered"]},
+    "pants": {"leg": ["regular", "slim", "wide", "flared"]},
+    "jeans": {"leg": ["regular", "slim", "wide", "flared"]},
+    "womens_pants": {"leg": ["regular", "slim", "wide"]},
     "pajamas": {"sleeve": _WOVEN_SLEEVES[1:]},
     "vest": {"collar": ["stand", "point", "none"]},
     "jacket": {"collar": ["point", "stand", "none"]},
     "summer_jacket": {"collar": ["point", "stand", "none"]},
     "shirt": {"collar": ["classic", "band"]},
-    "womens_shirt": {"sleeve": ["long_cuff", "three_quarter", "short", "none"], "collar": ["classic", "band"]},
-    "sweatshirt": {"sleeve": ["long_band", "short"]},                     # rib bands (more_garments.py)
+    "womens_shirt": {"sleeve": ["long_cuff", "three_quarter", "short", "none", "puff", "bishop"], "collar": ["classic", "band"]},
+    "sweatshirt": {"sleeve": ["long_band", "short"], "neck": ["crew", "v"]},      # rib bands (more_garments.py)
     "hoodie": {"sleeve": ["long_band", "short"]},
 }
 
@@ -148,6 +164,7 @@ _TROUSERS = [
     ("back_pockets", "Back pockets", "bool", True, None),
     ("belt_loops", "Belt loops", "bool", True, None),
 ]
+_FRONT = ("front", "Front", "choice", "flat", [("flat", "Flat front"), ("pleats", "Pleated front")])
 _JEANS = list(_TROUSERS) + [("coin_pocket", "Coin pocket", "bool", True, None)]
 _WORK_COAT = [
     ("chest_pockets", "Chest pockets", "bool", True, None),
@@ -162,6 +179,7 @@ OPTIONS["vest"].append(_lining(LINED_BODY))
 OPTIONS["jacket"].append(_lining(LINED_TOP))
 OPTIONS.update({
     "tee": [
+        ("neck", "Neckline", "choice", "crew", takes("tee", "neck")),
         ("sleeves", "Sleeves", "choice", "short", takes("tee", "sleeve")),
         ("chest_pocket", "Chest pocket", "bool", False, None),
         # how far the knit stretches: 100 mm pulled comfortably across the width becomes
@@ -177,9 +195,9 @@ OPTIONS.update({
         ("chest_pocket", "Chest pocket", "bool", True, None),
         _lining(LINED_TOP),
     ],
-    "pants": list(_TROUSERS) + [_lining(LINED_LEGS)],
-    "shorts": list(_TROUSERS) + [_lining(LINED_ALL)],
-    "jeans": list(_JEANS) + [_lining(LINED_LEGS)],
+    "pants": [("leg", "Leg", "choice", "regular", takes("pants", "leg")), _FRONT] + list(_TROUSERS) + [_lining(LINED_LEGS)],
+    "shorts": [_FRONT] + list(_TROUSERS) + [_lining(LINED_ALL)],
+    "jeans": [("leg", "Leg", "choice", "regular", takes("jeans", "leg"))] + list(_JEANS) + [_lining(LINED_LEGS)],
     "sport_coat": [
         ("chest_pocket", "Chest welt pocket", "bool", True, None),
         ("flaps", "Flaps on the hip pockets", "bool", True, None),
@@ -207,14 +225,18 @@ OPTIONS.update({
         _lining(LINED_TOP, label="Lining of the top"),
         _lining(LINED_LEGS, "pants_lining", "Lining of the pants"),
     ],
-    "skirt": [("pockets", "In-seam pockets", "bool", True, None), _lining(LINED_ALL)],
-    "blouse": [("sleeves", "Sleeves", "choice", "short", takes("blouse", "sleeve")), _lining(LINED_TOP)],
+    "skirt": [("shape", "Shape", "choice", "a_line", takes("skirt", "skirt")), ("pockets", "In-seam pockets", "bool", True, None), _lining(LINED_ALL)],
+    "blouse": [("neck", "Neckline", "choice", "round", takes("blouse", "neck")), ("collar", "Collar", "choice", "none", takes("blouse", "collar")),
+               ("sleeves", "Sleeves", "choice", "short", takes("blouse", "sleeve")), _lining(LINED_TOP)],
     "dress": [
+        ("neck", "Neckline", "choice", "round", takes("dress", "neck")),
+        ("collar", "Collar", "choice", "none", takes("dress", "collar")),
         ("sleeves", "Sleeves", "choice", "short", takes("dress", "sleeve")),
+        ("shape", "Skirt", "choice", "shift", takes("dress", "skirt")),
         ("patch_pockets", "Patch pockets at the hip", "bool", False, None),
         _lining(LINED_TOP),
     ],
-    "womens_pants": [("drawstring", "Drawstring (with the elastic)", "bool", True, None), _lining(LINED_LEGS)],
+    "womens_pants": [("leg", "Leg", "choice", "regular", takes("womens_pants", "leg")), ("drawstring", "Drawstring (with the elastic)", "bool", True, None), _lining(LINED_LEGS)],
     "womens_shirt": [
         ("collar", "Collar", "choice", "classic", takes("womens_shirt", "collar")),
         ("sleeves", "Sleeves", "choice", "long_cuff", takes("womens_shirt", "sleeve")),
@@ -222,6 +244,7 @@ OPTIONS.update({
         _lining(LINED_TOP),
     ],
     "sweatshirt": [
+        ("neck", "Neckline", "choice", "crew", takes("sweatshirt", "neck")),
         ("sleeves", "Sleeves", "choice", "long_band", takes("sweatshirt", "sleeve")),
         ("pocket", "Kangaroo pocket", "bool", False, None),
         ("stretch", "Knit stretch (%)", "int", 25, (15, 100)),
@@ -235,12 +258,21 @@ OPTIONS.update({
     ],
 })
 _ZIP_OR_SNAPS = {"buttons": ("closure", "buttons"), "storm_flap": ("closure", "zip")}
-WHEN = {"vest": {"buttons": ("closure", "buttons"), "flaps": ("lower_pockets", True)},
+_FLAT = {"collar": ("neck", "round")}      # (a flat collar follows a round neckline: flat_collar.py)
+WHEN = {"blouse": _FLAT, "dress": _FLAT,
+        "vest": {"buttons": ("closure", "buttons"), "flaps": ("lower_pockets", True)},
         "jacket": {"flaps": ("lower_pockets", True), "buttons": ("closure", "buttons")},
         "summer_jacket": {"buttons": ("closure", "buttons")},
         "winter_coat": dict(_ZIP_OR_SNAPS, flaps=("lower_pockets", True)),
         "work_coat": dict(_ZIP_OR_SNAPS, chest_flaps=("chest_pockets", True)),
         "work_coat_hood": dict(_ZIP_OR_SNAPS, chest_flaps=("chest_pockets", True))}
+
+
+def applies(garment, key, options):
+    """Does this option do anything with the garment's other options as they are (WHEN)? One value of the other option, or several."""
+    cond = WHEN.get(garment, {}).get(key)
+    return cond is None or options.get(cond[0], defaults(garment).get(cond[0])) in (cond[1] if isinstance(cond[1], tuple) else (cond[1],))
+
 
 MAX_MOVE = 200.0      # mm: a handle is never moved further than this
 MAX_WHOLE = 800.0     # mm: nor a whole edge than this (a top pulled down to a dress)
@@ -516,8 +548,7 @@ def describe(garment, options):
     dflt, out = defaults(garment), []
     for k, label, kind, d, extra in OPTIONS.get(garment, []):
         v = options.get(k, d)
-        cond = WHEN.get(garment, {}).get(k)
-        if cond and options.get(cond[0]) != cond[1]:
+        if not applies(garment, k, options):
             continue
         if v == d:
             continue
@@ -526,7 +557,8 @@ def describe(garment, options):
         elif kind == "int":
             out.append("%d %s" % (v, label.lower().replace(" (0 = automatic)", "")))
         else:
-            out.append("%s: %s" % (label.lower(), dict(extra)[v].lower()))
+            said = dict(extra)[v]
+            out.append("%s: %s" % (label.lower(), said if said[1:2] == "-" else said.lower()))         # (V-neck, A-line)
     return out
 
 
@@ -1751,8 +1783,9 @@ def attached_seams(G, L, wide=False):
     cap into the front + back armhole, a collar / neckband / hood onto the neckline, a
     waistband onto the front + back waist. L = {(piece, edge): drafted length}.
     -> [(attached (piece, edge), [the edges it is sewn to], step number, 'add' | 'ratio')]
-    'add': the drafted difference is ease and is kept (sleeve cap = armhole + 10);
-    'ratio': the drafted proportion is kept (a T-shirt neckband = 85% of the neckline).
+    'add': the drafted difference is kept: ease (sleeve cap = armhole + 10), a front that goes on past the collar's end, the
+    corner of a jeans front that the pocket's side piece fills in;
+    'ratio': the drafted proportion is kept, for a band that is stretched on (a T-shirt neckband = 85% of the neckline).
     wide: also a rib band of 80% or less (a sweatshirt's; edits with "move" only, see above)."""
     from drafting import plen
     names = {pc.name: pc for pc in G.pieces}
@@ -1778,8 +1811,23 @@ def attached_seams(G, L, wide=False):
                 if r < (0.35 if wide and "BAND" in k[0] else 0.2) and (best is None or r < best[0]):
                     best = (r, k, oth)
             if best:
-                out.append((best[1], best[2], st["n"], "add" if best[0] < 0.08 else "ratio"))
+                stretched = "BAND" in best[1][0] and "WAISTBAND" not in best[1][0]
+                out.append((best[1], best[2], st["n"], "ratio" if best[0] >= 0.08 and stretched else "add"))
     return out
+
+
+def pocket_corner(G, drafted=False):
+    """How much of a trouser waist the pocket's side piece fills in, where the front's corner is cut off for a slant or scoop pocket:
+    from the side seam to the front's own waist edge. The waistband is sewn along it too. 0 without such a pocket."""
+    from finished import Pieces
+    T = Pieces(G, drafted)
+    fr, side = T.get("FRONT"), T.get("POCKET SIDE PIECE")
+    if fr is None or side is None or "pocket opening" not in fr.edges or not {"waist", "side"} <= set(side.edges):
+        return 0.0
+    S, Q = T.S(fr), T.S(side)
+    corner = [S[i] for i in set(T.points(fr, "waist")) & set(T.points(fr, "pocket opening"))]
+    end = [Q[i] for i in set(T.points(side, "waist")) & set(T.points(side, "side"))]
+    return float(math.hypot(*(corner[0] - end[0]))) if corner and end else 0.0
 
 
 BODY_EDGES = {"side", "armhole", "shoulder", "inseam", "hem", "panel seam", "cap", "crotch", "seat seam"}
@@ -1852,6 +1900,54 @@ def _refit(pc, edge, target=None, k=None, band=False, narrow=False):
     return k
 
 
+def fold_axis(pc, S):
+    """(a point, the direction) of the line a band is folded on lengthwise, its one half on the other, or None. S: its outline."""
+    S = np.asarray(S, float)
+    for pts, st in pc.lines:
+        if st != "fold" or len(pts) != 2:
+            continue
+        a, b = (np.asarray(q, float) for q in pts)
+        L = math.hypot(*(b - a))
+        if L < 20.0:
+            continue
+        u = (b - a) / L
+        M = a + 2 * ((S - a) @ u)[:, None] * u - (S - a)              # (every point on the other side of the line)
+        A, AB = S, np.roll(S, -1, axis=0) - S
+        t = np.clip(((M[:, None] - A) * AB).sum(2) / np.maximum((AB * AB).sum(1), 1e-12), 0.0, 1.0)
+        if np.hypot(*(A + t[..., None] * AB - M[:, None]).transpose(2, 0, 1)).min(1).max() < 0.6:
+            return a, u
+    return None
+
+
+BAND_LEAST = 10.0             # mm: a folded band is not pulled narrower than this (folded, between fold and stitching line)
+
+
+def _both_halves(pc, orig, disp, pulled=True):
+    """The moves of a folded band's outline, done on both sides of its fold: pulled wider it is so twice, or its raw edges would not meet
+    when it is folded. Pulled narrower it stops at BAND_LEAST. pulled: a band was pulled by hand, so what each long edge was pulled counts
+    for both; otherwise moves that already are the same on both sides are left as they are."""
+    axis = fold_axis(pc, orig) if np.abs(disp).max() > 1e-9 else None
+    if axis is None:
+        return disp
+    a, u = axis
+    v = np.array([-u[1], u[0]])
+    M = a + 2 * ((orig - a) @ u)[:, None] * u - (orig - a)
+    A, AB = orig, np.roll(orig, -1, axis=0) - orig
+    t = np.clip(((M[:, None] - A) * AB).sum(2) / np.maximum((AB * AB).sum(1), 1e-12), 0.0, 1.0)
+    k = np.hypot(*(A + t[..., None] * AB - M[:, None]).transpose(2, 0, 1)).argmin(1)
+    w = t[np.arange(len(k)), k][:, None]
+    other = (1 - w) * disp[k] + w * np.roll(disp, -1, axis=0)[k]
+    pick = lambda p, q: np.where(np.abs(p) >= np.abs(q), p, q)
+    out, s = disp @ v, (orig - a) @ v
+    if pulled or np.abs(out + other @ v).max() > 0.05:
+        out = out - other @ v
+    rim = np.abs(s) > np.abs(s).max() - 1.0                       # (its long edges, and how far they come in)
+    room, comes = max(float(np.abs(s).max()) - BAND_LEAST, 0.0), float((-out * np.sign(s))[rim].max())
+    if comes > room:
+        out = out * room / comes
+    return pick(disp @ u, other @ u)[:, None] * u + out[:, None] * v
+
+
 def refit_attached(G, before, pairs, layers=(), wide=False, slack=0.5):
     """After the outlines moved: every sewn-on piece (attached_seams) whose seam no longer
     fits is re-shaped to the new length, and what is sewn to IT one to one follows (the
@@ -1879,9 +1975,16 @@ def refit_attached(G, before, pairs, layers=(), wide=False, slack=0.5):
                     continue
                 opc = names[oname]
                 l0 = {x: opc.edge_len(x) for x in opc.edge_names()}
-                # same length: keep the difference (ease); a collar on PART of its stand's top
-                # edge: keep the proportion
-                close = abs(l0[oedge] - lens0[e]) <= 0.04 * max(l0[oedge], lens0[e])
+                # (a band pulled longer and fitted again was never longer for its partner, unless that was pulled along with it)
+                own, pull = l0[oedge] - before[(oname, oedge)], lens0[e] - before[(pc.name, e)]
+                if abs(pull) >= 0.5 and abs(own - pull) >= 0.5:
+                    dl = pc.edge_len(e) - before[(pc.name, e)]
+                    if abs(dl) < 0.5:
+                        continue
+                # same length: keep the difference (ease), and the lap that the other half of a waistband has more; a collar on
+                # PART of its stand's top edge: keep the proportion
+                close = abs(l0[oedge] - lens0[e]) <= 0.04 * max(l0[oedge], lens0[e]) or \
+                    oname in (pc.name.replace("LEFT", "RIGHT"), pc.name.replace("RIGHT", "LEFT"))
                 k2 = _refit(opc, oedge, target=l0[oedge] + dl if close else l0[oedge] * pc.edge_len(e) / lens0[e])
                 if k2 is not None:
                     done.add(oname)
@@ -1894,8 +1997,12 @@ def refit_attached(G, before, pairs, layers=(), wide=False, slack=0.5):
                 done.add(twin.name)
                 e = next((x for x in twin.edge_names() if abs(pc.edge_len(x) - lens0.get(x, 0)) >= 0.5
                           and x in lens0), None)
-                if e is not None and _refit(twin, e, k=k) is not None:
-                    info.append("%s re-drafted the same way" % twin.ref)
+                # (a half with a lap at its end is as much longer as the other, not in proportion; and as much as it was drafted
+                # longer: what the first half was pulled and fitted back by is not the second one's to follow)
+                if e is not None:
+                    t = before[(twin.name, e)] + pc.edge_len(e) - before[(pc.name, e)]
+                    if abs(t - twin.edge_len(e)) >= 0.5 and _refit(twin, e, target=t) is not None:
+                        info.append("%s re-drafted the same way" % twin.ref)
 
     seams = attached_seams(G, before, wide)
     inner = lambda oth: sum(("LINING" in x[0]) or ("FACING" in x[0]) for x in oth)
@@ -1903,10 +2010,19 @@ def refit_attached(G, before, pairs, layers=(), wide=False, slack=0.5):
         pc = names[att[0]]
         if pc.name in done:
             continue
+        if getattr(pc, "flat", None):                                 # a flat collar is laid on the new neckline
+            if any(abs(L(x) - before[x]) >= 0.5 for x in oth):
+                import flat_collar
+                flat_collar.follow(G, pc)
+                done.add(pc.name)
+                info.append("%s re-drafted along the new neckline, %.0f mm (was %.0f)" % (pc.ref, L(att), before[att]))
+            continue
         # a collar sewn to the coat AND to the facing / lining unit is fitted to the coat
         if any(a2 == att and inner(o2) < inner(oth) for a2, o2, _, _ in seams):
             continue
         tot0, tot1 = sum(before[x] for x in oth), sum(L(x) for x in oth)
+        if att[0].startswith("WAISTBAND"):
+            tot0, tot1 = tot0 + pocket_corner(G, True), tot1 + pocket_corner(G)
         target = before[att] + (tot1 - tot0) if mode == "add" else before[att] * tot1 / max(tot0, 1e-9)
         if abs(target - L(att)) < (slack if att[1] == "cap" else 0.5):
             continue
@@ -2109,6 +2225,109 @@ def refit_two_piece(G, before):
     return info
 
 
+def meet_bands(G, before, runs0, wide=False):
+    """The notches of a collar, hood or waistband that meet the shoulder or side seam. A band is made longer or shorter all along
+    (refit_attached), the body where it was pulled: each such notch is put back as far from its end as the seam is there now. One close to an
+    end (the centre front, before a lap) keeps its distance from it. -> info lines."""
+    from drafting import plen, point_at
+    from finished import Pieces
+    names, moved = {pc.name: pc for pc in G.pieces}, {}
+    was, now = Pieces(G, True), Pieces(G, False)
+
+    def sewn(T, k):
+        pc = names[k[0]]
+        w = getattr(pc, "pleat", None)
+        return T.long(pc, k[1]) - now.darts(pc, k[1]) - (w[1] if w and k[1] == "waist" else 0.0)       # (the lines are where they are now)
+
+    def shift(pc, i, by_run, s):
+        p, letter, double = pc.notches[i]
+        q = point_at(by_run, min(max(s, 0.0), plen(by_run)))
+        off = q - np.asarray(p, float)
+        if math.hypot(*off) < 0.3:
+            return 0.0
+        pc.notches[i] = (q, letter, double)
+        pc.texts = [((np.asarray(t[0], float) + off,) + tuple(t[1:])) if t[1] in ("SIDE", "CF", "CB") and math.hypot(*(np.asarray(t[0], float) - p)) < 35.0 else t
+                    for t in pc.texts]
+        pc.edited = True
+        if math.hypot(*off) >= 1.5:
+            moved.setdefault(pc.ref, []).append(letter)
+        return float(math.hypot(*off))
+
+    def ends(run, s):
+        return s, plen(run) - s
+
+    def quarters(oth):
+        """The mark on a neckline that meets the middle of its stretched band (Q): half of the neckline from the centre front."""
+        half = sum(sewn(now, x) for x in oth) / 2
+        for name, edge in oth:
+            pc = names[name]
+            run = max(pc.edge_runs(edge), key=plen)
+            i = next((i for i, q in enumerate(pc.notches) if q[1] == "Q" and _on_run_k(run, q[0])[1] < 1.0), None)
+            caps = [np.asarray(q, float) for r in pc.edge_runs("shoulder") for q in (r[0], r[-1])]
+            if i is None or not caps:
+                continue
+            gap = [min(math.hypot(*(np.asarray(run[e], float) - q)) for q in caps) for e in (0, -1)]
+            rest = half if "FRONT" in name else sum(sewn(now, x) for x in oth) - half
+            shift(pc, i, run, min(rest, plen(run) - 3.0) if gap[0] > gap[1] else max(plen(run) - rest, 3.0))
+    for att, oth, n, mode in attached_seams(G, before, wide):
+        if att[1] == "cap" or getattr(names[att[0]], "flat", None) or any("LINING" in x[0] or "FACING" in x[0] for x in oth) and "LINING" not in att[0]:
+            continue
+        parts = [(sewn(was, x), sewn(now, x)) for x in oth]
+        if mode == "ratio":
+            if any(abs(a - b) > 0.5 for a, b in parts):
+                quarters(oth)
+        if att[0].startswith("WAISTBAND"):                      # (the front goes on over the pocket's side piece)
+            more = pocket_corner(G, True), pocket_corner(G)
+            parts = [tuple(v + w * (x[0] == "FRONT") for v, w in zip(p, more)) for p, x in zip(parts, oth)]
+        twin = next((att[0].replace(a, b) for a, b in (("LEFT", "RIGHT"), ("RIGHT", "LEFT")) if a in att[0]), None)
+        for name in [att[0]] + ([twin] if twin in names else []):
+            pc = names[name]
+            r0, r1 = runs0.get((name, att[1]), []), pc.edge_runs(att[1])
+            if not r0 or len(r0) != len(r1):
+                continue
+            rate = plen(max(r0, key=plen)) / max(sum(a for a, _ in parts), 1.0) if mode == "ratio" else 1.0
+            for i, (p, letter, double) in enumerate(list(pc.notches)):
+                k = min(range(len(r1)), key=lambda j: _on_run_k(r1[j], p)[1])
+                s1, off = _on_run_k(r1[k], p)
+                if off > 1.0 or not letter:
+                    continue
+                s0 = s1 * plen(r0[k]) / max(plen(r1[k]), 1e-9)               # (stretched evenly: its drafted place)
+                if abs(s0 - plen(r0[k]) / 2) < 0.5:
+                    continue
+                best = None
+                for e, d in enumerate(ends(r0[k], s0)):
+                    for pick in range(1, 2 ** len(parts) - 1):
+                        a, b = (rate * sum(x[j] for m, x in enumerate(parts) if pick >> m & 1) for j in (0, 1))
+                        if abs(a - d) < 1.5 and (best is None or abs(a - d) < best[0]):
+                            best = (abs(a - d), e, d + b - a)
+                    if best is None and d < 45.0:
+                        best = (9.0, e, d)
+                if best is None:
+                    continue
+                by = best[2] - ends(r1[k], s1)[best[1]]
+                if abs(by) >= 0.3:
+                    shift(pc, i, r1[k], s1 + (by if best[1] == 0 else -by))
+                    for st in G.steps:                                       # the collar on a stand has the same notch
+                        for grp in st["sew"]:
+                            mem = list(dict.fromkeys((q.name, e) for q, e in grp))
+                            if len(mem) != 2 or not any(x[0] == name for x in mem) or mem[0][0] == mem[1][0]:
+                                continue
+                            other = next(x for x in mem if x[0] != name)
+                            o = names[other[0]]
+                            if o.name in (att[0], twin) or "BODY" in o.name or other[1] in BODY_EDGES or o.name in {x[0] for x in oth}:
+                                continue
+                            for j, q in enumerate(list(o.notches)):
+                                runs = o.edge_runs(other[1])
+                                run = min(runs, key=lambda r: _on_run_k(r, q[0])[1]) if runs else None
+                                if run is None or q[1] != letter or _on_run_k(run, q[0])[1] > 1.0:
+                                    continue
+                                f = plen(run) / plen(r1[k])
+                                s, want = _on_run_k(run, q[0])[0], ends(r1[k], s1)[best[1]] * f
+                                e = min((0, 1), key=lambda z: abs(ends(run, s)[z] - want))
+                                shift(o, j, run, s + (by * f if e == 0 else -by * f))
+    return ["%s: notch %s moved to where the seam it meets is now" % (r, " and ".join(sorted(set(v)))) for r, v in moved.items()]
+
+
 def refit_strips(G, before):
     """A strip sewn along one body edge (a storm flap on the centre front) keeps its difference to it."""
     names, info = {pc.name: pc for pc in G.pieces}, []
@@ -2202,7 +2421,11 @@ def apply_edits(G, edits, link=True):
         if name not in names:
             notes.append("A moved mark on %s was skipped: this design has no such piece." % name)
     before = {(pc.name, e): pc.edge_len(e) for pc in G.pieces for e in pc.edge_names()}
+    for pc in G.pieces:
+        if not hasattr(pc, "darts0"):                            # (where the darts were drafted: finished.py)
+            pc.darts0 = [([np.array(q, float) for q in pts], st) for pts, st in pc.lines if st == "dart"]
     runs0 = {k: [np.array(r) for r in names[k[0]].edge_runs(k[1])] for k in seam_links(G)} if new and link else {}
+    bands0 = {(pc.name, e): [np.array(r) for r in pc.edge_runs(e)] for pc in G.pieces if pc.notches for e in pc.edge_names()} if link else {}
     known = seam_links(G) if new and link else {}
     met = cap_notches(G, known, runs0)
     G.design_links = seam_links(G) if link else {}
@@ -2236,10 +2459,13 @@ def apply_edits(G, edits, link=True):
         for name in sorted({e["piece"] for e in stale if e["piece"] in names}):
             notes.append("%d pulled edge(s) on %s were skipped: the outline there has changed (measurements or design options)." % (
                 sum(e["piece"] == name for e in stale), names[name].ref))
+    bands = any(n in names and fold_axis(names[n], names[n].seam) for n in by_piece)
     for name, (orig, disp) in table.items():
         pc = names[name]
         if not np.abs(disp).max() > 1e-9 and name not in by_piece:
             continue
+        middle = fold_axis(pc, orig)
+        disp = _both_halves(pc, orig, disp, bands)
         if pc.fold:
             disp = _off_the_fold(pc, orig, disp)
         pc.seam0 = [orig[i] for i in range(len(orig))]      # as drafted, same indices (designer.py)
@@ -2258,6 +2484,11 @@ def apply_edits(G, edits, link=True):
         drawn[name] = [(list(pts), st) for pts, st in pc.lines], list(pc.texts)
         moved = [e for e in hand.get(name, []) if e.get("end") or math.hypot(*e["d"]) >= 0.05]
         _follow(pc, orig, disp, groups[name], {e["mark"] for e in moved} | {flaps[name].get(e["mark"]) for e in moved if e.get("all")})
+        if middle is not None:                                   # (the line a band is folded on stays in its middle)
+            a, u = middle
+            for i, (pts, st) in enumerate(drawn[name][0]):
+                if st == "fold" and len(pts) == 2 and all(abs(float((np.asarray(q, float) - a) @ np.array([-u[1], u[0]]))) < 0.01 for q in pts):
+                    pc.lines[i] = ([a + u * float(u @ (np.asarray(q, float) - a)) for q in pc.lines[i][0]], st)
         pc.refresh()
         pc.edited = True
     for name, es in hand.items():
@@ -2275,9 +2506,15 @@ def apply_edits(G, edits, link=True):
     info += shaped
     notes += getattr(G, "design_said", [])
     pockets.follow_pieces(G)
+    notes += pockets.follow_opening(G)
     slack = 3.5 if any(e["move"] == "line" for _, e in new) else 0.5         # (a cap that took over what the armhole gave)
     G.design_narrow = []
     refit = refit_attached(G, before, pairs, layers, wide=bool(new), slack=slack) if link else []
+    if link and any(pc.name == "SKIRT FRONT" for pc in G.pieces):
+        import waist_seam
+        refit += waist_seam.follow(G)
+    if link:
+        refit += meet_bands(G, before, bands0, wide=bool(new))
     if link and new:
         two = refit_two_piece(G, before)
         if whole:
@@ -2346,6 +2583,8 @@ def apply_edits(G, edits, link=True):
         if att not in changed and not any(k in changed for k in oth):
             continue
         tot0, tot1 = sum(before[x] for x in oth), sum(after[x] for x in oth)
+        if att[0].startswith("WAISTBAND"):
+            tot0, tot1 = tot0 + pocket_corner(G, True), tot1 + pocket_corner(G)
         want = before[att] + (tot1 - tot0) if mode == "add" else before[att] * tot1 / max(tot0, 1e-9)
         off = after[att] - want
         if att[1] == "hem" and all(x[1] == "hem" for x in oth):
@@ -2386,8 +2625,16 @@ def apply_edits(G, edits, link=True):
                                  ", ".join("%+.0f mm" % (after[k] - before[k]) for k in ch), st["n"],
                                  ", ".join(ref(k) for k in mem if k not in ch) or "itself"))
     pairs_said = {frozenset(k) for k in seen if len(k) == 2}
-    for L, off in seam_fit(G, known, runs0):
+    fits = list(seam_fit(G, known, runs0))
+    skirts = {}                                                  # (a skirt was fitted to its bodice's waist as a whole: one side of a dart may have given
+    for L, off in fits:                                          # the other what it lost)
+        if (L.edge, L.oedge) == ("waist", "waist") and "SKIRT" in L.piece + L.other:
+            k = frozenset((L.piece, L.other))
+            skirts[k] = skirts.get(k, 0.0) + (off if "SKIRT" in L.piece else -off)
+    for L, off in fits:
         a, b = (L.piece, L.edge), (L.other, L.oedge)
+        if a[1] == b[1] == "waist" and abs(skirts.get(frozenset((a[0], b[0])), 99.0)) < 2.0:
+            continue
         if abs(off) >= tol(a, b) and frozenset((a, b)) not in pairs_said:
             hi, lo = (a, b) if off > 0 else (b, a)
             notes.append("%s is now %.0f mm longer against %s than it was drafted, where they are sewn together. Move one "
@@ -2653,7 +2900,7 @@ def _selftest_moves(raw, m, check):
     turn = lambda pc: max(abs((math.degrees(math.atan2(*(c - b)[::-1]) - math.atan2(*(b - a)[::-1])) + 180) % 360 - 180)
                           for a, b, c in zip(pc.edge_runs("side")[0], pc.edge_runs("side")[0][1:], pc.edge_runs("side")[0][2:]))
     side = lambda X: pcs(X)["BACK"].edge_len("side") - pcs(X)["FRONT"].edge_len("side") - pcs(X)["POCKET SIDE PIECE"].edge_len("side")
-    check(turn(pcs(G)["POCKET SIDE PIECE"]) < 20 and abs(side(G) - side(G0)) < 0.007 * pcs(G0)["BACK"].edge_len("side") and not G.design_notes,
+    check(turn(pcs(G)["POCKET SIDE PIECE"]) < 20 and abs(side(G) - side(G0)) < 0.007 * pcs(G0)["BACK"].edge_len("side") and G.design_notes == G.wear_notes,
           "the back's hip taken in at the waist: the pocket side piece follows without a step (turns %.0f degrees at most), its seam within %.1f mm" % (
               turn(pcs(G)["POCKET SIDE PIECE"]), abs(side(G) - side(G0))))
     G0 = W.build_garment("work_coat_hood", raw, m)
@@ -2766,6 +3013,8 @@ def _combinations(g):
         k, _, kind, d, extra = OPTIONS[g][i]
         vals = [True, False] if kind == "bool" else ([extra[0], extra[1]] if kind == "int"
                                                      else [c for c, _ in extra])
+        if WHEN.get(g, {}).get(k, ("",))[0] in cur and not applies(g, k, cur):
+            vals = [d]                                        # (it does nothing there)
         for v in vals:
             walk(i + 1, dict(cur, **{k: v}))
     walk(0, {})

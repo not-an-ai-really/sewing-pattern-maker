@@ -35,7 +35,7 @@ HEM_BAND_RATIO = 0.85       # hem band / the body's hem: it pulls the hem in a l
 
 def make_sweatshirt(m, hood=False):
     key = "hoodie" if hood else "sweatshirt"
-    g = block(m, "sweatshirt")
+    g = dict(block(m, "sweatshirt"), neckline=design.opts(m, key).get("neck"))
     b = body_block(m, g)
     G = Garment(key, "Hoodie" if hood else "Sweatshirt", "X" if hood else "R",
                 {"self": ("sweatshirt fleece, French terry or a heavy jersey", 1500), "rib": RIB}, "")
@@ -45,7 +45,7 @@ def make_sweatshirt(m, hood=False):
     G.fabrics["self"] = ("sweatshirt fleece, French terry or a heavy jersey that stretches about %d%% across "
                          "(100 mm to %d mm)" % (stretch, 100 + stretch), G.fabrics["self"][1])
     G.blurb = ("%s in knit fleece: front and back on the fold, %s set-in sleeves%s, %s, a rib hem band%s%s." % (
-        "Pullover hoodie" if hood else "Crew-neck sweatshirt", SLEEVE_WORDS[kind],
+        "Pullover hoodie" if hood else garments.NECK_WORDS[opt["neck"]] + " sweatshirt", SLEEVE_WORDS[kind],
         " with rib bands" if kind == "long_band" else "",
         "a lined two-piece hood" if hood else "a rib neckband", ", a kangaroo pocket" if pocket else "",
         {"none": "", "body": "; the body lined", "full": "; body and sleeves lined"}[lined]))
@@ -159,8 +159,8 @@ def make_sweatshirt(m, hood=False):
     G.check_min("%s waist ease (finished - body waist)" % key,
                 2 * (b["side_x"](xb, wy) + b["side_x"](xf, wy)) - m["waist_body"], g["waist_ease"] - 1)
 
-    G.finished = [("chest", b["Cf"]), *check_hips(G, key, b, g), ("length, back neck to hem", hy - 10),
-                  ("length incl. hem band", hy - 10 + HEM_BAND),
+    G.finished = [("chest", b["Cf"]), *check_hips(G, key, b, g), ("length, back neck to hem", hy - 20 - b["back_low"]),
+                  ("length incl. hem band", hy - 20 - b["back_low"] + HEM_BAND),
                   ("sleeve length from shoulder", send["length"] if send else s["SL"]),
                   ("hem band (relaxed)", 2 * Lband)]
     G.notions = ["ballpoint or stretch machine needle (80/12 or 90/14)",
@@ -285,7 +285,7 @@ def make_womens_shirt(m):
     kind, has_collar, lined = opt["sleeves"], opt["collar"] == "classic", opt["lining"]
     G.blurb = ("Button-up shirt on the darted block: bust darts, gently shaped sides, a grown-on button "
                "band, %s, and %s sleeves%s%s." % ("a collar on a stand" if has_collar else "a band collar",
-                                                  SLEEVE_WORDS[kind], "" if kind in ("long_cuff", "none") else " (hemmed)",
+                                                  SLEEVE_WORDS[kind], "" if kind in ("long_cuff", "none", "puff", "bishop") else " (hemmed)",
                                                   {"none": "", "body": "; the body lined", "full": "; body and sleeves lined"}[lined]))
     T = G.title.upper()
     SA, NSA, HEM = 15.0, 10.0, 10.0
@@ -335,7 +335,7 @@ def make_womens_shirt(m):
         G.check("women's shirt collar neck edge vs stand top (CB->CF)", co.edge_len("neck"), Ltop, 1.5)
     G.check("women's shirt collar size - neck = ~20 mm ease", 2 * NLh - w["neck"], 20, 12)
     G.finished = [("bust", b["Cf"]), ("waist", 2 * (d["xwb"] + d["xwf"])), ("hip", 2 * (d["xhb"] + d["xhf"])),
-                  ("collar size (button to buttonhole)", 2 * NLh), ("length, back neck to hem", hem_y - 10),
+                  ("collar size (button to buttonhole)", 2 * NLh), ("length, back neck to hem", hem_y - 20),
                   ("armhole", b["ah"]) if bare else ("sleeve length", send["length"] if send else s["SL"])]
     G.notions = ["%d shirt buttons 11 mm (front %d + stand 1%s + 2 spare)" % (
         n + 3 + (2 if send and send["kind"] == "long_cuff" else 0), n,
@@ -376,10 +376,10 @@ def make_womens_shirt(m):
     sleeve_end_steps(G, send, "before")
     if not bare:
         G.step("Set in the sleeves",
-           ["Run two rows of long stitches over the sleeve cap between the B and C notches. Pin %s into the "
+           [garments.cap_line(send, "Run two rows of long stitches over the sleeve cap between the B and C notches. Pin %s into the "
             "armhole right sides together: D to the shoulder seam, B to the front, C to the back. Ease the cap "
             "in without tucks and sew at 15 mm%s" % (
-                sl.ref, "; finish and press toward the sleeve." if not L else ", the lining out of the way." + linings.armhole_end(L))],
+                sl.ref, "; finish and press toward the sleeve." if not L else ", the lining out of the way.")) + (linings.armhole_end(L) if L else "")],
            sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")]])
     G.step("Side seams",
            ["Sew from the %s down to the hem in one seam, A notches matching, "

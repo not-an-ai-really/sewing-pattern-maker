@@ -74,8 +74,14 @@ CATCH = 3.0                                     # degrees: so close to level, up
 SMALL = ("button", "snap", "hole", "row", "eyelet")          # sized by how far from its middle its grip is pulled
 
 
-TILE_WORDS = {("closure", "zip"): "Zip in front", ("closure", "buttons"): "Buttons in front", ("sleeves", "long_cuff"): "Long, with cuffs", ("sleeves", "long_band"): "Long, with a band",
+TILE_WORDS = {("collar", "flat"): "Flat collar", ("collar", "flat_point"): "Flat, pointed",
+              ("closure", "zip"): "Zip in front", ("closure", "buttons"): "Buttons in front", ("sleeves", "long_cuff"): "Long, with cuffs", ("sleeves", "long_band"): "Long, with a band",
+              ("sleeves", "puff"): "Puff sleeves", ("sleeves", "bell"): "Bell sleeves", ("sleeves", "bishop"): "Full, with a band",
               ("sleeves", "short"): "Short sleeves", ("sleeves", "three_quarter"): "3/4 sleeves", ("sleeves", "long"): "Long sleeves", ("collar", "point"): "Point collar",
+              ("shape", "a_line"): "A-line skirt", ("shape", "straight"): "Straight skirt", ("shape", "flared"): "Flared skirt", ("shape", "gathered"): "Gathered skirt",
+              ("shape", "shift"): "Straight skirt", ("shape", "waist_gathered"): "Waist, gathered",
+              ("shape", "waist_flared"): "Waist, flared", ("leg", "flared"): "Flared legs", ("leg", "slim"): "Slim legs", ("leg", "wide"): "Wide legs", ("leg", "regular"): "Regular legs",
+              ("front", "flat"): "Flat front", ("front", "pleats"): "Front pleats",
               ("collar", "classic"): "Collar on a stand", ("collar", "band"): "Band collar", ("lining", "body"): "Lined body", ("lining", "full"): "Fully lined",
               ("lining", "knee"): "Lined to the knee", ("pants_lining", "knee"): "Pants lined to the knee", ("pants_lining", "full"): "Pants lined"}
 
@@ -225,7 +231,7 @@ class Model:
 
     def finished(self):
         """[(label, mm, can be typed)] the garment's finished measurements as drafted now."""
-        return [(l_, v, l_ in fit.FINISHED_EDIT) for l_, v in self.G.finished]
+        return [(l_, v, fit.edit_key(self.key, l_) is not None) for l_, v in self.G.finished]
 
     def set_finished(self, label, target):
         """Change a finished measurement (chest, length, sleeve ...) to `target` mm for this
@@ -1237,9 +1243,8 @@ class Model:
     def details(self):
         """What this garment can have and has not now: [(option, value, words)] for the strip."""
         out = []
-        when = design.WHEN.get(self.key, {})
         for key, label, kind, _, extra in design.OPTIONS.get(self.key, []):
-            if key in when and self.options.get(when[key][0]) != when[key][1]:
+            if not design.applies(self.key, key, self.options):
                 continue
             now = self.options.get(key)
             if kind == "bool" and not now:
@@ -1277,7 +1282,8 @@ class Model:
                 if left is None or piece in left:
                     continue
                 far = abs(order.index(v) - order.index(self.options[key])) if order else 0
-                score = (len(has - left) + len(left - has), far)
+                # (another neckline takes a flat collar off too, but it is not what was meant)
+                score = (len(has - left) + len(left - has), key in {of for of, _ in design.WHEN.get(self.key, {}).values()}, far)
                 if best is None or score < best[0]:
                     best = (score, key, v, "without %s" % label.lower() if kind == "bool" else dict(extra)[v].lower())
         return best[1:] if best else (None, None, "%s belongs to this garment" % piece.capitalize())
@@ -1455,6 +1461,16 @@ class Model:
             self.sel = None
             self.build(relayout=True)
 
+    def went_with(self, was):
+        """What was on the garment with the options `was` and is not now, because it goes only with another choice: in words, or None."""
+        rows = {r[0]: r for r in design.OPTIONS.get(self.key, [])}
+        for k, (other, value) in design.WHEN.get(self.key, {}).items():
+            r = rows[k]
+            if r[2] == "choice" and was.get(k, r[3]) != r[3] and design.applies(self.key, k, was) and not design.applies(self.key, k, self.options):
+                return "%s goes only with: %s. It is off, and comes back with that" % (dict(r[4])[was[k]].split(",")[0], " or ".join(
+                    dict(rows[other][4])[v].lower() for v in (value if isinstance(value, tuple) else (value,))))
+        return None
+
     def commit(self):
         """Write the design into self.raw as the version shown, and select it (the caller
         saves the file). Changes made to the standard design become a new version."""
@@ -1483,7 +1499,8 @@ EDGE_WORDS = {"hem": ("longer", "shorter"), "waist": ("higher", "lower"), "neck"
               "side": ("let out", "taken in"), "armhole": ("further out", "further in"), "cap": ("higher", "lower"), "inseam": ("let out", "taken in"),
               "underarm front": ("let out", "taken in"), "underarm back": ("let out", "taken in"), "crotch": ("let out", "taken in"),
               "seat seam": ("let out", "taken in"), "cb": ("let out", "taken in"), "cf": ("further over", "further back"),
-              "front edge": ("further over", "further back"), "yoke seam": ("lower", "higher"), "top": ("higher", "lower"), "outer": ("wider", "narrower")}
+              "front edge": ("further over", "further back"), "yoke seam": ("lower", "higher"), "top": ("higher", "lower"), "outer": ("wider", "narrower"),
+              "outer edge": ("wider", "narrower")}
 
 
 def _plain(edge):

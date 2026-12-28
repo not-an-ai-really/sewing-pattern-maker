@@ -391,6 +391,13 @@ def hem_up(pts, sas, edges, at, s, fold=()):
                 if abs((q - R[0]) @ side) > 0.1:
                     break
                 far = float((q - R[0]) @ along_)
+            if far < min(h, 0.98 * L):                        # (after a pull it bends by hundredths of a mm: from the corner to where it is still straight)
+                for j in range(len(R) - 1, 1, -1):
+                    along_ = unit(R[j] - R[0])
+                    side = np.array([-along_[1], along_[0]])
+                    far = float((R[j] - R[0]) @ along_)
+                    if far < min(h, 0.98 * L) or np.abs((R[:j] - R[0]) @ side).max() <= 0.1:
+                        break
             if far < min(h, 0.98 * L):
                 continue
             out = side if side @ (s * np.array([(R[1] - R[0])[1], -(R[1] - R[0])[0]])) * (1 if step < 0 else -1) > 0 else -side
@@ -430,7 +437,8 @@ def hem_up(pts, sas, edges, at, s, fold=()):
 
 
 def to_fold(cut, seam, fold):
-    """A cut line without the points that an edge running into the fold at a slant leaves beyond the fold."""
+    """A cut line that ends at the fold: what an edge running into it at a slant leaves beyond is cut off where the line crosses it (the
+    other half of the piece goes on from there), so the edge keeps its allowance right up to the fold."""
     for a, b in fold or ():
         a, u = np.asarray(a, float), unit(np.asarray(b, float) - np.asarray(a, float))
         off = lambda q: (np.asarray(q, float) - a) @ np.array([-u[1], u[0]])
@@ -439,7 +447,14 @@ def to_fold(cut, seam, fold):
             continue
         e = off(cut) * (1.0 if d.max() > -d.min() else -1.0)
         if e.min() < -0.5:
-            cut = [q for q, x in zip(cut, e) if x >= -0.05]
+            kept = []
+            for i, (q, x) in enumerate(zip(cut, e)):
+                p, w = np.asarray(cut[i - 1], float), e[i - 1]
+                if (w < -0.05) != (x < -0.05) and max(w, x) > 0.05:
+                    kept.append(p + (np.asarray(q, float) - p) * (w / (w - x)))
+                if x >= -0.05:
+                    kept.append(q)
+            cut = kept
     return cut
 
 
@@ -838,7 +853,7 @@ class Garment:
         seam the steps do not state (or states in a way the draft cannot read). Kw:
         mode: 'sew', 'stretch' (ease or knit ratio on a pair), 'partial_end' (one known
         stretch of the longer edge: keep='start'/'end' or {'a':..., 'b':...}, rev='a'/'b'),
-        'closed' (an edge run closes into a loop), 'within_runs' (a band's own ends),
+        'closed' (an edge run closes into a loop; meets=piece: its ends belong on that piece's middle), 'within_runs' (a band's own ends),
         'slot_copies' (copies in one slot, e.g. outer hood to lining), 'self_copies' (mirror
         copies along an edge), 'self_seam' (one edge of each copy to its mirror), 'all_copies'
         (every layer copy to the same partner),
@@ -979,9 +994,40 @@ def check_hips(G, name, b, g):
     return [("hip", b["hip"])] if b["at_hips"] else []
 
 
+# mm against the garment's own round neckline: how far out along the shoulder it goes, how much lower it is in front (None: a boat neck,
+# which is measured from the shoulder) and at the back
+NECK_SHAPES = {"scoop": (22.0, 55.0, 12.0), "v": (8.0, 55.0, 0.0), "square": (18.0, 30.0, 6.0), "boat": (48.0, None, 12.0)}
+SHOULDER_LEAST = 60.0     # mm: the shoulder seam that a wide neckline leaves
+
+
+def neck_shape(kind, hps, hps_b, sp, nape, fnd):
+    """Another neckline (NECK_SHAPES) for a block: -> (HPS, the back's HPS, nape, back neck, front neck, front depth). The shoulder seams stay on
+    their lines and alike; at them the neckline leaves square to the seam, so front and back run on into each other."""
+    out, deep, back = NECK_SHAPES[kind]
+    out = max(0.0, min(out, float(np.hypot(*(sp - hps))) - SHOULDER_LEAST))
+    square_off = lambda u: np.array([-u[1], u[0]])
+    h, hb = hps + unit(sp - hps) * out, hps_b + unit(sp - hps_b) * out
+    W, y0 = float(h[0]), float(h[1])
+    n = P(0, max(nape[1] + back, hb[1] + 10.0 if kind == "boat" else -1e9))
+    back_neck = cubic(hb, hb + square_off(unit(sp - hps_b)) * 0.65 * (n[1] - hb[1]), P(hb[0] * 0.5, n[1]), n)
+    low = min(fnd, y0 + 45.0) if deep is None else fnd + deep
+    foot = P(0, low)
+    if kind == "boat":
+        front = cubic(h, h + square_off(unit(sp - hps)) * 20.0, P(W * 0.6, low), foot)
+    elif kind == "v":
+        front = cubic(h, h + P(0, 0.22 * (low - y0)), foot + (h - foot) * 0.45, foot)
+    elif kind == "square":
+        corner = P(W * 0.93, low)
+        front = [h + (corner - h) * t for t in np.linspace(0, 1, 13)] + [P(corner[0] * (1 - t), low) for t in np.linspace(0, 1, 13)[1:]]
+    else:
+        front = cubic(h, P(W, y0 + 0.6 * (low - y0)), P(W * 0.6, low), foot)
+    return h, hb, n, back_neck, front, low
+
+
 def body_block(m, g):
     """Shared torso block (half body). y DOWN; y=0 = high shoulder point (HPS) level.
-    Back: x from CB (0) to side. Front: x from CF (0) to side. Returns key points + curves."""
+    Back: x from CB (0) to side. Front: x from CF (0) to side. g["neckline"]: another neckline than the garment's own round one
+    (NECK_SHAPES). Returns key points + curves."""
     C = m["chest"]
     Cf = C + g["ease"]
     sd = C / 8 + 125 + g["sd_extra"]                 # HPS level -> underarm
@@ -1007,6 +1053,10 @@ def body_block(m, g):
     front_neck = cubic(hps, P(bnw, fnd * 0.55), P(bnw * 0.55, fnd), P(0, fnd))
     # the back's own high shoulder point: a rounded upper back (fit correction upper_back)
     hps_b, back_neck, nape = round_back(hps, sp, back_neck, P(bnw * 0.9, 15), fit.extra(m, "upper_back"))
+    neckline, nape0 = g.get("neckline"), float(nape[1])
+    if neckline in NECK_SHAPES:
+        hps, hps_b, nape, back_neck, front_neck, fnd = neck_shape(neckline, hps, hps_b, sp, nape, fnd)
+        bnw = float(hps[0])
     wy = 20 + m["nape_waist"]
     hy = 20 + g["cb_len"]
     # belly room: extra width per side seam (back AND front piece) at the waist so the
@@ -1031,7 +1081,7 @@ def body_block(m, g):
     front_drop = max(0.0, (m["waist_body"] - C) / 4)
     return dict(C=C, Cf=Cf, sd=sd, bnw=bnw, fnd=fnd, hps=hps, hps_b=hps_b, nape=nape, sp=sp, xb=xb, xf=xf,
                 ub=ub, uf=uf, ab=ab, af=af, back_arm=back_arm, front_arm=front_arm,
-                back_neck=back_neck, front_neck=front_neck, wy=wy, hy=hy, belly=belly,
+                back_neck=back_neck, front_neck=front_neck, neckline=neckline, back_low=float(nape[1]) - nape0, wy=wy, hy=hy, belly=belly,
                 front_drop=front_drop, hip=hip, hip_body=hip_body, at_hips=bool(at and at[2]),
                 side_x=lambda x, y: x + belly * max(0.0, y - sd) / (wy - sd),
                 back_ah=plen(back_arm), front_ah=plen(front_arm),
@@ -1143,7 +1193,8 @@ def sleeve_base(blk, B, Wc, SL, cap_ease):
 
 
 SLEEVE_WORDS = {"none": "no", "short": "short", "three_quarter": "three-quarter", "long": "long",
-                "long_cuff": "long, buttoned-cuff", "long_band": "long, banded"}
+                "long_cuff": "long, buttoned-cuff", "long_band": "long, banded", "puff": "short puff", "bell": "long bell",
+                "bishop": "full, banded"}
 
 
 def sleeve_size(kind, arm, widths, short_len):
@@ -1159,12 +1210,79 @@ def sleeve_size(kind, arm, widths, short_len):
     return widths["short"], short_len
 
 
+def puffed(s, more, rise):
+    """A base sleeve with a gathered cap: spread by `more` mm and `rise` mm higher between its B and C notches. From the underarm up to
+    them it stays as it was, so there it is sewn flat; the D notch lies where evenly spread gathers put the shoulder seam."""
+    f, b = s["f_notch"], s["b_notch"]
+    r = lambda x: min(1.0, max(0.0, (x - f[0]) / (b[0] - f[0])))
+    move = lambda p: P(p[0] - more / 2 + more * r(p[0]) ** 2 * (3 - 2 * r(p[0])), p[1] - rise * 16 * (r(p[0]) * (1 - r(p[0]))) ** 2)
+    cap = [move(p) for p in s["cap"]]
+    a, c = (cum_at(s["cap"], q) for q in (f, b))
+    n = [plen([move(p) for p in part]) for part in (split_at(s["cap"], a)[0], split_at(s["cap"], c)[0])]
+    top = n[0] + (cum_at(s["cap"], s["top_notch"]) - a) / (c - a) * (n[1] - n[0])
+    return dict(s, B=s["B"] + more, cap=cap, f_notch=move(f), b_notch=move(b), top_notch=point_at(cap, top), full=plen(cap) - s["cap_len"],
+                gather=(n[1] - n[0], (c - a) * (1 - s["cap_ease"] / s["cap_len"])))       # (that much cap into that much armhole)
+
+
+def cum_at(pts, q):
+    """The arc distance along a polyline of its place nearest to q."""
+    a, q = np.asarray(pts, float), np.asarray(q, float)
+    d = a[1:] - a[:-1]
+    L = np.hypot(*d.T)
+    t = np.clip(((q - a[:-1]) * d).sum(1) / np.maximum(L * L, 1e-12), 0.0, 1.0)
+    i = int(np.argmin(np.hypot(*(a[:-1] + d * t[:, None] - q).T)))
+    return float(L[:i].sum() + t[i] * L[i])
+
+
+def split_at(pts, s):
+    """A polyline cut in two at the arc distance s."""
+    m, far, i = point_at(pts, s), 0.0, 0
+    while i < len(pts) - 1 and far + float(np.hypot(*(pts[i + 1] - pts[i]))) < s:
+        far += float(np.hypot(*(pts[i + 1] - pts[i])))
+        i += 1
+    return list(pts[:i + 1]) + [m], [m] + list(pts[i + 1:])
+
+
+def belled(s, elbow, hem):
+    """A base sleeve that is `elbow` mm wide at the elbow and flared from there to `hem`; its lower edge is curved, square to the seam, so
+    that it hangs level: from the elbow down the seam is as long as the middle."""
+    B, SL, CH = s["B"], s["SL"], s["CH"]
+    ye = CH + (SL - CH) * 0.45
+    e, down = P(elbow / 2, ye), SL - ye
+    lower = lambda y: cubic(e, e + P(0, 0.4 * (y - ye)), P(hem / 2 - 0.35 * (hem - elbow) / 2, y - 0.3 * (y - ye)), P(hem / 2, y), 24)
+    lo, hi = ye + 0.5 * down, SL
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if plen(lower(mid)) < down else (lo, mid)
+    low = lower(lo)
+    side = cubic(P(B / 2, CH), P(B / 2 - 0.3 * (B - elbow) / 2, CH + 0.35 * (ye - CH)), e - P(0, 0.35 * (ye - CH)), e, 16) + low[1:]
+    u = unit(low[-1] - low[-2])
+    in_ = min(0.2 * hem, 0.75 * (SL - low[-1][1]) / max(u[0], 0.05))          # (the middle stays the lowest: no wave)
+    half = cubic(low[-1], low[-1] + P(-u[1], u[0]) * in_, P(0.22 * hem, SL), P(0, SL), 20)
+    flip = lambda q: [p * [-1, 1] for p in reversed(q)]
+    return dict(s, Wc=hem, side=side, hem=half + flip(half)[1:], elbow=(ye, elbow))
+
+
+def curved_end(sl):
+    """What the hem of a sleeve asks for where it is curved (belled); None for a straight one."""
+    if sl is None or "hem" not in sl.edges or len(sl.edge_runs("hem")[0]) < 3:
+        return None
+    return ("The hem of this sleeve is curved, so its raw edge is longer than the line it is turned up to: run a row of long stitches 5 mm from "
+            "the edge, press the hem up, and draw the stitches in until the edge lies flat.")
+
+
 def one_piece_sleeve(garment, s, sa_cap, sa_seam, hem, cuts, elbow=True, name="SLEEVE"):
+    """The sleeve piece of a base sleeve (sleeve_base; puffed: its cap is gathered; belled: it flares from the elbow)."""
     B, Wc, SL, CH = s["B"], s["Wc"], s["SL"], s["CH"]
     o = Outline(P(-B / 2, CH))
     o.path(s["cap"], sa_cap, "cap")
-    o.to(P(Wc / 2, SL), sa_seam, "underarm back")
-    o.to(P(-Wc / 2, SL), hem, "hem")
+    if "side" in s:
+        o.path(s["side"], sa_seam, "underarm back")
+        o.path(s["hem"], hem, "hem")
+        o.path([p * [-1, 1] for p in reversed(s["side"])], sa_seam, "underarm front")
+    else:
+        o.to(P(Wc / 2, SL), sa_seam, "underarm back")
+        o.to(P(-Wc / 2, SL), hem, "hem")
     pc = Piece.build(garment, name, o, sa_seam, cuts, close_edge="underarm front")
     pc.notch(s["top_notch"], "D")
     pc.notch(s["f_notch"], "B")
@@ -1176,7 +1294,10 @@ def one_piece_sleeve(garment, s, sa_cap, sa_seam, hem, cuts, elbow=True, name="S
         pc.texts.append((P(-40, ye - 8), "ELBOW", 12, 0))
     pc.lines.append(([P(-B / 2, CH), P(B / 2, CH)], "ref"))
     pc.texts.append((P(-60, CH - 8), "BICEP %.0f mm" % B, 12, 0))
-    pc.lines.append(([P(-Wc / 2, SL), P(Wc / 2, SL)], "fold"))
+    if "elbow" in s:
+        pc.lines.append(([P(-s["elbow"][1] / 2, s["elbow"][0]), P(s["elbow"][1] / 2, s["elbow"][0])], "ref"))
+        pc.texts.append((P(-40, s["elbow"][0] - 8), "ELBOW", 12, 0))
+    pc.lines.append(([P(-Wc / 2, SL), P(Wc / 2, SL)] if "hem" not in s else list(s["hem"]), "fold"))
     pc.texts.append((P(-60, SL - 8), "HEM LINE", 12, 0))
     pc.texts.append((P(-B / 2 + 30, CH + 40), "FRONT", 12, 0))
     pc.texts.append((P(B / 2 - 90, CH + 40), "BACK", 12, 0))
@@ -1184,6 +1305,9 @@ def one_piece_sleeve(garment, s, sa_cap, sa_seam, hem, cuts, elbow=True, name="S
     pc.label_at = P(0, CH + (SL - CH) * 0.25)
     ease = s["cap_ease"]
     pc.info = ["cap seam %.0f mm = armhole %.0f + %.0f ease" % (s["cap_len"], s["cap_len"] - ease, ease)]
+    if "full" in s:
+        pc.info = ["gather the cap between the B and C notches: %.0f mm into %.0f" % s["gather"]]
+        pc.gathered = s["gather"][0] - s["gather"][1]            # (how much wider than the armhole takes: preview.py)
     return pc
 
 

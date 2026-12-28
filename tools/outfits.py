@@ -153,6 +153,40 @@ def _near(P, Q, N=None, M=None, turn=0.0):
     return who, far
 
 
+def _innermost(P, D, room, V, T, away):
+    """For each P, looking outwards along D: how far off the innermost layer of the cloth V, T lies there (mm, - where it is further in
+    than P; REACH where there is none). What is further in than the body (room: how far off that is) lies over another part of it, and
+    cloth that faces the other way is the far side of a sleeve: they do not count."""
+    out = np.full(len(P), REACH)
+    if not len(P) or not len(T):
+        return out
+    P, D, V = np.asarray(P, np.float32), np.asarray(D, np.float32), np.asarray(V, np.float32)
+    deep = np.minimum(np.maximum(np.asarray(room, np.float32), 0.0) + UNDER, REACH)
+    A, U, W = V[T[:, 0]], V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]]
+    face = np.asarray(away, np.float32)[T].mean(1)
+    low, high = V[T].min(1), V[T].max(1)
+    ends = np.stack([P - deep[:, None] * D, P + UNDER * D])
+    # neighbours that look the same way together, so that few triangles are asked about
+    cell = np.c_[np.round(D), np.floor(P / 90.0)].astype(int)
+    order = np.lexsort(cell.T)
+    new = np.where(np.r_[True, (cell[order][1:] != cell[order][:-1]).any(1)])[0]
+    for i in np.split(order, new[1:]):
+        a, b = ends[:, i].min((0, 1)), ends[:, i].max((0, 1))
+        k = np.where((high[:, 1] >= a[1]) & (low[:, 1] <= b[1]))[0]
+        k = k[((high[k] >= a) & (low[k] <= b)).all(1)]
+        if not len(k):
+            continue
+        d, u, w = D[i][:, None], U[k][None], W[k][None]
+        h, s = np.cross(d, w), P[i][:, None] - A[k][None]
+        det = (u * h).sum(-1)
+        det = np.where(np.abs(det) > 1e-6, det, np.inf)       # (looked at edge on: no crossing)
+        q = np.cross(s, u)
+        b, c, t = (s * h).sum(-1) / det, (d * q).sum(-1) / det, (w * q).sum(-1) / det
+        on = (b >= 0) & (c >= 0) & (b + c <= 1) & (t > -deep[i][:, None]) & np.isfinite(det) & (D[i] @ face[k].T > 0.2)
+        out[i] = np.where(on, t, REACH).min(1)
+    return out
+
+
 def layer(parts):
     """parts: [(points, directions, triangles, welded numbers, directions away from the body, room to it)] from the body outwards, mm. -> [(new points,
     triangles to draw)]: every part pressed under the ones outside it, and what is hidden well under one of them left out."""
@@ -160,8 +194,8 @@ def layer(parts):
     above = []
     for i in range(len(parts) - 1, -1, -1):
         pos, nor, tri, weld, away, room = parts[i]
-        pos, away, hidden = np.array(pos, float), np.asarray(away, float), np.zeros(len(pos), bool)
-        for X, N, far, away_ in above:                        # (the outermost first: what is pressed under it is pressed on by the next)
+        pos, away, hidden, first = np.array(pos, float), np.asarray(away, float), np.zeros(len(pos), bool), np.array(pos, float)
+        for X, N, far, away_, whole in above:                 # (the outermost first: what is pressed under it is pressed on by the next)
             for turn in range(3):                             # (moved, another point may be the nearest)
                 k, d2 = _near(pos, X, away, away_, turn=70.0 ** 2 if turn < 2 else 10.0 ** 2)
                 d = pos - X[k]
@@ -177,12 +211,30 @@ def layer(parts):
                 move[weld[np.argsort(push)]] = (-push[:, None] * N[k])[np.argsort(push)]
                 pos = pos + move[weld]
             hidden |= on & (side < SIDE) & (far[k] > DEEP)
+            # the nearest cloth can be a flap or a lapel, and beside its edge lies the front: under the innermost of what is over a point
+            for turn in range(3):
+                t = tri[~hidden[tri].all(1)]
+                gone = ((first - pos) * away).sum(1)          # (pressed in so far)
+                push = np.zeros(len(pos))
+                if turn < 2:
+                    see = np.unique(t)
+                    push[see] = np.maximum(UNDER - _innermost(pos[see], away[see], room[see] - gone[see], *whole), 0.0)
+                else:                                         # (a triangle at a hem, its corners below that, its middle not)
+                    d = away[t].sum(1)
+                    d /= np.maximum(np.linalg.norm(d, axis=1), 1e-9)[:, None]
+                    by = 2.0 - _innermost(pos[t].mean(1), d, (room - gone)[t].mean(1), *whole)
+                    np.maximum.at(push, t.ravel(), np.repeat(np.maximum(by, 0.0), 3))
+                if push.max(initial=0.0) < 0.5:
+                    continue
+                move = np.zeros((int(weld.max()) + 1, 3))
+                move[weld[np.argsort(push)]] = (-push[:, None] * away)[np.argsort(push)]
+                pos = pos + move[weld]
         out[i] = (pos, tri[~hidden[tri].all(1)])
         if len(tri):
             one = np.unique(weld, return_index=True)[1]       # (seams once)
             N = nor * np.sign((nor * away).sum(1))[:, None] + away      # outwards also where the cloth is folded over or stands on its edge
             N /= np.maximum(np.linalg.norm(N, axis=1), 1e-9)[:, None]
-            above.append((pos[one], N[one], _edge_far(pos, tri, weld, (nor * away).sum(1))[one], away[one]))
+            above.append((pos[one], N[one], _edge_far(pos, tri, weld, (nor * away).sum(1))[one], away[one], (pos, tri, away)))
     return out
 
 
@@ -317,6 +369,36 @@ def left_outside(inner, outer):
     return int(((side < 8.0) & (s > 1.0) & (s < 40.0) & ((away * outer["out"][k]).sum(1) > 0.6)).sum()), len(see)
 
 
+def shows_through(inner, outer, near=45.0):
+    """How much of the inner garment (cm2) is seen in front of the outer one: its drawn triangles with cloth of the outer one close behind
+    them and none before them, looked at from the side. (Every triangle against every ray, on purpose: it checks what layer() does.)"""
+    T = inner["shown"]
+    P, D = inner["pos"][T].mean(1).astype(float), inner["out"][T].mean(1).astype(float)
+    area = np.linalg.norm(np.cross(inner["pos"][T[:, 1]] - inner["pos"][T[:, 0]], inner["pos"][T[:, 2]] - inner["pos"][T[:, 0]]), axis=1) / 200.0
+    D[:, 1] = 0.0
+    long = np.linalg.norm(D, axis=1)
+    ok = np.where(long > 0.5)[0]                              # (what looks up is a shoulder: not seen from the side)
+    ok = ok[np.argsort(P[ok, 1])]
+    V = outer["pos"].astype(float)[outer["tri"]]
+    seen = 0.0
+    for a in range(0, len(ok), 200):
+        i = ok[a:a + 200]
+        k = np.where((V[:, :, 1].max(1) >= P[i[0], 1]) & (V[:, :, 1].min(1) <= P[i[-1], 1]))[0]
+        if not len(k):
+            continue
+        A, d = V[k, 0], D[i] / long[i][:, None]
+        N = np.cross(V[k, 1] - A, V[k, 2] - A)
+        slope = d @ N.T
+        t = ((N * A).sum(1) - P[i] @ N.T) / np.where(np.abs(slope) < 1e-6, np.inf, slope)
+        Q = P[i][:, None] + t[..., None] * d[:, None]         # where the ray meets each triangle's plane: inside its three edges?
+        on = np.abs(slope) > 1e-6
+        for u, v in ((0, 1), (1, 2), (2, 0)):
+            on &= (np.cross(V[k, v] - V[k, u], Q - V[k, u]) * N).sum(-1) >= 0
+        before, behind = (on & (t > 0) & (t < 160.0)).any(1), (on & (t < -1.0) & (t > -near)).any(1)
+        seen += float(area[i][behind & ~before].sum())
+    return seen
+
+
 def _tube(r, lo, hi, gap=0.0, n=48, rows=20):
     """A tube of cloth round the y axis, open over gap radians in front: the parts layer() wants."""
     a = np.linspace(gap / 2, 2 * np.pi - gap / 2, n, endpoint=gap > 0)
@@ -389,6 +471,17 @@ def selftest():
           "cloth that is wider than the garment over it is pressed under it (%.1f of 100 mm), keeps its shape in the open front, and the outer one does not move" % r[below].max())
     check(not drawn[deep].any() and drawn[beside].all() and drawn[y < 80].all(), "what lies deep below is not drawn (%d of %d triangles are), what shows at the edges is" % (len(wt), len(wide[2])))
 
+    # a coat with a flap that stands off it: beside the flap's edge what is below must be under the coat, not just under the flap
+    flap = _tube(135.0, 200, 400, gap=2 * np.pi - 1.0)
+    turned = lambda q: q * [-1.0, 1.0, -1.0]                  # (to the front: the gap of _tube is there)
+    full, closed = _tube(125.0, 0, 600), _tube(100.0, 100, 500)
+    out_ = np.vstack([closed[1], turned(flap[1])])
+    both_ = (np.vstack([closed[0], turned(flap[0])]), out_, np.vstack([closed[2], flap[2] + len(closed[0])]), np.arange(len(out_)), out_, np.r_[closed[5], flap[5]])
+    (_, _), (w, wt), _ = layer([skin, full, both_])
+    see = np.unique(wt)
+    r = np.hypot(w[see, 0], w[see, 2])[(w[see, 1] > 110) & (w[see, 1] < 490)]
+    check(len(r) > 50 and r.max() < 100.0, "a full skirt under a coat with a flap that stands 35 mm off it is under the coat, not between the two (%.0f of 100 mm)" % r.max(initial=0.0))
+
     # two real ones
     worn = [["pants", ""], ["shirt", "Work"], ["vest", ""]]
     got = drape_worn(data, worn, 3)
@@ -396,6 +489,15 @@ def selftest():
     out = {"%s under the %s" % (each[a]["key"], each[b]["key"]): left_outside(each[a], each[b]) for a in range(3) for b in range(a + 1, 3)}
     check(all(n <= 0.004 * of for n, of in out.values()), "trousers, a shirt and a vest worn together: points of cloth outside the garment over them: %s" % ", ".join(
         "%s %d of %d" % (k, n, of) for k, (n, of) in out.items()))
+    lady = json.load(open(os.path.join(HERE, "..", "models", "womens_sample.json"), encoding="utf-8"))
+    lady["design"] = {"dress": {"options": {"shape": "waist_gathered", "sleeves": "puff", "collar": "flat"}}}
+    got2 = drape_worn(lady, [["dress", ""], ["winter_coat", ""], ["sport_coat", ""]], 3)
+    through = {}
+    for coat_ in (1, 2):
+        _, two, _ = together([got2[0][0], got2[coat_][0]], got2[0][1])
+        through[two[1]["key"]] = shows_through(*two)
+    through.update(("%s, %s" % (each[a]["key"], each[b]["key"]), shows_through(each[a], each[b])) for a, b in ((0, 1), (0, 2), (1, 2)))
+    check(max(through.values()) < 15.0, "a gathered skirt and puff sleeves stay under a coat, seen from outside: %s" % ", ".join("%s %.0f cm2" % q for q in through.items()))
     names = {p["name"] for p in whole["panels"]}
     check(names == {"pants", "shirt", "vest"} and whole["tri"].max() < len(whole["pos"]) and whole["piece"].max() < len(whole["panels"])
           and sum(len(s["shown"]) for s in each) == len(whole["tri"]) < sum(len(s["tri"]) for s, _ in got) and len(whole["gap"]) == len(whole["pos"]),

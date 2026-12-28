@@ -562,6 +562,45 @@ def apply(G, edits):
     return [s for s in said if s]
 
 
+def follow_opening(G):
+    """The pieces behind a slant or scoop pocket show where the front's edge lies on them, and where on their side seam it ends (P): the
+    edge as it is on the front now. -> notes, when the side piece does not reach far enough under it any more."""
+    by = {p.name: p for p in G.pieces}
+    fr, out = by.get("FRONT"), []
+    if fr is None or "pocket opening" not in fr.edges or not getattr(fr, "edited", False):
+        return out
+    run = [np.asarray(q, float) for q in fr.edge_runs("pocket opening")[0]]
+    low = max(run[0], run[-1], key=lambda q: q[1])
+    for name in ("POCKET SIDE PIECE", "POCKET BAG UNDER"):
+        pc = by.get(name)
+        if pc is None or "side" not in pc.edges:
+            continue
+        side = pc.edge_runs("side")[0]
+        d, at = min(((float(np.hypot(*(q - low))), q) for q in (_nearest(low, a, b) for a, b in zip(side, side[1:]))), key=lambda t: t[0])
+        k = next((k for k, q in enumerate(pc.notches) if q[1] == "P"), None)
+        i = next((i for i, (q, st) in enumerate(pc.lines) if st in ("pocket", "ref") and len(q) >= 2 and "opening" not in st), None)
+        far = "The pocket's edge on %s now ends less than 20 mm from the end of %s behind it, or beyond it: the pocket's side piece no longer reaches far " \
+              "enough under it." % (fr.ref, pc.ref)
+        if d > 30.0 and name == "POCKET SIDE PIECE":
+            out.append(far)
+        if k is None or i is None or d > 30.0:
+            continue
+        pc.notches[k] = (P(*at),) + tuple(pc.notches[k][1:])
+        pc.lines[i] = ([P(*q) for q in run], pc.lines[i][1])
+        if name == "POCKET SIDE PIECE":
+            under = [float(np.hypot(*(_nearest(p, a, b) - p))) for e in ("inner", "bottom") for r in pc.edge_runs(e) for a, b in zip(r, r[1:]) for p in run]
+            if under and (min(under) < 20.0 or low[1] > max(q[1] for q in side)):
+                out.append(far)
+    return out
+
+
+def _nearest(p, a, b):
+    """The point of the line from a to b nearest to p."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    u = b - a
+    return a + u * float(np.clip((p - a) @ u / max(u @ u, 1e-12), 0.0, 1.0))
+
+
 def follow_pieces(G):
     """A patch pocket whose own piece was reshaped is drawn on the garment as that piece is now, and a flap's line as long as its flap."""
     by = {p.name: p for p in G.pieces}

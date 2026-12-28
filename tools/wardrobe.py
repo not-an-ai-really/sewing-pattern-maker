@@ -1588,6 +1588,11 @@ def build_garment(gname, raw, m, style=None, name=None):
         pockets.name(G)
     import finished
     finished.update(G)                     # what a pulled hem or side seam did to the finished measurements
+    G.wear_notes = []
+    if D["edits"]:
+        import wear
+        G.wear_notes = wear.notes(G)       # ... and whether it still goes on
+        G.design_notes = G.design_notes + G.wear_notes
     sa = sa_choice(raw)
     if sa is not None:
         set_seam_allowance(G, sa)
@@ -1645,17 +1650,19 @@ def set_finished(raw, m, gname, label, target, tries=4):
     `target` mm by the correction that moves it, for this garment only ("adjust_garment" in
     the person's data, changed in place). Rebuilds until it is within 1 mm (or the correction
     reaches its limit). Returns (finished value now, correction key, its value, note)."""
-    key = fit.FINISHED_EDIT.get(label)
+    key = fit.edit_key(gname, label)
     if key is None:
         raise ValueError("%s cannot be changed directly" % label)
     lo, hi = fit.ADJ[key][5], fit.ADJ[key][6]
     allg = raw.setdefault("adjust_garment", {})
     mine = allg.setdefault(gname, {})
     note = ""
-    now = None
+    now = first = None
+    had = mine.get(key, 0.0)
     for _ in range(tries):
         G = build_garment(gname, raw, m)
         now = dict(G.finished).get(label)
+        first = now if first is None else first
         if now is None:
             raise ValueError("%s has no %s" % (gname, label))
         diff = float(target) - now
@@ -1667,6 +1674,10 @@ def set_finished(raw, m, gname, label, target, tries=4):
         mine[key] = round(total - base, 1)
         if total in (lo, hi):
             note = "the %s correction is at its limit (%+.0f mm)" % (fit.ADJ[key][1].lower(), total)
+    if key == "waist_ease" and now - float(target) > 1.0:
+        note = "%.0f mm is the least it can have there" % now
+        if abs(now - first) < 0.5:                            # (nothing came of it: nothing to remember)
+            mine[key] = had
     if not mine.get(key):
         mine.pop(key, None)
     if not mine:
@@ -1679,7 +1690,9 @@ def set_finished(raw, m, gname, label, target, tries=4):
 
 # usable widths fabric is sold in (mm): 45, 54, 58 and 60 in
 STANDARD_WIDTHS = [1120.0, 1370.0, 1450.0, 1500.0]
-RIB_WIDTHS = STANDARD_WIDTHS + [1800.0]        # (a rib is sold as wide as 90 cm in the tube)
+KNIT_WIDTHS = STANDARD_WIDTHS + [1800.0]       # (rib and jersey are sold as wide as 90 cm in the tube)
+JOINED = {"HEM BAND": "cut each HEM BAND in two at its Z notch, 10 mm longer there on both, and join them: the seams come at the centre front and back.",
+          "ARMHOLE BAND": "cut each ARMHOLE BAND in two across the middle, 10 mm longer there on both, and join them: one more small seam."}
 
 
 def garment_layouts(G, nap=False, width=None, stripes=None, uneven=False):
@@ -1692,7 +1705,7 @@ def garment_layouts(G, nap=False, width=None, stripes=None, uneven=False):
         if w0 is None or not any(c[0] == fab for pc in G.pieces for c in pc.cuts):
             continue
         asked = width if (width and fab == "self") else w0
-        tries = [asked] + [w0] + [s for s in (RIB_WIDTHS if fab == "rib" else STANDARD_WIDTHS) if s > max(asked, w0)]
+        tries = [asked] + [w0] + [s for s in (KNIT_WIDTHS if getattr(G, "stretch", None) and fab != "lining" else STANDARD_WIDTHS) if s > max(asked, w0)]
         tries = list(dict.fromkeys(tries))
         L = err = None
         for w in tries:
@@ -1708,9 +1721,8 @@ def garment_layouts(G, nap=False, width=None, stripes=None, uneven=False):
             G.layout_notes.append("At these measurements a piece is too wide for %.0f in (%.0f cm) %s folded "
                                   "in half: buy %.0f in (%.0f cm) wide fabric." % (
                                       asked / MM_PER_IN, asked / 10, fab, L["width"] / MM_PER_IN,
-                                      L["width"] / 10) + ("" if fab != "rib" else
-                                      " Or cut each HEM BAND in two at its Z notch, 10 mm longer there on both, and join them: the "
-                                      "seams come at the centre front and back."))
+                                      L["width"] / 10) + "".join(" Or " + JOINED[pc.name] for pc in G.pieces if pc.name in JOINED
+                                      and any(c[0] == fab for c in pc.cuts) and np.ptp(np.asarray(pc.cutline)[:, 0]) > asked / 2 - 3 * RES))
         layouts.append(L)
     return layouts
 

@@ -163,7 +163,8 @@ def hood_piece(G, T, name, NLh, Lb, cuts, face_sa=10.0, H=360.0, lean=55.0, info
     """Half of a two-piece hood (CB seam), y DOWN, CB neck point at the origin. Neck edge =
     NLh (CB to CF, so the hood meets the zip at CF); E notch at the shoulder seam. Height
     H above the neck, face edge leaning `lean` mm forward at the top: room for a head plus
-    a hat. The face edge gets a drawcord casing (lined: bagged with the hood lining)."""
+    a hat. The seam goes over the back of the head in one curve: a corner there is worn as a peak.
+    The face edge gets a drawcord casing (lined: bagged with the hood lining)."""
     def neck_curve(Wn):
         return cubic(P(0, 0), P(Wn * 0.35, 6), P(Wn * 0.75, 28), P(Wn, 36), 24)
     Wn = NLh
@@ -171,13 +172,13 @@ def hood_piece(G, T, name, NLh, Lb, cuts, face_sa=10.0, H=360.0, lean=55.0, info
         Wn *= NLh / plen(neck_curve(Wn))
     neck = neck_curve(Wn)
     F = neck[-1]
-    K = P(45, -H)
     Ft = P(Wn + lean, -H + 45)
-    back = cubic(P(0, 0), P(-20, -120), P(-16, -H + 110), K, 24)
-    crown = cubic(K, P(K[0] + 70, -H - 16), P(Ft[0] - 55, -H - 6), Ft, 20)
+    B, top = P(-10, -H + 140), P(min(140.0, 0.45 * Ft[0]), -H - 8)
+    back = cubic(P(0, 0), P(-12, -60), B + P(-4, 60), B, 16)
+    back += cubic(B, B + P(5.4, -81), top - P(0.55 * (top[0] - B[0]), 0), top, 24)[1:]
+    back += cubic(top, top + P(0.4 * (Ft[0] - top[0]), 0), P(Ft[0] - 45, -H + 12), Ft, 20)[1:]
     o = Outline(P(0, 0))
     o.path(back, 10, "cb")
-    o.path(crown, 10, "cb")
     o.to(F, face_sa, "face")
     o.path(list(reversed(neck)), 10, "neck")
     pc = G.add(Piece.build(T, name, o, 10, cuts, close_edge="neck", info=list(info)))

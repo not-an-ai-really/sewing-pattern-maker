@@ -449,6 +449,9 @@ def _pair_letters(na, nb):
     return out
 
 
+BP_FAR = 15.0             # mm: where the marks of one letter lie further apart than this, a mark beside a join counts for nothing
+
+
 def _bp_bonus(chainA, chainB):
     """Bonus when a notch of one chain lands near a join between runs of the other chain
     (a shoulder notch on the armhole's shoulder join, a collar's E notch at the shoulder)."""
@@ -490,6 +493,22 @@ def _top_off(chainA, chainB, off, most=40.0):
     return far
 
 
+def _set_place(chainA, chainB, near=40.0):
+    """(chain B's place at chain A's start, notch pairs) when chain A is a band whose own seam belongs on the middle of a piece of
+    chain B (a "closed" hint's `meets`), else None: the notches of a neckband alone fit as well half a turn round."""
+    host = getattr(chainA.segs[0].run, "meets", None)
+    mid = [chainB.cum[i] + sg.length / 2 for i, sg in enumerate(chainB.segs) if sg.run.inst.piece is host and sg.run.inst.whole]
+    if host is None or not (chainA.closed and chainB.closed) or len(mid) != 1:
+        return None
+    n, k, pairs = chainB.length, chainB.length / max(chainA.length, 1e-9), []
+    for a, letter, _ in chainA.notches():
+        far = lambda b: abs((mid[0] + a * k - b + n / 2) % n - n / 2)
+        b = min((b for b, l, _ in chainB.notches() if l == letter), key=far, default=None)
+        if b is not None and far(b) <= near:
+            pairs.append((a, b))
+    return float(mid[0]), pairs
+
+
 def _score_pair(chainA, chainB, offset=None):
     """Score an orientation of two chains from their shared notches. Returns (score, pairs),
     where pairs are (sA, sB_unwrapped) matched notches in a consistent order; None if the
@@ -507,7 +526,8 @@ def _score_pair(chainA, chainB, offset=None):
             if raw[k][1] < raw[k - 1][1] - 1e-6:
                 return None
         pairs = raw
-        sc = 1000.0 * len(pairs) - sum(abs(a / na - b / nb) for a, b in pairs) * 100.0 + bonus
+        far = max(abs(a / na - b / nb) for a, b in pairs) * max(na, nb)       # (a notch near a dart says nothing where the lettered ones do not meet)
+        sc = 1000.0 * len(pairs) - sum(abs(a / na - b / nb) for a, b in pairs) * 100.0 + (bonus if far <= BP_FAR else 0.0)
         return sc, pairs
     if chainB.closed and not chainA.closed and offset is None:
         # choose cyclic rotation of B so its notches line up with A's in the same ratio
@@ -847,6 +867,7 @@ def match_chains(chainA, chainB, step=None, mode="sew", stretch=None, label="", 
     else:
         off = None
     if chainB.closed:
+        off, pairs = _set_place(ca, cb) or (off, pairs)
         # for both closed the mapping uses ratio; for B closed only same helper works
         seams = _emit_closed(ca, cb, pairs, off, step, mode, stretch, label)
     else:
@@ -1098,7 +1119,9 @@ def dart_mouths(run):
             (a, da), (b, db) = (run.project(_drafted(run.inst, np.asarray(q, float))) for q in (pts[0], pts[2]))
             if max(da, db) < 3.0 and abs(a - b) > 1.0:
                 out.append((min(a, b), max(a, b)))
-    return out
+    if run.inst.whole and run.slot == "ab":                   # drawn on one half, sewn in both
+        out += [(run.length - b, run.length - a) for a, b in out]
+    return sorted(out)
 
 
 def pleats(run):
@@ -1185,7 +1208,7 @@ class SeamGraph:
                     if inst.piece is h["a"]:
                         for r in runs_of(inst):
                             if r.kind == "outline" and r.name == h["ea"]:
-                                r.closed = True
+                                r.closed, r.meets = True, kw.get("meets")
                 continue
             if mode == "within_runs":
                 self.within_runs.add((id(h["a"]), h["ea"]))
@@ -1505,6 +1528,8 @@ class SeamGraph:
         # finishing notes: hems / waist casings worked in one step are not sewn to each other
         # (a lining's hem is sewn to the shell's)
         if A is not B and ea in ("hem", "waist") and eb in ("hem", "waist") and _lining_only(A) == _lining_only(B):
+            if tuple(sorted(((id(A), ea), (id(B), eb)))) in getattr(self, "stretch_pairs", set()):
+                self._waist_seam(st, A, ea, B, eb)            # (a skirt sewn to a bodice: the builder says so)
             return
         if A is B:
             names = {ea, eb}
@@ -1677,12 +1702,42 @@ class SeamGraph:
         if w is None:
             behind, ahead, w = behind + ahead, [], n
         for u0, u1, parts in ((b0, w, behind), (w, n, ahead)):
-            total = sum(abs(b - a) for _, a, b in parts)
-            for r, a, b in parts:
-                u = u0 + (u1 - u0) * abs(b - a) / max(total, 1e-9)
+            worn = [abs(b - a) - sum(q - p for p, q in pleats(r) if min(a, b) - 0.5 < p and q < max(a, b) + 0.5) for r, a, b in parts]      # (a pleat folded)
+            total = sum(worn)
+            for (r, a, b), long in zip(parts, worn):
+                u = u0 + (u1 - u0) * long / max(total, 1e-9)
                 sides = [SeamSide(run, u0, u), SeamSide(r, a, b)]
                 self.add_seam(Seam(sides, [(0.0, 0.0), (sides[0].length, sides[1].length)], step, "sew"), step)
-                total, u0 = total - abs(b - a), u
+                total, u0 = total - long, u
+
+    def _waist_seam(self, st, A, ea, B, eb):
+        """A bodice and a skirt sewn together at the waist: both edges with their darts closed, end to end, the longer one
+        spread evenly over the other."""
+        uA, uB = units_by_slot(A, ea, self.instances), units_by_slot(B, eb, self.instances)
+        for slot in sorted(set(uA) & set(uB)):
+            for ua, ub in zip(uA[slot], uB[slot]):
+                parts = []
+                for u in (ua, ub):
+                    r = u["chain"].segs[0].run
+                    at, q = 0.0, []
+                    for a, b in dart_mouths(r):
+                        q.append((at, a))
+                        at = b
+                    q.append((at, r.length))
+                    if r.pts[0][0] > r.pts[-1][0]:            # (both from left to right)
+                        q = [(b, a) for a, b in q[::-1]]
+                    parts.append((r, q, np.cumsum([0.0] + [abs(b - a) for a, b in q])))
+                cuts = sorted({round(float(c / cum[-1]), 6) for _, _, cum in parts for c in cum})
+                for u0, u1 in zip(cuts, cuts[1:]):
+                    sides = []
+                    for r, q, cum in parts:
+                        k = int(np.clip(np.searchsorted(cum / cum[-1], (u0 + u1) / 2) - 1, 0, len(q) - 1))
+                        (a, b), s = q[k], np.array([u0, u1]) * cum[-1] - cum[k]
+                        a0, a1 = (a + math.copysign(float(np.clip(v, 0.0, abs(b - a))), b - a) for v in s)
+                        sides.append(SeamSide(r, a0, a1))
+                    self.add_seam(Seam(sides, [(0.0, 0.0), (sides[0].length, sides[1].length)], st["n"], "ease", stretch=True), st["n"])
+        if not set(uA) & set(uB):
+            self.errors.append("step %d: no waist seam %s -- %s" % (st["n"], A.id, B.id))
 
     def _attach_side_pockets(self, st, mem):
         """The side seam through a slant/scoop pocket: the back side is sewn to a chain of

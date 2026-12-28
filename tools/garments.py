@@ -24,7 +24,7 @@ import numpy as np
 from drafting import (ARMHOLE_NOTCH_FRAC, THIGH_BELOW, THIGH_EASE, THIGH_EASE_JEANS, check_hips, check_legs, crotch_room, fit_legs, hip_level, leg_width, P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_y, rot,
                       hline_inside, rect, rounded_rect_bottom, mirror_x, Outline, Piece,
                       Garment, GARMENT_BLOCK, body_block, armhole_notch, sleeve_base,
-                      one_piece_sleeve, two_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
+                      one_piece_sleeve, two_piece_sleeve, puffed, belled, MM_PER_IN, block, fit_inside, PLACE_MIN,
                       sleeve_size, SLEEVE_WORDS, finish)
 from fit import scaled_ease, extra
 import design
@@ -94,6 +94,10 @@ def rect_piece(T, name, w, h, cuts, sa=10.0, info=None, fold_line=None, vertical
     return pc
 
 
+LEG_WORDS = {"slim": "slim legs", "wide": "wide legs", "flared": "legs flared from the knee"}
+NECK_WORDS = {"crew": "Crew-neck", "scoop": "Scoop-neck", "v": "V-neck"}
+
+
 def stretches_along(bd, at=0.9):
     """A knit gives across its grain: a band that is stretched on is cut with the grain ACROSS it. at: where its arrow stands (0 to 1)."""
     x, y = max(p[0] for p in bd.seam), max(p[1] for p in bd.seam)
@@ -107,6 +111,8 @@ def stretches_along(bd, at=0.9):
 
 CUFF_H, CUFF_UNDER, CUFF_PLEATS = 60.0, 20.0, 30.0     # barrel cuff: height, underlap, two 15 mm pleats
 BAND_H = 40.0                                          # finished height of a sleeve band
+PUFF_H = 22.0                                          # the same of a puff sleeve's
+FULLEST = 690.0                                        # a full sleeve is no wider than this: a pair is cut from folded cloth up to 150 cm wide
 
 
 def sleeve_with_end(G, T, b, m, kind, arm, widths, short_len, B, cap_ease, SA, HEM, cuts, elbow=False,
@@ -116,6 +122,8 @@ def sleeve_with_end(G, T, b, m, kind, arm, widths, short_len, B, cap_ease, SA, H
     and binding, two pleats, a barrel CUFF); long with a band ("long_band": a folded SLEEVE
     BAND with no opening, that slips over the hand; a woven sleeve is gathered into it, a
     knit band is stretched onto the sleeve; knit = how far the knit stretches, 0.35 for 35%).
+    Woven ones besides: "puff", short, gathered at the cap (drafting.puffed) and into a narrow band round the upper
+    arm; "bell", long, flared from the elbow (drafting.belled); "bishop", long, full below and gathered into a band.
     arm: the garment's full sleeve length; the cuff
     or band takes its height off the sleeve. Returns (sleeve, sleeve base, end): end is None
     for a hemmed sleeve, else what sleeve_end_steps() and the finished list need."""
@@ -149,6 +157,41 @@ def sleeve_with_end(G, T, b, m, kind, arm, widths, short_len, B, cap_ease, SA, H
         G.check("%s cuff = sleeve hem - pleats + underlap" % G.key.replace("_", " "), cw,
                 Wc - CUFF_PLEATS + CUFF_UNDER, 0.5)
         return sl, s, dict(kind=kind, sl=sl, cuff=cuff, pl=pl, cuff_c=cuff_c, SL=SL, length=SL + CUFF_H)
+    if kind in ("puff", "bishop"):
+        if kind == "puff":
+            high, band = PUFF_H, m["bicep"] + 45.0
+            s = sleeve_base(b, B, B, short_len - high + 15.0, cap_ease)
+            s = puffed(s, max(50.0, min(0.42 * m["bicep"], FULLEST - s["B"])), 28.0)
+            s["Wc"] = s["B"]
+        else:
+            high, band = BAND_H, max(m["wrist"] + 110.0, 250.0)
+            s = sleeve_base(b, B, B, arm - high + 25.0, cap_ease)      # (25 mm longer: it falls over the band)
+            s["Wc"] = min(max(FULLEST, s["B"]), max(1.75 * band, s["B"] + 50.0))
+        SL = s["SL"]
+        sl = G.add(one_piece_sleeve(T, s, SA, SA, 10.0, cuts, elbow=elbow))
+        sl.texts = [t for t in sl.texts if t[1] != "HEM LINE"] + [(P(-60, SL - 8), "BAND SEAM", 12, 0)]
+        bd = G.add(rect_piece(T, "SLEEVE BAND", band, 2 * high, [("self", 2, "two")], edges=("sleeve edge", "end", "sleeve edge", "end"),
+                              fold_line=high, vertical=False, info=["fold lengthwise; the ends sew into a ring"]))
+        bd.notch(P(band / 2, 0), "U")
+        bd.notch(P(band / 2, 2 * high), "U")
+        G.seam3d(bd, "end", mode="within_runs")
+        G.seam3d(bd, "sleeve edge", sl, "hem", mode="stretch")
+        G.seam3d(bd, "sleeve edge", mode="closed")
+        G.seam3d(sl, "hem", mode="closed")
+        words = G.key.replace("_", " ")
+        if kind == "puff":
+            G.check("%s sleeve cap without its gathers = the plain cap" % words, sl.edge_len("cap") - s["full"], s["cap_len"], 1)
+            G.check_min("%s sleeve cap: what is gathered between B and C, to the armhole there (at least 1.25)" % words,
+                        s["gather"][0] / s["gather"][1], 1.25)
+            G.check_min("%s sleeve band round the upper arm (mm)" % words, band, m["bicep"] + 35)
+        else:
+            G.check_min("%s sleeve band slips over the hand (mm)" % words, band, m["wrist"] + 74.5)
+        G.check_min("%s sleeve end gathered into its band (at least 1.2)" % words, s["Wc"] / band, 1.2)
+        return sl, s, dict(kind=kind, sl=sl, band=bd, band_len=band, knit=False, SL=SL, length=SL + high)
+    if kind == "bell":
+        s = sleeve_base(b, B, B - 35.0, arm, cap_ease)
+        s = belled(s, s["B"] - 35.0, min(max(FULLEST - 40.0, s["B"]), 1.5 * s["B"]))
+        return G.add(one_piece_sleeve(T, s, SA, SA, HEM, cuts, elbow=False)), s, None
     if kind == "long_band":
         # woven: the band must slip over the hand, and the sleeve gathers 40 mm into it; knit:
         # the band is 80% of the sleeve end (stretched on) and must stretch over the hand, so
@@ -184,12 +227,27 @@ def sleeve_with_end(G, T, b, m, kind, arm, widths, short_len, B, cap_ease, SA, H
     return sl, s, None
 
 
+def cap_line(end, plain):
+    """How a sleeve is set in: `plain`, but for one whose cap is gathered (sleeve_with_end's "puff")."""
+    if not end or end["kind"] != "puff":
+        return plain
+    return ("Run two rows of long stitches over the sleeve cap between the B and C notches, 5 and 10 mm from the edge. Pin %s into the armhole right "
+            "sides together: D to the shoulder seam, B to the front, C to the back; below B and C it lies flat. Pull up the stitches until the cap "
+            "fits, spread the gathers evenly, and sew at 15 mm with the gathers on top. Press the allowance toward the sleeve: it holds the puff "
+            "up." % end["sl"].ref)
+
+
 def sleeve_end_steps(G, end, when, m=None):
     """The steps of a cuff or band: when="before" (cuff placket and pleats, sewn flat before
     the sleeve is set in) or "after" (the cuff or band, once the underarm seam is sewn)."""
     if not end:
         return
     sl = end["sl"]
+    if end["kind"] == "puff" and when == "before":           # the gathers, for the 3D view: the lining's sleeve has them too
+        for a in G.pieces:
+            for b in G.pieces if "cap" in a.edges else ():
+                if "armhole" in b.edges and ("LINING" in a.name) == ("LINING" in b.name):
+                    G.seam3d(a, "cap", b, "armhole", mode="stretch")
     if end["kind"] == "long_cuff":
         cuff, pl = end["cuff"], end["pl"]
         if when == "before":
@@ -332,17 +390,32 @@ def knit_neckband(G, T, b, fr, bk, stretch, fabric="self", name="NECKBAND"):
     """A folded knit neckband, a shared part (the T-shirt, the sweatshirt): half band on the
     fold at CF, seam at CB, shorter than the neckline so it hugs (neckband_ratio of the knit's
     stretch); Q notches halfway, and the neckline's own Q mark on the front (or the back).
+    A V-neck's is on the fold at CB, and its ends are cut to the angle of the V: sewn together they
+    are its mitre. It is stretched half as much, or the point would pucker.
     Returns (band, half neckline, ratio, half band length)."""
     NLh = plen(b["back_neck"]) + plen(b["front_neck"])
     nbr = neckband_ratio(stretch)
-    Lh, bw = nbr * NLh, 18.0
-    nb = G.add(rect_piece(T, name, Lh, 2 * bw, [(fabric, 1, "fold")], sa=10.0,
-                          edges=("long edge", "cb end", "long edge", "cf"), vertical=True,
-                          info=["fold lengthwise; stretch runs along the band"]))
-    nb.sa[3] = 0.0
-    nb.fold = [(P(0, 2 * bw), P(0, 0))]
-    nb.refresh()
-    nb.lines.append(([P(0, bw), P(Lh, bw)], "fold"))
+    bw, vee = 18.0, b.get("neckline") == "v"
+    if vee:
+        nbr = (1.0 + nbr) / 2
+        Lh = nbr * NLh
+        up = unit(b["front_neck"][-2] - b["front_neck"][-1])          # the V's edge, from its point: up[0] across, -up[1] up
+        nip = bw * -up[1] / up[0]                                     # the band's free edge meets the middle this much further along
+        o = Outline(P(Lh, 0))
+        o.to(P(0, 0), 10.0, "long edge")
+        o.path([P(nip, bw), P(0, 2 * bw)], 10.0, "cf end")
+        o.to(P(Lh, 2 * bw), 10.0, "long edge")
+        nb = G.add(Piece.build(T, name, o, 0.0, [(fabric, 1, "fold")], close_edge="cb", fold=[(P(Lh, 2 * bw), P(Lh, 0))],
+                               info=["fold lengthwise; stretch runs along the band", "the pointed ends are the V's mitre"]))
+    else:
+        Lh = nbr * NLh
+        nb = G.add(rect_piece(T, name, Lh, 2 * bw, [(fabric, 1, "fold")], sa=10.0,
+                              edges=("long edge", "cb end", "long edge", "cf"), vertical=True,
+                              info=["fold lengthwise; stretch runs along the band"]))
+        nb.sa[3] = 0.0
+        nb.fold = [(P(0, 2 * bw), P(0, 0))]
+        nb.refresh()
+    nb.lines.append(([P(nip if vee else 0, bw), P(Lh, bw)], "fold"))
     nb.grain = (P(Lh * 0.7, 4), P(Lh * 0.7, 2 * bw - 4))
     nb.label_at = P(Lh * 0.42, bw)
     nb.notch(P(Lh / 2, 0), "Q")
@@ -359,9 +432,28 @@ def knit_neckband(G, T, b, fr, bk, stretch, fabric="self", name="NECKBAND"):
 
 def neckband_steps(G, nb, fr, bk, garment="shirt"):
     """The two steps of a knit_neckband()."""
-    G.seam3d(nb, "long edge", mode="closed")
+    vee = "cf end" in nb.edges
+    G.seam3d(nb, "long edge", mode="closed", **({"meets": fr} if vee else {}))
+    for pc in (fr, bk) if vee else ():                       # (so little that it could pass for ease)
+        G.seam3d(nb, "long edge", pc, "neck", mode="stretch")
     G.seam3d(fr, "neck", mode="closed")
     G.seam3d(bk, "neck", mode="closed")
+    if vee:
+        G.step("Make the neckband",
+               ["Fold %s in half right sides together, its two pointed ends on each other. Sew them at 10 mm from the edge to the fold "
+                "line, pivot there with the needle down, and sew on to the other edge. Clip the allowance to the pivot; finger-press "
+                "open." % nb.ref,
+                "Fold the band lengthwise, wrong sides together, raw edges level: the ends make a V."],
+               sew=[[(nb, "cf end")]])
+        G.step("Sew the neckband on",
+               ["Stay-stitch the V of %s at 9 mm, 50 mm up each side from the point, with short stitches (1.5 mm). Clip the allowance "
+                "straight down to 1 mm from the point." % fr.ref,
+                "Pin the band to the right side of the neckline, raw edges together: its seam on the point of the V, its fold at CB, the Q "
+                "notches together. Sew from the point up one side and round to CB at 10 mm, stretching the band a little (not the neckline); "
+                "then from the point up the other side. The clip opens so that both sides lie straight.",
+                "Press the allowance toward the %s; optionally topstitch 6 mm from the seam." % garment],
+               sew=[[(nb, "long edge"), (fr, "neck"), (bk, "neck")]])
+        return
     G.step("Make the neckband",
            ["Fold %s right sides together, short ends matching, and sew the CB end at 10 mm "
             "to make a ring. Finger-press open." % nb.ref,
@@ -378,7 +470,7 @@ def neckband_steps(G, nb, fr, bk, garment="shirt"):
 
 
 def make_tee(m):
-    g = block(m, "tee")
+    g = dict(block(m, "tee"), neckline=design.opts(m, "tee")["neck"])
     bare = design.opts(m, "tee")["sleeves"] == "none"
     if bare:
         g = without_sleeves(g, "tee")
@@ -393,7 +485,7 @@ def make_tee(m):
     G.stretch = stretch                     # page 1 of the PDF prints a gauge for it
     G.fabrics["self"] = ("cotton or cotton/elastane jersey that stretches about %d%% across "
                          "(100 mm to %d mm)" % (stretch, 100 + stretch), G.fabrics["self"][1])
-    G.blurb = ("Crew-neck T-shirt in knit jersey: front and back on the fold, %s, a "
+    G.blurb = (NECK_WORDS[opt["neck"]] + " T-shirt in knit jersey: front and back on the fold, %s, a "
                "folded self-fabric neckband%s%s." % ("no sleeves but a knit band round each armhole" if bare else SLEEVE_WORDS[kind] + " set-in sleeves", ", a chest pocket" if opt["chest_pocket"] else "",
                                                      {"none": "", "body": "; the body lined", "full": "; lined"}[lined]))
     T = G.title.upper()
@@ -457,7 +549,7 @@ def make_tee(m):
             nbr * 2 * NLh, 1)
     G.check_min("tee waist ease (finished - body waist)", 2 * (b["side_x"](xb, wy) + b["side_x"](xf, wy)) - m["waist_body"], g["waist_ease"] - 1)
 
-    G.finished = [("chest", b["Cf"]), *check_hips(G, "tee", b, g), ("length, back neck to hem", hy - 20),
+    G.finished = [("chest", b["Cf"]), *check_hips(G, "tee", b, g), ("length, back neck to hem", hy - 20 - b["back_low"]),
                   ("armhole", b["ah"]) if bare else ("sleeve length from shoulder", send["length"] if send else s["SL"]), ("neckline", 2 * NLh)]
     G.notions = ["ballpoint or stretch machine needle (75/11 or 80/12)",
                  "%.0f mm of 6 mm clear elastic or stay tape for the shoulders" % (2 * bk.edge_len("shoulder") + 40),
@@ -2051,9 +2143,40 @@ def square_to(inseam, reach):
     return inseam[0] + P(-math.sqrt(1 - tilt * tilt), tilt) * reach
 
 
-def trouser_draft(m, inseam=None, se0=60.0, thigh_ease=THIGH_EASE):
-    """_trouser_draft(), its crotch and its legs fitted to the crotch length and the thigh where they are measured (drafting.fit_legs)."""
-    return fit_legs(m, lambda more, wider: _trouser_draft(m, inseam, se0, more, wider), thigh_ease, -85.0)
+HEEL = 340.0          # mm: a heel and instep go through this (a trouser leg without a slit is never narrower at the hem)
+
+
+def leg_shape(kind, seat, thigh):
+    """(knee, hem): how wide a leg is there all round, for a body's seat and the drafted thigh. A knee is about 0.22 of the seat + 165 mm round
+    (ANSUR II, the average): slim legs leave it 70 mm to bend in, flared ones 95; wide legs fall from the thigh."""
+    knee = 0.22 * seat + 165.0
+    if kind == "slim":
+        return knee + 70.0, max(HEEL + 10.0, 0.06 * seat + 300.0)
+    if kind == "flared":
+        return knee + 95.0, knee + 185.0
+    wide = min(thigh - 10.0, 0.35 * seat + 330.0)
+    return wide, wide - 15.0
+
+
+def pleat_width(seat):
+    """How much cloth the pleat of a trouser front takes at the waist, mm."""
+    return round(max(28.0, min(42.0, 0.035 * seat)))
+
+
+PLEAT_UP = 60.0        # mm: how far the two lines of a pleat are drawn down from the waist
+
+
+def pleat_open(y, knee):
+    """How much of its pleat a trouser front is wider by at the height y: all at the waist, nothing from the knee down, no corner there."""
+    return max(0.0, min(1.0, 1.0 - y / knee)) ** 1.5
+
+
+def trouser_draft(m, inseam=None, se0=60.0, thigh_ease=THIGH_EASE, leg="regular", pleat=0.0):
+    """_trouser_draft(), its crotch and its legs fitted to the crotch length and the thigh where they are measured (drafting.fit_legs). leg:
+    leg_shape's, "regular" for the width all sizes have always had. pleat: pleat_width() for a pleated front."""
+    fit = lambda wide: fit_legs(m, lambda more, wider: _trouser_draft(m, inseam, se0, more, wider, wide, pleat), thigh_ease, -85.0)
+    D = fit((580.0, 450.0))
+    return D if leg == "regular" else fit(leg_shape(leg, m["seat"], D["thigh"]))
 
 
 KNEE_FROM, KNEE_FULL, KNEE_REACH = 4.0, 8.0, 60.0         # degrees, degrees, mm: see round_knee
@@ -2085,10 +2208,11 @@ def round_knee(pts):
     return keep + list((1 - t) ** 2 * start + 2 * t * (1 - t) * mid + t ** 2 * end) + [hem]
 
 
-def _trouser_draft(m, inseam, se0, more, wider):
+def _trouser_draft(m, inseam, se0, more, wider, wide=(580.0, 450.0), pleat=0.0):
     """The trouser legs, shared by the trousers, the shorts and the trouser muslin: front and
     back side seams, crotch / seat curves and inseams (seam lines, mm, y down from the waist
-    seam), the back trued to the front. inseam=<mm> cuts the legs square at that inseam.
+    seam), the back trued to the front. inseam=<mm> cuts the legs square at that inseam. wide: a leg all round at knee and hem.
+    pleat: the front is slashed down its crease to the knee and opened by this much at the waist: its side seam lies further out (pleat_open).
     Returns a dict of every value the builders use."""
     short = inseam is not None
     S = m["seat"]
@@ -2118,11 +2242,14 @@ def _trouser_draft(m, inseam, se0, more, wider):
     xc = (Hf + ext_f) / 2 - 5                # crease
     w4 = wider / 4                           # a full thigh: each edge of the leg this much further out at the crotch, nothing at seat line and knee
     ext_f += w4
-    Kf, Hmf = 270.0, 210.0
+    Kf, Hmf = wide[0] / 2 - 20.0, wide[1] / 2 - 15.0
     wf = W / 4 - 10
     side_w = cf_w + P(-wf, 0)
-    side = leg(catmull([side_w, P(-2, yh * 0.55), P(0, yh), P(5 - w4, ycl), P(xc - Kf / 2, yk)], 12)
-               + [P(xc - Hmf / 2, yhem_full)])
+    side = catmull([side_w, P(-2, yh * 0.55), P(0, yh), P(5 - w4, ycl), P(xc - Kf / 2, yk)], 12)
+    if pleat:
+        side = [p - P(pleat * pleat_open(p[1], yk), 0) for p in side]
+        side_w = side[0]
+    side = leg(side + [P(xc - Hmf / 2, yhem_full)])
     inseam_f = leg(catmull([P(Hf + ext_f, ycl), P(xc + Kf / 2 + 25 + 0.6 * w4, ycl + 160), P(xc + Kf / 2, yk)], 12)
                    + [P(xc + Hmf / 2, yhem_full)])
     crotch = cubic(P(Hf, yh), P(Hf, yh + 0.6 * (ycl - yh)), square_to(inseam_f, 0.65 * ext_f), P(Hf + ext_f, ycl), 16)
@@ -2141,7 +2268,7 @@ def _trouser_draft(m, inseam, se0, more, wider):
     side_wb = cb_w + P(-dxw, lift)
     xcb_ = (Hb + ext_b) / 2 - 10
     ext_b += w4
-    Kb, Hmb = 310.0, 240.0
+    Kb, Hmb = wide[0] / 2 + 20.0, wide[1] / 2 + 15.0
     sideb = leg(catmull([side_wb, P(-6, yh * 0.55), P(-8, yh), P(0 - w4, ycl), P(xcb_ - Kb / 2, yk)], 12)
                 + [P(xcb_ - Hmb / 2, yhem_full)])
     slope = (Hb - cb_w[0]) / (yh - cb_w[1])
@@ -2197,7 +2324,7 @@ def _trouser_draft(m, inseam, se0, more, wider):
     seat = [cb_w, P(Hb, yh), cbm] + cubic(cbm, cbm + P(slope * 40, 40), square_to(inseamb, 70.0),
                                           P(Hb + ext_b, ycl + drop), 16)[1:]
     yt = min(ycl + THIGH_BELOW, yhem - 5.0)
-    return dict(seam=plen([cf_w, P(Hf, yh)]) + plen(crotch) + plen(seat), thigh=leg_width((side, inseam_f), (sideb, inseamb), yt), ythigh=yt, S=S, W=W, R=R, band=band, ycl=ycl, yh=yh, yk=yk, yhem_full=yhem_full, yhem=yhem, SE=SE, SE0=SE0, Hf=Hf, ext_f=ext_f, cf_w=cf_w, xc=xc, Kf=Kf, Hmf=Hmf, wf=wf, side_w=side_w, side=side, crotch=crotch, inseam_f=inseam_f, hem_fx=hem_fx, Hb=Hb, ext_b=ext_b, cb_w=cb_w, wb_=wb_, side_wb=side_wb, xcb_=xcb_, Kb=Kb, Hmb=Hmb, sideb=sideb, slope=slope, cbm=cbm, drop=drop, inseamb=inseamb, dart=dart, seat=seat)
+    return dict(seam=plen([cf_w, P(Hf, yh)]) + plen(crotch) + plen(seat), thigh=leg_width((side, inseam_f), (sideb, inseamb), yt), ythigh=yt, S=S, W=W, R=R, band=band, ycl=ycl, yh=yh, yk=yk, yhem_full=yhem_full, yhem=yhem, SE=SE + 2 * pleat * pleat_open(yh, yk), SE0=SE0 + 2 * pleat * pleat_open(yh, yk), Hf=Hf, ext_f=ext_f, cf_w=cf_w, xc=xc, Kf=Kf, Hmf=Hmf, wf=wf, side_w=side_w, side=side, crotch=crotch, inseam_f=inseam_f, hem_fx=hem_fx, Hb=Hb, ext_b=ext_b, cb_w=cb_w, wb_=wb_, side_wb=side_wb, xcb_=xcb_, Kb=Kb, Hmb=Hmb, sideb=sideb, slope=slope, cbm=cbm, drop=drop, inseamb=inseamb, dart=dart, seat=seat)
 
 
 def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=False):
@@ -2216,6 +2343,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
                 + ("" if jeans else "slant front pockets, ") + "zip fly, ")
     opt = design.opts(m, key)
     has_back, has_loops, lined = opt["back_pockets"], opt["belt_loops"], opt["lining"]
+    pleat = pleat_width(m["seat"]) if opt.get("front") == "pleats" else 0.0
     has_coin = jeans and opt.get("coin_pocket", True)
     G.blurb += ("%s%sa two-piece waistband with a CB seam%s%s%s." % (
         "a back yoke, " if jeans else "",
@@ -2224,9 +2352,16 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
         {"none": "", "knee": ", lined to below the knee", "full": ", lined"}[lined]))
     if jeans and not has_coin:
         G.blurb = G.blurb.replace("a coin pocket, ", "")
+    if pleat:
+        G.blurb = G.blurb.replace("Flat-front", "Pleated")
     T = G.title.upper()
     least = THIGH_EASE_JEANS if jeans else THIGH_EASE
-    D = trouser_draft(m, inseam, se0=35.0 if jeans else 60.0, thigh_ease=least)
+    leg = opt.get("leg", "regular")
+    if leg != "regular":
+        G.blurb = G.blurb.replace("jeans:", "jeans, %s:" % LEG_WORDS[leg]).replace("trousers:", "trousers, %s:" % LEG_WORDS[leg])
+    D = trouser_draft(m, inseam, se0=35.0 if jeans else 60.0, thigh_ease=least, leg=leg, pleat=pleat)
+    if leg != "regular":
+        G.check_min("%s hem goes over the heel" % key, D["Hmf"] + D["Hmb"], HEEL)
     G.ease_ref["seat"] = dict(y=D["yh"], ease=D["SE0"])
     (S, W, R, band, ycl, yh, yk, yhem_full, yhem, SE, Hf, ext_f, cf_w, xc, Kf, Hmf, wf, side_w, side,
      crotch, inseam_f, hem_fx) = (D[k] for k in ("S", "W", "R", "band", "ycl", "yh", "yk", "yhem_full",
@@ -2247,7 +2382,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
         opening = [op_top, op_bot]
     o = Outline(op_top)
     o.path(opening[1:], 10, "pocket opening")
-    o.path([op_bot] + [q for q in side if q[1] > op_y + 0.5], SA, "side")
+    o.path([op_bot] + [q for q in side if q[1] > op_y + (0.5 if leg == "regular" else 4.0)], SA, "side")
     o.to(P(hem_fx, yhem), HEM, "hem")
     o.path(list(reversed(inseam_f)), SA, "inseam")
     o.path(list(reversed(crotch)), SA, "crotch")
@@ -2274,7 +2409,16 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     fr.grain = (P(xc, ycl + (40 if short else 400)), P(xc, yhem - (40 if short else 200)))
     fr.label_at = P(xc - 30, ycl + 330) if not short else P(xc - 10, (ycl + yhem) / 2 + 20)
     fr.info = ["waist %.0f finished (+15 ease)" % W, "seat %.0f finished" % (S + SE)]
-    fr_waist = float(np.hypot(*(cf_w - side_w)))
+    if pleat:
+        # on the crease, which it runs into; a narrow waist over wide hips brings the pocket near: then beside it
+        x_pl = max(xc, op_top[0] + pleat + 14.0)
+        for x in (x_pl - pleat, x_pl):
+            fr.lines.append(([P(x, 0), P(x, PLEAT_UP)], "dart"))
+        fr.texts.append((P(x_pl - pleat + 2, PLEAT_UP + 12), "PLEAT", 9, 0))
+        fr.pleat = (x_pl, pleat)
+        fr.info.append("pleat %.0f mm at the waist, folded toward the side" % pleat)
+        G.check_min("%s pleat clear of the zip" % key, cf_w[0] - x_pl, 20.0)
+    fr_waist = float(np.hypot(*(cf_w - side_w))) - pleat
 
     # ---- BACK (trued to the front in trouser_draft)
     (Hb, ext_b, cb_w, wb_, side_wb, xcb_, Kb, Hmb, sideb, slope, cbm, drop, inseamb, dart, seat) = (
@@ -2423,7 +2567,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     psp.label_rot = -90
 
     bag_side = [q for q in side if q[1] <= 300] + [P(x_at_y(side, 300, last=False), 300)]
-    xr2 = min(op_top[0] + 120, cf_w[0] - 12)                    # (its 10 mm allowance ends before the zip's seam, on a narrow waist too)
+    xr2 = min(op_top[0] + 120, cf_w[0] - pleat - 12)            # (its 10 mm allowance ends before the zip's seam, on a narrow waist too)
     bottom = cubic(bag_side[-1], bag_side[-1] + P(0, 60), P(xr2, 380), P(xr2, 300), 10)
     o = Outline(bag_side[0])
     o.path(bag_side, SA, "side")
@@ -2438,7 +2582,7 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
     pbu.label_rot = -90
     o = Outline(op_top)
     o.path(opening[1:], 10, "pocket opening")            # the front's own opening: the scoop on jeans
-    o.path([op_bot] + [q for q in bag_side if q[1] > op_y + 0.5], SA, "side")
+    o.path([op_bot] + [q for q in bag_side if q[1] > op_y + (0.5 if leg == "regular" else 4.0)], SA, "side")
     o.path(bottom, 10, "bottom")
     o.to(P(xr2, 0), 10, "inner")
     pbf = G.add(Piece.build(T, "POCKET BAG FACING", o, WSA, [("pocketing", 2, "pair")], close_edge="waist",
@@ -2571,6 +2715,13 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
                 "the end triangles. Fold the bag up, sew its free end to the welt allowance, sew "
                 "the sides, and topstitch or bar-tack the welt ends."],
                show=[bk, bw_, bpf, bpb])
+    if pleat:
+        G.step("Front pleats",
+               ["On the right side of each %s bring the PLEAT line nearer the CF (the CREASE runs into it) over the other one, so that the fold "
+                "opens toward the pocket: %.0f mm of cloth lie under it. Pin it, and baste across it at the waist at 8 mm." % (fr.ref, pleat),
+                "Press the fold %.0f mm down from the waist and let it run out into the crease. It is not sewn down: the waistband holds "
+                "it." % PLEAT_UP],
+               sew=[[(fr, "waist")]], show=[fr])
     if cpk is not None:
         G.step("Coin pocket",
                ["Fold the top of %s down 12 mm to the inside and topstitch; press the 8 mm allowances of its sides and "
@@ -2586,8 +2737,8 @@ def make_pants(m, inseam=None, key="pants", title="Trousers", prefix="P", jeans=
             "turn to the inside, press, topstitch 8 mm." % pbf.ref,
             "Lay the under bag behind it, P notches and waist matching, and sew the two bag "
             "pieces together along the bottom (French seam: 6 mm wrong sides together, then "
-            "8 mm right sides together). Baste the bag to the front at the waist and side, and "
-            "bar-tack the top and bottom (P) of the opening."],
+            "8 mm right sides together). Baste the bag to the front at the waist%s and side, and "
+            "bar-tack the top and bottom (P) of the opening." % (" (it lies flat behind the folded pleat)" if pleat else "")],
            sew=[[(fr, "pocket opening"), (pbf, "pocket opening")], [(pbf, "bottom"), (pbu, "bottom")]],
            show=[psp])
     G.step("Fly facing (left front)",

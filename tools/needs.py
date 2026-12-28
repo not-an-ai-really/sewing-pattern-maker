@@ -57,9 +57,9 @@ WITH = {
     "tee": {"sleeves": {"three_quarter": ("sleeve",), "long": ("sleeve", "wrist"), "long_band": ("sleeve", "wrist")}},
     "pajamas": {"sleeves": {"long_cuff": ("wrist",), "long_band": ("wrist",)}},
     "blouse": {"sleeves": {"three_quarter": ("sleeve",), "long": ("sleeve", "wrist"), "long_cuff": ("sleeve", "wrist"), "long_band": ("sleeve",
-             "wrist")}},
+             "wrist"), "bell": ("sleeve",), "bishop": ("sleeve", "wrist")}},
     "dress": {"sleeves": {"three_quarter": ("sleeve",), "long": ("sleeve", "wrist"), "long_cuff": ("sleeve", "wrist"), "long_band": ("sleeve",
-             "wrist")}},
+             "wrist"), "bell": ("sleeve",), "bishop": ("sleeve", "wrist")}},
 }
 # garment -> {option: {value: what it does not need then}}
 LESS = {"tee": {"sleeves": {"none": ("bicep",)}}, "blouse": {"sleeves": {"none": ("bicep",)}}, "dress": {"sleeves": {"none": ("bicep",)}},
@@ -146,7 +146,7 @@ def designs(garment):
         values = [not default] if kind == "bool" else [v for v, _ in extra if v != default] if kind == "choice" else [v for v in extra if v != default]
         for v in values:
             more = design.WHEN.get(garment, {}).get(key)
-            out.append((key, v, dict({more[0]: more[1]} if more else {}, **{key: v})))
+            out.append((key, v, dict({more[0]: more[1][0] if isinstance(more[1], tuple) else more[1]} if more else {}, **{key: v})))
     return out
 
 

@@ -149,7 +149,7 @@ GARMENTS = [  # (key, title, one-line description, group)
     ("skirt", "A-line skirt", "Elastic waist, pockets. The easiest one.", "Women's"),
     ("blouse", "Shell blouse", "Bust darts, short sleeves, pulls on.", "Women's"),
     ("womens_shirt", "Button-up shirt", "Bust darts, collar on a stand, cuffs.", "Women's"),
-    ("dress", "Shift dress", "Bust darts, back zip, short sleeves.", "Women's"),
+    ("dress", "Shift dress", "Back zip; straight, A-line or cut at the waist.", "Women's"),
     ("womens_pants", "Pull-on pants", "Elastic waist, straight leg.", "Women's"),
     ("tee", "T-shirt", "Knit, crew neck, short sleeves.", "Men's & unisex"),
     ("sweatshirt", "Sweatshirt", "Knit fleece, crew neck, rib bands.", "Men's & unisex"),
@@ -2193,7 +2193,7 @@ def gui():
         def paint_labels(*_):
             k_ = next((k for k in keys if GLABEL[k] == g_box.get()), keys[0])
             row_ = next((r_ for r_ in res.get("rows", []) if r_["key"] == k_), None)
-            labs = [l_ for l_, _ in (row_ or {}).get("finished", []) if l_ in fitmod_f.FINISHED_EDIT]
+            labs = [l_ for l_, _ in (row_ or {}).get("finished", []) if fitmod_f.edit_key(k_, l_)]
             l_box.configure(values=labs)
             if labs and l_box.get() not in labs:
                 l_box.set(labs[0])
@@ -4445,6 +4445,14 @@ def gui():
                 while M_.undo:
                     w_.undo()
                 back_ = M_.options == opts0_
+                give_(("neck", "v"), pane_.cv)                # another neckline: its band and the body follow, the tile that puts the old one back is there
+                settled_()
+                vee_ = (M_.options["neck"], "cf end" in M_.piece("NECKBAND").edges, ("neck", "crew") in [t_.detail for t_ in w_.tray.extra], bool(pane_.cloth.problems))
+                b_.fit()
+                shot_(dw, "design v neck")
+                while M_.undo:
+                    w_.undo()
+                vee_ += (M_.options["neck"],)
                 w_.show_garment("vest")
                 settled_()
                 hits_ = [(x_, y_) for y_ in range(6, pane_.cv.winfo_height() - 6, 5) for x_ in range(6, pane_.cv.winfo_width() - 6, 5)
@@ -4492,6 +4500,8 @@ def gui():
                              "dragged off the body: %s" % (got1_[:2], got2_, bare_[0], got3_),
                              got1_[:2] == ("long", "full") and ("sleeves", "long") in offers_ and ("sleeves", "long") not in got1_[2] and ("sleeves", "short") in got1_[2]
                              and got2_ == ("long", "body") and bare_ == ("none", True, True) and stays_ and back_ and len(hits_) > 0 and got3_ == "none" and M_.key == "tee" and not M_.dirty))
+                res_.append(("... a V-neck dropped on the body: its band is mitred and it hangs without trouble, the crew neck is offered instead, Undo puts it back (%s)" % (vee_,),
+                             vee_ == ("v", True, True, False, "crew")))
                 # every name on the board clear of the notches' letters and of the other names; the panel's words in full
                 full_, muddle_ = [], []
                 for g_ in ("shirt", "jeans", "sweatshirt", "sport_coat"):
@@ -4513,7 +4523,8 @@ def gui():
                 rows_ = [w_.panel.frame]
                 for q_ in rows_:
                     rows_ += q_.winfo_children()
-                short_ = [q_.cget("text") for q_ in rows_ if q_.winfo_class() == "TRadiobutton" and q_.winfo_ismapped() and q_.winfo_width() < q_.winfo_reqwidth()]
+                short_ = [q_.cget("text") for q_ in rows_ if q_.winfo_class() in ("TRadiobutton", "TButton") and q_.winfo_ismapped() and q_.winfo_width() < q_.winfo_reqwidth()]
+                short_ += ["the version"] if w_.panel.vbox.winfo_width() < w_.panel.vbox.winfo_reqwidth() else []
                 res_.append(("... every piece's name on the board is clear of letters and other names %s, and the panel's choices are written in full %s" % (
                     muddle_[:3], short_), all(full_) and not muddle_ and not short_ and not stale_))
                 w_.tab("sketch")

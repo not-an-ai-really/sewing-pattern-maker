@@ -86,7 +86,7 @@ or constant, rebuild. Do not cut from a failing build.
 | `sweatshirt` | Sweatshirt | 6 | knit fleece, crew neck, rib neckband and hem band, rib cuffs |
 | `hoodie` | Hoodie | 7 | the sweatshirt with a lined hood and a kangaroo pocket |
 | `shirt` | Button-up shirt | 10 | yoke, collar on a stand, plackets, cuffs |
-| `pants` | Trousers | 13 | flat front, slant pockets, zip fly, welt pockets, belt loops |
+| `pants` | Trousers | 13 | flat or pleated front, slant pockets, zip fly, welt pockets, belt loops |
 | `jeans` | Jeans | 13 | five-pocket: scoop and coin pockets, back yoke, patch back pockets, flat-felled seams |
 | `shorts` | Shorts | 13 | the trouser draft cut at a 9″ inseam |
 | `vest` | Zip vest | 8 | stand collar, flapped patch pockets |
@@ -97,10 +97,10 @@ or constant, rebuild. Do not cut from a failing build.
 | `winter_coat` | Winter coat | 13 | hip length, hood, zip + storm flap, fully lined |
 | `sport_coat` | Sport coat | 17 | 3-piece body, notched lapel, 2-piece sleeve, lined |
 | `pajamas` | Pajama set | 8 | camp-collar top + pull-on pants with elastic/drawstring casing |
-| `skirt` | A-line skirt (women's) | 2 | pull-on, elastic casing, in-seam pockets; front = back |
-| `blouse` | Shell blouse (women's) | 5 | bust darts, scoop neck + facings, back keyhole, short sleeves |
+| `skirt` | A-line skirt (women's) | 2 | pull-on, elastic casing, in-seam pockets; front = back; also straight, flared or gathered |
+| `blouse` | Shell blouse (women's) | 5 | bust darts, round neck + facings, back keyhole, short sleeves |
 | `womens_shirt` | Button-up shirt (women's) | 7 | the bust-darted block with a collar on a stand, band and cuffs |
-| `dress` | Shift dress (women's) | 5 | bust darts, shaped sides, CB invisible zip, facings, short sleeves |
+| `dress` | Shift dress (women's) | 5 | bust darts, shaped sides, CB invisible zip, facings, short sleeves; or cut at the waist, with a gathered or a flared skirt |
 | `womens_pants` | Pull-on pants (women's) | 2 | elastic + drawstring casing, straight leg |
 
 The women's garments (`tools/womens.py`) use the same body block with `bust` in place of
@@ -168,12 +168,12 @@ on the person's body.
 
   | Garment | What you can switch |
   |---|---|
-  | T-shirt | no / short / three-quarter / long sleeves, long with a knit band; add a chest pocket; knit stretch |
-  | Sweatshirt, hoodie | short / long sleeves with rib bands; kangaroo pocket; knit stretch |
+  | T-shirt | crew neck / scoop / V-neck; no / short / three-quarter / long sleeves, long with a knit band; add a chest pocket; knit stretch |
+  | Sweatshirt, hoodie | crew neck / V-neck (sweatshirt); short / long sleeves with rib bands; kangaroo pocket; knit stretch |
   | Shirt | collar on a stand / band collar; long sleeves with cuffs / short; chest pocket |
-  | Women's shirt | collar on a stand / band collar; long sleeves with cuffs / three-quarter / short / none |
-  | Trousers, shorts | back welt pockets; belt loops |
-  | Jeans | back patch pockets; belt loops; coin pocket |
+  | Women's shirt | collar on a stand / band collar; long sleeves with cuffs / three-quarter / short / none; short puff sleeves, full sleeves with a band |
+  | Trousers, shorts | regular / slim / wide / flared legs (trousers); flat or pleated front; back welt pockets; belt loops |
+  | Jeans | regular / slim / wide / flared legs; back patch pockets; belt loops; coin pocket |
   | Vest | stand-up / point / no collar; zip / buttons (3-9); lower pockets; flaps; chest pocket |
   | Chore jacket | point / stand-up / no collar; buttons (4-9); lower pockets; flaps on them; chest pocket |
   | Sport coat | chest welt pocket; flaps on the hip pockets |
@@ -181,10 +181,10 @@ on the person's body.
   | Summer jacket | point / stand-up collar / collarless; welt pockets |
   | Work coat (both) | chest pockets; chest flaps; lower pockets; storm flap |
   | Pajamas | short / three-quarter / long sleeves, long with buttoned cuffs or a band; buttons (4-7); chest pocket |
-  | Skirt | in-seam pockets |
-  | Blouse | no / short / three-quarter / long sleeves, long with buttoned cuffs or a band |
-  | Dress | no / short / three-quarter / long sleeves, long with buttoned cuffs or a band; add hip patch pockets |
-  | Pull-on pants | drawstring |
+  | Skirt | A-line / straight (long: with side slits) / flared / gathered; in-seam pockets |
+  | Blouse | round / scoop / V / square / boat neckline; a flat collar with round or pointed ends on the round one; no / short / three-quarter / long sleeves, long with buttoned cuffs or a band; short puff sleeves, long bell sleeves, full sleeves with a band |
+  | Dress | the same necklines, collars and sleeves; a straight or an A-line skirt, or a fitted bodice with a gathered or flared skirt sewn on at the waist; add hip patch pockets |
+  | Pull-on pants | regular / slim / wide legs; drawstring |
   | **Lining:** jackets, work coats, shirts, blouse, dress, pajama top, T-shirt, sweatshirt, hoodie | none / the body / body and sleeves (vest: the body) |
   | **Lining:** trousers, jeans, pull-on pants, pajama pants | none / to below the knee / to the hem (skirt, shorts: all of it) |
 - **Linings** (`tools/linings.py`): none in the standard patterns, but for the two coats that have always had one. Chosen in the panel, a
@@ -223,7 +223,7 @@ on the person's body.
   that cannot follow a shaped centre back (its pleat takes it up). Facings and linings
   otherwise follow the shell everywhere, also where their seams are not on its line.
 
-**Versions.** Beside the garment box: the version shown (Standard, or one you saved), and New
+**Versions.** Under the garment box: the version shown (Standard, or one you saved), and New version
 (a copy of what is shown), Rename and Delete. The version shown when you save is the one
 that gets built; each version goes to its own folder (`vest\zip, no collar\`), its name is
 in the stamp on every page, and the app's garment card shows it.
@@ -503,6 +503,8 @@ tools/garments.py          tee, shirt, trousers (+ shorts), vest, chore jacket, 
 tools/more_garments.py     sweatshirt, hoodie, women's button-up shirt (from the shared parts)
 tools/coats.py             winter coat, summer jacket, work coat (+ hooded), pajamas
 tools/womens.py            skirt, blouse, dress, pull-on pants (bust-darted block)
+tools/flat_collar.py       a collar that lies flat round the neckline (blouse, dress)
+tools/waist_seam.py        a dress cut at the waist: a bodice with waist darts, a gathered or flared skirt
 tools/muslin.py            fitting muslins: top, bodice, trousers
 tools/yards.py             how far a length of muslin goes, what to sew first
 tools/cloth.py             a fabric's weight, stretch and stiffness from tests at the kitchen table, for the 3D view
@@ -510,6 +512,7 @@ tools/outfits.py           garments worn together: what goes over what, the laye
 tools/diagrams.py          the measuring pictures, numbered like the form
 tools/folders.py           where the app keeps its files; the recycle bin
 tools/needs.py             which measurements each garment is drafted from (found by trying, and tested)
+tools/wear.py              can it still be put on after a pull? The notes that say so
 tools/sewn.py              what was sewn, what one sees on it, the corrections that follow; tools/sewn_window.py its window
 tools/fit.py               fit styles, 17 corrections, measurement checks, whose numbers they are
 tools/lengths.py           lengths typed and shown in in, cm and mm; the inches beside the steps' mm
@@ -546,7 +549,8 @@ tools/rulers.py            the inch-gauge field the 1:1 piece pictures are drawn
 tools/ui_selftest.py       drives the app window through its SPM_UITEST hook
 tools/sweep.py             every garment for many made-up bodies (selftest)
 tools/suite.py             every self-test of run_selftest.bat side by side (a few minutes on a PC with many cores)
-tools/same.py              did a change move a line? keeps the patterns of 287 builds and compares them
+tools/shapes_selftest.py   every neckline, flat collar, leg, skirt, waist seam and full sleeve: drafted on twelve bodies, measured, sewn in 3D
+tools/same.py              did a change move a line? keeps the patterns of 330 builds and compares them
 tools/p2_selftest.py       app helper checks: options, fit merge, preview, geometry
 docs/brief.md              the original design brief
 docs/3d_sources.md         where each idea, number and file of the 3D work came from (IMPROVEMENTS_3D.md)
@@ -587,6 +591,46 @@ Last verified: 2026-12-27, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-27** — **necklines, legs and skirts to choose from.** In the design window, or by *Compare*: a scoop or V-neck T-shirt, a V-neck sweatshirt; blouse and dress with a scoop, V,
+  square or boat neckline; slim, wide or flared trousers and jeans, slim or wide pull-on pants; a straight, flared or gathered skirt; an A-line dress. Facings, neckband (a V-neck's is mitred at
+  the point), linings, steps, notions and the 3D view go with them. The widths of the new legs follow the person's seat and thigh. **Nothing changes unless you choose one.** No one has sewn
+  any of them yet: make the neckline, or one leg, in scrap first.
+- **2026-12-27** — **a dress with a waist seam.** *Skirt: Waist seam, gathered skirt* or *flared skirt*: a bodice that follows the body, with a waist dart in front and back besides the bust
+  dart, about 45 mm of room at the waist, and a skirt sewn on there. Neckline, collar, sleeves and hip pockets stay free to choose, and a lining: bodice and skirt each get theirs, 25 mm shorter. Pull the waist line up or down, or a side
+  seam in or out: the skirt goes along. Nobody has sewn one yet.
+- **2026-12-27** — **trousers and shorts with pleats.** *Front: Pleated front*: one pleat on each crease, 28 to 42 mm of cloth in it by the size, folded so that it opens toward the pocket. The
+  waist stays the same, the seat gets some 45 mm more room. With any leg, any lining. Nobody has sewn one yet.
+- **2026-12-27** — **the waistband fits trousers whose side seam was pulled.** The part of the waist behind the slant or scoop pocket was not counted: with the side pulled out 15 mm the
+  waistband of trousers, shorts and jeans came out 27 mm too short in all, with 40 mm 72 mm, and too long after a pull inward; the finished waist said the same wrong number. **If you printed
+  trousers with a pulled side seam or pocket edge, print the waistband again** (not pulled: nothing changes).
+- **2026-12-27** — **a garment pulled too small says so.** When an edge is pulled in until the garment does not go on any more, a note says what is too small and against what: a neckline that
+  does not go round the neck or over the head, a waist without an opening that does not come down over the bust or the hips, a body, thigh or armhole that is too tight, a hem that a hand or a
+  foot does not go through. Before, the pieces fitted each other and nothing was said.
+- **2026-12-27** — **the 3D view of trousers with a pulled waist or side** no longer stops with "POCKET SIDE PIECE does not fill the corner".
+- **2026-12-27** — **notches after a pull.** The shoulder notch of a collar stand, collar or hood, and the side notch of a waistband, are where the seam they meet is now (they were up to 7 mm
+  off after a pull of 15 mm). The pocket's side piece and bag show the pocket edge as it was pulled, with the notch at its end, and say so when they do not reach under it any more. The turned-up
+  hem of trousers pulled at the side is as wide as the leg above it again.
+- **2026-12-27** — **bands that are folded in half stay the same on both sides of the fold.** Pull one long edge of a waistband, neckband, sleeve or hem band by 10 mm and the finished band is
+  10 mm wider: the other edge moves by as much, and the fold stays in the middle. Before, only the pulled edge moved, so the raw edges did not meet. A pulled corner moves both its edges, so
+  that the two ends still fit each other. Narrower than 10 mm folded no band gets. **If you printed a band with a pulled long edge or corner, print it again.**
+- **2026-12-27** — **outfits: nothing comes through the coat.** A full skirt, puff sleeves or a wide shirt showed in patches through the garment worn over them, beside its storm flap, lapels or
+  collar. They stay under it now.
+- **2026-12-27** — **the waist can be typed** under the garment on the body, for the sport coat, blouse, dress, women's shirt and fitting bodice, down to the room each needs.
+- **2026-12-27** — **a longer zip on a long back.** The dress took a 56 cm zip whatever the body; with a back length over 50 cm it ended 2 cm below the waist, too little to step into it. It is
+  a 61 cm one then (or longer), so that it goes on at least 6 cm below the waist. *What to buy* names the right one. **If your dress was cut before, look at the Z notch again.**
+- **2026-12-27** — **a flat collar for the blouse and the dress.** *Collar: Flat collar*, with round ends (a Peter Pan collar) or pointed ones. It goes with the round neckline, comes in two
+  halves that part at the centre front and at the back, where the keyhole or the zip is, and is sewn in between the neckline and its facing. Pull the neckline and the collar follows; choose
+  another neckline and the collar is off until you choose the round one again (the window says so). **Nothing changes unless you choose it.** No one has sewn one yet.
+- **2026-12-27** — **puff, bell and full sleeves.** Blouse and dress: *Short puff sleeves* (gathered at the top and into a narrow band round the upper arm), *Long bell sleeves* (fitted to the
+  elbow, flared below it, the hem curved so that it hangs level) and *Full sleeves with a band* (gathered into a band at the wrist that slips over the hand). The women's shirt has the puff and
+  the full one. Drag the tile on, or choose it under *Sleeves*; lining, steps, notches, sketch and 3D view go with it. **Nothing changes unless you choose one.** No one has sewn one yet: a puff's
+  gathers are the thing to try first, on one sleeve in scrap. They want thin, soft cloth.
+- **2026-12-27** — **the design window: which version you are in can be read again.** The box with the versions was squeezed to a sliver beside its buttons; it has a row of its own.
+- **2026-12-27** — **the hood came to a point.** The seam over the head turned a corner of about 45 degrees at the crown, and the hood stood up there in a tip. It is one curve now.
+  **What to reprint:** *Hood* of the hoodie, the winter coat and the hooded work coat, and *Hood lining* of the winter coat. A hood already cut can be saved: lay the new piece on it and trim the corner.
+- **2026-12-27** — **three finished measurements in the booklets were wrong; the pieces were right.** The skirt's *hip* was its width at the top, not at the hips, where it is some 15 cm wider.
+  The *length* of the sweatshirt, hoodie and women's shirt was given 1 cm too long. The seam allowance at the fold of a blouse's back lining was up to 7 mm short in the last few millimetres; that
+  corner of *Back lining* is cut full now (nothing to reprint: sew it at the stitching line).
 - **2026-12-27** — **sweatshirt, hoodie and the T-shirt with banded sleeves: cut the bands the other way.** The arrow on *Sleeve band* and *Hem band* ran along the band. A knit
   stretches across its grain, so a band cut that way hardly gives: tight over the hand, tight over the hips. The arrow now runs across the band, as it always did on the neckband.
   **What to do:** the shapes are the same to the last point, so nothing has to be printed again. Turn those two pieces a quarter on the fabric, so that the band's length lies across it.

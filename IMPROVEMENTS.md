@@ -1477,3 +1477,123 @@ each) with 1.4 yd over; of 60 inch all three with a shirt (2.8, 2.8, 1.8).
 
 *Found on the way:* the women's and the men's "Button-up shirt" had the same name in every list. The Projector page, the comparison and the design window always took the
 women's, the Fit page always the men's. They have names of their own now.
+
+## 52. Necklines, legs and skirts to choose from
+
+**Done 2026-12-27.** Until now a garment could change its sleeves, collar, pockets and lining, but not its shape: one neckline, one leg, one skirt each. Three options more
+(`design.PARTS`: `neck`, `leg`, `skirt`; what each garment takes is in `design.TAKES`), with tiles on the strip and in *Compare*; the garment as it was is the first choice,
+and its pattern is the same to the last point.
+- *Necklines* (`drafting.NECK_SHAPES`, `neck_shape`): T-shirt crew / scoop / V, sweatshirt crew / V, blouse and dress round / scoop / V / square / boat. The shoulder seam stays where it
+  is and at least 60 mm of it is left. Facings follow (`womens.shaped_edge`); a V-neck's knit band is on the fold at the centre back and mitred at the point.
+- *Legs* (`garments.leg_shape`): slim, wide, flared, reckoned from the seat and the thigh; the hem always goes over the heel. *Skirts*: straight (over 68 cm long with side slits), flared,
+  gathered; the dress straight or A-line.
+
+`shapes_selftest.py` drafts all of them on twelve bodies and measures what each name promises; 54 bodies were drafted once.
+
+**Found on the way, all corrected:**
+- The two-piece hood had a corner of 45 degrees at the crown, on the hoodie and two coats: a tip on the head. Seen only when all 23 garments were hung on both samples and looked at.
+- The booklets gave the skirt's width at its top as its *hip* (15 cm too little), and the length of sweatshirt, hoodie and women's shirt 1 cm too long.
+- An edge that runs into a fold at a slant lost part of its seam allowance there (`drafting.to_fold`): the blouse's back lining, and it would have been every V.
+- In 3D: a band folded at its far end was not folded at all (`Drape._fold_path`); a V-neck's band was closed at the back (`assemble3d._set_place`); a wide leg began pressed flat against the other
+  one and kept the crease (`drape.place_leg`).
+- In the design window the box that says which version is being edited was squeezed to a sliver beside its buttons. It has a row of its own; `ui_selftest.py` checks its width.
+
+**Left:**
+- No one has sewn one. The V-neck's band and the square corner are the two to try first, in scrap.
+- The *regular* trouser leg is the same 45 cm at the hem (pull-on pants 50 cm) for every size, as it always was; the new ones grow with the body.
+- Shapes still not there (the waist seam is: 55; a trouser front with pleats: 56): princess seams, a raglan
+  sleeve, a hood in three parts (the only way to be rid of the ridge along its seam).
+
+## 53. Full sleeves
+
+**Done 2026-12-27.** Three kinds more of the shared part *sleeve* (`garments.sleeve_with_end`: `puff`, `bell`, `bishop`), for blouse and dress, puff and bishop for the women's shirt. As kinds of the
+same part they came with the tiles, *Compare*, linings and measurements needed.
+- *Puff* (`drafting.puffed`): the cap is spread between its B and C notches and raised; below them it is the plain sleeve's to the millimetre, so there it is sewn flat. The D notch lies where even
+  gathers bring the shoulder seam. *Bell* (`drafting.belled`): narrowest at the elbow, the hem square to the seam and lowest in the middle. *Bishop*: up to 69 cm wide below, into a wrist band.
+- None is wider than a pair can be cut from folded cloth 150 cm wide (`garments.FULLEST`).
+- The sketch draws them as they look on: round over the band, with their gathers (`preview._sleeve`).
+
+`shapes_selftest.py` has them; 54 bodies were drafted once, plain and lined, 1512 drafts.
+
+**Found on the way, corrected:** on one of the 54 bodies the 3D view sewed the lining of a blouse or women's shirt upside down at the side: a notch that lay near the dart by chance counted for more
+than the lettered notches being 9 cm apart (`assemble3d._score_pair`, `BP_FAR`). Of all garments on all bodies only those four seams changed.
+
+**Left:** no one has sewn one. A raglan needs a body of its own. Pajamas and the T-shirt have no full sleeves: heavy cloth and knits do not gather well.
+
+## 54. A flat collar
+
+**Done 2026-12-27.** `tools/flat_collar.py`: blouse and dress, round neckline (`design.WHEN`), ends round or pointed.
+- Drafted as by hand (`Laid`): the back laid against the front at the shoulder, the shoulder points 15 mm over each other, the neckline of both traced, the outer edge 65 mm beside it (less on a short
+  shoulder). The overlap makes the edge about 8 mm shorter than the garment under it, which is what rolls it over the seam. It ends 5 mm before the centre back.
+- A point of the collar knows where it lies on front or back. The sketch (`on_garment`), the 3D view (`drape.place_flat`, `Drape._laid`) and a pulled neckline (`follow`) all go by that. The neck edge
+  follows a pulled neckline exactly, the outer edge a smoothed one.
+
+**Found on the way, corrected:**
+- In 3D one half could turn up while the seams were closed, and stay up: one time in eight on the sample, on three of 29 bodies after a first attempt. It is held on the cloth it was drafted on until
+  the seams are closed, and laid out once more then: none of 29. `Drape.problems` says so if one ever stands.
+- Dragging the collar off would have changed the neckline to a scoop: that takes the collar off too, and came first in the list (`designer.Model.without`).
+
+**Left:** no one has sewn one. Other necklines have no collar (a V would want a sailor or a shawl collar); a tie or bow at the neck; a stand-up band on the blouse.
+
+## 55. A dress with a waist seam, and the waist as a number to type
+
+**Done 2026-12-27.** `tools/waist_seam.py`: two values more of the dress's option *Skirt*, `waist_gathered` and `waist_flared`.
+- *Bodice*: the darted block cut off at the waist. What bust and waist differ goes into the side seam (45 mm at most on an edge) and a waist dart each in front and back (45 mm at most, none under
+  10 mm); what those cannot take stays as room. 45 mm of ease at the waist, by the fit style, never under 30.
+- *Skirt*: gathered 1.7 to 1, or a part of a ring whose inner edge is the waist seam (36 degrees a quarter, more where the hips need it). A quarter is never wider than 69 cm: folded cloth.
+- It is drawn on below the bodice, so length, sketch and 3D go from one piece to the other. After a pull the flared skirt is fanned until its edge fits the bodice again (`waist_seam.follow`),
+  a gathered one takes the difference in its gathers and its note says the new lengths.
+- An option can depend on several values of another one now (`design.applies`): the lining goes with the straight and the A-line dress only, is greyed out otherwise, and says why it went off.
+- The finished waist can be typed for the five tops that are drafted to one (`fit.edit_key`), with a sentence where the least room is reached.
+
+`shapes_selftest.py` has it: fit of the seam with the darts closed, six pulls, the seam graph, the zip, two drapes. 54 bodies drafted once, 648 drafts.
+
+**Found on the way, corrected:**
+- The seam graph never sewed a waist to a waist: two such edges in one step meant "finish both" (`assemble3d._waist_seam` where the builder says it is a seam). Darts of a piece on the fold were
+  known on one half only (`dart_mouths`).
+- The dress's zip was 56 cm for everyone and ended 23 mm below the waist of the tallest body (README, change log).
+- `design.py`'s test tried every combination of every option, 128 s with the collars; an option that does nothing with the others as they are is tried once: 45 s.
+
+- In an outfit a wide garment came through the coat over it in patches: 334 cm2 of a gathered dress under the winter coat. `outfits.layer` pressed a point under the *nearest* cloth, and beside the
+  edge of a storm flap, a lapel or a collar the nearest is that edge, not the front below it. A second pass goes by what the eye meets first: along the way out from the body every point has to be
+  under the innermost layer (`outfits._innermost`). The test counted 0 points outside all the time; it asks what is seen from outside now (`shows_through`). 0 cm2, in 1.3 s instead of 0.9.
+- No pocket, zip or button could be put on the new skirt, its hip pockets were not painted on the body, and the sketch said nothing about waist and hips: three lists of piece names did not know it.
+  The test goes through the pieces of every garment the 3D view shows now.
+
+Its lining (added later the same day): `linings.dressed(skirt=...)` ends the bodice's lining at the waist and cuts the skirt's like the skirt, 25 mm shorter; the two are sewn together there and
+tacked to the waist seam at the sides. `waist_seam.follow` fans it with the skirt. A gathered skirt's lining is gathered as much as the skirt: with a thick lining that is a lot of cloth at the waist.
+
+**Left:** no one has sewn one. No sleeveless one with straps; the waist darts are straight, not shaped to the body below the bust.
+
+## 56. Trousers with pleats, and bands that fit after a pull
+
+**Done 2026-12-27.** Option *Front* of trousers and shorts: `flat` (as ever) or `pleats`.
+- `garments._trouser_draft(pleat=...)`: the front is slashed down its crease to the knee and opened at the waist (`pleat_width`: 0.035 of the seat, 28 to 42 mm); everything between crease and side
+  seam moves out by `pleat_open`, all at the waist, nothing from the knee down, no corner there. Side seams are trued as always. The pocket keeps its distance to the side, the pleat 34 mm or more
+  to the pocket on every body of the sweep. The seat's ease, in the finished list and in the sketch's band, has it in.
+- Drawn as two short lines like a cuff's pleats, so the seam graph and the 3D view fold them (`_attach_waistband` measures the front with its pleat closed). In the sketch it is folded at the waist
+  (`preview._Half.pleat`). The front lining has the same pleat, basted the other way.
+
+**Found on the way, corrected** (all of it in the program before; `shapes_selftest.sewn_on` has it now):
+- **A waistband did not fit trousers pulled at the side.** It is sewn to the front, the back and, where the front's corner is cut off for the pocket, to the pocket's side piece; the last was not
+  counted, so half of what a pull adds went missing: 27 mm in all for 15 mm, 72 mm for 40 (`design.pocket_corner`). A pulled pocket edge made the band longer though the waist was the same.
+- Jeans' waistband and a jacket's collar were lengthened in proportion where only a difference is to be kept: `attached_seams` says `ratio` for bands that are stretched on, and for them alone.
+- A band is stretched evenly, the body where it is pulled: notches E, W and N are set where the seam is now, a knit neckline's Q at its new quarters (`design.meet_bands`), and the right half keeps its 40 mm of underlap.
+- `pockets.follow_opening`: side piece and bag follow the front's pocket edge.
+- `drafting.hem_up` left a hem unmirrored when a pull had bent it by hundredths of a millimetre: 7 mm off at the side.
+
+- `drape.Shape.cut`: a pocket edge that ran along a pulled side seam crossed it more than once, or ended just short of it, and the 3D view gave up with an error.
+- **Nothing said when a garment was pulled too small to put on.** Two designs of the stress rounds had "cloth inside the body": not the 3D view's fault, their necklines were smaller than the neck.
+  `tools/wear.py` measures the garment as it is against neck, head, arms, hands, hips and heels and adds a sentence to the notes. 599 drafts on 54 bodies are silent, so its limits are below
+  what any draft leaves.
+
+- **A folded band stopped being the same on both sides of its fold.** Pulled at a corner, one end of a sleeve band was longer than the other although the two are sewn to each other (6 to 9 mm for
+  a pull of 10), and the 3D view could stop with an error; pulled at one long edge, the fold line was no longer in the middle, so the raw edges did not meet. `design._both_halves` adds the moves of
+  both halves, `edges._square` takes a corner as its two edges, the fold line keeps its place, and no band gets narrower than `BAND_LEAST` (10 mm folded). Bands, waistbands, welts and folded pocket
+  bags alike: of 2416 pulls 129 left a seam that did not fit, now 5 do (four, on the sport coat's centre back, with a note).
+- The right half of a waistband got 10 mm shorter when the end of the left one was pulled 10 mm longer: it followed the way back only. It is now drafted to its own length plus what the seam changed.
+- "Outseam incl. waistband" counted a pull of the band on its cut width, not folded.
+- The finished waist of the dress with a waist seam lost its darts twice when the waist line was pulled (837 mm said, 950 mm there), and the new note then called it too tight. `Pieces.darts` looks for the
+  darts as drafted on the edge as drafted (`pc.darts0`); `shapes_selftest.waist_line`.
+
+**Left:** no one has sewn them. One pleat a side, not two; none for the pull-on pants. `wear.py` speaks of single measures; it does not know that a waist is too high or a crotch too short.
