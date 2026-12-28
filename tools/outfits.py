@@ -187,9 +187,17 @@ def _innermost(P, D, room, V, T, away):
     return out
 
 
-def layer(parts):
+class Late(Exception):
+    """Nobody waits for this any more."""
+
+
+def layer(parts, wanted=lambda: True):
     """parts: [(points, directions, triangles, welded numbers, directions away from the body, room to it)] from the body outwards, mm. -> [(new points,
-    triangles to draw)]: every part pressed under the ones outside it, and what is hidden well under one of them left out."""
+    triangles to draw)]: every part pressed under the ones outside it, and what is hidden well under one of them left out. wanted() is asked
+    again and again on the way: False ends it (Late)."""
+    def go_on():
+        if not wanted():
+            raise Late()
     out = [None] * len(parts)
     above = []
     for i in range(len(parts) - 1, -1, -1):
@@ -197,6 +205,7 @@ def layer(parts):
         pos, away, hidden, first = np.array(pos, float), np.asarray(away, float), np.zeros(len(pos), bool), np.array(pos, float)
         for X, N, far, away_, whole in above:                 # (the outermost first: what is pressed under it is pressed on by the next)
             for turn in range(3):                             # (moved, another point may be the nearest)
+                go_on()
                 k, d2 = _near(pos, X, away, away_, turn=70.0 ** 2 if turn < 2 else 10.0 ** 2)
                 d = pos - X[k]
                 s = (d * N[k]).sum(1)                         # out through the garment above, + where this one sticks out of it
@@ -213,6 +222,7 @@ def layer(parts):
             hidden |= on & (side < SIDE) & (far[k] > DEEP)
             # the nearest cloth can be a flap or a lapel, and beside its edge lies the front: under the innermost of what is over a point
             for turn in range(3):
+                go_on()
                 t = tri[~hidden[tri].all(1)]
                 gone = ((first - pos) * away).sum(1)          # (pressed in so far)
                 push = np.zeros(len(pos))
@@ -238,12 +248,12 @@ def layer(parts):
     return out
 
 
-def together(scenes, body, title="Outfit"):
+def together(scenes, body, title="Outfit", wanted=lambda: True):
     """scenes: live.scene() of each garment, inner ones first; body: live.Draper.body()'s message. -> (one scene of all of them for pane3d, whose pieces
-    carry their garment's name; each garment's own cloth where it is worn now, for what is painted on it; the body)."""
+    carry their garment's name; each garment's own cloth where it is worn now, for what is painted on it; the body). wanted: see layer()."""
     V, T, N = body["pos"], body["tri"], body["nor"]
     parts = [(V, N, T, np.arange(len(V)), N, np.zeros(len(V)))] + [(s["pos"], s["nor"], s["tri"], s["weld"], s["out"], s["gap"]) for s in scenes]
-    got = layer(parts)
+    got = layer(parts, wanted)
     worn = [dict(s, pos=p.astype(np.float32), shown=t.astype(np.int32)) for s, (p, t) in zip(scenes, got[1:])]
     skin = dict(body, pos=got[0][0].astype(np.float32), tri=got[0][1].astype(np.int32))
     if not scenes:
@@ -481,6 +491,18 @@ def selftest():
     see = np.unique(wt)
     r = np.hypot(w[see, 0], w[see, 2])[(w[see, 1] > 110) & (w[see, 1] < 490)]
     check(len(r) > 50 and r.max() < 100.0, "a full skirt under a coat with a flap that stands 35 mm off it is under the coat, not between the two (%.0f of 100 mm)" % r.max(initial=0.0))
+
+    # a picture nobody waits for any more ends at the next look, not when it is done
+    asked = []
+    layer([skin, wide, coat], lambda: asked.append(1) or True)
+    looks, ended = len(asked), []
+    for n in (1, looks // 2, looks):
+        asked.clear()
+        try:
+            layer([skin, wide, coat], lambda: asked.append(1) or len(asked) < n)
+        except Late:
+            ended.append(len(asked) == n)
+    check(looks >= 6 and ended == [True] * 3, "layers that are not wanted any more are left at once (asked %d times on the way)" % looks)
 
     # two real ones
     worn = [["pants", ""], ["shirt", "Work"], ["vest", ""]]

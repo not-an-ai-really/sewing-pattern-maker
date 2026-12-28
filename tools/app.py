@@ -3874,9 +3874,12 @@ def gui():
         for name_ in ("showerror", "showwarning", "showinfo", "askokcancel", "askyesno", "askyesnocancel", "askretrycancel", "askquestion"):
             setattr(messagebox, name_, nobody_(name_))
 
+        from time import time as time_step_
+        begun_ = time_step_()
+
         def step_(what):
             # stderr stays line-buffered when piped: a crash still shows the last step reached
-            sys.stderr.write("UITEST step: %s\n" % what)
+            sys.stderr.write("UITEST step: %s (at %.0f s)\n" % (what, time_step_() - begun_))
             sys.stderr.flush()
         try:
             if "form" in parts_:
@@ -4511,25 +4514,32 @@ def gui():
                 # every name on the board clear of the notches' letters and of the other names, and in view; every piece can be taken hold of,
                 # not only its edges or those beside it (on a small screen too: tools/ui_selftest.py); the panel's words in full
                 full_, muddle_, stuck_ = [], [], []
+                dn_ = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda *a_: None, live=False)      # (a window that sews none of them)
+                t_, bn_, Mn_ = time_.time(), dn_.window.board, dn_.model
+                while time_.time() - t_ < 0.5:                # (its divider finds its place)
+                    root.update()
+                    time_.sleep(0.01)
                 for g_ in ("shirt", "jeans", "sweatshirt", "sport_coat", "pants", "shorts", "jacket", "blouse", "hoodie"):
-                    w_.show_garment(g_)
+                    dn_.window.show_garment(g_)
                     root.update()
-                    b_.fit()
+                    bn_.fit()
                     root.update()
-                    names_ = b_.cv.find_withtag("name")
-                    boxes_ = [(b_.cv.itemcget(i_, "text"), b_.cv.bbox(i_)) for i_ in b_.cv.find_all() if b_.cv.type(i_) == "text"
-                              and (i_ in names_ or len(b_.cv.itemcget(i_, "text")) <= 2)]
-                    full_.append(len(names_) == len(M_.G.pieces))
+                    names_ = bn_.cv.find_withtag("name")
+                    boxes_ = [(bn_.cv.itemcget(i_, "text"), bn_.cv.bbox(i_)) for i_ in bn_.cv.find_all() if bn_.cv.type(i_) == "text"
+                              and (i_ in names_ or len(bn_.cv.itemcget(i_, "text")) <= 2)]
+                    full_.append(len(names_) == len(Mn_.G.pieces))
                     muddle_ += [(g_, p_[0], q_[0]) for n_, p_ in enumerate(boxes_) for q_ in boxes_[n_ + 1:] if len(p_[0] + q_[0]) > 4
                                 and p_[1][0] < q_[1][2] and q_[1][0] < p_[1][2] and p_[1][1] < q_[1][3] and q_[1][1] < p_[1][3]]
-                    muddle_ += [(g_, t_, "cut off") for t_, q_ in boxes_ if q_[0] < 0 or q_[1] < 0 or q_[2] > b_.cv.winfo_width() or q_[3] > b_.cv.winfo_height()]
-                    for p_ in M_.G.pieces:
-                        (x0_, x1_, y0_, y1_), o_ = p_.bbox, M_.pos[p_.name]
-                        x0_, x1_, y0_, y1_ = (int(round(v_)) for v_ in (b_.SX(x0_ + o_[0]), b_.SX(x1_ + o_[0]), b_.SY(y0_ + o_[1]), b_.SY(y1_ + o_[1])))
-                        if not any((b_.piece_at(b_.WX(x_), b_.WY(y_)) or (None,))[0] is p_ and b_.edge_at(x_, y_) is None and M_.mark_at(b_.WX(x_), b_.WY(y_)) is None
+                    muddle_ += [(g_, t_, "cut off") for t_, q_ in boxes_ if q_[0] < 0 or q_[1] < 0 or q_[2] > bn_.cv.winfo_width() or q_[3] > bn_.cv.winfo_height()]
+                    for p_ in Mn_.G.pieces:
+                        (x0_, x1_, y0_, y1_), o_ = p_.bbox, Mn_.pos[p_.name]
+                        x0_, x1_, y0_, y1_ = (int(round(v_)) for v_ in (bn_.SX(x0_ + o_[0]), bn_.SX(x1_ + o_[0]), bn_.SY(y0_ + o_[1]), bn_.SY(y1_ + o_[1])))
+                        if not any((bn_.piece_at(bn_.WX(x_), bn_.WY(y_)) or (None,))[0] is p_ and bn_.edge_at(x_, y_) is None and Mn_.mark_at(bn_.WX(x_), bn_.WY(y_)) is None
                                    for y_ in range(y0_, y1_ + 1, max(1, (y1_ - y0_) // 24)) for x_ in range(x0_, x1_ + 1, max(1, (x1_ - x0_) // 24))):
                             stuck_.append((g_, p_.ref))
-                    shot_(dw, "design board " + g_)
+                    shot_(dn_, "design board " + g_)
+                dn_.destroy()
+                w_.show_garment("vest")
                 w_.status("about the coat")
                 w_.show_garment("tee")
                 root.update()
@@ -4609,16 +4619,23 @@ def gui():
                 pg = outfit["page"]
 
                 def till(done, limit=90):
-                    t0_ = time.time()
+                    """Waits for it, so long for every garment that is sewn meanwhile: a computer with few cores sews them one after the other."""
+                    t0_, n_ = time.time(), len(pg.dresser.done)
                     while not done() and time.time() - t0_ < limit:
                         root.update()
                         time.sleep(0.02)
+                        if len(pg.dresser.done) > n_:
+                            t0_, n_ = time.time(), len(pg.dresser.done)
                     return done()
 
-                def dressed_():
+                def on_():
+                    """What is worn is what the body shows (something that was taken off again may still be sewn)."""
                     c_ = pg.pane.cloth
-                    return not pg.dresser.working() and pg.shown and [x_.partition(":")[0] for x_ in pg.shown[0]] == [g_ for g_, _ in pg.worn] and pg.last is not None and (
+                    return pg.shown and [x_.partition(":")[0] for x_ in pg.shown[0]] == [g_ for g_, _ in pg.worn] and pg.last is not None and (
                         ({p_["name"] for p_ in c_.panels} if c_ else set()) == {g_ for g_, _ in pg.worn})
+
+                def dressed_():
+                    return not pg.dresser.working() and on_()
 
                 def mouse_(w_, how, x_, y_):
                     ev_ = types.SimpleNamespace(x=x_, y=y_, x_root=w_.winfo_rootx() + x_, y_root=w_.winfo_rooty() + y_, widget=w_, state=0, num=1)
@@ -4647,11 +4664,14 @@ def gui():
                 for w__ in (g_, pg.tiles["jacket"][0]):
                     mouse_(w__, "<ButtonPress-1>", 20, 20)
                     mouse_(w__, "<ButtonRelease-1>", 20, 20)
+                t0_ = time.time()
                 all_ = till(dressed_)
+                took_ = time.time() - t0_
                 shot_(root, "outfit")
-                res_.append(("Outfit: the body of %s, a skirt dragged onto it, a %s and a jacket clicked on (%s; \"%s\")" % (
-                    person.get(), women_, [k_ for k_, _ in pg.worn], held_[1]), bool(body_ and all_ and held_[0] and "skirt on" in held_[1] and [
+                res_.append(("Outfit: the body of %s, a skirt dragged onto it, a %s and a jacket clicked on (%s; \"%s\"), all sewn after %.0f s" % (
+                    person.get(), women_, [k_ for k_, _ in pg.worn], held_[1], took_), bool(body_ and all_ and held_[0] and "skirt on" in held_[1] and [
                         k_ for k_, _ in pg.worn] == ["skirt", women_, "jacket"] and load_person(person.get())["outfits"]["on"] == pg.worn)))
+                step_("outfit: a tested fabric")
                 first_, usual_ = pg.last, pg.last[0]["pos"].copy()     # the skirt in a fabric that was tested (3D-12)
                 none_ = pg.rows["skirt"][2] is None
                 fabric_save(settings, "Test canvas", dict(weight="4", overhang="95"))
@@ -4672,15 +4692,17 @@ def gui():
                 res_.append(("... the skirt sewn from a saved fabric that was tested (%s) is sewn anew and hangs otherwise (by up to %.0f mm); the pattern stays the same; back in its usual cloth" % (
                     label_, far_), bool(none_ and sewn_ and far_ > 10 and in_ and in_["name"] == "Test canvas" and pat_ and label_ == "in Test canvas" and "skirt" not in (
                         load_person(person.get()).get("cloth") or {}) and pg.rows["skirt"][2] is None and till(dressed_))))
+                step_("outfit: jeans, and the saved outfit again")
                 pg.keep("Town")
                 n0_ = len(pg.dresser.done)
                 pg.toggle("jeans")
                 instead_ = [k_ for k_, _ in pg.worn], pg.said.cget("text")
                 pg.choose("Town")
                 back_ = [k_ for k_, _ in pg.worn] == ["skirt", women_, "jacket"]
-                again_ = till(dressed_)
+                again_ = till(on_)                            # (not for the jeans, which are off again)
                 res_.append(("... jeans take the skirt's place (%s); the saved outfit is put on again without sewing it anew" % instead_[1],
                              "skirt" not in instead_[0] and "instead of the" in instead_[1] and back_ and again_ and pg.pick.get() == "Town" and n0_ == 4))
+                step_("outfit: the jacket's details, and off")
                 x_, y_ = spot_("jacket")
                 pg.pane.on_double(pg.pane.at(x_, y_), None)
                 root.update()
@@ -4695,7 +4717,8 @@ def gui():
                     root.update()
                 mouse_(cv_, "<ButtonRelease-1>", 8, cv_.winfo_height() - 8)
                 res_.append(("... a double click opens the jacket's details; dragged off the body it is off (%s)" % pg.said.cget("text"),
-                             key_ == "jacket" and [k_ for k_, _ in pg.worn] == ["skirt", women_] and till(dressed_)))
+                             key_ == "jacket" and [k_ for k_, _ in pg.worn] == ["skirt", women_] and till(on_)))
+                step_("outfit: the 3D file")
                 glb_ = pg.save_glb(os.path.join(tempfile.mkdtemp(), "o.glb"))
                 parts__ = v3_.read_glb(glb_)
                 size_ = np_.vstack([q_[1] for q_ in parts__ if q_[0] == GLABEL["skirt"]])
@@ -4714,6 +4737,7 @@ def gui():
                 till(dressed_)
                 asked_, real_ask = [], messagebox.askyesnocancel
                 messagebox.askyesnocancel = lambda *a__, **k__: (asked_.append(a__), False)[1]
+                step_("outfit: all its patterns")
                 pg.make.invoke()
                 till(lambda: not busy["on"], 170)
                 messagebox.askyesnocancel = real_ask

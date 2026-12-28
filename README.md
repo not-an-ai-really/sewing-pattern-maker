@@ -591,6 +591,8 @@ Last verified: 2026-12-27, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-28** — **outfits on a computer with few cores.** Several changes one after the other (a garment on, off, another one) no longer slow each other down: a picture that is out of date
+  is not worked out to its end any more. On two cores taking a jacket off took up to 50 seconds to show, now some 15.
 - **2026-12-28** — **the design window on a small screen.** The names of the pieces no longer lie over each other or run off the edge of the board when there is little room: they move along
   their piece, or go on two lines. And every piece can be picked up and moved: the blouse's facings, the dress's front facing and the shirt's band interfacing could not, on a small board their edges, or
   those of the piece beside them, were always taken instead.

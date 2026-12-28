@@ -356,20 +356,25 @@ class Page:
         got = [d.done[ids[k]] for k in ready]
         body = next((b for s, b in got if any(p["name"] == "HOOD" for p in s["panels"])), None) or d.plain      # (a hood is worn on a head)
         cfg, colours, trims, number = outfits.dressed(self.cfg, self.worn), dict(self.colours), self.trims, self.asked
+        wanted = lambda: number == self.asked                 # (another picture was asked for since: this one stops, or they would slow each other down)
 
         def work():
             try:
                 import pane3d
                 import trim3d
                 import wardrobe as W
-                whole, worn, skin = outfits.together([s for s, _ in got], body)
+                whole, worn, skin = outfits.together([s for s, _ in got], body, wanted=wanted)
                 items = []
                 for k, s in zip(ready, worn):
+                    if not wanted():
+                        return
                     if ids[k] not in trims:
                         trims[ids[k]] = trim3d.Trim(W.build_garment(k, cfg, fit.numeric(cfg)))
                     cloth = pane3d.Cloth(s)
                     items += outfits.shown_items(cloth, s["shown"], trims[ids[k]].items(cloth, lambda name, k=k: colours[k]))
                 self.news.put((number, whole, items, skin, dict(colours)))
+            except outfits.Late:
+                pass
             except Exception as ex:                           # noqa: BLE001 - shown in the view
                 self.news.put((number, ex, None, None, None))
         threading.Thread(target=work, daemon=True).start()

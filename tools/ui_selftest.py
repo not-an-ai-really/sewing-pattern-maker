@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,7 +40,7 @@ def larger(size):
 def window(cmd, part, screen=None):
     """The app with these parts of its test (names with commas between, "1" for all), alone in a home folder, its windows as on a screen of
     another size when one is given: (what it said, did it pass)."""
-    home = tempfile.mkdtemp()
+    home, t0 = tempfile.mkdtemp(), time.time()
     try:
         pdir = os.path.join(home, "Documents", "Sewing Patterns", "people")
         os.makedirs(pdir)
@@ -57,7 +58,7 @@ def window(cmd, part, screen=None):
         good = r.returncode == 0 and "UITEST PASS" in r.stdout and any("PASS" in ln for ln in said)
         if not good:
             said += ["%s: return code %s (closed by hand, or ended by itself, when nothing is said above)" % (part, r.returncode), r.stderr[-4000:]]
-        return "\n".join(said), good
+        return "\n".join(said + ["  (%s: %.0f s)" % (part, time.time() - t0)]), good
     finally:
         shutil.rmtree(home, ignore_errors=True)
 
@@ -69,6 +70,8 @@ def main(argv=None):
     ap.add_argument("parts", nargs="*", help="of %s (default: all)" % ", ".join(UI_PARTS))
     ap.add_argument("--one", action="store_true", help="in one window")
     ap.add_argument("--screen", metavar="WxH", help="the windows as large as on such a screen (default: this one; and the design window on %s too)" % SMALL)
+    ap.add_argument("--at-once", type=int, default=max(2, (os.cpu_count() or 4) // 2), metavar="N",
+                    help="so many windows side by side (default: one for two cores: they sew in processes of their own, and wait for them only so long)")
     ap.add_argument("--app", help="a built app to test instead of tools/app.py")
     args = ap.parse_args(argv)
     odd = [p for p in args.parts if p not in UI_PARTS]
@@ -79,8 +82,11 @@ def main(argv=None):
     todo = [(p, args.screen) for p in ([",".join(todo)] if args.one else todo)]
     if not args.parts and not args.one and not args.screen and larger(SMALL):
         todo.append(("design", SMALL))
-    with ThreadPoolExecutor(len(todo)) as ex:
-        got = list(ex.map(lambda p: window(cmd, *p), todo))
+    # the outfit first and the design window last: the two that sew the most do so side by side for as short as can be
+    first = sorted(todo, key=lambda p: (p[0] == "design") - (p[0] == "outfit"))
+    with ThreadPoolExecutor(max(1, min(len(todo), args.at_once))) as ex:
+        done = dict(zip(first, ex.map(lambda p: window(cmd, *p), first)))
+    got = [done[p] for p in todo]
     for said, _ in got:
         print(said)
     ok = all(good for _, good in got)

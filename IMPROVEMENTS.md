@@ -1610,4 +1610,10 @@ tacked to the waist seam at the sides. `waist_seam.follow` fans it with the skir
 `ui_selftest.py --screen 1024x768` (`SPM_SCREEN`) opens the windows as on such a screen, and the design window is tested at that size on every computer with a larger one. Names measured on all 23 garments,
 plain and lined, both samples, at 1024 x 768, 1366 x 768 and 1920 x 1080: none over another.
 
+**Found on the way, corrected** (the same machine has four slow cores; the outfit part of the window test failed there next):
+- Every change of an outfit began a thread that lays the garments over each other, and none of them ever stopped: three at once after three quick changes, and the window waited for them too.
+  `outfits.layer` asks on the way whether it is still wanted (`Late`).
+- The test allowed 90 s for three garments, which such a machine sews one after the other: 90 s for each now. It waited for jeans that were off again, and sewed nine garments only to read their names on the
+  board. `ui_selftest.py` opens one window for two cores (`--at-once`), says how long each part took, and when one fails how far it came.
+
 **Left:** the pieces are laid out in wide rows whatever the shape of the board, so a tall narrow one is two thirds empty and everything on it is small.
