@@ -21,7 +21,7 @@ import math
 
 import numpy as np
 
-from drafting import (THIGH_BELOW, THIGH_EASE, THIGH_EASE_JEANS, check_hips, check_legs, crotch_room, fit_legs, hip_level, leg_width, P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_y, rot,
+from drafting import (ARMHOLE_NOTCH_FRAC, THIGH_BELOW, THIGH_EASE, THIGH_EASE_JEANS, check_hips, check_legs, crotch_room, fit_legs, hip_level, leg_width, P, unit, cubic, catmull, plen, point_at, x_at_y, split_at_y, rot,
                       hline_inside, rect, rounded_rect_bottom, mirror_x, Outline, Piece,
                       Garment, GARMENT_BLOCK, body_block, armhole_notch, sleeve_base,
                       one_piece_sleeve, two_piece_sleeve, MM_PER_IN, block, fit_inside, PLACE_MIN,
@@ -94,6 +94,14 @@ def rect_piece(T, name, w, h, cuts, sa=10.0, info=None, fold_line=None, vertical
     return pc
 
 
+def stretches_along(bd, at=0.9):
+    """A knit gives across its grain: a band that is stretched on is cut with the grain ACROSS it. at: where its arrow stands (0 to 1)."""
+    x, y = max(p[0] for p in bd.seam), max(p[1] for p in bd.seam)
+    e = min(15.0, 0.12 * y)
+    bd.grain = (P(x * at, e), P(x * at, y - e))
+    return bd
+
+
 # ------------------------------------------------------------------ shared parts: sleeve ends
 # (IMPROVEMENTS.md, 24) a top takes the sleeves design.TAKES says; one drafting of each kind
 
@@ -160,6 +168,8 @@ def sleeve_with_end(G, T, b, m, kind, arm, widths, short_len, B, cap_ease, SA, H
                               edges=("sleeve edge", "end", "sleeve edge", "end"), fold_line=BAND_H, vertical=False,
                               info=["fold lengthwise; the ends sew into a ring" +
                                     ("; stretch runs along the band" if knit else "")]))
+        if knit:
+            stretches_along(bd)
         bd.notch(P(band / 2, 0), "U")
         bd.notch(P(band / 2, 2 * BAND_H), "U")
         G.seam3d(bd, "end", mode="within_runs")
@@ -217,6 +227,67 @@ def sleeve_end_steps(G, end, when, m=None):
                  "and the U notch opposite, and sew at 10 mm."),
                 "Finish the allowances together and press them toward the sleeve."],
                sew=[[(bd, "end")], [(bd, "sleeve edge"), (sl, "hem")]])
+
+
+# A top without sleeves (design.py, "none"): its armhole is its edge. The shoulder ends inside the shoulder bone; the underarm stays
+# near the armpit, which lies 200 to 230 mm below the high shoulder point (body3d.py). The women's block is that high as it is; the
+# T-shirt's hangs 45 to 65 mm lower, and its band takes ARM_BAND_H of the opening, at the shoulder too.
+ARM_BAND_H = 18.0
+NO_SLEEVES = {"tee": dict(sh_ext=-30.0 - ARM_BAND_H, sd_extra=-5.0), "blouse": dict(sh_ext=-15.0), "dress": dict(sh_ext=-15.0),
+              "womens_shirt": dict(sh_ext=-20.0)}
+ARM_SA = 10.0                                          # the armhole's allowance without sleeves, bound or banded
+
+
+def without_sleeves(g, key):
+    """The garment's block numbers (drafting.block) for an armhole that stays open."""
+    return dict(g, **{k: g[k] + v for k, v in NO_SLEEVES[key].items()})
+
+
+def armhole_band(G, T, b, stretch):
+    """The folded knit band round an open armhole: a little shorter than it, so that it lies flat (longer in proportion than a
+    neckband: an armhole that is drawn in cuts). Its seam lies at the underarm; B, D and C as on a sleeve."""
+    r = min(0.94, neckband_ratio(stretch) + 0.05)
+    w = r * b["ah"]
+    bd = G.add(rect_piece(T, "ARMHOLE BAND", w, 2 * ARM_BAND_H, [("self", 2, "pair")], edges=("long edge", "end", "long edge", "end"),
+                          fold_line=ARM_BAND_H, vertical=False, info=["fold lengthwise; the ends sew into a ring; stretch runs along the band"]))
+    stretches_along(bd)
+    f, k = b["front_ah"] / b["ah"], ARMHOLE_NOTCH_FRAC
+    for x, letter, double in ((f * k, "B", False), (f, "D", False), (1 - (1 - f) * k, "C", True)):
+        for y in (0, 2 * ARM_BAND_H):
+            bd.notch(P(w * x, y), letter, double=double)
+    G.seam3d(bd, "end", mode="within_runs")
+    G.seam3d(bd, "long edge", mode="closed")
+    G.check("%s armhole band = %.0f%% of the armhole" % (G.key.replace("_", " "), 100 * r), bd.edge_len("long edge") / 2, r * b["ah"], 1)
+    return bd
+
+
+def armhole_band_step(G, bd, fr, bk, m):
+    G.step("Armhole bands",
+           ["Sew the ends of each %s right sides together at 10 mm into a ring and press the seam open. Fold it in half lengthwise, wrong "
+            "sides together, raw edges matching." % bd.ref,
+            "Pin a band to the right side of each armhole, raw edges together: its seam on the side seam, D on the shoulder seam, B to the "
+            "front, C to the back. It is shorter than the armhole: stretch the BAND, not the shirt, and sew at 10 mm with %s." % finish(m, "stretch"),
+            "Press the allowance toward the shirt; optionally topstitch 6 mm from the seam."],
+           sew=[[(bd, "end")], [(bd, "long edge"), (fr, "armhole"), (bk, "armhole")]])
+
+
+def armhole_tape(b):
+    """The shopping list's line for armholes that are bound to the inside."""
+    each = b["ah"] + 40
+    return ("%.1f m single-fold bias tape, 12 mm, for the armholes (or two bias strips of your own fabric, 32 mm wide and %.0f mm long)"
+            % (2 * each / 1000 + 0.1, each))
+
+
+def armhole_tape_step(G, fr, bk, L=None):
+    """Open armholes faced with bias tape that is turned to the inside; a lining is caught in it."""
+    G.step("Armholes",
+           [L and "Lay the lining flat on the inside of the armholes, shoulder and side seams matching, and baste the edges together at 6 mm.",
+            "Try it on first: where the front armhole stands away from the body, take the slack in at the side seam, tapering to nothing below "
+            "it. Open one fold of the tape and pin it round the armhole, right sides together, raw edges matching, its ends "
+            "overlapping 10 mm at the side seam. Sew at 10 mm; stretch the tape a little round the underarm curve.",
+            "Trim to 5 mm and clip the curve. Turn the tape to the inside, roll the seam a hair inward so the tape does not show, press, "
+            "and edgestitch its inner fold down."],
+           sew=linings.armhole_sew(L, fr, bk) if L else [[(fr, "armhole")], [(bk, "armhole")]])
 
 
 def added_patch_pockets(G, T, fr, x, y, w, h, n, name, where, top=30.0, r=14.0, m=None):
@@ -308,6 +379,9 @@ def neckband_steps(G, nb, fr, bk, garment="shirt"):
 
 def make_tee(m):
     g = block(m, "tee")
+    bare = design.opts(m, "tee")["sleeves"] == "none"
+    if bare:
+        g = without_sleeves(g, "tee")
     b = body_block(m, g)
     G = Garment("tee", "T-shirt", "T",
                 {"self": ("cotton or cotton/elastane jersey with at least 30% crosswise "
@@ -319,8 +393,8 @@ def make_tee(m):
     G.stretch = stretch                     # page 1 of the PDF prints a gauge for it
     G.fabrics["self"] = ("cotton or cotton/elastane jersey that stretches about %d%% across "
                          "(100 mm to %d mm)" % (stretch, 100 + stretch), G.fabrics["self"][1])
-    G.blurb = ("Crew-neck T-shirt in knit jersey: front and back on the fold, %s set-in sleeves, a "
-               "folded self-fabric neckband%s%s." % (SLEEVE_WORDS[kind], ", a chest pocket" if opt["chest_pocket"] else "",
+    G.blurb = ("Crew-neck T-shirt in knit jersey: front and back on the fold, %s, a "
+               "folded self-fabric neckband%s%s." % ("no sleeves but a knit band round each armhole" if bare else SLEEVE_WORDS[kind] + " set-in sleeves", ", a chest pocket" if opt["chest_pocket"] else "",
                                                      {"none": "", "body": "; the body lined", "full": "; lined"}[lined]))
     T = G.title.upper()
     SA, NSA, HEM = 10.0, 10.0, 25.0
@@ -363,9 +437,11 @@ def make_tee(m):
     fr.label_at = P(xf * 0.55, sd + 60)
 
     B = m["bicep"] + 60
-    sl, s, send = sleeve_with_end(G, T, b, m, kind, m.get("sleeve", 620.0) + 15 - g["sh_ext"],
-                                  {"short": B - 30, "three_quarter": B - 55, "long": m.get("wrist", 170.0) + 50},
-                                  240.0, B, 0.0, SA, HEM, [("self", 2, "pair")], elbow=False, knit=stretch / 100.0)
+    sl, s, send = (None, None, None) if bare else sleeve_with_end(
+        G, T, b, m, kind, m.get("sleeve", 620.0) + 15 - g["sh_ext"],
+        {"short": B - 30, "three_quarter": B - 55, "long": m.get("wrist", 170.0) + 50},
+        240.0, B, 0.0, SA, HEM, [("self", 2, "pair")], elbow=False, knit=stretch / 100.0)
+    ab = armhole_band(G, T, b, stretch) if bare else None
 
     nb, NLh, nbr, Lh = knit_neckband(G, T, b, fr, bk, stretch)
     L = None
@@ -375,13 +451,14 @@ def make_tee(m):
 
     G.check("tee shoulder back vs front", bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
     G.check("tee side seam back vs front", bk.edge_len("side"), fr.edge_len("side"), 2)
-    G.check("tee sleeve cap vs armhole (knit, no ease)", s["cap_len"], b["ah"], 2)
+    if not bare:
+        G.check("tee sleeve cap vs armhole (knit, no ease)", s["cap_len"], b["ah"], 2)
     G.check("tee neckband = %.0f%% of neckline (%d%% stretch knit)" % (100 * nbr, stretch), 2 * Lh,
             nbr * 2 * NLh, 1)
     G.check_min("tee waist ease (finished - body waist)", 2 * (b["side_x"](xb, wy) + b["side_x"](xf, wy)) - m["waist_body"], g["waist_ease"] - 1)
 
     G.finished = [("chest", b["Cf"]), *check_hips(G, "tee", b, g), ("length, back neck to hem", hy - 20),
-                  ("sleeve length from shoulder", send["length"] if send else s["SL"]), ("neckline", 2 * NLh)]
+                  ("armhole", b["ah"]) if bare else ("sleeve length from shoulder", send["length"] if send else s["SL"]), ("neckline", 2 * NLh)]
     G.notions = ["ballpoint or stretch machine needle (75/11 or 80/12)",
                  "%.0f mm of 6 mm clear elastic or stay tape for the shoulders" % (2 * bk.edge_len("shoulder") + 40),
                  "polyester thread" + ("" if (m.get("_machine") or {}).get("serger") else
@@ -406,21 +483,27 @@ def make_tee(m):
             "Press the allowances toward the back."],
            sew=[[(fr, "shoulder"), (bk, "shoulder")]])
     neckband_steps(G, nb, fr, bk)
-    G.step("Set in the sleeves (flat)",
-           ["Pin %s to the armhole right sides together: notch D to the shoulder seam, "
-            "single notch B to the front, double notch C to the back." % sl.ref,
-            "Sew at 10 mm with the body on top; press toward the body."],
-           sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")]])
-    G.step("Side seams and underarms in one",
-           ["Right sides together, sew from the sleeve %s through the underarm to the "
-            "body hem at 10 mm, matching the armhole seams and the A notches." % ("end" if send else "hem")],
-           sew=[[(fr, "side"), (bk, "side")], [(sl, "underarm front"), (sl, "underarm back")]])
+    if bare:
+        G.step("Side seams",
+               ["Right sides together, sew each side seam from the armhole to the body hem at 10 mm, matching the A notches."],
+               sew=[[(fr, "side"), (bk, "side")]])
+        armhole_band_step(G, ab, fr, bk, m)
+    else:
+        G.step("Set in the sleeves (flat)",
+               ["Pin %s to the armhole right sides together: notch D to the shoulder seam, "
+                "single notch B to the front, double notch C to the back." % sl.ref,
+                "Sew at 10 mm with the body on top; press toward the body."],
+               sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")]])
+        G.step("Side seams and underarms in one",
+               ["Right sides together, sew from the sleeve %s through the underarm to the "
+                "body hem at 10 mm, matching the armhole seams and the A notches." % ("end" if send else "hem")],
+               sew=[[(fr, "side"), (bk, "side")], [(sl, "underarm front"), (sl, "underarm back")]])
     sleeve_end_steps(G, send, "after")
-    G.step("Hems",
+    G.step("Hem" if bare else "Hems",
            ["Press 25 mm up on the %s along the HEM LINE%s." % (
-               "body" if send else "sleeves and body", ", over the edge of the lining" if L else ""),
+               "body" if send or bare else "sleeves and body", ", over the edge of the lining" if L else ""),
             "Stitch 20 mm from the fold with %s, from the right side." % finish(m, "hem")],
-           sew=([] if send else [[(sl, "hem")]]) + [[(fr, "hem"), (bk, "hem")]])
+           sew=([] if send or bare else [[(sl, "hem")]]) + [[(fr, "hem"), (bk, "hem")]])
     return G
 
 

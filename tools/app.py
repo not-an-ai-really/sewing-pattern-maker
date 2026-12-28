@@ -4221,8 +4221,8 @@ def gui():
                 cw_.compare_box.set("Sleeves")
                 cw_.compare_now()
                 rows_ = cw_.compare_data.get("rows") or []
-                res_.append(("the design window compares the tee's four sleeves (%s)" % ", ".join(n for n, _ in rows_),
-                             [n for n, _ in rows_] == ["SLEEVE", "SLEEVE BAND"] and len(rows_[0][1]) == 4 and
+                res_.append(("the design window compares the tee's sleeves, none to long (%s)" % ", ".join(n for n, _ in rows_),
+                             {"SLEEVE", "SLEEVE BAND", "ARMHOLE BAND"} <= {n for n, _ in rows_} and len(rows_[0][1]) == 5 and
                              len(cw_.winfo_children()) >= 3))
                 cw_.destroy()
                 dw.destroy()
@@ -4433,9 +4433,15 @@ def gui():
                 pull_(b_.cv, b_.SX(c_[0]), b_.SY(c_[1]), 60, f_.winfo_rooty() + 12 - b_.cv.winfo_rooty())
                 got2_ = (M_.options["sleeves"], M_.options["lining"])
                 c_ = np_.asarray(M_.piece("SLEEVE").seam).mean(axis=0) + M_.pos["SLEEVE"]
-                was_ = np_.array(M_.pos["SLEEVE"])
                 pull_(b_.cv, b_.SX(c_[0]), b_.SY(c_[1]), 60, f_.winfo_rooty() + 12 - b_.cv.winfo_rooty())
-                stays_ = np_.allclose(M_.pos["SLEEVE"], was_) and M_.options["sleeves"] == "long"
+                bare_ = (M_.options["sleeves"], M_.piece("SLEEVE") is None, ("sleeves", "short") in [t_.detail for t_ in w_.tray.extra])
+                b_.fit()
+                settled_()
+                shot_(dw, "design no sleeves")
+                c_ = np_.asarray(M_.piece("ARMHOLE BAND").seam).mean(axis=0) + M_.pos["ARMHOLE BAND"]
+                was_ = np_.array(M_.pos["ARMHOLE BAND"])
+                pull_(b_.cv, b_.SX(c_[0]), b_.SY(c_[1]), 60, f_.winfo_rooty() + 12 - b_.cv.winfo_rooty())
+                stays_ = np_.allclose(M_.pos["ARMHOLE BAND"], was_) and M_.options["sleeves"] == "none"
                 while M_.undo:
                     w_.undo()
                 back_ = M_.options == opts0_
@@ -4482,9 +4488,34 @@ def gui():
                 w_.show_garment("tee")
                 settled_()
                 res_.append(("... from the strip: long sleeves put on on the board, a lining on the body (%s), the strip offers what is not on; the sleeve's lining "
-                             "dragged onto the strip leaves %s, a sleeve goes back to its place; the vest's collar dragged off the body: %s" % (got1_[:2], got2_, got3_),
+                             "dragged onto the strip leaves %s, the sleeve after it %s sleeves, and then the armhole's band goes back to its place; the vest's collar "
+                             "dragged off the body: %s" % (got1_[:2], got2_, bare_[0], got3_),
                              got1_[:2] == ("long", "full") and ("sleeves", "long") in offers_ and ("sleeves", "long") not in got1_[2] and ("sleeves", "short") in got1_[2]
-                             and got2_ == ("long", "body") and stays_ and back_ and len(hits_) > 0 and got3_ == "none" and M_.key == "tee" and not M_.dirty))
+                             and got2_ == ("long", "body") and bare_ == ("none", True, True) and stays_ and back_ and len(hits_) > 0 and got3_ == "none" and M_.key == "tee" and not M_.dirty))
+                # every name on the board clear of the notches' letters and of the other names; the panel's words in full
+                full_, muddle_ = [], []
+                for g_ in ("shirt", "jeans", "sweatshirt", "sport_coat"):
+                    w_.show_garment(g_)
+                    root.update()
+                    b_.fit()
+                    root.update()
+                    names_ = b_.cv.find_withtag("name")
+                    boxes_ = [(b_.cv.itemcget(i_, "text"), b_.cv.bbox(i_)) for i_ in b_.cv.find_all() if b_.cv.type(i_) == "text"
+                              and (i_ in names_ or len(b_.cv.itemcget(i_, "text")) <= 2)]
+                    full_.append(len(names_) == len(M_.G.pieces))
+                    muddle_ += [(g_, p_[0], q_[0]) for n_, p_ in enumerate(boxes_) for q_ in boxes_[n_ + 1:] if len(p_[0] + q_[0]) > 4
+                                and p_[1][0] < q_[1][2] and q_[1][0] < p_[1][2] and p_[1][1] < q_[1][3] and q_[1][1] < p_[1][3]]
+                    shot_(dw, "design board " + g_)
+                w_.status("about the coat")
+                w_.show_garment("tee")
+                root.update()
+                stale_ = "coat" in w_.bar.cget("text")
+                rows_ = [w_.panel.frame]
+                for q_ in rows_:
+                    rows_ += q_.winfo_children()
+                short_ = [q_.cget("text") for q_ in rows_ if q_.winfo_class() == "TRadiobutton" and q_.winfo_ismapped() and q_.winfo_width() < q_.winfo_reqwidth()]
+                res_.append(("... every piece's name on the board is clear of letters and other names %s, and the panel's choices are written in full %s" % (
+                    muddle_[:3], short_), all(full_) and not muddle_ and not short_ and not stale_))
                 w_.tab("sketch")
                 proc_ = w_.body.worker.process
                 dw.destroy()

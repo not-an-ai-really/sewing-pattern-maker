@@ -27,7 +27,7 @@ GARMENT_BLOCK.update({
                        sh_drop=50, cb_len=690, hip_min=20),
 })
 
-RIB = ("cotton/elastane rib knit (1x1 or 2x2), about the weight of the body fabric", 500)
+RIB = ("cotton/elastane rib knit (1x1 or 2x2), about the weight of the body fabric", 1120)      # (a 56 cm tube is that, folded)
 RIB_STRETCH = 80.0          # % a rib stretches: its bands are sized for it
 HEM_BAND = 65.0             # finished height of the hem band (mm)
 HEM_BAND_RATIO = 0.85       # hem band / the body's hem: it pulls the hem in a little
@@ -139,6 +139,7 @@ def make_sweatshirt(m, hood=False):
                           edges=("long edge", "side", "long edge", "side"), fold_line=HEM_BAND, vertical=False,
                           info=["fold lengthwise; stretch runs along the band", "front and back alike"]))
     hb.label_rot = 0
+    garments.stretches_along(hb)
     hb.notch(P(Lband / 2, 0), "Z")
     hb.notch(P(Lband / 2, 2 * HEM_BAND), "Z")
     G.seam3d(hb, "long edge", mode="closed")
@@ -275,7 +276,8 @@ def make_womens_shirt(m):
     import womens
     from fit import extra
     w = womens.womens_measurements(m)
-    g = block(w, "womens_shirt")
+    bare = design.opts(m, "womens_shirt")["sleeves"] == "none"
+    g = block(w, "womens_shirt") if not bare else garments.without_sleeves(block(w, "womens_shirt"), "womens_shirt")
     G = Garment("womens_shirt", "Button-up shirt (women's)", "C",
                 {"self": ("cotton shirting, poplin, chambray, linen or rayon", 1120),
                  "interfacing": ("light fusible interfacing (stand, collar, cuffs, front bands)", 1120)}, "")
@@ -283,13 +285,13 @@ def make_womens_shirt(m):
     kind, has_collar, lined = opt["sleeves"], opt["collar"] == "classic", opt["lining"]
     G.blurb = ("Button-up shirt on the darted block: bust darts, gently shaped sides, a grown-on button "
                "band, %s, and %s sleeves%s%s." % ("a collar on a stand" if has_collar else "a band collar",
-                                                  SLEEVE_WORDS[kind], "" if kind == "long_cuff" else " (hemmed)",
+                                                  SLEEVE_WORDS[kind], "" if kind in ("long_cuff", "none") else " (hemmed)",
                                                   {"none": "", "body": "; the body lined", "full": "; body and sleeves lined"}[lined]))
     T = G.title.upper()
     SA, NSA, HEM = 15.0, 10.0, 10.0
     tmp = body_block(w, g)
     hem_y = tmp["wy"] + w["waist_hip"] + extra(w, "top_length")
-    bk, fr, b, d = womens.bodice(G, T, w, g, hem_y, 8.0, SA, NSA, HEM, back_cb="fold")
+    bk, fr, b, d = womens.bodice(G, T, w, g, hem_y, 8.0, SA, NSA, HEM, back_cb="fold", arm_sa=garments.ARM_SA if bare else None)
     ext, fw = 15.0, 45.0
     button_front(fr, ext, fw, NSA, HEM)
     cf_hem = max(p[1] for p in fr.seam if abs(p[0]) < 0.01)
@@ -314,8 +316,8 @@ def make_womens_shirt(m):
 
     st, co, Ltop, NLh, Lb = garments.shirt_collar(G, T, b, NSA, ext, has_collar)
     B = w["bicep"] + 70
-    sl, s, send = sleeve_with_end(G, T, b, w, kind, w["sleeve"] + 20 - g["sh_ext"],
-                                  {"short": B - 25, "three_quarter": B - 65, "long": max(w["wrist"] + 80, 230.0)},
+    sl, s, send = (None, None, None) if bare else sleeve_with_end(
+                                  G, T, b, w, kind, w["sleeve"] + 20 - g["sh_ext"], {"short": B - 25, "three_quarter": B - 65, "long": max(w["wrist"] + 80, 230.0)},
                                   220.0, B, 20.0, SA, 25.0, [("self", 2, "pair")], elbow=False)
     L = None
     if lined != "none":
@@ -325,7 +327,8 @@ def make_womens_shirt(m):
     G.check("women's shirt shoulder back vs front", bk.edge_len("shoulder"), fr.edge_len("shoulder"), 1)
     G.check("women's shirt side seam back vs front (dart closed)", bk.edge_len("side"), fr.edge_len("side"), 3)
     G.check("women's shirt dart legs equal", plen([d["U"], d["tip"]]), plen([d["L"], d["tip"]]), 3)
-    G.check("women's shirt sleeve cap vs armhole + 20", s["cap_len"], b["ah"] + 20, 2)
+    if not bare:
+        G.check("women's shirt sleeve cap vs armhole + 20", s["cap_len"], b["ah"] + 20, 2)
     G.check("women's shirt stand vs neckline (CB to the front edge)", st.edge_len("neck"),
             bk.edge_len("neck") + fr.edge_len("neck"), 2)
     if has_collar:
@@ -333,13 +336,15 @@ def make_womens_shirt(m):
     G.check("women's shirt collar size - neck = ~20 mm ease", 2 * NLh - w["neck"], 20, 12)
     G.finished = [("bust", b["Cf"]), ("waist", 2 * (d["xwb"] + d["xwf"])), ("hip", 2 * (d["xhb"] + d["xhf"])),
                   ("collar size (button to buttonhole)", 2 * NLh), ("length, back neck to hem", hem_y - 10),
-                  ("sleeve length", send["length"] if send else s["SL"])]
+                  ("armhole", b["ah"]) if bare else ("sleeve length", send["length"] if send else s["SL"])]
     G.notions = ["%d shirt buttons 11 mm (front %d + stand 1%s + 2 spare)" % (
         n + 3 + (2 if send and send["kind"] == "long_cuff" else 0), n,
         " + cuffs 2" if send and send["kind"] == "long_cuff" else ""),
         "0.6 m light fusible interfacing", "polyester thread"]
-    G.prep = ["Seam allowances: 15 mm seams, 10 mm neckline, collar and cuffs, 10 mm narrow hem.",
-              "Finish the side, shoulder and armhole edges with %s as you go (or flat-fell)." % finish(m, "seam") if not L else
+    if bare:
+        G.notions[-1:-1] = [garments.armhole_tape(b)]
+    G.prep = ["Seam allowances: 15 mm seams, 10 mm neckline, collar and %s, 10 mm narrow hem." % ("armholes" if bare else "cuffs"),
+              ("Finish the side and shoulder edges with %s as you go." if bare else "Finish the side, shoulder and armhole edges with %s as you go (or flat-fell).") % finish(m, "seam") if not L else
               "Mark the lining's pieces on the wrong side: they look much like the shirt's.",
               "Mark the dart legs and the tip, the bust point and the buttonholes."]
     if L:
@@ -369,21 +374,25 @@ def make_womens_shirt(m):
            sew=[[(fr, "shoulder"), (bk, "shoulder")]] + ([[(L.fr, "shoulder"), (L.bk, "shoulder")], [(L.bk, "neck"), (bk, "neck")]] if L else []))
     garments.shirt_collar_steps(G, st, co, has_collar, fr, bk)
     sleeve_end_steps(G, send, "before")
-    G.step("Set in the sleeves",
+    if not bare:
+        G.step("Set in the sleeves",
            ["Run two rows of long stitches over the sleeve cap between the B and C notches. Pin %s into the "
             "armhole right sides together: D to the shoulder seam, B to the front, C to the back. Ease the cap "
             "in without tucks and sew at 15 mm%s" % (
                 sl.ref, "; finish and press toward the sleeve." if not L else ", the lining out of the way." + linings.armhole_end(L))],
            sew=[[(sl, "cap"), (fr, "armhole"), (bk, "armhole")]])
     G.step("Side seams",
-           ["Sew from the sleeve %s through the underarm down to the hem in one seam, A notches matching, "
-            "the darts pressed down; %s." % ("end" if send else "hem", "finish" if not L else "the lining stays out of it. Press open" + (
-                "" if L.sl else ", and %s the sleeve's edges" % finish(m, "seam")))],
-           sew=[[(fr, "side"), (bk, "side")], [(sl, "underarm front"), (sl, "underarm back")]])
+           ["Sew from the %s down to the hem in one seam, A notches matching, "
+            "the darts pressed down; %s." % ("armhole" if bare else "sleeve %s through the underarm" % ("end" if send else "hem"),
+                                             "finish" if not L else "the lining stays out of it. Press open" + (
+                "" if L.sl or bare else ", and %s the sleeve's edges" % finish(m, "seam")))],
+           sew=[[(fr, "side"), (bk, "side")]] + ([] if bare else [[(sl, "underarm front"), (sl, "underarm back")]]))
     if L:
-        linings.lining_step(G, L, bk, fr, send)
+        linings.lining_step(G, L, bk, fr, send, bare=bare)
+    if bare:
+        garments.armhole_tape_step(G, fr, bk, L)
     sleeve_end_steps(G, send, "after")
-    closed = send or (L and L.sl)
+    closed = bare or send or (L and L.sl)
     G.step("Hem",
            ["Turn the hem up 5 mm and again 5 mm and stitch, folding the button band ends neatly at the front.",
             (not closed) and "Sleeves: press 25 mm up, turn the raw edge under 10 mm and stitch.",

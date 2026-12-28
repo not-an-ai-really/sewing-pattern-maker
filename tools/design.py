@@ -87,23 +87,23 @@ import numpy as np
 #   collar  stand: garments.stand_collar; point: garments.point_collar (vest, jacket) and
 #           coats.point_collar (coats, pajamas; within 0.5 mm of the first, kept apart so
 #           printed patterns stay as they are); classic / band: the shirt's collar on a stand
-SLEEVE_KINDS = [("short", "Short sleeves"), ("three_quarter", "Three-quarter sleeves"), ("long", "Long sleeves")]
+SLEEVE_KINDS = [("none", "No sleeves"), ("short", "Short sleeves"), ("three_quarter", "Three-quarter sleeves"), ("long", "Long sleeves")]
 PARTS = {"sleeve": dict(SLEEVE_KINDS + [("long_cuff", "Long sleeves with buttoned cuffs"),
                                         ("long_band", "Long sleeves with a band")]),
          "collar": {"stand": "Stand-up collar", "point": "Point collar (folds over)",
                     "none": "No collar (faced neckline)", "classic": "Collar on a stand",
                     "band": "Band collar (stand only)"}}
-_WOVEN_SLEEVES = ["short", "three_quarter", "long", "long_cuff", "long_band"]
+_WOVEN_SLEEVES = ["none", "short", "three_quarter", "long", "long_cuff", "long_band"]
 TAKES = {
-    "tee": {"sleeve": ["short", "three_quarter", "long", "long_band"]},     # a knit band, stretched on
+    "tee": {"sleeve": ["none", "short", "three_quarter", "long", "long_band"]},     # a knit band, stretched on
     "blouse": {"sleeve": _WOVEN_SLEEVES},
     "dress": {"sleeve": _WOVEN_SLEEVES},
-    "pajamas": {"sleeve": _WOVEN_SLEEVES},
+    "pajamas": {"sleeve": _WOVEN_SLEEVES[1:]},
     "vest": {"collar": ["stand", "point", "none"]},
     "jacket": {"collar": ["point", "stand", "none"]},
     "summer_jacket": {"collar": ["point", "stand", "none"]},
     "shirt": {"collar": ["classic", "band"]},
-    "womens_shirt": {"sleeve": ["long_cuff", "three_quarter", "short"], "collar": ["classic", "band"]},
+    "womens_shirt": {"sleeve": ["long_cuff", "three_quarter", "short", "none"], "collar": ["classic", "band"]},
     "sweatshirt": {"sleeve": ["long_band", "short"]},                     # rib bands (more_garments.py)
     "hoodie": {"sleeve": ["long_band", "short"]},
 }
@@ -258,6 +258,12 @@ def defaults(garment):
     return {k: d for k, _, _, d, _ in OPTIONS.get(garment, [])}
 
 
+def choices(garment, key, options):
+    """[(value, label)] of a choice that go with the other options: without sleeves there are none to line."""
+    extra = next(o[4] for o in OPTIONS.get(garment, []) if o[0] == key)
+    return [c for c in extra if not (key == "lining" and c[0] == "full" and options.get("sleeves") == "none")]
+
+
 def clean_options(garment, given):
     """Defaults overlaid with the valid part of `given`."""
     out = defaults(garment)
@@ -274,6 +280,8 @@ def clean_options(garment, given):
                 pass
         elif v in [c for c, _ in extra]:
             out[k] = v
+    if out.get("sleeves") == "none" and out.get("lining") == "full":        # (choices)
+        out["lining"] = "body"
     return out
 
 

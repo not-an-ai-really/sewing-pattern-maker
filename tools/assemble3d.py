@@ -1942,6 +1942,7 @@ class SeamGraph:
             if clB:
                 chB.closed = True
             chA, chB = self._join(chA), self._join(chB)
+            ownA, ownB = chA, chB
             if clA and not clB:
                 chA, chB = chB, chA
             elif clB and not clA:
@@ -1953,7 +1954,7 @@ class SeamGraph:
                 self.add_seam(s, step)
             # a folded band has parallel runs on the same side (top and bottom long edges):
             # each is sewn to the same partner chain
-            for (members, own_chain, other_chain) in ((sideA, chA, chB), (sideB, chB, chA)):
+            for (members, own_chain, other_chain) in ((sideA, ownA, ownB), (sideB, ownB, ownA)):      # (chA, chB may have changed places)
                 if len(members) != 1:
                     continue
                 p, e, u = members[0]
@@ -2541,6 +2542,8 @@ def seam_graph_problems(G, g=None):
         if la < 1e-4 or lb < 1e-4:
             probs_.append("seam %d (%s) has no length" % (k, tag))
             continue
+        if s.mode in ("ratio", "attached") and a.run.inst is b.run.inst and a.run.name == b.run.name:      # (a band is sewn on to another piece)
+            probs_.append("seam %d sews an edge to itself (%s)" % (k, tag))
         pa = [p[0] for p in s.points]
         pb = [p[1] for p in s.points]
         if any(pa[i + 1] < pa[i] - 1e-6 or pb[i + 1] < pb[i] - 1e-6 for i in range(len(pa) - 1)):
@@ -2825,6 +2828,16 @@ def selftest():
     check(not seam_graph_problems(G) and "do not meet" in turned and "notch D" in upside and "sewn to" in short,
           "a collar sewn end for end, a sleeve set in upside down and a facing sewn to part of its neckline are each "
           "reported (%s)" % "; ".join(t.split(" | ")[0] for t in (turned, upside, short)))
+    # no sleeves: each armhole's band is sewn on by both its long edges (it is folded), and to nothing else
+    raw_, m_ = W.load_measurements(os.path.join(PROJECT, "models", "mens_sample.json"))
+    Gb = W.build_garment("tee", dict(raw_, design={"tee": {"options": {"sleeves": "none"}}}), m_)
+    gb, on = seam_graph(Gb), {}
+    for s_ in gb.seams:
+        for x, y in (s_.sides, s_.sides[::-1]):
+            if x.run.name == "long edge" and x.run.inst.piece.name == "ARMHOLE BAND":
+                on.setdefault((x.run.inst.id, x.run.idx), []).append((y.run.inst.piece.name, y.run.name))
+    check(not seam_graph_problems(Gb, gb) and len(on) == 4 and all(sorted(v) == [("BACK", "armhole"), ("FRONT", "armhole")] for v in on.values()),
+          "a T-shirt without sleeves: both long edges of both armhole bands on front and back (%d edges)" % len(on))
     composite = ("dart legs", " - back", "top vs under", "yoke seam: back", "collar size", "facing = front",
                  "2-pc", "cap total", "side seam front vs back", "cap vs armhole", "yoke + back")
     stray = [lab for lab in unmatched_all if not any(k in lab for k in composite)]

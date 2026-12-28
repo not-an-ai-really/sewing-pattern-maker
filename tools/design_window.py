@@ -130,7 +130,7 @@ class Board(Part):
             cv.create_line(0, SY(y), w, SY(y), fill=C["grid2"] if major else C["grid"])
             y += step
         cv.create_text(8, h - 8, anchor="sw", fill=C["sub"], font=(UIF, 9), text="grid %g mm" % step)
-        ink = C["text"]
+        ink, names, words = C["text"], [], []
         for pc in M.G.pieces:
             off = M.pos[pc.name]
             rgb = self.w.body.colour_of(pc.name)
@@ -153,23 +153,44 @@ class Board(Part):
                 x_, y_ = SX(p[0] + off[0]), SY(p[1] + off[1])
                 cv.create_oval(x_ - 3, y_ - 3, x_ + 3, y_ + 3, fill=ink, outline="")
                 if letter and z > 0.3:
-                    cv.create_text(x_ + 9, y_ - 9, text=letter, fill=ink, font=(UIF, 9, "bold"))
+                    words.append(cv.create_text(x_ + 9, y_ - 9, text=letter, fill=ink, font=(UIF, 9, "bold")))
             for p, txt, size, rot in pc.texts:
                 if size * z * 0.75 >= 6.5:            # (smaller than that they only clutter the piece)
-                    cv.create_text(SX(p[0] + off[0]), SY(p[1] + off[1]), text=txt, anchor="sw", fill=C["sub"],
-                                   font=(UIF, int(size * z * 0.75)), angle=rot)
+                    words.append(cv.create_text(SX(p[0] + off[0]), SY(p[1] + off[1]), text=txt, anchor="sw", fill=C["sub"],
+                                                font=(UIF, int(size * z * 0.75)), angle=rot))
             lab = pc.label_at if pc.label_at is not None else np.mean(np.array(pc.seam), axis=0)
             name = "%s  %s" % (pc.id, pc.name)
             if M.changed and pc.name in M.changed:     # differs from the print you have
                 name = "● " + name
             bx0, bx1, by0, by1 = pc.bbox
             room = ((bx1 - bx0) if pc.label_rot == 0 else (by1 - by0)) * z      # px along the text
-            cv.create_text(SX(lab[0] + off[0]), SY(lab[1] + off[1]), text=name, fill=ink,
-                           font=(UIF, -max(9, min(int(17 * self.w.scale), int(room / (0.62 * len(name))))), "bold"), angle=pc.label_rot)
+            names.append((cv.create_text(SX(lab[0] + off[0]), SY(lab[1] + off[1]), text=name, fill=ink, tags=("name",),
+                                         font=(UIF, -max(9, min(int(17 * self.w.scale), int(room / (0.62 * len(name))))), "bold"), angle=pc.label_rot),
+                          (SX(bx0 + off[0]), SY(by0 + off[1]), SX(bx1 + off[0]), SY(by1 + off[1])), pc.label_rot != 0))
             for p in design.seam_points(pc):           # corners: good places to grab
                 x_, y_ = SX(p[0] + off[0]), SY(p[1] + off[1])
                 cv.create_rectangle(x_ - 3, y_ - 3, x_ + 3, y_ + 3, outline=C["seam"], fill=C["piece"])
+        self._clear_names(names, [cv.bbox(i) for i in words])
         self._handles()
+
+    def _clear_names(self, names, taken):
+        """The pieces' names off the letters and words (taken: their boxes) and off each other: a little up or down inside
+        the piece, or beside a narrow one. names: [(text item, the piece's box, written upright)]."""
+        cv = self.cv
+        for t, piece, upright in names:
+            cv.tag_raise(t)
+            box, k = cv.bbox(t), 0 if upright else 1           # k: the way across the words
+            tall, spots = box[k + 2] - box[k], [0.0]
+            for n in range(1, 7):
+                spots += [d for d in (-n * tall / 2, n * tall / 2) if box[k] + d > piece[k] and box[k + 2] + d < piece[k + 2]]
+            spots += [piece[k + 2] + 1 - box[k], piece[k] - 1 - box[k + 2]]
+            for d in spots:
+                b = list(box)
+                b[k], b[k + 2] = b[k] + d, b[k + 2] + d
+                if not any(b[0] < o[2] and o[0] < b[2] and b[1] < o[3] and o[1] < b[3] for o in taken):
+                    cv.move(t, *((d, 0) if upright else (0, d)))
+                    break
+            taken.append(cv.bbox(t))
 
     def _handles(self):
         cv, C, M, SX, SY = self.cv, self.C, self.M, self.SX, self.SY
@@ -1221,7 +1242,7 @@ class Panel(Part):
         wrow = tk.Frame(side, bg=C["card"])
         wrow.pack(fill="x", **pad)
         self.vwhole = tk.BooleanVar(value=M.whole)
-        for v, words in ((True, "Takes the whole edge"), (False, "Only a part of it")):
+        for v, words in ((True, "The whole edge"), (False, "Only a part of it")):
             ttk.Radiobutton(wrow, text=words, value=v, variable=self.vwhole, style="Design.TRadiobutton",
                             command=self.on_whole).pack(side="left", padx=(0, S(8)))
         prow = tk.Frame(side, bg=C["card"])
@@ -1359,6 +1380,7 @@ class Panel(Part):
                    wraplength=S(295)).pack(fill="x")
             return
         for k, label, kind, d, extra in spec:
+            extra = design.choices(M.key, k, M.options) if kind == "choice" else extra
             cond = design.WHEN.get(M.key, {}).get(k)
             off = cond is not None and M.options.get(cond[0]) != cond[1]
             row = tk.Frame(self.optf, bg=self.C["card"])
@@ -1455,6 +1477,7 @@ class Panel(Part):
                 return
             w.save() if ans else w.forget()
         M.load(new)
+        w.status("")                 # (what it said was about the garment before)
         w.all_new()
 
     # ---- the selected point and the notes

@@ -68,7 +68,7 @@ _TROUSERS = dict(fabric="twill", pieces=dict(LEGS, **{"POCKET SIDE PIECE": "leg 
                  corner=("POCKET SIDE PIECE", "FRONT", "pocket opening"))
 _COAT = dict(fabric="coating", pieces=TOP)
 RECIPES = {
-    "tee": dict(fabric="knit", pieces=dict(TOP, NECKBAND="band", **{"SLEEVE BAND": "band"})),
+    "tee": dict(fabric="knit", pieces=dict(TOP, NECKBAND="band", **{"SLEEVE BAND": "band", "ARMHOLE BAND": "band"})),
     "sweatshirt": dict(fabric="fleece", pieces=dict(TOP, NECKBAND="band", **{"SLEEVE BAND": "band", "HEM BAND": "band"})),
     "hoodie": dict(fabric="fleece", pieces=dict(TOP, **{"SLEEVE BAND": "band", "HEM BAND": "band"})),
     "shirt": dict(fabric="shirting", pieces=dict(TOP, YOKE="back", CUFF="band")),

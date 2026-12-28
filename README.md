@@ -162,16 +162,16 @@ on the person's body.
   for the women's garments), across each sleeve at the upper arm, and across trousers at the
   seat give the ease there (garment minus body) and a word for it, from very tight (red) through
   as drafted (green) to very roomy (blue); they follow every change. The booklet's sketch has
-  the same bands, with their numbers under it. (No thigh band: the thigh is not measured.)
+  the same bands, with their numbers under it. (Trousers get one at the thigh too, where the person's thigh was measured.)
 - **Details** (every garment; the three fitting muslins have none). Pieces, placement
   marks, notions, seam checks and the sewing steps are all redrafted for the combination:
 
   | Garment | What you can switch |
   |---|---|
-  | T-shirt | short / three-quarter / long sleeves, long with a knit band; add a chest pocket; knit stretch |
+  | T-shirt | no / short / three-quarter / long sleeves, long with a knit band; add a chest pocket; knit stretch |
   | Sweatshirt, hoodie | short / long sleeves with rib bands; kangaroo pocket; knit stretch |
   | Shirt | collar on a stand / band collar; long sleeves with cuffs / short; chest pocket |
-  | Women's shirt | collar on a stand / band collar; long sleeves with cuffs / three-quarter / short |
+  | Women's shirt | collar on a stand / band collar; long sleeves with cuffs / three-quarter / short / none |
   | Trousers, shorts | back welt pockets; belt loops |
   | Jeans | back patch pockets; belt loops; coin pocket |
   | Vest | stand-up / point / no collar; zip / buttons (3-9); lower pockets; flaps; chest pocket |
@@ -182,8 +182,8 @@ on the person's body.
   | Work coat (both) | chest pockets; chest flaps; lower pockets; storm flap |
   | Pajamas | short / three-quarter / long sleeves, long with buttoned cuffs or a band; buttons (4-7); chest pocket |
   | Skirt | in-seam pockets |
-  | Blouse | short / three-quarter / long sleeves, long with buttoned cuffs or a band |
-  | Dress | short / three-quarter / long sleeves, long with buttoned cuffs or a band; add hip patch pockets |
+  | Blouse | no / short / three-quarter / long sleeves, long with buttoned cuffs or a band |
+  | Dress | no / short / three-quarter / long sleeves, long with buttoned cuffs or a band; add hip patch pockets |
   | Pull-on pants | drawstring |
   | **Lining:** jackets, work coats, shirts, blouse, dress, pajama top, T-shirt, sweatshirt, hoodie | none / the body / body and sleeves (vest: the body) |
   | **Lining:** trousers, jeans, pull-on pants, pajama pants | none / to below the knee / to the hem (skirt, shorts: all of it) |
@@ -193,7 +193,7 @@ on the person's body.
   steps, its cloth on the shopping list and in the layouts, and match letters. A knit top gets a knit lining, sewn as one with it or as
   an inner garment. An edge pulled on the garment takes the lining along, one pulled on the lining the garment. A lining's own hem can be pulled
   by itself; one that comes out below the garment's is said. The patterns have room for a thin lining: choose the relaxed
-  fit for a quilted or fleece one. In 3D it is not shown.
+  fit for a quilted or fleece one. On the body, *Inside* shows it.
 - **Outlines** (every garment): a pull moves a whole edge or a corner in 1 mm steps (Alt: free; arrow keys nudge).
   With *Only a part of it* it adds a point to the stitching line; *Reach* sets how much of the seam follows,
   so a pulled point makes a fair curve. A PLACE ON FOLD edge stays straight, and what lies on it only slides along the
@@ -587,6 +587,14 @@ Last verified: 2026-12-27, 23 garments (20 catalog + 3 muslins), 178 pieces,
 
 ## Change log
 
+- **2026-12-27** — **sweatshirt, hoodie and the T-shirt with banded sleeves: cut the bands the other way.** The arrow on *Sleeve band* and *Hem band* ran along the band. A knit
+  stretches across its grain, so a band cut that way hardly gives: tight over the hand, tight over the hips. The arrow now runs across the band, as it always did on the neckband.
+  **What to do:** the shapes are the same to the last point, so nothing has to be printed again. Turn those two pieces a quarter on the fabric, so that the band's length lies across it.
+  The rib is now reckoned 112 cm (44 in) wide, or a 56 cm tube; for the larger sizes the booklet names a wider one, and says how to make each hem band from two pieces instead.
+- **2026-12-27** — **tops without sleeves.** T-shirt, blouse, dress and women's shirt: *Sleeves: No sleeves* in the design window, or drag the sleeve off the garment. It is not the
+  same pattern with the sleeve left out: the shoulder ends further in, and the armhole gets a finish of its own, a knit band on the T-shirt and bias tape on the others, with their
+  steps and notions. A lined body is caught in with it. The upper arm need not be measured for it. Not sewn yet by anyone: make the armhole in scrap first. No other pattern changed.
+- **2026-12-27** — **the design window's words.** Piece names no longer lie on notch letters or on each other, and *Only a part of it* is no longer cut off.
 - **2026-12-27** — **the jeans' pocket bags on a narrow waist.** The two pocket bags ran up to 4 mm past the centre front seam, where the zip's seam catches them. They end 12 mm before it
   now. **What to reprint:** *Pocket bag under* and *Pocket bag facing* of the jeans, and only if they changed for you (the design window marks them; bodies whose waist is wide
   enough keep theirs). Bags already cut: trim the straight inner edge to 2 mm short of the front's stitching line. Everything else is the same to the last point.

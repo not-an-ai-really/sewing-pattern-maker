@@ -284,6 +284,19 @@ def fabrics():
         nb[st_] = next(pc for pc in Gt.pieces if pc.name == "NECKBAND").edge_len("long edge")
     check("the T-shirt's neckband follows the knit's stretch: firmer knit, longer band (%s)" % (
         ", ".join("%d%%: %.0f mm" % kv for kv in sorted(nb.items()))), nb[20] > nb[35] > nb[60])
+    # a knit gives across its grain: whatever is stretched on is cut with the grain across it, a woven band along it
+    turned, bands = [], 0
+    for g_, o_ in (("tee", {"sleeves": "long_band"}), ("tee", {"sleeves": "none"}), ("sweatshirt", {}), ("hoodie", {}), ("blouse", {"sleeves": "long_band"})):
+        rr = copy.deepcopy(raw)
+        design.store(rr, g_, o_, [])
+        for pc in W.build_garment(g_, rr, m).pieces:
+            if "BAND" in pc.name:
+                bands += 1
+                d_, size = np.abs(np.subtract(pc.grain[1], pc.grain[0])), np.ptp(np.asarray(pc.seam, float), axis=0)
+                long_way = bool((d_[0] > d_[1]) == (size[0] > size[1]))
+                if long_way != (g_ == "blouse") or (g_ != "blouse") != any("stretch runs along" in t for t in pc.info):
+                    turned.append("%s %s" % (g_, pc.name))
+    check("knit bands (cuffs, hem, neck, armholes) are cut to stretch along the band (%d bands)" % bands, not turned and bands == 10, str(turned))
 
 
 def people_and_shapes():

@@ -61,6 +61,9 @@ WITH = {
     "dress": {"sleeves": {"three_quarter": ("sleeve",), "long": ("sleeve", "wrist"), "long_cuff": ("sleeve", "wrist"), "long_band": ("sleeve",
              "wrist")}},
 }
+# garment -> {option: {value: what it does not need then}}
+LESS = {"tee": {"sleeves": {"none": ("bicep",)}}, "blouse": {"sleeves": {"none": ("bicep",)}}, "dress": {"sleeves": {"none": ("bicep",)}},
+        "womens_shirt": {"sleeves": {"none": ("sleeve", "bicep", "wrist")}}}
 # garment -> {a measurement that may stay empty: what its average is worked out from}
 INSTEAD = {
     "skirt": {"skirt_length": ("height",)},
@@ -86,10 +89,12 @@ def _uses(data, garment):
     """Everything the garment is drafted from for this person: with their design of it, and with what stands in for an empty measurement."""
     import design
     want = set(NEEDS.get(garment, KEYS))                 # (one that is not in the table yet: everything)
-    if garment in WITH:
+    if garment in WITH or garment in LESS:
         options = design.for_garment(data or {}, garment)["options"]
-        for key, by in WITH[garment].items():
+        for key, by in WITH.get(garment, {}).items():
             want |= set(by.get(options.get(key), ()))
+        for key, by in LESS.get(garment, {}).items():
+            want -= set(by.get(options.get(key), ()))
     for k, by in INSTEAD.get(garment, {}).items():
         if k in want and not _given(data, k):
             want |= set(by)
@@ -237,6 +242,17 @@ def selftest():
     long = dict(full, design={"tee": {"options": {"sleeves": "long"}}})
     check("a T-shirt asks for the arm and the wrist only with long sleeves", "sleeve" not in shown("tee", full) and {"sleeve", "wrist"} <= set(shown("tee", long)),
           str((shown("tee", full), shown("tee", long))))
+    # an option that needs less: its patterns do not change with what is left out, and draft without it
+    odd = []
+    for g, by in LESS.items():
+        for key, values in by.items():
+            for v, less in values.items():
+                body, opt = bodies(g)[0], {key: v}
+                odd += ["%s without %s: %s" % (g, key, k) for k in _changed((g, body, opt, [k for k in less if k in body]))]
+                few = dict({k: q for k, q in full.items() if k not in less}, design={g: {"options": opt}})
+                if missing(few, g) or set(less) & set(shown(g, few)) or not W.build_garment(g, few, fit.numeric(few)).pieces:
+                    odd.append("%s asks for %s" % (g, missing(few, g)))
+    check("a top without sleeves does not ask for the arm", not odd, "; ".join(odd))
     m, guessed = fit.complete(fit.numeric(full))
     check("nothing is filled in where nothing is missing", guessed == [] and m == fit.numeric(full))
     m, guessed = fit.complete(two)

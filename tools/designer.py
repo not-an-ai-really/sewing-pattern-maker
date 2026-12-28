@@ -270,6 +270,7 @@ class Model:
         """[(value, label)] to compare for one option: off / on, every choice, or the lowest,
         middle and highest number."""
         _, _, kind, _, extra = next(o for o in design.OPTIONS.get(self.key, []) if o[0] == key)
+        extra = design.choices(self.key, key, self.options) if kind == "choice" else extra
         if kind == "bool":
             return [(False, "without"), (True, "with")]
         if kind == "int":
@@ -818,7 +819,7 @@ class Model:
         ends = pc.bbox[1] - pc.bbox[0] > 1.5 * (pc.bbox[3] - pc.bbox[2])
         if ends and abs(q[-1][0] - q[0][0]) > abs(q[-1][1] - q[0][1]):      # the long edge of a band: only its ends hang on another piece
             return "there is no room for it to go further"
-        for part, to in (("HEM BAND", "the hem"), ("SLEEVE BAND", "the sleeve"), ("CUFF", "the sleeve"), ("WAISTBAND", "the waist"), ("COLLAR", "the neckline"),
+        for part, to in (("HEM BAND", "the hem"), ("SLEEVE BAND", "the sleeve"), ("ARMHOLE BAND", "the armhole"), ("CUFF", "the sleeve"), ("WAISTBAND", "the waist"), ("COLLAR", "the neckline"),
                          ("NECKBAND", "the neckline"), ("HOOD", "the neckline"), ("STAND", "the neckline")):
             if part in pc.name:
                 return "the %s is as long as %s it is sewn to: pull that, and it follows" % (pc.name.lower(), to)
@@ -1244,7 +1245,7 @@ class Model:
             if kind == "bool" and not now:
                 out.append((key, True, label))
             elif kind == "choice":
-                out += [(key, v, TILE_WORDS.get((key, v), words)) for v, words in extra if v != now and v != "none"]
+                out += [(key, v, TILE_WORDS.get((key, v), words)) for v, words in design.choices(self.key, key, self.options) if v != now and v != "none"]
         return out
 
     def _with(self, key, value):
@@ -1264,10 +1265,11 @@ class Model:
 
     def without(self, piece):
         """What takes this piece off the garment: (option, value, words of what is left), or (None, None, why not). Of several ways the one that
-        changes least: a cuff leaves the long sleeve, a collar its stand, a sleeve's lining the lined body."""
+        changes least: a cuff leaves the long sleeve, a collar its stand, a sleeve's lining the lined body. (Without its band an open armhole
+        would need sleeves: that is no way to take it off.)"""
         has = {p.name for p in self.G.pieces}
         best = None
-        for key, label, kind, _, extra in design.OPTIONS.get(self.key, []) if piece in has and "FACING" not in piece else ():
+        for key, label, kind, _, extra in design.OPTIONS.get(self.key, []) if piece in has and "FACING" not in piece and piece != "ARMHOLE BAND" else ():
             values = [False] if kind == "bool" and self.options.get(key) else [v for v, _ in extra if v != self.options.get(key)] if kind == "choice" else []
             order = [v for v, _ in extra] if kind == "choice" else []
             for v in values:
@@ -1746,14 +1748,36 @@ def selftest():
     # one option across its values (IMPROVEMENTS.md, 20)
     M = Model(copy.deepcopy(raw), m, "tee")
     labs, rows = M.compare("sleeves")
-    sl = dict(rows).get("SLEEVE")
-    lens = [float(np.ptp(q[:, 1])) for q in sl] if sl and all(q is not None for q in sl) else []
-    band = [q is not None for q in dict(rows).get("SLEEVE BAND", [])]
-    check([n for n, _ in rows] == ["SLEEVE", "SLEEVE BAND"] and len(lens) == 4 and lens[0] < lens[1] < lens[2]
-          and lens[3] < lens[2] and band == [False, False, False, True] and M.options["sleeves"] == "short",
-          "compare the tee's sleeves: the sleeve changes, short < three-quarter < long (%s mm), the banded one "
+    sl = dict(rows).get("SLEEVE") or [None]
+    lens = [float(np.ptp(q[:, 1])) for q in sl[1:] if q is not None]
+    has = lambda n: [q is not None for q in dict(rows).get(n, [])]
+    check({n for n, _ in rows} == {"BACK", "FRONT", "SLEEVE", "SLEEVE BAND", "ARMHOLE BAND"} and sl[0] is None and len(lens) == 4
+          and lens[0] < lens[1] < lens[2] and lens[3] < lens[2] and has("SLEEVE BAND") == [False] * 4 + [True]
+          and has("ARMHOLE BAND") == [True] + [False] * 4 and M.options["sleeves"] == "short",
+          "compare the tee's sleeves: none (another armhole, with a band), then short < three-quarter < long (%s mm), the banded one "
           "is shorter by its band, which only it has; the design shown is left as it was"
           % ", ".join("%.0f" % v for v in lens))
+
+    # a top without sleeves: the sleeve dragged off, its band stays, the armhole pulled takes the band along
+    M = Model(copy.deepcopy(raw), m, "tee")
+    key, value, left = M.without("SLEEVE")
+    check((key, value, left) == ("sleeves", "none", "no sleeves"), "the T-shirt's sleeve dragged off leaves it without sleeves (%s)" % left)
+    M.set_option(key, value)
+    band = lambda: M.piece("ARMHOLE BAND").edge_len("long edge") / 2
+    arm = lambda: M.piece("FRONT").edge_len("armhole") + M.piece("BACK").edge_len("armhole")
+    b0, a0 = band(), arm()
+    check(M.piece("SLEEVE") is None and M.without("ARMHOLE BAND")[0] is None and not M.notes, "its armhole band belongs to it and cannot be dragged off")
+    check(("lining", "full") not in [d[:2] for d in M.details()] and ("lining", "body") in [d[:2] for d in M.details()]
+          and [v for v, _ in M.option_values("lining")] == ["none", "body"], "no sleeves, so no lining for them is offered")
+    M.hem_pull("FRONT", "armhole", -12.0)
+    check(arm() > a0 + 5 and abs(band() / arm() - b0 / a0) < 0.004 and not M.notes,
+          "the armhole cut 12 mm deeper: front and back together %+.0f mm, the band %+.0f mm, still %.0f%% of it %s" % (
+              arm() - a0, band() - b0, 100 * band() / arm(), "; ".join(M.notes)))
+    lined = Model(copy.deepcopy(raw), m, "tee")
+    lined.set_option("lining", "full")
+    lined.set_option("sleeves", "none")
+    check(lined.options["lining"] == "body" and lined.piece("SLEEVE LINING") is None and lined.piece("BACK LINING") is not None,
+          "a lined T-shirt that loses its sleeves keeps the lining of its body")
     labs, rows = Model(copy.deepcopy(raw), m, "vest").compare("collar")
     check(labs[0].startswith("Stand") and {n: [q is not None for q in ser] for n, ser in rows} ==
           {"STAND COLLAR": [True, False, False], "COLLAR": [False, True, False]},

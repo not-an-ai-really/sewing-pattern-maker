@@ -1679,6 +1679,7 @@ def set_finished(raw, m, gname, label, target, tries=4):
 
 # usable widths fabric is sold in (mm): 45, 54, 58 and 60 in
 STANDARD_WIDTHS = [1120.0, 1370.0, 1450.0, 1500.0]
+RIB_WIDTHS = STANDARD_WIDTHS + [1800.0]        # (a rib is sold as wide as 90 cm in the tube)
 
 
 def garment_layouts(G, nap=False, width=None, stripes=None, uneven=False):
@@ -1691,7 +1692,7 @@ def garment_layouts(G, nap=False, width=None, stripes=None, uneven=False):
         if w0 is None or not any(c[0] == fab for pc in G.pieces for c in pc.cuts):
             continue
         asked = width if (width and fab == "self") else w0
-        tries = [asked] + [w0] + [s for s in STANDARD_WIDTHS if s > max(asked, w0)]
+        tries = [asked] + [w0] + [s for s in (RIB_WIDTHS if fab == "rib" else STANDARD_WIDTHS) if s > max(asked, w0)]
         tries = list(dict.fromkeys(tries))
         L = err = None
         for w in tries:
@@ -1707,7 +1708,9 @@ def garment_layouts(G, nap=False, width=None, stripes=None, uneven=False):
             G.layout_notes.append("At these measurements a piece is too wide for %.0f in (%.0f cm) %s folded "
                                   "in half: buy %.0f in (%.0f cm) wide fabric." % (
                                       asked / MM_PER_IN, asked / 10, fab, L["width"] / MM_PER_IN,
-                                      L["width"] / 10))
+                                      L["width"] / 10) + ("" if fab != "rib" else
+                                      " Or cut each HEM BAND in two at its Z notch, 10 mm longer there on both, and join them: the "
+                                      "seams come at the centre front and back."))
         layouts.append(L)
     return layouts
 

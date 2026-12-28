@@ -485,6 +485,15 @@ def _lapel(pc, half, r0, r1, keep, collar, drop):
     return shapes
 
 
+def _rim(edge, w):
+    """A strip w wide along the outside of an edge of the right half (away from the centre line)."""
+    q = np.asarray(edge, float)
+    d = np.gradient(q, axis=0)
+    n = np.c_[d[:, 1], -d[:, 0]] / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+    n = n * (1.0 if n[len(n) // 2, 0] > 0 else -1.0)
+    return [P(*p) for p in q] + [P(*p) for p in (q + w * n)[::-1]]
+
+
 def _hood(hood, nk, back):
     """The hood up. From the front: its outline round the head and the opening for the face
     (the inside shows); from the back: its outline from the back neck and its centre seam.
@@ -582,6 +591,11 @@ def _view(G, back):
                 cuff = (bd.edge_len("end") / 4, bd.edge_len("sleeve edge") / 4 or dims["hw"])
             for kind, q, st in _sleeve(dims, arm, back, cuff):
                 shapes += [(kind, q, st), (kind, _mir(q), st)]
+        elif "ARMHOLE BAND" in by and len(arm) > 1:     # no sleeves: a band round the armhole, folded in half
+            bw = by["ARMHOLE BAND"].edge_len("end") / 4
+            leaf = _rim(arm, bw)
+            for q in (leaf, _mir(leaf)):
+                shapes += [("fill", q, "collar"), ("line", q + [q[0]], "ink")]
         # ---- body
         for h in halves:
             for q in (h.poly, _mir(h.poly)):

@@ -424,12 +424,13 @@ def end_line(L, end, hem=25):
     return slip + ", and baste the ends together at 8 mm: the band takes both."
 
 
-def lining_step(G, L, bk, fr, end, first=(), hem=25, title="Lining", sew=()):
-    """The step in which the lining of a dress, blouse or shirt is closed at the sides and sleeves, once the shell's are."""
+def lining_step(G, L, bk, fr, end, first=(), hem=25, title="Lining", sew=(), bare=False):
+    """The step in which the lining of a dress, blouse or shirt is closed at the sides and sleeves, once the shell's are. bare: a garment
+    without sleeves, whose armholes are bound with the lining in them (garments.armhole_tape_step)."""
     if L.sl is None:
         body = ["Sew the lining's sides, %s to %s, 15 mm%s; press open." % (L.fr.ref, L.bk.ref, "" if "dart mouth" not in L.fr.edges else ", the darts pressed up"),
-                armhole_line(L)]
-        sews = side_sew(L) + armhole_sew(L, fr, bk)
+                None if bare else armhole_line(L)]
+        sews = side_sew(L) + ([] if bare else armhole_sew(L, fr, bk))
     else:
         body = ["Set each %s into the lining's armholes%s as you set the sleeves: D to the shoulder seam, B front, C back, 15 mm. Sew its "
                 "sides and underarms in one seam; press open." % (

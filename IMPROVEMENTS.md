@@ -50,7 +50,7 @@ kitchen table hangs that way (3D-12), every 3D view says whether it was ever com
 | Where the shirt's chest pocket belongs | 45 | the user's decision |
 | The Mac version | - | on hold, see below |
 | Calibrate the projector from a photo; split `app.gui()` | 13.6, 23 | put off by the user, see below |
-| Garments without sleeves as an option (needs armhole facings) | 49 | nobody has asked for it |
+| Sew an armhole without a sleeve (T-shirt's band, blouse's bias tape): how far in the shoulder ends and how long the band is are worked out, not tried | 49 | sewing |
 
 **Decided by the user and done 2026-12-26:** the women's fitting bodice's side seam runs straight to the hem; the sport coat's
 side panel and its lining have the full 15 mm at the sharp tip (`drafting._square_tip`, which holds for tips that a pull
@@ -1445,7 +1445,13 @@ stand, a sleeve's lining the lined body); what belongs to the garment says so an
 
 *Inside*, a new button under the body (and on the *See in 3D* page), shows facings, linings and front pocket bags where they lie behind the cloth
 (`trim3d.inside`), each with its name; every pull and drag works on them as on the cloth, because they are drafted on its lines (3D-13 g). Lengths are pulled
-at the hem (46). **Left:** a garment made without sleeves is no option yet (it would need armhole facings and a check of the armhole).
+at the hem (46).
+
+**Tops without sleeves, 2026-12-27.** T-shirt, blouse, dress and women's shirt (`garments.NO_SLEEVES`: how much further in the shoulder ends). The T-shirt gets an ARMHOLE BAND,
+the woven ones bias tape (`garments.armhole_band`, `armhole_tape`), not facings: one piece less, and it also catches a lining. Checked on three bodies with every lining:
+seam checks, seam graph, 3D. That turned up two older faults. A closed ring sewn to an open chain could be matched to itself in `assemble3d._attach_slot`; `seam_graph_problems`
+reports that now. And the knit sleeve and hem bands had their grain along the band, where a knit hardly stretches (`garments.stretches_along`; tested in `p2_selftest.py`).
+**Left:** no one has sewn one; jackets, sweatshirt, hoodie and pajamas always have sleeves.
 
 ## 50. A whole outfit from body measurements
 

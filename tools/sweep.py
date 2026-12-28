@@ -51,6 +51,7 @@ from garments import BUILDERS
 
 RES, GAP = 5.0, 1            # wardrobe.py layout raster (mm, cells)
 WIDEST = 1500.0              # wardrobe.STANDARD_WIDTHS[-1]: the layouts step up to this
+WIDEST_RIB = 1800.0          # wardrobe.RIB_WIDTHS[-1]
 
 
 # ------------------------------------------------------------------ made-up bodies
@@ -216,7 +217,7 @@ def piece_problems(G, pc):
         width = G.fabrics.get(fab, (None, None))[1]
         if not width:
             continue
-        width = max(width, WIDEST)
+        width = max(width, WIDEST_RIB if fab == "rib" else WIDEST)
         d = gd
         if how == "bias":
             c, s = math.cos(math.radians(45)), math.sin(math.radians(45))
