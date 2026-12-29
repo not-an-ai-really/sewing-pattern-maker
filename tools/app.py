@@ -4879,6 +4879,34 @@ def gui():
                 res_.append(("a cut drawn on the piece: without a line it is refused (%s); opened from a hinge the lower edge grows by %.0f mm; a slanted line splits it (%s)" % (
                     refused_, opened_, halves_), "draw the cut line" in refused_ and line_ is not None and line_[0] == "BAG" and 25 < opened_ < 32 and
                     halves_ == ["BAG A", "BAG B", "PIECE 2"] and [pc_.name for pc_ in Mi_.G.pieces] == ["BAG", "PIECE 2"]))
+                # a seam along a part of an edge (59): the longer edge only as far as the other goes, shown on the board
+                dw_ = di_.window.panel.free_seam()
+                qa_, qb_ = dw_.sides
+                edges_ = [max(Mi_.piece(q_["piece"].get()).edge_names(), key=Mi_.piece(q_["piece"].get()).edge_len) for q_ in (qa_, qb_)]
+                for q_, n_ in zip((qa_, qb_), edges_):
+                    q_["edge"].set(n_)
+                    dw_.fill(q_)
+                long_ = [q_["long"] for q_ in (qa_, qb_)]
+                more_ = qa_ if long_[0] > long_[1] else qb_
+                more_["a"].set(di_.window.number(5))
+                dw_.as_long()
+                lit_ = [round(float(np_.hypot(*np_.diff(P_, axis=0).T).sum())) for _n, P_ in bi_.shown]
+                root.update()
+                shot_(dw_, "seam")
+                shot_(di_, "seam board")
+                more_["b"].set("9999")
+                dw_.ok()
+                no_ = dw_.said.cget("text")
+                dw_.as_long()
+                more_["b"].set(di_.window.number(5 + min(long_)))
+                dw_.ok()
+                s_ = Mi_.freeform["seams"][-1:]
+                n_steps = len(Mi_.G.steps)
+                Mi_.step()
+                res_.append(("a seam along a part of an edge: %s mm and %s mm, lit as %s; too long is refused (%s); sewn as %s" % (
+                    round(long_[0]), round(long_[1]), lit_, no_, [(q_["a"]["edge"], q_["b"]["edge"]) for q_ in s_]),
+                    abs(long_[0] - long_[1]) > 10 and abs(lit_[0] - lit_[1]) <= 2 and "must lie on" in no_ and len(s_) == 1 and n_steps == 1 and
+                    any(q_["edge"] not in edges_ for q_ in (s_[0]["a"], s_[0]["b"])) and not Mi_.freeform["seams"] and not bi_.shown))
                 Mi_.step()
                 res_.append(("the design window imports two pieces on a blank board, 10 mm of allowance in them; Undo takes both off (%s)" % in_,
                              Mi_.key == "custom" and in_ == [("BAG", [10.0]), ("PIECE 2", [10.0])] and not Mi_.G.pieces))

@@ -1697,9 +1697,10 @@ been sewn.
   chosen seam); slash-and-spread with the hinge point and amount shown; lengthen/shorten along
   any drawn line; add flare/gathers along an edge; split a piece along a line and join two pieces
   along a seam. Each becomes a saved, undoable operation, not a destructive bitmap.
-- [ ] **Seam/assembly editor.** For custom and imported pieces, choose two edges or stretches,
+- [x] **Seam/assembly editor.** For custom and imported pieces, choose two edges or stretches,
   set direction, match points/notches, layer/facing/lining role, and the order of sewing. Suggest
-  likely partners by length and shape, but require a click. (All but stretches of an edge.) This is what lets the 3D seam graph,
+  likely partners by length and shape, but require a click. (A stretch of an edge: done 2026-12-28 for pieces that were drawn or
+  imported. It becomes an edge of its own, "hem part"; a drafted piece is sewn along whole edges.) This is what lets the 3D seam graph,
   the booklet steps, the checks and the cut list understand a new piece.
 - [x] **Steps and checks.** Generate a default step for each seam/hem/dart with the existing
   machine-specific wording; let the user edit or reorder it and keep those edits with the design.

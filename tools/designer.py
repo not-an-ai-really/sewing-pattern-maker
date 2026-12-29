@@ -416,11 +416,12 @@ class Model:
         return True
 
     def add_freeform_seam(self, a_piece, a_edge, b_piece, b_edge, title="Seam", body=(),
-                          direction="as drawn", match=(), role=""):
+                          direction="as drawn", match=(), role="", a_stretch=None, b_stretch=None):
         import freeform
+        new = freeform.add_seam(self.freeform, a_piece, a_edge, b_piece, b_edge, title, body, direction=direction, match=match, role=role,
+                                a_stretch=a_stretch, b_stretch=b_stretch)
         self.push()
-        self.freeform = freeform.add_seam(self.freeform, a_piece, a_edge, b_piece, b_edge,
-                                          title, body, direction=direction, match=match, role=role)
+        self.freeform = new
         self.build()
         return True
 

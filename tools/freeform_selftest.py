@@ -293,6 +293,46 @@ class FreeformChecks(unittest.TestCase):
                     longer = next(p for p in replay(ff.lengthen_shorten(base, name, amount=25, width=10, line=tilt), m, kind).pieces if p.name == name)
                     self.assertAlmostEqual(np.asarray(longer.seam)[:, 1].max() - y1, 25, delta=0.1)
 
+    def test_a_stretch_of_an_edge(self):
+        """Only a part of an edge is sewn: a pocket's top on the middle of a wider piece."""
+        import assemble3d
+        for body in BODIES:
+            _raw, m = wardrobe.load_measurements(str(MODELS / body))
+            for bend in (0, 25):
+                with self.subTest(body=body, bend=bend):
+                    state = ff.add_piece(ff.add_piece(ff.empty(), dict(rectangle("WIDE", 0, 300, 200), place="front")), dict(rectangle("FLAP", 400, 120, 80), place="front"))
+                    if bend:
+                        state = ff.edit_piece(state, "WIDE", "curve_segment", index=2, bend=bend)
+                    was = ff.piece(state, "WIDE")
+                    length, P, before = edit.edge_run(was, "hem")
+                    self.assertEqual(before, "right")
+                    self.assertGreaterEqual(length, 299.9)
+                    new = ff.add_seam(state, "WIDE", "hem", "FLAP", "top", a_stretch=(90, 210))
+                    wide = ff.piece(new, "WIDE")
+                    self.valid_piece(wide)
+                    self.assertEqual(new["seams"][0]["a"]["edge"], "hem part")
+                    self.assertAlmostEqual(edit.edge_run(wide, "hem part")[0], 120, delta=0.3)
+                    self.assertAlmostEqual(abs(doc.signed_area(wide["seam"])), abs(doc.signed_area(was["seam"])), delta=0.05 * 300)     # the outline stays (a curve is drawn to 0.05 mm)
+                    ends = edit.edge_run(was, "hem", 90, 210)[1]
+                    for got, want in zip(edit.edge_run(wide, "hem part")[1][[0, -1]], ends[[0, -1]]):
+                        self.assertLess(np.hypot(*(got - want)), 0.3)
+                    made = replay(new, m)
+                    self.assertEqual(made.design_notes, [])
+                    g = assemble3d.seam_graph(made)
+                    self.assertEqual(g.errors, [])
+                    self.assertEqual(len(g.seams), 1)
+                    self.assertAlmostEqual(max(u for u, _v in g.seams[0].points) - min(u for u, _v in g.seams[0].points), 120, delta=0.5)
+                    self.assertTrue(any("hem part" in str(s) or "WIDE" in str(s).upper() for s in made.steps))
+                    # the same part is refused twice, a part of a sewn edge too, and what is not on the edge
+                    more = ff.add_piece(new, dict(rectangle("OTHER", 600, 60, 60), place="front"))
+                    for a_edge, part, why in (("hem part", (10, 60), "sewn already"), ("left", (-20, 60), "must lie on"), ("left", (50, 55), "at least 10 mm"), ("left", (100, 400), "must lie on")):
+                        with self.assertRaisesRegex(ValueError, why):
+                            ff.add_seam(more, "WIDE", a_edge, "OTHER", "top", a_stretch=part)
+                    again = ff.add_seam(more, "WIDE", "hem", "OTHER", "top", a_stretch=(5, 65))                                  # the rest can be sewn too
+                    self.assertEqual(again["seams"][-1]["a"]["edge"], "hem part 2")
+        with self.assertRaisesRegex(ValueError, "whole of it"):
+            ff.name_stretch(ff.empty(), "FRONT", "side", 0, 50)
+
     def test_notches_and_layers_in_3d(self):
         import assemble3d
         raw, m = wardrobe.load_measurements(str(MODELS / BODIES[0]))

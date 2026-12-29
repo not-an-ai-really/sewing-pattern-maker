@@ -496,9 +496,33 @@ def fold_edge(piece_doc, edge):
     return {"a": pts[0], "b": pts[-1]}, run
 
 
-def add_seam(ff, a_piece, a_edge, b_piece, b_edge, title="Seam", body=(),
-             direction="as drawn", match=(), role=""):
+def name_stretch(ff, name, edge, start, end):
+    """(the document, the stretch's name): a stretch of a custom piece's edge, start to end mm along it, becomes an edge of its own, so that it can be
+    sewn by itself. The whole edge keeps its name."""
     out = clean(ff)
+    p = piece(out, name)
+    if p is None:
+        raise ValueError("only a piece you drew or imported can be sewn along a part of its edge; %s is sewn along the whole of it" % name)
+    length = freeform_edit.edge_run(p, edge)[0]
+    if start < 0.5 and end > length - 0.5:
+        return out, edge
+    used = [s["title"] for s in out["seams"] for q in (s["a"], s["b"]) if (q["piece"], q["edge"]) == (p["name"], edge)]
+    used += [st["title"] for st in out["steps"] for g in st["sew"] for q in g if (q["piece"], q["edge"]) == (p["name"], edge)]
+    if used:
+        raise ValueError("the %s of %s is sewn already (%s): take that seam out first" % (edge, name, used[0]))
+    new = _unique(str(edge) + " part", set(p["edges"]))
+    out = _replace_doc(out, p, freeform_edit.name_stretch(p, edge, start, end, new))
+    return _audit(out, {"op": "edit_piece", "piece": str(name), "action": "name_stretch", "edge": str(edge), "start": float(start), "end": float(end), "new": new}), new
+
+
+def add_seam(ff, a_piece, a_edge, b_piece, b_edge, title="Seam", body=(),
+             direction="as drawn", match=(), role="", a_stretch=None, b_stretch=None):
+    """a_stretch, b_stretch: (from, to) mm along the edge when only that part of it is sewn (name_stretch)."""
+    out = clean(ff)
+    if a_stretch:
+        out, a_edge = name_stretch(out, a_piece, a_edge, *a_stretch)
+    if b_stretch:
+        out, b_edge = name_stretch(out, b_piece, b_edge, *b_stretch)
     out["seams"].append({"a": {"piece": str(a_piece), "edge": str(a_edge)},
                          "b": {"piece": str(b_piece), "edge": str(b_edge)},
                          "title": str(title), "body": [str(x) for x in body if x],

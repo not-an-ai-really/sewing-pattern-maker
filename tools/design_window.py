@@ -76,6 +76,7 @@ class Board(Part):
         self.poly_curve = False
         self.line = None                                    # free-form: the places clicked of a cut line, world mm
         self.line_done = self.line_cursor = None
+        self.shown = []                                     # [(piece, points)]: edges that are being chosen, drawn thick
         self.cut = None                                     # (piece, from, to, does it hinge at its end): the cut line that is chosen
         self.edit_points = None                         # free-form: piece whose anchors are being edited
         self.point_sel = None
@@ -566,6 +567,11 @@ class Board(Part):
         pts, hinge = None, False
         if self.line is not None:
             pts = list(self.line) + ([self.line_cursor] if self.line_cursor is not None else [])
+        for name, P in self.shown:
+            if name in self.M.pos and len(P) > 1:
+                cv.create_line(self.flat(P, self.M.pos[name]), fill=C["accent"], width=max(4, self.S(5)), capstyle="round")
+        if pts:
+            pass
         elif self.cut is not None and self.cut[0] in self.M.pos:
             off = np.asarray(self.M.pos[self.cut[0]], float)
             pts, hinge = [np.asarray(self.cut[1]) + off, np.asarray(self.cut[2]) + off], self.cut[3]
@@ -2467,84 +2473,155 @@ class Panel(Part):
         ttk.Button(row, text="Cancel", style="Design.TButton", command=dw.destroy).pack(side="right", padx=self.S(6))
 
     def free_seam(self):
-        """Sew two edges of custom or drafted pieces together."""
-        M = self.M
-        ttk = self.ttk
+        """Sew two edges of custom or drafted pieces together; of a piece that was drawn or imported also only a stretch of an edge."""
+        import freeform
+        import freeform_edit
+        M, S, C, tk, ttk, w, board = self.M, self.S, self.C, self.tk, self.ttk, self.w, self.w.board
         names = [pc.name for pc in M.G.pieces]
         if len(names) < 2:
-            self.w.messagebox.showinfo("Design", "Draw two pieces first.", parent=self.w.win)
-            return
-        dw = self.tk.Toplevel(self.w.win)
+            w.messagebox.showinfo("Design", "Draw two pieces first.", parent=w.win)
+            return None
+        dw = tk.Toplevel(w.win)
         dw.title("Add a seam")
-        dw.configure(bg=self.C["card"])
-        dw.transient(self.w.win)
-        av, bv, aev, bev = self.tk.StringVar(), self.tk.StringVar(), self.tk.StringVar(), self.tk.StringVar()
-        combos = {}
-        for label, pv, ev, first in (("First piece", av, aev, 0), ("Second piece", bv, bev, 1)):
-            self.L(dw, label).pack(anchor="w", padx=self.S(14), pady=(self.S(10), self.S(2)))
-            box = ttk.Combobox(dw, textvariable=pv, state="readonly", width=30, values=names)
-            box.current(first)
-            box.pack(padx=self.S(14))
-            eb = ttk.Combobox(dw, textvariable=ev, state="readonly", width=30)
-            eb.pack(padx=self.S(14), pady=(self.S(2), 0))
+        dw.configure(bg=C["card"])
+        dw.transient(w.win)
+        sides = []
+        for label, first in (("First piece", 0), ("Second piece", 1)):
+            q = dict(piece=tk.StringVar(value=names[first]), edge=tk.StringVar(), a=tk.StringVar(), b=tk.StringVar(), long=0.0)
+            self.L(dw, label).pack(anchor="w", padx=S(14), pady=(S(10), S(2)))
+            box = ttk.Combobox(dw, textvariable=q["piece"], state="readonly", width=30, values=names)
+            box.pack(padx=S(14))
+            q["edges"] = ttk.Combobox(dw, textvariable=q["edge"], state="readonly", width=30)
+            q["edges"].pack(padx=S(14), pady=(S(2), 0))
+            r = tk.Frame(dw, bg=C["card"])
+            r.pack(fill="x", padx=S(14), pady=(S(2), 0))
+            self.L(r, "from").pack(side="left")
+            q["ea"] = ttk.Entry(r, textvariable=q["a"], width=7)
+            q["ea"].pack(side="left", padx=S(4))
+            self.L(r, "to").pack(side="left")
+            q["eb"] = ttk.Entry(r, textvariable=q["b"], width=7)
+            q["eb"].pack(side="left", padx=S(4))
+            q["of"] = self.L(r, "", colour=C["sub"])
+            q["of"].pack(side="left")
+            q["from"] = self.L(dw, "", colour=C["sub"], wraplength=S(330))
+            q["from"].pack(anchor="w", padx=S(14))
+            box.bind("<<ComboboxSelected>>", lambda _e, q=q: fill(q))
+            q["edges"].bind("<<ComboboxSelected>>", lambda _e, q=q: whole(q))
+            for k in ("a", "b"):
+                q[k].trace_add("write", lambda *_: light())
+            sides.append(q)
 
-            def fill(pv=pv, ev=ev, eb=eb):
-                pc = M.piece(pv.get())
-                vals = sorted({e for e in pc.edges if e}) if pc is not None else []
-                eb.configure(values=vals)
-                if vals:
-                    ev.set(vals[0])
-            box.bind("<<ComboboxSelected>>", lambda _e, f=fill: f())
-            fill()
-            combos[label] = (pv, ev, eb)
-        extra = self.tk.Frame(dw, bg=self.C["card"])
-        extra.pack(fill="x", padx=self.S(14), pady=(self.S(8), 0))
+        def run_of(q, start=0.0, end=None):
+            """(length, points, the edge before it, can a stretch of it be sewn) of a chosen edge."""
+            d = freeform.piece(M.freeform, q["piece"].get())
+            if d is not None and q["edge"].get() in d["edges"]:
+                return (*freeform_edit.edge_run(d, q["edge"].get(), start, end), True)
+            pc = M.piece(q["piece"].get())
+            runs = [np.asarray(r, float) for r in pc.edge_runs(q["edge"].get())] if pc is not None and q["edge"].get() else []
+            P = max(runs, key=len) if runs else np.zeros((0, 2))
+            return float(np.hypot(*np.diff(P, axis=0).T).sum()) if len(P) > 1 else 0.0, P, "", False
+
+        def fill(q):
+            pc = M.piece(q["piece"].get())
+            vals = sorted({e for e in pc.edges if e}) if pc is not None else []
+            q["edges"].configure(values=vals)
+            if vals and q["edge"].get() not in vals:
+                q["edge"].set(vals[0])
+            whole(q)
+
+        def whole(q):
+            """The whole edge, to begin with."""
+            q["long"], _P, before, part = run_of(q)
+            for k in ("ea", "eb"):
+                q[k].configure(state="normal" if part else "disabled")
+            q["of"].configure(text="of %s %s" % (w.number(q["long"]), w.unit))
+            q["from"].configure(text="Counted from the corner at its %s." % before if part and before != q["edge"].get() else "" if part else "A drafted piece is sewn along the whole edge.")
+            q["a"].set(w.number(0))
+            q["b"].set(w.number(q["long"]))
+
+        def stretch(q):
+            """(from, to) mm, None for the whole edge."""
+            a, b = w.read(q["a"].get(), 0.0), w.read(q["b"].get(), q["long"])
+            near = 0.6 * (25.4 / 16 if w.unit == "in" else 1.0)          # (a length typed or shown is rounded)
+            return None if a < near and b > q["long"] - near else (a, min(b, q["long"]) if b < q["long"] + near else b)
+
+        def light():
+            board.shown = []
+            for q in sides:
+                try:
+                    board.shown.append((q["piece"].get(), run_of(q, *(stretch(q) or (0.0, None)))[1]))
+                except (TypeError, ValueError):
+                    pass                                                # (a number that is being typed)
+            board.redraw()
+        extra = tk.Frame(dw, bg=C["card"])
+        extra.pack(fill="x", padx=S(14), pady=(S(8), 0))
         self.L(extra, "Direction").pack(side="left")
-        direction = self.tk.StringVar(value="as drawn")
-        ttk.Combobox(extra, textvariable=direction, state="readonly", width=11,
-                     values=["as drawn", "reverse"]).pack(side="left", padx=self.S(4))
+        direction = tk.StringVar(value="as drawn")
+        ttk.Combobox(extra, textvariable=direction, state="readonly", width=11, values=["as drawn", "reverse"]).pack(side="left", padx=S(4))
         self.L(extra, "Match").pack(side="left")
-        match = self.tk.StringVar()
-        ttk.Entry(extra, textvariable=match, width=8).pack(side="left", padx=self.S(4))
+        match = tk.StringVar()
+        ttk.Entry(extra, textvariable=match, width=8).pack(side="left", padx=S(4))
         self.L(extra, "layer").pack(side="left")
-        role = self.tk.StringVar()
-        ttk.Combobox(extra, textvariable=role, width=10,
-                     values=["", "shell", "lining", "facing", "interfacing"]).pack(side="left", padx=self.S(4))
+        role = tk.StringVar()
+        ttk.Combobox(extra, textvariable=role, width=10, values=["", "shell", "lining", "facing", "interfacing"]).pack(side="left", padx=S(4))
+        said = self.L(dw, "", colour=C["warn"], wraplength=S(330))
+        said.pack(anchor="w", padx=S(14), pady=(S(6), 0))
 
         def suggest():
-            got = M.freeform_suggestions(av.get())
+            got = M.freeform_suggestions(sides[0]["piece"].get())
             if not got:
-                self.w.status("No likely partner found for %s." % av.get(), warn=True)
+                w.status("No likely partner found for %s." % sides[0]["piece"].get(), warn=True)
                 return
             best = got[0]
-            bv.set(best["b"]["piece"])
-            bev.set(best["b"]["edge"])
-            aev.set(best["a"]["edge"])
-            for pv, ev, eb in combos.values():
-                pc = M.piece(pv.get())
-                vals = sorted({e for e in pc.edges if e}) if pc is not None else []
-                eb.configure(values=vals)
-            self.w.status("Suggested: %s %s to %s %s (%.0f%% of the length)." %
-                          (best["a"]["piece"], best["a"]["edge"], best["b"]["piece"],
-                           best["b"]["edge"], 100 * best["ratio"]))
-        row = self.tk.Frame(dw, bg=self.C["card"])
-        row.pack(fill="x", padx=self.S(14), pady=self.S(12))
+            for q, k in zip(sides, "ab"):
+                q["piece"].set(best[k]["piece"])
+                q["edge"].set(best[k]["edge"])
+                fill(q)
+            w.status("Suggested: %s %s to %s %s (%.0f%% of the length)." % (best["a"]["piece"], best["a"]["edge"], best["b"]["piece"], best["b"]["edge"], 100 * best["ratio"]))
+
+        def as_long():
+            """The longer of the two edges only as far as the other goes, from where its stretch begins."""
+            try:
+                got = [stretch(q) or (0.0, q["long"]) for q in sides]
+            except ValueError:
+                return
+            wide = [b - a for a, b in got]
+            k = int(wide[1] > wide[0])
+            if run_of(sides[k])[3] and abs(wide[0] - wide[1]) > 0.5:
+                sides[k]["b"].set(w.number(got[k][0] + wide[1 - k]))
+
+        def close():
+            board.shown = []
+            dw.destroy()
+            board.redraw()
 
         def ok():
-            if (av.get(), aev.get()) == (bv.get(), bev.get()):
-                self.w.status("A seam needs two different edges.", warn=True)
+            A, B = sides
+            try:
+                if (A["piece"].get(), A["edge"].get()) == (B["piece"].get(), B["edge"].get()):
+                    raise ValueError("a seam needs two different edges")
+                M.add_freeform_seam(A["piece"].get(), A["edge"].get(), B["piece"].get(), B["edge"].get(), title="%s to %s" % (A["piece"].get(), B["piece"].get()),
+                                    direction=direction.get(), match=[q.strip() for q in match.get().replace(",", " ").split()], role=role.get(),
+                                    a_stretch=stretch(A), b_stretch=stretch(B))
+            except ValueError as ex:
+                said.configure(text="Not added: %s." % ex)
                 return
-            M.add_freeform_seam(av.get(), aev.get(), bv.get(), bev.get(),
-                                title="%s to %s" % (av.get(), bv.get()),
-                                direction=direction.get(),
-                                match=[q.strip() for q in match.get().replace(",", " ").split()],
-                                role=role.get())
-            dw.destroy()
-            self.w.all_new()
-            self.w.status("Seam added: %s %s to %s %s." % (av.get(), aev.get(), bv.get(), bev.get()))
+            s = M.freeform["seams"][-1]
+            close()
+            w.all_new()
+            w.status("Seam added: %s %s to %s %s." % (s["a"]["piece"], s["a"]["edge"], s["b"]["piece"], s["b"]["edge"]))
+        row = tk.Frame(dw, bg=C["card"])
+        row.pack(fill="x", padx=S(14), pady=S(12))
         ttk.Button(row, text="Add seam", style="Design.Accent.TButton", command=ok).pack(side="right")
-        ttk.Button(row, text="Suggest", style="Design.TButton", command=suggest).pack(side="right", padx=self.S(6))
-        ttk.Button(row, text="Cancel", style="Design.TButton", command=dw.destroy).pack(side="right", padx=self.S(6))
+        ttk.Button(row, text="Suggest", style="Design.TButton", command=suggest).pack(side="right", padx=S(6))
+        ttk.Button(row, text="As long as the other", style="Design.TButton", command=as_long).pack(side="right")
+        ttk.Button(row, text="Cancel", style="Design.TButton", command=close).pack(side="right", padx=S(6))
+        dw.protocol("WM_DELETE_WINDOW", close)
+        dw.bind("<Escape>", lambda e: close())
+        for q in sides:
+            fill(q)
+        dw.sides, dw.fill, dw.as_long, dw.ok, dw.said, dw.close = sides, fill, as_long, ok, said, close                      # (for the app's own test)
+        return dw
 
     def free_delete(self):
         M = self.M

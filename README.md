@@ -671,6 +671,8 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **A seam along a part of an edge.** *Add seam...* in the design window has *from* and *to* for pieces you drew or imported, lights both
+  edges up on the board, and *As long as the other* fits the longer one (item 59).
 - **2026-12-28** — **Your phone as the projector's remote control.** Tick *Phone as remote control* on the Projector page, open the address it shows
   on a phone in the same Wi-Fi and type the six digits: next, back, light off, move, turn, mirror, line weight and the scale check, from where you kneel.
   Off until you tick it, gone when the app closes, no internet, and no pattern or measurement goes to the phone (item 61, `tools/remote.py`; also `keystone.py live --remote`).

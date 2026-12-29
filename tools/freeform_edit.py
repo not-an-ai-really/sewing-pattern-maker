@@ -201,6 +201,77 @@ def add_anchor(d, index, t=0.5):
     return _path_doc(d, path)
 
 
+def _along(d, edge):
+    """The longest run of a piece's edge: (path, [its segments, in order], [each segment as a fine polyline])."""
+    path = canonical_path(d)
+    segs, A = path["segments"], _path_anchors(path)
+    n = len(segs)
+    named = [i for i in range(n) if segs[i]["edge"] == edge]
+    if not named:
+        raise ValueError("%s has no edge %r" % (d.get("name", "the piece"), edge))
+    first = [i for i in named if segs[i - 1]["edge"] != edge] or [0]            # (one edge all round starts where the outline does)
+    runs = []
+    for i in first:
+        run = [i]
+        while len(run) < n and segs[(run[-1] + 1) % n]["edge"] == edge:
+            run.append((run[-1] + 1) % n)
+        lines = [np.asarray(pattern_doc.flatten_path({"start": A[k], "closed": False, "segments": [segs[k]]}, 0.02), float).reshape(-1, 2) for k in run]
+        runs.append((sum(_length(P) for P in lines), run, lines))
+    _, run, lines = max(runs, key=lambda r: r[0])
+    return path, run, lines
+
+
+def _length(P):
+    return float(np.hypot(*np.diff(P, axis=0).T).sum()) if len(P) > 1 else 0.0
+
+
+def edge_run(d, edge, start=0.0, end=None):
+    """(how long the edge is, mm; the points from start to end mm along it; the edge that lies before its beginning)."""
+    path, run, lines = _along(d, edge)
+    P = np.vstack([lines[0]] + [q[1:] for q in lines[1:]])
+    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
+    a, b = max(0.0, float(start)), s[-1] if end is None else min(float(end), s[-1])
+    at = lambda v: [float(np.interp(v, s, P[:, 0])), float(np.interp(v, s, P[:, 1]))]
+    return float(s[-1]), np.array([at(a)] + [list(q) for q, v in zip(P, s) if a < v < b] + [at(b)]), path["segments"][run[0] - 1]["edge"]
+
+
+def name_stretch(d, edge, start, end, name):
+    """The piece with the stretch from start to end mm along an edge under a name of its own; the outline stays where it is."""
+    length = edge_run(d, edge)[0]
+    start, end = float(start), float(end)
+    if not (-0.5 <= start < end <= length + 0.5):
+        raise ValueError("the stretch must lie on the edge, which is %.0f mm long" % length)
+    if end - start < 10.0:
+        raise ValueError("the stretch must be at least 10 mm long")
+    if name in {s["edge"] for s in canonical_path(d)["segments"]}:
+        raise ValueError("there is an edge called %s already" % name)
+    for at in (start, end):                                   # a corner at each end, where there is none
+        _path, run, lines = _along(d, edge)
+        for k, P in zip(run, lines):
+            here = _length(P)
+            if at <= here + 1e-9 or k == run[-1]:
+                if 0.5 < at < here - 0.5:
+                    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
+                    seg = canonical_path(d)["segments"][k]
+                    t = at / here
+                    if seg.get("kind") in ("cubic", "quad"):              # its parameter does not run evenly along it
+                        u = np.linspace(0, 1, 2001)
+                        Q = _curve_at(seg, P[0], P[-1], u)
+                        v = np.r_[0.0, np.cumsum(np.hypot(*np.diff(Q, axis=0).T))]
+                        t = float(np.interp(at / here * v[-1], v, u))
+                    d = add_anchor(d, k, t)
+                break
+            at -= here
+    path, run, lines = _along(d, edge)
+    s = 0.0
+    for k, P in zip(run, lines):
+        here = _length(P)
+        if start - 1.0 < s and s + here < end + 1.0:
+            path["segments"][k]["edge"] = str(name)
+        s += here
+    return _path_doc(d, path)
+
+
 def _merged(prev, nxt, start, via, end):
     if prev.get("kind", "line") == "line" and nxt.get("kind", "line") == "line":
         return _line(start, end, prev)
