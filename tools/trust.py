@@ -77,6 +77,19 @@ def words(garment, t):
     return " ".join(out)
 
 
+def mark(G, raw):
+    """On a finished draft: G.trust (of()) and G.trust_words, for the booklet and the PDF's first page."""
+    G.trust = of(raw, G.key, G, getattr(G, "code", None))
+    G.trust_words = words(G.key, G.trust)
+
+
+def now(raw, garment):
+    """The words for a garment as it is chosen in a person's file, without drafting it: nothing is said of its seams."""
+    import design
+    import fit
+    return words(garment, of(raw, garment, code=fit.measurement_code(design.stamp_cfg(raw, garment))))
+
+
 def selftest():
     ok = True
 
@@ -109,6 +122,14 @@ def selftest():
     check(all(isinstance(words(g, of({"sewn": odd}, g)), str) for g in ("skirt", "hoodie", "womens_pants") for odd in (None, [], "x", {"skirt": 5}, {"skirt": [3, {}]})),
           "a file that says something else there does not stop it")
     import wardrobe
+    raw, m = wardrobe.load_measurements(os.path.join(os.path.dirname(HERE), "models", "mens_sample.json"))
+    G = wardrobe.build_garment("tee", raw, m)
+    check(G.trust_words == "Seams checked on paper. Not sewn yet: sew the top muslin first." and now(raw, "tee") == "Not sewn yet: sew the top muslin first.",
+          "a draft carries its own words; without one only the sewing is said")
+    done = sewn.record(raw, "tee", {"date": "2026-11-20", "fits": True, "code": G.code})
+    other = dict(done, chest=raw["chest"] + 20)
+    check(now(done, "tee") == "Sewn on 2026-11-20 and it fitted." and "changed since" in now(other, "tee") and "changed since" in wardrobe.build_garment(
+        "tee", other, dict(m, chest=m["chest"] + 20)).trust_words, "measured anew after it was sewn: the pattern has changed since")
     odd = [g for g in wardrobe.BUILDERS if g != "custom" and "fits" in words(g, of({}, g))]
     check(not odd, "no garment is said to fit before it was sewn")
     print("TRUST %s" % ("PASS" if ok else "FAIL"))

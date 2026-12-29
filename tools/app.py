@@ -2002,6 +2002,7 @@ def gui():
     cards = {}
     vlabels = {}            # garment -> label with the selected design version (design.py)
     thumb_labels = {}       # garment -> (picture label, stock picture)
+    trust_labels = {}       # garment -> how far its pattern is tested (trust.py)
     sewn_labels = {}        # garment -> label that opens "I sewed this" (sewn_window.py)
     sketch_lock = threading.Lock()      # matplotlib draws one picture at a time
 
@@ -2037,12 +2038,19 @@ def gui():
     def paint_sewn(pdata=None):
         """What each card says of the ones that were sewn (sewn.py)."""
         import sewn
+        import trust
         try:
             pdata = load_person(person.get()) if pdata is None else pdata
         except Exception:
             pdata = {}
         for k_, l_ in sewn_labels.items():
-            l_.configure(text=sewn.status(pdata, k_) or "I sewed this...")
+            said_ = sewn.status(pdata, k_)
+            l_.configure(text=said_ or "I sewed this...")
+            try:
+                w_ = trust.now(pdata, k_)
+            except (ValueError, TypeError, KeyError, AttributeError):         # (a file that says something odd there: the card is shown all the same)
+                w_ = ""
+            trust_labels[k_].configure(text=w_ if not said_ else "The pattern has changed since." if "changed since" in w_ else "")
 
     def paint_versions():
         import design
@@ -2113,6 +2121,10 @@ def gui():
             tick = lab(f, "", 11, "bold", colour=C["accent"])
             tick.pack(anchor="w", padx=S(14), pady=(S(2), 0))
             ws.append(tick)
+            tl_ = lab(f, "", 10, colour=C["sub"], wraplength=S(220), justify="left")
+            tl_.pack(anchor="w", padx=S(14))
+            trust_labels[k] = tl_
+            ws.append(tl_)
             sl_ = lab(f, "I sewed this...", 11, colour=C["accent"], cursor="hand2", takefocus=True)
             sl_.pack(anchor="w", padx=S(14), pady=(S(2), S(10)))
             sewn_labels[k] = sl_
@@ -3633,9 +3645,18 @@ def gui():
                         metric=mat_size.get().strip().lower().endswith(("cm", "mm")),
                         status=lambda t: plog.configure(text=t))
 
-    def show_live(make_items, what):
+    def trusted(key):
+        """How far a garment's pattern is tested, for the projector's line; "" when that cannot be said."""
+        import trust
+        try:
+            return trust.now(load_person(person.get()), key)
+        except Exception as ex:                                   # noqa: BLE001 - a line of words must not stop the projector
+            log_exception("how far %s is tested" % key, ex)
+            return ""
+
+    def show_live(make_items, what, note=""):
         """The live projector view (keystone.LiveModel): the pieces warped as they are shown,
-        moved, turned and mirrored with the keys; nothing to rebuild after recalibrating."""
+        moved, turned and mirrored with the keys; nothing to rebuild after recalibrating. note: said after every line."""
         try:
             i, geom, w, h = proj_params()
             quad = quad_of(geom, w, h)
@@ -3659,7 +3680,7 @@ def gui():
                 messagebox.showerror(APP_NAME, str(ex))
                 return
             keystone.Viewer(None, mons[i][:4], parent=root, style=pstyle.get(), grab=True, live=model,
-                            status=lambda t: plog.configure(text=t + "  (screen %d)" % (i + 1)))
+                            status=lambda t: plog.configure(text=t + "  (screen %d)" % (i + 1) + ("  " + note if note else "")))
         plog.configure(text="Preparing %s..." % what)
         work(job, done)
 
@@ -3740,7 +3761,7 @@ def gui():
                     return []
             import keystone
             return keystone.live_items([pieces])
-        show_live(items, "the pieces of the %s" % GLABEL[key])
+        show_live(items, "the pieces of the %s" % GLABEL[key], trusted(key))
 
     def do_layout():
         """The cutting layout of every fabric, live: stepped along the fabric with overlap,
@@ -3752,7 +3773,7 @@ def gui():
         opts = option_values()
         if opts is None or not ready([key]):
             return
-        show_live(lambda: layout_items(key, who, opts), "the cutting layout of the %s" % GLABEL[key])
+        show_live(lambda: layout_items(key, who, opts), "the cutting layout of the %s" % GLABEL[key], trusted(key))
 
     def layout_items(key, who, opts):
         """LiveModel items: the cutting layout of each fabric of the garment, with the
@@ -4282,6 +4303,9 @@ def gui():
                 after_ = load_person(person.get())
                 got_ = float((after_.get("adjust") or {}).get("shoulder_slope", 0)) - float((before_.get("adjust") or {}).get("shoulder_slope", 0))
                 card_, page_ = sewn_labels["muslin_top"].cget("text"), fig_notes["shoulder_slope"].cget("text")
+                trust_ = [trust_labels[k_].cget("text") for k_ in ("tee", "pants", "muslin_top")], trusted("tee")
+                res_.append(("the cards and the projector's line say how far a pattern is tested %s" % (trust_,), "top muslin was sewn" in trust_[0][0] and trust_[1] == trust_[0][0] and
+                             trust_[0][1] == "Not sewn yet: sew the trouser muslin first." and "Not sewn" not in trust_[0][2]))
                 rec_ = (after_.get("sewn") or {}).get("muslin_top", [{}])[-1]
                 kept_photo_ = os.path.exists(os.path.join(out_dir(), "sewn", str(rec_.get("photo"))))
                 fm_.remove(0)

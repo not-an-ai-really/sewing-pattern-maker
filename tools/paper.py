@@ -431,15 +431,18 @@ def draw_cover(pdf, g, G, placed, sheet_w, sheet_h, cols, rows, pids, per_piece,
         pass
     y += 9
     if getattr(G, "stamp", None):
-        ax.text(x, y - 1.5, "for " + G.stamp + "  (the same on every page and piece)", fontsize=8,
-                va="top", color=(0.3, 0.3, 0.3))
-        y += 5
+        t_ = _wrap("for " + G.stamp + "  (the same on every page and piece)", 74)          # (left of the sketch)
+        ax.text(x, y - 1.5, t_, fontsize=8, va="top", color=(0.3, 0.3, 0.3), linespacing=1.25)
+        y += 5 + 3.8 * t_.count("\n")
     done, todo = getattr(G, "checked", ([], []))
     if done or todo:                              # how far to trust this pattern (item 11)
-        ax.text(x, y - 1.5, "Checked: %s.%s" % (", ".join(done) or "nothing yet",
-                                                (" Not yet: %s." % ", ".join(todo)) if todo else ""),
-                fontsize=7, va="top", color=(0.3, 0.3, 0.3))
-        y += 4.5
+        t_ = _wrap("Checked: %s.%s" % (", ".join(done) or "nothing yet", (" Not yet: %s." % ", ".join(todo)) if todo else ""), 88)
+        ax.text(x, y - 1.5, t_, fontsize=7, va="top", color=(0.3, 0.3, 0.3), linespacing=1.25)
+        y += 4.5 + 3.4 * t_.count("\n")
+    if getattr(G, "trust_words", ""):             # ... and whether anybody has sewn it (trust.py)
+        t_ = _wrap(G.trust_words, 80)
+        ax.text(x, y - 1.5, t_, fontsize=7, fontweight="bold", va="top", color=(0.3, 0.3, 0.3), linespacing=1.25)
+        y += 4.5 + 3.4 * t_.count("\n")
     for w_ in getattr(G, "measure_warnings", []):
         wt = _wrap("CHECK BEFORE CUTTING: " + w_, 88)
         ax.text(x, y - 1.5, wt, fontsize=7, fontweight="bold", va="top", color=(0.7, 0.1, 0.1), linespacing=1.25)

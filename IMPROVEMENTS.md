@@ -1927,8 +1927,9 @@ workflows, `people.py`, `folders.py`, `sewn.py`, `docs/brief.md`, and the tests.
   muslin: measure (or choose a size), preview, print a test page or calibrate the projector,
   make the pattern, and record the sew. Keep expert options folded away. Add short videos/GIFs
   of calibration and of one whole-edge/dart edit, not a long manual.
-- [ ] **Trust on every screen.** A badge: `drafted`, `seam-checked`, `muslin sewn`,
-  `fit recorded`, `3D compared`. The PDF and projector state the same status. Never call an
+- [x] **Trust on every screen** (done 2026-12-28, `tools/trust.py`). A badge: `drafted`, `seam-checked`, `muslin sewn`,
+  `fit recorded`, `3D compared`. The garment's card, the booklet, the PDF's first page, the projector's line and a shared
+  project say the same words ("Seams checked on paper. Not sewn yet: sew the top muslin first."). Never call an
   untested option "fits"; keep the current-output and stale-PDF guards.
 - [ ] **A sewing mode.** One step at a time with its diagram, a checkbox, the relevant piece and
   the machine setting; resume where you stopped, on the computer or printed booklet. Show what

@@ -1138,6 +1138,8 @@ def write_booklet(G, gdir, layouts, steps_png, piece_files, m):
         h.append("<p class='small'><b>Checked:</b> %s.%s</p>" % (
             html.escape(", ".join(done) or "nothing yet"),
             (" <b>Not yet:</b> %s." % html.escape(", ".join(todo))) if todo else ""))
+    if getattr(G, "trust_words", ""):
+        h.append("<p class='small'><b>How far it is tested:</b> %s</p>" % html.escape(G.trust_words))
     for w_ in getattr(G, "measure_warnings", []):
         h.append("<p style='color:#b3261e'><b>Check before cutting:</b> %s</p>" % html.escape(w_))
     h.append("<h2>1. Finished measurements</h2><table><tr><th>Measurement</th><th>Finished garment</th></tr>")
@@ -1750,6 +1752,8 @@ def build_garment(gname, raw, m, style=None, name=None):
         size = str(raw.get("_size", ""))
         G.stamp += " · " + (size[4:] + "'s numbers" if size.startswith("the Sample") else "from a standard size")
     G.mark = stamp_mark(gname, raw, name, st)         # the same on any day
+    import trust
+    trust.mark(G, raw)                                # drafted, seams checked, sewn, fitted (63)
     for pc in G.pieces:
         pc.stamp = G.stamp
     return G

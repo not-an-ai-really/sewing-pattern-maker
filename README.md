@@ -669,6 +669,9 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **How far a pattern is tested, on every screen.** The garment's card, the booklet, the PDF's first page and the projector's line
+  say the same: whether its seams were checked, whether it or its muslin was sewn, whether it fitted, and whether the pattern has changed since
+  (item 63, `tools/trust.py`). The long lines at the top of a PDF's first page no longer run into the sketch.
 - **2026-12-28** — **A pattern library, and designs to share.** Every pattern file you show is kept in *My pattern library...* on the Projector
   page with the sizes, pages, joins or scale you chose: one click and it is on the fabric again. It has room for the designer, the source, the
   licence, the fabric and tags. *Share designs with a friend...* in the menu beside the person writes one `.spm` file without your measurements, name
