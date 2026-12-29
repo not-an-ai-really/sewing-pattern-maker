@@ -1880,6 +1880,24 @@ class Viewer:
             im.paste(r, ((self.w - r.width) // 2, (self.h - r.height) // 2))
         return im
 
+    PRESSES = ("next", "back", "blank", "check", "left", "right", "up", "down", "centre", "turn", "mirror", "thicker", "thinner", "light")
+
+    def press(self, name):
+        """A key by its name, for a remote control (remote.py). What a viewer of finished frames has no key for does nothing there."""
+        L = self.live
+        if name == "blank":
+            return self.toggle_blank()
+        if name == "light":
+            return self.next_style()
+        if L is None:
+            if name in ("next", "back"):
+                self.load(self.i + (1 if name == "next" else -1))
+            return
+        fn = {"next": (L.go, 1), "back": (L.go, -1), "check": (L.check,), "centre": (L.recentre,), "turn": (L.turn,), "mirror": (L.flip,), "thicker": (L.heavier, 1), "thinner": (L.heavier, -1),
+              "left": (L.pan, -LIVE_STEP, 0), "right": (L.pan, LIVE_STEP, 0), "up": (L.pan, 0, LIVE_STEP), "down": (L.pan, 0, -LIVE_STEP)}.get(name)
+        if fn:
+            self.act(*fn)
+
     def act(self, fn, *a):
         """A live key: change the model, show the result and say what to do."""
         res = fn(*a)
@@ -2019,10 +2037,30 @@ def cmd_live(args):
         raise SystemExit("%s" % ex)
     model = LiveModel(items, quad, args.w, args.h,
                       margin=args.margin, rulers=not args.no_rulers, unit=args.unit)
-    v = Viewer(None, (x, y, w, h), style=args.style, status=print, live=model)
+    phone = None
+    if args.remote:
+        import remote
+        try:
+            phone = remote.Remote()
+        except remote.RemoteError as ex:
+            raise SystemExit("--remote: %s" % ex)
+        print(phone.line())
+    v = Viewer(None, (x, y, w, h), style=args.style, status=(lambda t: (print(t), phone.told(t.split(". Space =")[0]))) if phone else print, live=model)
     if args.auto_close:
         v.win.after(int(args.auto_close * 1000), v.win.destroy)
-    v.win.mainloop()
+
+    def listen(said=None):
+        phone.tick(v)
+        if phone.line() != said:
+            print(phone.line())
+        v.win.after(60, listen, phone.line())
+    if phone:
+        v.win.after(60, listen, phone.line())
+    try:
+        v.win.mainloop()
+    finally:
+        if phone:
+            phone.close()
 
 
 def _mirrored(path, tmpdir):
@@ -2821,6 +2859,7 @@ def main(argv=None):
     plv.add_argument("--no-rulers", action="store_true", help="no inch rulers")
     plv.add_argument("--style", choices=list(STYLES), help="room light to start with (L switches it)")
     plv.add_argument("--unit", choices=list(lengths.PER), default="mm", help="the units of the words in the light")
+    plv.add_argument("--remote", action="store_true", help="a phone in the same Wi-Fi as the remote control (remote.py): the address and the code are printed")
     plv.add_argument("--auto_close", type=float, default=0.0, help=argparse.SUPPRESS)
     plv.set_defaults(fn=cmd_live)
 

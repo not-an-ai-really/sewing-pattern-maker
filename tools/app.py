@@ -3552,6 +3552,48 @@ def gui():
     steps.pack(fill="x", pady=(S(16), 0))
     plog = lab(c3, "", 11, colour=C["accent"], wraplength=S(760), justify="left")
     plog.pack(anchor="w", pady=(S(12), 0))
+    phone = {"on": tk.BooleanVar(value=False), "remote": None, "viewer": None, "at": None}      # a phone as the remote control (remote.py)
+    rf = tk.Frame(c3, bg=C["card"])
+    rf.pack(fill="x", pady=(S(12), 0))
+    ttk.Checkbutton(rf, text="Phone as remote control", variable=phone["on"], command=lambda: do_phone()).pack(anchor="w")
+    phone_line = lab(rf, "", 13, wraplength=S(760), justify="left")
+
+    def do_phone():
+        """Start or stop the remote control. It is never on by itself, and ends with the app."""
+        import remote
+        if phone["remote"] is not None:
+            phone["remote"].close()
+            phone["remote"] = None
+        phone_line.pack_forget()
+        if not phone["on"].get():
+            return
+        try:
+            phone["remote"] = remote.Remote(phone["at"])
+        except remote.RemoteError as ex:
+            phone["on"].set(False)
+            phone_line.configure(text="No remote control: %s." % ex)
+            phone_line.pack(anchor="w", pady=(S(4), 0))
+            return
+        phone_line.pack(anchor="w", pady=(S(4), 0))
+        listen_phone(phone["remote"])
+
+    def listen_phone(r_):
+        if phone["remote"] is not r_ or not root.winfo_exists():
+            return
+        v_ = phone["viewer"]
+        try:
+            r_.tick(v_ if v_ is not None and v_.win.winfo_exists() else None)
+        except Exception as ex:                                       # noqa: BLE001 - one button's trouble must not end the remote
+            log_exception("the phone's button", ex)
+        if phone_line.cget("text") != r_.line():
+            phone_line.configure(text=r_.line())
+        root.after(60, listen_phone, r_)
+
+    def shown(words, more=""):
+        """What the projector shows now, on the page and on the phone."""
+        plog.configure(text=words + more)
+        if phone["remote"] is not None:
+            phone["remote"].told(words.split(". Space =")[0].split(". Right/Space =")[0])
 
     def screen_params():
         i = mon_names.index(mon.get())
@@ -3679,8 +3721,8 @@ def gui():
             except (ValueError, SystemExit) as ex:
                 messagebox.showerror(APP_NAME, str(ex))
                 return
-            keystone.Viewer(None, mons[i][:4], parent=root, style=pstyle.get(), grab=True, live=model,
-                            status=lambda t: plog.configure(text=t + "  (screen %d)" % (i + 1) + ("  " + note if note else "")))
+            phone["viewer"] = keystone.Viewer(None, mons[i][:4], parent=root, style=pstyle.get(), grab=True, live=model, on_close=lambda: phone.update(viewer=None),
+                                              status=lambda t: shown(t, "  (screen %d)" % (i + 1) + ("  " + note if note else "")))
         plog.configure(text="Preparing %s..." % what)
         work(job, done)
 
@@ -3691,8 +3733,8 @@ def gui():
         if not files:
             messagebox.showerror(APP_NAME, "No pictures to show in %s." % path)
             return
-        keystone.Viewer(files, mons[i][:4], parent=root, style=pstyle.get(), grab=True,
-                        status=lambda t: plog.configure(text=t + "  (screen %d)" % (i + 1)))
+        phone["viewer"] = keystone.Viewer(files, mons[i][:4], parent=root, style=pstyle.get(), grab=True, on_close=lambda: phone.update(viewer=None),
+                                          status=lambda t: shown(t, "  (screen %d)" % (i + 1)))
 
     def do_calibrate():
         try:
@@ -4032,6 +4074,10 @@ def gui():
          "bottom, B2 over both. The small grey X marks across each join must run straight. Tape, then cut "
          "out the pieces on the heavy solid line. No label is printed across a join: every word is "
          "whole on one page."),
+        ("Your phone as the remote control", "Tick 'Phone as remote control' at the bottom of the Projector page. It shows an address and a code of six digits: open "
+         "the address in the phone's browser (the phone must be in the same Wi-Fi) and type the code. The phone then has the projector's keys as buttons: next, back, light off, move, turn, "
+         "mirror, line weight. The first time Windows asks whether the app may be reached: allow it for private networks. It is off until you tick it and ends with the "
+         "app; no pattern and no measurement goes to the phone, and nothing to the internet."),
         ("Projector (optional)", "Choose the projector screen. Say whether it points straight down, lights "
          "a cutting mat (then press 'Calibrate on the mat' and lay the projected grid on the mat's lines: "
          "Tab picks a corner, the arrow keys move it, Enter saves; no tape measure), or is tilted and "
@@ -4120,6 +4166,8 @@ def gui():
         if may_leave():
             if outfit["page"] is not None:
                 outfit["page"].close()
+            phone["on"].set(False)
+            do_phone()
             root.destroy()
     root.protocol("WM_DELETE_WINDOW", on_close)
 
@@ -5410,6 +5458,41 @@ def gui():
                     ok_check &= ks_._AWAKE["windows"] == 0 and not any(isinstance(c_, tk.Toplevel) for c_ in root.winfo_children())
                 res_.append(("G shows the square and the marks and hides them again at the same place; the screens are kept on while the viewer is open, "
                              "and no longer after it, nor after an error", ok_check))
+                step_("a phone as remote control")
+                import http.client
+                import threading
+                phone["at"] = "127.0.0.1"                              # (this computer only: nothing is opened to the network by a test)
+                phone["on"].set(True)
+                do_phone()
+                r_, got_r = phone["remote"], []
+
+                def phone_(path_, body_, key_=""):
+                    c_ = http.client.HTTPConnection("127.0.0.1", r_.port, timeout=5)
+                    c_.request("POST", path_, json.dumps(body_), {"Content-Type": "application/json", "Cookie": key_})
+                    a_ = c_.getresponse()
+                    a_.read()
+                    return (a_.getheader("Set-Cookie") or "").split(";")[0]
+                model = ks_.LiveModel(items_, q_, w_, h_)
+                phone["viewer"] = ks_.Viewer(None, mons[i_][:4], parent=root, live=model, status=shown, on_close=lambda: phone.update(viewer=None))
+
+                def hand_(code_=r_.code):
+                    k_ = phone_("/enter", {"code": code_})
+                    for b_ in ("next", "turn", "thicker", "blank"):
+                        phone_("/press", {"button": b_}, k_)
+                    got_r.append(k_)
+                t_ = threading.Thread(target=hand_, daemon=True)
+                t_.start()
+                import time as time_r
+                t0_ = time_r.time()
+                while time_r.time() - t0_ < 20 and not (got_r and phone["viewer"].blank):
+                    root.update()
+                    time_r.sleep(0.01)
+                did_ = model.rot, model.weight, phone["viewer"].blank, "is connected" in phone_line.cget("text"), "Space" not in r_.words
+                phone["viewer"].close()
+                phone["on"].set(False)
+                do_phone()
+                res_.append(("a phone as the projector's remote control: its buttons turn the piece, thicken the lines and switch the light off %s; switched off, it is gone" % (did_,),
+                             did_ == (1, 1, True, True, True) and phone["viewer"] is None and phone["remote"] is None and not phone_line.winfo_ismapped()))
                 aim.set("straight")
                 res_.append(("the live viewer shows the vest's cutting layout in the app: next part, turn, mirror, "
                              "move, line weight, room light (%d layouts)" % len(items_), ok_live))

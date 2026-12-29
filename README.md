@@ -586,6 +586,7 @@ tools/finished.py          the finished measurements after the pieces were chang
 tools/people.py            a person's file: read, merged and written so that no window undoes another's work
 tools/design_window.py     the design window: the board, the garment on the body, the sketch, the panel
 tools/pane3d.py            the garment on the body in a window: drawing, and the way back to the flat piece
+tools/remote.py            a phone in the same Wi-Fi as the projector's remote control: a small page, a one-time code
 tools/live.py              the process that drapes it while it is edited
 tools/trim3d.py            pockets, buttons and zips as they show on the cloth
 tools/parts.py             pockets, buttons and zips put on by hand: where they fit, their pieces and steps
@@ -670,6 +671,9 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **Your phone as the projector's remote control.** Tick *Phone as remote control* on the Projector page, open the address it shows
+  on a phone in the same Wi-Fi and type the six digits: next, back, light off, move, turn, mirror, line weight and the scale check, from where you kneel.
+  Off until you tick it, gone when the app closes, no internet, and no pattern or measurement goes to the phone (item 61, `tools/remote.py`; also `keystone.py live --remote`).
 - **2026-12-28** — **The body moves.** Under the body in the design window, *Pose* lets it reach forward, raise its arms, sit, bend its knees or
   walk; the garment goes along, and a line says what it does ("The hem rises 105 mm", "The back pulls a little, most near the seat"). An edit made
   meanwhile shows in that pose. `drape.py tee --pose arms_up` puts it in the 3D page or a `.glb`/`.obj`; `poses.py jeans --pose sit --reach` says how far a

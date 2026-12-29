@@ -1844,10 +1844,10 @@ folder.
   `docs/open_pattern_resources.md`, each opening in the browser and saying what it is for.
   Record the licence of anything the user chooses to keep. (Not done: "Download a sample to test
   import". The app downloads nothing; the links lead to the places that have some.)
-- [ ] **Seamless projector use.** Remember the chosen layers/pages/stitch for each library
-  pattern, and "project this pattern" from the library: *done*. *Open:* a phone/tablet remote on
-  the local network (next/back/blank/G/line weight, a one-time code, no internet), and calibration
-  from a photo of a mat/grid (item 13.6, on hold).
+- [x] **Seamless projector use.** Remember the chosen layers/pages/stitch for each library
+  pattern, and "project this pattern" from the library. A phone/tablet remote on
+  the local network (`tools/remote.py`: next/back/blank/G/line weight and moving, a one-time code, no internet). Not tried on a real phone
+  yet, only with a program that does what a phone's browser does. Calibration from a photo of a mat/grid stays on hold (item 13.6).
 - [x] **Shared projects.** A portable `.spm` bundle: the pattern/design, versions, a preview and,
   when asked for, the PDFs, with body measurements left out. A friend opens it, applies the design
   to their own measurements, and sees what is tested/untested. App version and migration rules are
