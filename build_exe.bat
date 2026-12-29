@@ -20,7 +20,7 @@ rem the licence texts of everything bundled, from the installed packages (tools\
   --hidden-import labels --hidden-import design --hidden-import designer --hidden-import pattern_doc --hidden-import freeform --hidden-import preview ^
   --hidden-import make_assets --hidden-import pipeline --hidden-import output_safety --hidden-import people --hidden-import lengths --hidden-import edges --hidden-import finished --hidden-import version ^
   --hidden-import drafting --hidden-import rulers --hidden-import sv_ttk --collect-data sv_ttk ^
-  --hidden-import pdfpattern --hidden-import pypdf --collect-all pypdfium2 --collect-all pypdfium2_raw ^
+  --hidden-import pdfpattern --hidden-import pattern_io --hidden-import import_window --hidden-import pypdf --collect-all pypdfium2 --collect-all pypdfium2_raw ^
   --hidden-import aama --hidden-import provenance --hidden-import assemble3d --hidden-import body3d --hidden-import drape --hidden-import view3d --hidden-import live --hidden-import pane3d --hidden-import trim3d --hidden-import parts --hidden-import pockets --hidden-import linings --hidden-import design_window --hidden-import sewn --hidden-import needs --hidden-import folders --hidden-import yards --hidden-import cloth --hidden-import g3d --hidden-import outfits --hidden-import outfit_page --hidden-import diagrams --hidden-import sewn_window --hidden-import moderngl --hidden-import glcontext --add-data "THIRD_PARTY_LICENSES.txt;." ^
   --add-data "assets;assets" --icon assets\icon.ico --add-data "models\womens_sample.json;models" --add-data "models\mens_sample.json;models" ^
   --exclude-module scipy --exclude-module pandas --exclude-module IPython --exclude-module PyQt5 ^

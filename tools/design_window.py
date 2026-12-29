@@ -1611,6 +1611,10 @@ class Panel(Part):
             side="left")
         ttk.Button(ffrow7, text="Blank board", style="Design.TButton", command=self.free_blank).pack(
             side="left", padx=S(4))
+        ffrow8 = tk.Frame(side, bg=C["card"])
+        ffrow8.pack(fill="x", pady=(S(4), 0), **pad)
+        ttk.Button(ffrow8, text="Import SVG or DXF…", style="Design.TButton", command=self.free_import).pack(
+            side="left")
         self.L(side, "A pull", True).pack(fill="x", pady=(S(10), S(2)), **pad)
         wrow = tk.Frame(side, bg=C["card"])
         wrow.pack(fill="x", **pad)
@@ -2439,6 +2443,39 @@ class Panel(Part):
             self.gbox.configure(values=[t for _, t in w.garments])
         self.gbox.set(w.titles["custom"])
         self.on_garment()
+
+    def free_import(self, path=None):
+        """Pieces from a pattern file made elsewhere (pattern_io.py): the window that asks how big it is and what is in
+        it (import_window.py), then the pieces on this board or on one of their own. Returns that window."""
+        import import_window
+        w, M = self.w, self.M
+        if path is None:
+            from tkinter import filedialog
+            path = filedialog.askopenfilename(
+                parent=w.win, title="A pattern file", filetypes=[("Pattern pieces", "*.svg *.dxf")],
+                initialdir=w.prefs.get("import_dir") or os.path.expanduser("~"))
+            if not path:
+                return None
+            w.prefs["import_dir"] = os.path.dirname(path)
+
+        def put(R, docs, blank):
+            if blank and M.key != "custom":
+                self.free_blank()
+                if M.key != "custom":                    # they would rather not leave the garment that is open
+                    w.status("Nothing was imported.")
+                    return
+            try:
+                names = M.import_pieces(docs)
+            except ValueError as ex:
+                w.status("Nothing was imported: %s" % ex, warn=True)
+                return
+            w.all_new()
+            w.status("%d piece%s from %s on the board. Pair the seams with Add seam; Undo takes %s off again." % (
+                len(names), "" if len(names) == 1 else "s", os.path.basename(path), "it" if len(names) == 1 else "them"))
+        look = dict(C=self.C, S=self.S, F=lambda size, weight="normal": (UIF, size, weight),
+                    button="Design.TButton", accent="Design.Accent.TButton")
+        return import_window.ImportWindow(w.win, path, put, look, unit=w.unit, extra=None if M.key == "custom" else (
+            "on a blank board, not with the %s" % w.titles[M.key].lower(), True))
 
     # ---- the details that can be switched
     def build_options(self):

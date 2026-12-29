@@ -14,6 +14,10 @@ tracking and 3D output like any other design change.
 - **Add seam…** — choose two piece/edge pairs. Each becomes a sewing step with the usual
   machine-specific wording and an explicit entry in the seam graph. **Dart…** moves a
   dart to another seam as a saved operation. **Delete** removes a custom piece.
+- **Import SVG or DXF…** — pieces from a file made elsewhere, on this board or a blank one. A
+  window asks what the file does not say (its size, what a layer holds, the allowance) and shows
+  the pieces first. One import is one step to undo. The edges are named `edge 1`, `edge 2`, ...
+  from corner to corner, and **Add seam…** offers them by those names.
 - **Blank board** — a `custom` garment with no builder pieces. Draw the pieces, pair their
   seams, save, and Make/Print/Project/3D see them.
 
@@ -49,6 +53,11 @@ path (flattened only for the polyline renderer), notches, grain, folds, internal
 fabric and stable id. `validate_piece` / `validate_garment` refuse an open or crossing outline,
 a fold with no fold line, a missing fabric, or a seam that names a piece/edge that is not there.
 
+An imported piece can have a cut line of its own (`explicit_cut`, with `cut_of`: a code of the
+stitching line, allowances and fold it belongs to). It goes along when the piece is moved, turned
+or mirrored. Once the outline, an allowance or the fold is changed, the code no longer fits and the
+cut line is worked out from the allowances like any other.
+
 ## Vector editing and pattern operations
 
 `freeform_edit.py` works on the same piece documents: add/delete/move/smooth/corner anchors,
@@ -69,4 +78,4 @@ Split and join discard internal marks, including notches and dart lines.
 
 Spread and length changes currently work along the x or y axis. Pivoting about a hinge,
 arbitrary cut angles in the window, automatic notch matching in 3D, full cloth simulation
-for every custom piece, and SVG/DXF/Seamly import (item 60) remain open.
+for every custom piece, and Seamly and tiled-PDF import (item 60) remain open.

@@ -215,6 +215,39 @@ def main():
               not pipeline.build_many(keys, rw, mw, os.path.join(td, "stop"), opts, cancelled=lambda: True, log=lambda s: None)
               and not [n for n in (os.listdir(os.path.join(td, "stop")) if os.path.isdir(os.path.join(td, "stop")) else []) if n.endswith(".building")])
 
+    # a build's identity: the projector uses it to refuse pieces made from an older
+    # design, shrinkage or stripe setting (projection must not be stale)
+    import copy as copy_mod
+    raw0, m0 = wardrobe.load_measurements(os.path.join(HERE, "..", "models", "measurements.json"))
+    G0 = wardrobe.build_garment("vest", raw0, m0, name="Identity test")
+    want0 = wardrobe.expected_build_info("vest", raw0, name="Identity test")
+    with tempfile.TemporaryDirectory() as td:
+        written = wardrobe.write_build_info(G0, td)
+        have0 = wardrobe.read_build_info(td)
+        same = wardrobe.build_matches(have0, want0) and have0 == written
+        changed = copy_mod.deepcopy(raw0)
+        changed["chest"] = float(changed["chest"]) + 20
+        want_changed = wardrobe.expected_build_info("vest", changed, name="Identity test")
+        stale = not wardrobe.build_matches(have0, want_changed)
+        want_shrink = wardrobe.expected_build_info("vest", raw0, name="Identity test",
+                                                    shrink=(4.0, 1.0), stripes=(50.0, 0.0), uneven=True)
+        stale_opts = not wardrobe.build_matches(have0, want_shrink)
+        missing = wardrobe.read_build_info(os.path.join(td, "nope")) is None
+        pdir = os.path.join(td, "pieces")
+        os.makedirs(pdir)
+        for name in written["files"]:
+            open(os.path.join(pdir, name), "wb").close()
+        complete = wardrobe.current_build(td, want0) is not None
+        os.remove(os.path.join(pdir, written["files"][0]))
+        partial = wardrobe.current_build(td, want0) is None
+        stale_dir = wardrobe.current_build(td, want_changed) is None
+    check("build.json says what the pieces were made from, and notices a measurement, "
+          "shrink or stripe change; a complete pieces folder is reusable, a missing piece is not",
+          same and stale and stale_opts and missing and complete and partial and stale_dir)
+    check("the stamp's stable mark is the same on any day and matches the built garment",
+          G0.mark == wardrobe.stamp_mark("vest", raw0, name="Identity test")
+          and G0.mark[0].startswith("#") and G0.stamp.endswith(" · ".join(G0.mark)))
+
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

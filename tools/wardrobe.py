@@ -144,6 +144,7 @@ STYLE = {
     "balance": dict(color="black", lw=3.0, ls=(0, (16, 4, 3, 4))),   # muslin balance lines
     "match":  dict(color="black", lw=2.5, ls=(0, (2, 2, 10, 2))),     # stripes / plaids meet here
     "adjust": dict(color="black", lw=1.6, ls="-"),                     # lengthen / shorten lines
+    "mark":   dict(color="black", lw=2.0, ls="-"),                     # drawn by hand or from a file; so is any style not named here
 }
 
 
@@ -168,7 +169,7 @@ def draw_piece(ax, pc, ox, oy, paper=False, texts=True, window=None, lay=None):
     ax.plot([q[0] for q in seam], [q[1] for q in seam], color=(0.4, 0.4, 0.4) if paper else GREY,
             lw=1.1 if paper else _pt_lw(4), ls=(0, (5, 3)), zorder=2)
     for pts, st in pc.lines:
-        s = STYLE[st]
+        s = STYLE.get(st, STYLE["mark"])
         ax.plot([T(p)[0] for p in pts], [T(p)[1] for p in pts], color=s["color"],
                 lw=_pt_lw(s["lw"] * lk), ls=s["ls"], zorder=3)
     sgn = 1.0 if signed_area(pc.seam) > 0 else -1.0
@@ -422,6 +423,9 @@ def _pack_once(order, rows, cols, nap=False, match=None, ways=None):
             score = (c + w, c, r)
             if best is None or score < best[0]:
                 best = (score, r, c, msk, poly, tmap, corr[k])
+        if best is None and how == "fold" and not ways[id(pc), how]:
+            raise RuntimeError("%s is cut on the fold, but its fold edge does not run along its grain arrow: turn the arrow, or "
+                               "do not cut it on the fold (Piece options)" % pc.ref)
         if best is None:
             raise RuntimeError("%s does not fit a %.0f mm wide layout" % (pc.ref, rows * RES))
         _, r, c, msk, poly, tmap, corr = best
@@ -1556,6 +1560,94 @@ def _draft(gname, mm):
     return pickle.loads(_DRAFTS[key])
 
 
+def stamp_mark(gname, raw, name=None, style=None):
+    """The stable parts of a garment's stamp, without the person's name or the date.
+
+    This is what says whether pieces on disk were made from the measurements, fit and
+    design selected now: ["#ABC123", "slim", "my version", ...]. Two builds of the same
+    garment on different days share it, so comparing it never calls a good print stale.
+    """
+    import design
+    st = style if style in fit.FIT_STYLES else fit.style_for(raw, gname)
+    mark = ["#" + fit.measurement_code(design.stamp_cfg(raw, gname))]
+    if st != "regular":
+        mark.append(st)
+    version = design.for_garment(raw, gname)["version"]
+    if version:
+        mark.append(version)
+    if [k for k in (raw.get("_estimated") or []) if k in raw]:
+        size = str(raw.get("_size", ""))
+        mark.append(size[4:] + "'s numbers" if size.startswith("the Sample") else "from a standard size")
+    return mark
+
+
+def build_info(G, stripes=None, uneven=False):
+    """What a folder of pieces was built from, for the projector's stale-output check."""
+    shrink = (getattr(G, "notes", None) or {}).get("shrink")
+    return {"app": APP_VERSION, "garment": G.key, "mark": list(getattr(G, "mark", [])),
+            "shrink": [float(v) for v in shrink] if shrink else None,
+            "stripes": [float(v) for v in stripes] if stripes else None,
+            "uneven": bool(uneven), "pieces": len(G.pieces),
+            "files": sorted("%s.png" % pc.slug for pc in G.pieces)}
+
+
+def expected_build_info(gname, raw, name=None, shrink=None, stripes=None, uneven=False):
+    """build_info() for a garment not built yet, from the selected person and options."""
+    return {"app": APP_VERSION, "garment": gname,
+            "mark": stamp_mark(gname, raw, name=name),
+            "shrink": [float(v) for v in shrink] if shrink else None,
+            "stripes": [float(v) for v in stripes] if stripes else None,
+            "uneven": bool(uneven)}
+
+
+def build_info_path(gdir):
+    return os.path.join(gdir, "build.json")
+
+
+def read_build_info(gdir):
+    try:
+        with open(build_info_path(gdir), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def write_build_info(G, gdir, stripes=None, uneven=False):
+    """The identity of a completed build, beside its pieces (the folder is swapped into
+    place only when everything was written, so this never describes half a pattern)."""
+    data = build_info(G, stripes, uneven)
+    tmp = build_info_path(gdir) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, build_info_path(gdir))
+    return data
+
+
+def build_matches(have, want):
+    """True when `have` (build.json) was made from `want` (expected_build_info())."""
+    return bool(have) and all(have.get(k) == v for k, v in want.items())
+
+
+def current_build(gdir, want):
+    """The build.json of a complete, up-to-date pieces folder, else None.
+
+    Checks the identity of the build (measurements, design, shrink, stripes) and that
+    every piece PNG it wrote is still there, so the projector can reuse it safely.
+    """
+    have = read_build_info(gdir)
+    if not build_matches(have, want):
+        return None
+    pdir = os.path.join(gdir, "pieces")
+    pngs = [f for f in os.listdir(pdir) if f.lower().endswith(".png")] if os.path.isdir(pdir) else []
+    drawn = {f for f in pngs if not f.startswith("ruler_")}   # the ruler table's pictures are extra
+    files = set(have.get("files") or ())
+    if files:
+        return have if drawn == files else None
+    # a build.json from before the file list was kept: the count is all we have
+    return have if len(drawn) == have.get("pieces") else None
+
+
 def build_garment(gname, raw, m, style=None, name=None):
     """Draft one garment for this person: fit style + corrections applied (fit.prepare), and
     the stamp (name, date, measurement code) set on the garment and every piece."""
@@ -1646,6 +1738,7 @@ def build_garment(gname, raw, m, style=None, name=None):
     G.version = D["version"]
     G.folder = design.folder(raw, gname)
     G.person = name or fit.person_name(raw)            # (the size of an AAMA export, aama.py)
+    G.code = fit.measurement_code(design.stamp_cfg(raw, gname))
     G.stamp = fit.stamp(design.stamp_cfg(raw, gname), G.person, st)
     # how far to trust it: what has been checked, and two readings that disagree (item 11)
     import needs
@@ -1656,6 +1749,7 @@ def build_garment(gname, raw, m, style=None, name=None):
     if [k for k in (raw.get("_estimated") or []) if k in raw]:
         size = str(raw.get("_size", ""))
         G.stamp += " · " + (size[4:] + "'s numbers" if size.startswith("the Sample") else "from a standard size")
+    G.mark = stamp_mark(gname, raw, name, st)         # the same on any day
     for pc in G.pieces:
         pc.stamp = G.stamp
     return G
@@ -1787,6 +1881,7 @@ def write_garment(G, gdir, nap=False, width=None, stripes=None, uneven=False, st
             steps_png[st["n"]] = draw_step(G, st, os.path.join(sdir, "step_%02d.png" % st["n"]))
     out = write_booklet(G, gdir, layouts, steps_png, piece_files, G.body)
     log("  booklet %s" % out)
+    write_build_info(G, gdir, stripes=stripes, uneven=uneven)
     summary = "%g" % yards(layouts[0]["total"]) if layouts else "-"
     return ok, summary
 

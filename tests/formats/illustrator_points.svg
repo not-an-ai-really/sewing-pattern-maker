@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the way Illustrator writes it: no real size, 72 units to the inch, entities in the document type, ids for layers -->
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+	<!ENTITY ns_svg "http://www.w3.org/2000/svg">
+]>
+<svg version="1.1" id="Layer_1" xmlns="&ns_svg;" x="0px" y="0px" width="864px" height="576px" viewBox="0 0 864 576">
+<style type="text/css">
+	.st0{fill:none;stroke:#000000;}
+	.st1{display:none;}
+</style>
+<g id="Cutting_Line">
+	<polygon class="st0" points="72,72 360,72 360,504 72,504 "/>
+	<path class="st0" d="M432,72h216c0,0,36,108,36,216s-36,216-36,216H432V72z"/>
+</g>
+<g id="Notes" class="st1"><rect x="0" y="0" width="864" height="576"/></g>
+</svg>

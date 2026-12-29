@@ -57,12 +57,12 @@ MM_PER_IN = 25.4
 TOOL_MODULES = {
     "wardrobe": "wardrobe", "paper": "paper", "keystone": "keystone",
     "export": "export", "compare": "compare", "pdfpattern": "pdfpattern", "provenance": "provenance",
-    "drape": "drape",
+    "drape": "drape", "pattern_io": "pattern_io",
 }
 
 
 def run_tool(argv):
-    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|provenance|drape> args... : a
+    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|pattern_io|provenance|drape> args... : a
     command-line tool, in-process (pdfpattern --selftest checks the PDF libraries made it into
     the .exe, provenance --bundled the licence texts)."""
     if not argv or argv[0] not in TOOL_MODULES:
@@ -2390,9 +2390,38 @@ def gui():
                 lab(r, GLABEL[k], 12, "bold").pack(side="left")
                 chg = os.path.splitext(pdf)[0] + "_changed.pdf"
 
-                def open_print(p, full):
+                def pdf_current(pdf, key, who):
+                    """False when this PDF was made from another measurements/design set or
+                    by another app version: its stamp is not today's, whatever its file date."""
+                    import paper
+                    import wardrobe
+                    try:
+                        man = paper.read_json(paper.manifest_path(pdf))
+                        if not man:
+                            return True
+                        mark = wardrobe.stamp_mark(key, load_person(who), name=who)
+                        if man.get("mark"):
+                            if list(man["mark"]) != mark:
+                                return False
+                        else:                   # a manifest from before the mark was kept
+                            code = man.get("code") or man.get("stamp", "").partition("#")[2][:6]
+                            if code and code != mark[0].lstrip("#"):
+                                return False
+                        return not (man.get("app") and man["app"] != APP_VERSION)
+                    except Exception as ex:      # a missing person must not stop a print
+                        log_exception("checking the PDF's stamp", ex)
+                        return True
+
+                def open_print(p, full, key, who):
                     # Opening a PDF is not proof that it was printed: the changed-pieces
                     # baseline must describe the paper actually in the user's hand.
+                    if not pdf_current(full, key, who) and not messagebox.askyesno(
+                            APP_NAME,
+                            "This PDF was made from an older set of measurements, fit or design, or by an "
+                            "older version of the app. Its pieces may not be the ones shown now.\n\n"
+                            "Make the patterns again before printing. Open the old PDF anyway?",
+                            icon="warning", default=messagebox.NO, parent=root):
+                        return
                     open_path(p)
                     try:
                         import paper
@@ -2406,12 +2435,77 @@ def gui():
                             status.configure(text="Print baseline updated.")
                     except Exception as ex:
                         log_exception("marking a print", ex)
+
+                def open_test_page(pdf):
+                    """Just page 1: the scale-check square and how to print the rest."""
+                    import paper
+                    out = os.path.splitext(pdf)[0] + "_testpage.pdf"
+                    try:
+                        paper.cover_page(pdf, out)
+                    except Exception as ex:
+                        log_exception("test page", ex)
+                        messagebox.showerror(APP_NAME, "Could not make the test page:\n%s" % ex)
+                        return
+                    open_path(out)
+
+                def reprint_dialog(pdf, key, who):
+                    """One or a few tile pages again, same ids and registration marks."""
+                    import paper
+                    if not pdf_current(pdf, key, who) and not messagebox.askyesno(
+                            APP_NAME,
+                            "This PDF was made from an older set of measurements, fit or design, or by an "
+                            "older version of the app. Its pages may not be the pattern shown now.\n\n"
+                            "Reprint pages from the old PDF anyway?",
+                            icon="warning", default=messagebox.NO, parent=root):
+                        return
+                    try:
+                        ids = paper.page_ids(pdf)
+                    except Exception as ex:
+                        log_exception("page list", ex)
+                        messagebox.showerror(APP_NAME, "Could not read the PDF's pages:\n%s" % ex)
+                        return
+                    dw = tk.Toplevel(root)
+                    dw.title("Reprint pages")
+                    dw.configure(bg=C["bg"])
+                    dw.transient(root)
+                    lab(dw, "Which pages? (their ids, e.g. A1 B2, or page numbers: 1 = test page, 2 = map)",
+                        12, "bold").pack(anchor="w", padx=S(16), pady=(S(14), S(2)))
+                    lab(dw, "Tile pages in this PDF: %s" % (", ".join(sorted(ids)) or "none"),
+                        10, colour=C["sub"], wraplength=S(480), justify="left").pack(
+                            anchor="w", padx=S(16))
+                    dw.var = tk.StringVar()
+                    ttk.Entry(dw, textvariable=dw.var, width=30, font=F(12)).pack(
+                        anchor="w", padx=S(16), pady=S(10))
+                    br = tk.Frame(dw, bg=C["bg"])
+                    br.pack(fill="x", padx=S(16), pady=(0, S(14)))
+
+                    def ok():
+                        names = dw.var.get().replace(",", " ").split()
+                        tag = "".join(c for c in "_".join(names) if c.isalnum() or c in "-_") or "pages"
+                        out = os.path.join(os.path.dirname(pdf), "%s_reprint_%s.pdf" % (key, tag))
+                        try:
+                            paper.reprint_pages(pdf, names, out)
+                        except (ValueError, OSError) as ex:
+                            messagebox.showerror(APP_NAME, str(ex), parent=dw)
+                            return
+                        dw.destroy()
+                        open_path(out)
+                    dw.ok = ok
+                    ttk.Button(br, text="Make the PDF", style="Accent.TButton",
+                               command=ok).pack(side="right")
+                    ttk.Button(br, text="Cancel", command=dw.destroy).pack(side="right", padx=S(8))
+
                 if os.path.exists(pdf):
                     ttk.Button(r, text="Print PDF", style="Accent.TButton",
-                               command=lambda p=pdf: open_print(p, p)).pack(side="right")
+                               command=lambda p=pdf, f=pdf, k=k, w=who: open_print(p, f, k, w)).pack(side="right")
+                    ttk.Button(r, text="Test page", command=lambda p=pdf: open_test_page(p)).pack(
+                        side="right", padx=S(8))
+                    ttk.Button(r, text="Reprint pages", command=lambda p=pdf, k=k, w=who: reprint_dialog(p, k, w)).pack(
+                        side="right", padx=S(8))
                 if os.path.exists(chg) and os.path.exists(pdf) and os.path.getmtime(chg) >= os.path.getmtime(pdf) - 5:
                     ttk.Button(r, text="Only the changed pieces",
-                               command=lambda p=chg, f=pdf: open_print(p, f)).pack(side="right", padx=S(8))
+                               command=lambda p=chg, f=pdf, k=k, w=who: open_print(p, f, k, w)).pack(
+                                   side="right", padx=S(8))
                 if os.path.exists(html):
                     ttk.Button(r, text="Sewing instructions",
                                command=lambda p=html: open_path(p)).pack(side="right", padx=S(8))
@@ -3510,20 +3604,37 @@ def gui():
         work(job, lambda ok: ok and showp(p, i))
 
     def do_frames():
-        """The pattern pieces, live (pieces/*.png, made first if missing)."""
+        """The pattern pieces, live (pieces/*.png, made first if missing or older than
+        the measurements / design / shrink / stripe settings now chosen)."""
         who = person.get()
         key = garment_of(pg.get())
         if key is None:
             return
+        if not ready([key]):
+            return
+        opts = option_values()
+        if opts is None:
+            return
         import design
         kdir = os.path.join(out_dir(who), *design.folder(load_person(who), key).split("/"))
         pieces = os.path.join(kdir, "pieces")
-        if not (os.path.isdir(pieces) and os.listdir(pieces)) and not ready([key]):
-            return
 
         def items():
-            if not os.path.isdir(pieces) or not os.listdir(pieces):
-                if not build_pieces([key], who, shrink=shrink.get().strip()):
+            import wardrobe
+            try:
+                sh = wardrobe.parse_shrink(opts["shrink"])
+                rep = wardrobe.parse_repeat(opts["repeat"])
+            except ValueError:
+                return []
+            want = wardrobe.expected_build_info(key, load_person(who), name=who, shrink=sh,
+                                                stripes=rep, uneven=opts["uneven"])
+            fresh = wardrobe.current_build(kdir, want)
+            if fresh is None:
+                if not build_pieces([key], who, nap=opts["nap"], width=opts["width"],
+                                    repeat=opts["repeat"], uneven=opts["uneven"],
+                                    shrink=opts["shrink"]):
+                    return []
+                if wardrobe.current_build(kdir, want) is None:
                     return []
             import keystone
             return keystone.live_items([pieces])
@@ -3608,16 +3719,27 @@ def gui():
         return dw
 
     def do_pdf(path=None):
-        """Show a bought PDF pattern live, like the pieces (keystone.live_items)."""
+        """Show a pattern file live, like the pieces: a PDF page by page (keystone.live_items), the pieces of an
+        SVG or DXF one by one (pattern_io.py, with the window that asks how big it is and which layers)."""
         if path is None:
             from tkinter import filedialog
             path = filedialog.askopenfilename(
-                parent=root, title="A PDF pattern", filetypes=[("PDF pattern", "*.pdf")],
+                parent=root, title="A pattern file", filetypes=[("Patterns", "*.pdf *.svg *.dxf"), ("PDF pattern", "*.pdf"),
+                                                                ("Pattern pieces", "*.svg *.dxf")],
                 initialdir=settings.get("pdf_dir") or os.path.expanduser("~"))
             if not path:
                 return None
             settings["pdf_dir"] = os.path.dirname(path)
             save_settings(settings)
+        if not path.lower().endswith(".pdf"):
+            import import_window
+
+            def show_pieces(R, docs, _extra):
+                import pattern_io
+                names = {d["name"] for d in docs}
+                show_live(lambda: pattern_io.items(R, only=names), os.path.basename(path))
+            return import_window.ImportWindow(root, path, show_pieces, dict(
+                C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), verb="Show", unit=unit.get())
 
         def go(show, pages):
             import keystone
@@ -3635,8 +3757,8 @@ def gui():
              "under those, and you see later whether the projector has moved.", do_frames),
             ("Show the cutting layout", "Every piece where it goes on the folded fabric, step by step along "
              "it (Space), so you can chalk the whole layout and cut.", do_layout),
-            ("Show a PDF pattern...", "A pattern you bought, at true size: choose its projector (A0) file, "
-             "the sizes (layers) to show and the pages. The same keys as the pieces.", do_pdf)):
+            ("Show a pattern file...", "A pattern from elsewhere, at true size. A PDF: choose its projector (A0) file, "
+             "the sizes (layers) to show and the pages. An SVG or DXF: its pieces one by one. The same keys as the pieces.", do_pdf)):
         r = tk.Frame(steps, bg=C["card"])
         r.pack(fill="x", pady=S(6))
         ttk.Button(r, text=txt, style="Accent.TButton", command=cmd, width=24).pack(side="left", anchor="n")
@@ -4309,6 +4431,26 @@ def gui():
                              % (hem_[0], hem_[1], l1_ - l0_, field_, kinds_, shoved_.round().tolist()),
                              hem_[0] == ("edge", ["hem"]) and abs(l1_ - l0_ - 50) < 3 and abs(float(field_) - 50) < 3 and "neckline" in band_[1] and
                              kinds_ == ["edge", None] and abs(shoved_[0] - 30) < 1.5 and not M_.edits))
+                step_("design window: import")
+                # a DXF or SVG put on a blank board (IMPROVEMENTS.md 60), taken off again with Undo
+                import tempfile as tf_
+                f_ = os.path.join(tf_.mkdtemp(), "bag.svg")
+                with open(f_, "w") as fh_:
+                    fh_.write('<svg xmlns="http://www.w3.org/2000/svg" width="400mm" height="300mm" viewBox="0 0 400 300"><g id="Cut">'
+                              '<path d="M10 10h150v200h-150z"/><path d="M200 10h120v90h-120z"/></g><text x="30" y="80">Bag</text></svg>')
+                di_ = dz_.open_designer(root, person_path(person.get()), key="tee", save=lambda *a_: None, live=False)
+                iw_ = di_.window.panel.free_import(f_).wait()
+                iw_.vsa.set("10 mm")
+                iw_.changed()
+                iw_.wait()
+                iw_.ok()
+                di_.update_idletasks()
+                Mi_ = di_.model
+                in_ = [(pc_.name, sorted(set(pc_.sa))) for pc_ in Mi_.G.pieces]
+                Mi_.step()
+                res_.append(("the design window imports two pieces on a blank board, 10 mm of allowance in them; Undo takes both off (%s)" % in_,
+                             Mi_.key == "custom" and in_ == [("BAG", [10.0]), ("PIECE 2", [10.0])] and not Mi_.G.pieces))
+                di_.destroy()
                 # a pocket dragged from the strip onto the flat front, then one onto the back on the body (item 32)
                 step_("design window: parts")
 
@@ -4747,6 +4889,35 @@ def gui():
                 pdfs_ = [k_ for k_, _ in pg.worn if os.path.exists(os.path.join(out_dir(), *design_.folder(load_person(person.get()), k_).split("/"), "print", "%s_%s.pdf" % (k_, paper.get())))]
                 res_.append(("... all its patterns with one button (%s) and one shopping list (%d lines of cloth)" % (pdfs_, lst_.count("<tr>") - 1),
                              page.get() == "make" and pdfs_ == ["skirt", women_] and "Shopping list" in ask_btns and GLABEL["skirt"] in lst_ and GLABEL[women_] in lst_ and lst_.count("<tr>") >= 3))
+                # printing: a test page first, then only the tile pages needed again; neither
+                # changes the print baseline (only "did you print it?" does)
+                import paper as paper__
+
+                def buttons_(w_):
+                    out_ = []
+                    for c_ in w_.winfo_children():
+                        if isinstance(c_, ttk.Button):
+                            out_.append(c_)
+                        out_ += buttons_(c_)
+                    return out_
+                bmap_ = {w_.cget("text"): w_ for w_ in buttons_(results)}
+                k0_ = pdfs_[0]
+                pdf0_ = os.path.join(out_dir(), *design_.folder(load_person(person.get()), k0_).split("/"),
+                                     "print", "%s_%s.pdf" % (k0_, paper.get()))
+                before_ = paper__.read_json(paper__.printed_path(pdf0_))
+                bmap_["Test page"].invoke()
+                test_ok_ = bool(opened_) and opened_[-1].endswith("_testpage.pdf") and os.path.exists(opened_[-1])
+                bmap_["Reprint pages"].invoke()
+                dw_ = [w_ for w_ in root.winfo_children() if isinstance(w_, tk.Toplevel)
+                       and w_.title() == "Reprint pages"][-1]
+                first_ = sorted(paper__.page_ids(pdf0_))[0]
+                dw_.var.set(first_)
+                dw_.ok()
+                rep_ok_ = bool(opened_) and opened_[-1].endswith("_reprint_%s.pdf" % first_) \
+                    and list(paper__.page_ids(opened_[-1])) == [first_] \
+                    and paper__.read_json(paper__.printed_path(pdf0_)) == before_
+                res_.append(("... a test page and page %s alone are printed, without changing the print baseline" % first_,
+                              test_ok_ and rep_ok_))
                 show("outfit")
                 do_list([list(q_) for q_ in pg.worn])
                 till(lambda: not busy["on"], 60)
@@ -4803,12 +4974,15 @@ def gui():
                 for fn_, a_ in ((model.go, (1,)), (model.turn, ()), (model.flip, ()), (model.pan, (50, 0)),
                                 (model.heavier, (1,))):
                     v_.act(fn_, *a_)
+                    root.update()          # (as between two keys: Windows closes a window that does not answer for long)
                 v_.next_style()
+                root.update()
                 ok_live = (v_.label.image is not None and model.rot == 1 and model.mirror and len(said) >= 6
                            and "cutting layout" in said[-1])
                 at_, on_ = (model.i, model.k, tuple(model.at)), ks_._AWAKE["windows"]
                 v_.act(model.check)
                 lit_ = model.gauge and "square is" in said[-1]
+                root.update()
                 v_.act(model.check)
                 ok_check = lit_ and not model.gauge and at_ == (model.i, model.k, tuple(model.at)) and on_ == 1
                 v_.close()
@@ -4844,6 +5018,84 @@ def gui():
                 v_.close()
                 res_.append(("a PDF pattern in the app: its two layers listed, one size chosen, shown live (%s)"
                              % (items_[0][3] if items_ else "nothing"), ok_pdf))
+                step_("the pieces shown are the pieces just built")
+                # do_frames reuses a complete build, and rebuilds when the options change:
+                # an old piece must never reach the fabric after a design/measurement edit.
+                import time
+                seen_, real_viewer = {}, ks_.Viewer
+
+                class FakeViewer:
+                    def __init__(self, files, rect, parent=None, style=None, grab=False, live=None,
+                                 status=None, **kw):
+                        seen_["live"] = live
+
+                    def close(self):
+                        pass
+                ks_.Viewer = FakeViewer
+                try:
+                    def builds_():
+                        return {p_: os.path.getmtime(p_) for p_ in glob.glob(
+                            os.path.join(out_dir(person.get()), "**", "build.json"), recursive=True)}
+
+                    def until_idle_(limit=90):
+                        t0_ = time.time()
+                        while busy["on"] and time.time() - t0_ < limit:
+                            root.update()
+                            time.sleep(0.02)
+                        return not busy["on"]
+
+                    old_shrink = shrink.get()
+                    do_frames()
+                    ok_fresh = until_idle_() and seen_.get("live") is not None
+                    first_builds = builds_()
+                    do_frames()
+                    ok_fresh &= until_idle_() and builds_() == first_builds
+                    shrink.set("4")
+                    do_frames()
+                    ok_fresh &= until_idle_()
+                    after_ = builds_()
+                    changed_ = [p_ for p_, t_ in after_.items() if t_ != first_builds.get(p_)]
+                    ok_fresh &= bool(changed_) and all(
+                        json.load(open(p_, encoding="utf-8")).get("shrink") == [4.0, 0.0]
+                        for p_ in changed_)
+                    shrink.set(old_shrink)
+                    do_frames()
+                    until_idle_()
+                finally:
+                    ks_.Viewer = real_viewer
+                res_.append(("the projector uses a build made from the choices now: a fresh build is reused, "
+                              "4%% shrinkage rebuilds it (%s)" % (changed_ if 'changed_' in locals() else []), ok_fresh))
+                step_("an SVG or DXF pattern on the projector")
+                # a pattern made elsewhere (IMPROVEMENTS.md 60): nothing is shown before its size is known; a piece can be left out
+                import types
+                td_ = tempfile.mkdtemp()
+                files_ = {"mm.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="300mm" height="200mm" viewBox="0 0 300 200">%s</svg>',
+                          "px.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200">%s</svg>'}
+                for n_, t_ in files_.items():
+                    with open(os.path.join(td_, n_), "w") as f_:
+                        f_.write(t_ % '<g id="Cut"><path d="M10 10h100v150h-100z"/><path d="M150 10h100v80h-100z"/></g>')
+                iw_ = do_pdf(os.path.join(td_, "px.svg")).wait()
+                asks_ = str(iw_.b_ok.cget("state")) == "disabled" and not iw_.chosen()
+                iw_.vscale.set(next(k_ for k_ in iw_.scale_names if k_.startswith("72 per inch")))
+                iw_.changed()
+                iw_.wait()
+                asks_ &= len(iw_.chosen()) == 2 and str(iw_.b_ok.cget("state")) == "normal"
+                iw_.close()
+                seen_.clear()
+                ks_.Viewer = FakeViewer
+                try:
+                    iw_ = do_pdf(os.path.join(td_, "mm.svg")).wait()
+                    iw_.draw()
+                    x0_, y0_, x1_, y1_ = iw_.boxes[1][1]
+                    iw_.click(types.SimpleNamespace(x=(x0_ + x1_) / 2, y=(y0_ + y1_) / 2))
+                    words_ = iw_.b_ok.cget("text")
+                    iw_.ok()
+                    ok_svg = until_idle_() and seen_.get("live") is not None
+                finally:
+                    ks_.Viewer = real_viewer
+                shown_ = [q_[3] for q_ in seen_["live"].items] if ok_svg else []
+                res_.append(("a pattern from another program: its size is asked for when it does not say; a piece clicked is left out "
+                             "(%s), the other one shown live (%s)" % (words_, shown_), asks_ and ok_svg and words_ == "Show 1 piece" and shown_ == ["mm: PIECE 1"]))
             if "3d" in parts_:
                 step_("3D view")
                 # a T-shirt sewn on this person's form in its own process, the page opened; then Cancel

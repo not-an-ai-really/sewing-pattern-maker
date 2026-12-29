@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="20in" height="20in" viewBox="0 0 20 20">
+  <!-- three sizes of one piece inside each other, a layer for each: never a cut line and its stitching line -->
+  <g inkscape:groupmode="layer" id="a" inkscape:label="Size 10"><path d="M 2,2 H 10 V 16 H 2 Z"/></g>
+  <g inkscape:groupmode="layer" id="b" inkscape:label="Size 12"><path d="M 1.75,1.75 H 10.25 V 16.25 H 1.75 Z"/></g>
+  <g inkscape:groupmode="layer" id="c" inkscape:label="Size 14"><path d="M 1.5,1.5 H 10.5 V 16.5 H 1.5 Z"/></g>
+</svg>

@@ -42,6 +42,7 @@ import json
 import copy
 import math
 import os
+import re
 import string
 import sys
 import tempfile
@@ -60,6 +61,7 @@ from drafting import MM_PER_IN
 from garments import BUILDERS
 import wardrobe as W
 import labels
+from version import APP_VERSION
 
 PAPERS = {"letter": (215.9, 279.4), "a4": (210.0, 297.0), "a0": (841.0, 1189.0)}   # mm, portrait
 # wide-format rolls: one long page (no taping), cut into several only if longer than ROLL_MAX
@@ -570,6 +572,37 @@ def _wrap(s, n):
 
 # ------------------------------------------------------------------ driver
 
+def set_print_preferences(path):
+    """Ask the PDF reader to print at 100%, one page at a time, not 'fit to page'.
+
+    Matplotlib writes the geometry at exactly 1 mm = 1 mm; this only stops the reader
+    from rescaling it (many default to 'Fit'). /PrintScaling /None is the PDF setting
+    readers that honour it use; the cover page's test square stays the real check.
+    """
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import BooleanObject, DictionaryObject, NameObject
+    reader = PdfReader(path)
+    try:
+        writer = PdfWriter(clone_from=path)
+        prefs = DictionaryObject()
+        prefs[NameObject("/PrintScaling")] = NameObject("/None")
+        prefs[NameObject("/PickTrayByPDFSize")] = BooleanObject(True)
+        writer._root_object[NameObject("/ViewerPreferences")] = prefs
+        writer._root_object[NameObject("/PageLayout")] = NameObject("/SinglePage")
+    finally:
+        close = getattr(reader, "close", None)
+        if close:
+            close()
+    tmp = path + ".prefs"
+    try:
+        with open(tmp, "wb") as f:
+            writer.write(f)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def _save_pdf(out_pdf, draw):
     """Write a PDF through a temp file in the same directory, then replace the old one.
     A failed render leaves the previous PDF (if any) intact."""
@@ -580,6 +613,7 @@ def _save_pdf(out_pdf, draw):
     try:
         with PdfPages(tmp) as pdf:
             draw(pdf)
+        set_print_preferences(tmp)
         os.replace(tmp, out_pdf)
     finally:
         if os.path.exists(tmp):
@@ -617,7 +651,8 @@ def write_manifest(G, pdf, rep):
     (Piece.fingerprint) and the pages it is on."""
     pages = rep.get("per_piece", {})
     data = {"garment": G.key, "stamp": getattr(G, "stamp", ""), "pdf": os.path.basename(pdf),
-            "steps": len(G.steps),
+            "code": getattr(G, "code", ""), "mark": list(getattr(G, "mark", [])),
+            "app": APP_VERSION, "steps": len(G.steps),
             "pieces": {pc.name: {"id": pc.id, "fingerprint": pc.fingerprint(), "pages": pages.get(pc.id, [])}
                        for pc in G.pieces}}
     if G.notes.get("shrink"):                  # printed larger for shrinkage: the design window compares alike
@@ -633,6 +668,115 @@ def mark_printed(pdf):
         return False
     _write_json(printed_path(pdf), data)
     return True
+
+
+PAGE_ID = re.compile(r"^[A-Z]{1,3}[0-9]{1,3}$")
+
+
+def page_ids(pdf):
+    """{page id ('A1', 'B2' ...) -> 0-based page index} of a tiled PDF's pattern pages.
+
+    The id stands on a line of its own at the top of a tile page (draw_tile_page);
+    cover and map pages are skipped (the map lists every id too). Read back from the PDF
+    itself, so a reprint keeps the pages in your hand.
+    """
+    from pypdf import PdfReader
+    reader = PdfReader(pdf)
+    found = {}
+    try:
+        for i, page in enumerate(reader.pages):
+            try:
+                text = page.extract_text() or ""
+            except Exception:                         # noqa: BLE001 - a page that cannot be read is not a tile
+                continue
+            if i == 0 and "PRINT at 100%" in text:    # the cover
+                continue
+            if i == 1 and "page map and piece index" in text:
+                continue
+            for line in text.splitlines():
+                first = line.strip()
+                if PAGE_ID.match(first):
+                    found[first] = i
+                    break
+    finally:
+        close = getattr(reader, "close", None)
+        if close:
+            close()
+    return found
+
+
+def extract_pages(pdf, out, indices):
+    """A PDF made of pages `indices` (0-based) of `pdf`, with the same print settings."""
+    from pypdf import PdfReader, PdfWriter
+    reader = PdfReader(pdf)
+    writer = PdfWriter()
+    try:
+        n = len(reader.pages)
+        if not indices or any(i < 0 or i >= n for i in indices):
+            raise ValueError("page numbers must be between 1 and %d" % n)
+        for i in indices:
+            writer.add_page(reader.pages[i])
+        if reader.metadata:
+            writer.add_metadata({str(k): str(v) for k, v in reader.metadata.items() if v is not None})
+    finally:
+        close = getattr(reader, "close", None)
+        if close:
+            close()
+    folder = os.path.dirname(os.path.abspath(out))
+    os.makedirs(folder, exist_ok=True)
+    tmp = out + ".tmp"
+    try:
+        with open(tmp, "wb") as f:
+            writer.write(f)
+        set_print_preferences(tmp)
+        os.replace(tmp, out)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return out
+
+
+def cover_page(pdf, out):
+    """Only the cover / scale-check page, to print before the rest."""
+    return extract_pages(pdf, out, [0])
+
+
+def reprint_pages(pdf, names, out):
+    """Only the pages named by their tile id ('A1', 'B2') or number (1, 2 ...).
+
+    The pages keep their ids and registration marks, so one that was lost or damaged can
+    be printed again and put in the same place on the taped sheet.
+    """
+    from pypdf import PdfReader
+    ids = page_ids(pdf)
+    reader = PdfReader(pdf)
+    try:
+        n = len(reader.pages)
+    finally:
+        close = getattr(reader, "close", None)
+        if close:
+            close()
+    chosen = []
+    for name in names:
+        key = str(name).strip().upper()
+        if not key:
+            continue
+        if key in ("COVER",):
+            i = 0
+        elif key in ("MAP",):
+            i = 1
+        elif PAGE_ID.match(key) and key in ids:
+            i = ids[key]
+        elif key.isdigit() and 1 <= int(key) <= n:
+            i = int(key) - 1
+        else:
+            raise ValueError("no page %s in %s (tile pages: %s)" % (
+                name, os.path.basename(pdf), ", ".join(sorted(ids)) or "none"))
+        if i not in chosen:
+            chosen.append(i)
+    if not chosen:
+        raise ValueError("name at least one page, e.g. A1 or B2")
+    return extract_pages(pdf, out, chosen)
 
 
 def changes(G, baseline):
@@ -843,6 +987,37 @@ def selftest():
     ok3 = os.path.getsize(out) > 1000 and rep["pages"] >= 2
     print("  [%s] PDF written: %s (%d pages: %s)" % ("PASS" if ok3 else "FAIL", out, rep["pages"],
                                                      " ".join(rep["ids"])))
+    # print at 100%: the reader is told not to fit the page, and a test page / a few
+    # replacement pages can be printed on their own with their ids intact
+    from pypdf import PdfReader
+    rd = PdfReader(out)
+    vp = rd.trailer["/Root"].get("/ViewerPreferences")
+    okp = bool(vp) and str(vp.get("/PrintScaling")) == "/None" and bool(vp.get("/PickTrayByPDFSize"))
+    close = getattr(rd, "close", None)
+    if close:
+        close()
+    cov = out.replace(".pdf", "_testpage.pdf")
+    cover_page(out, cov)
+    rep_out = out.replace(".pdf", "_reprint.pdf")
+    reprint_pages(out, ["A1", "C1"], rep_out)
+    rd = PdfReader(rep_out)
+    n_rep = len(rd.pages)
+    close = getattr(rd, "close", None)
+    if close:
+        close()
+    rd = PdfReader(cov)
+    n_cov = len(rd.pages)
+    close = getattr(rd, "close", None)
+    if close:
+        close()
+    try:
+        reprint_pages(out, ["Z9"], rep_out)
+        unknown = False
+    except ValueError:
+        unknown = True
+    okp &= n_cov == 1 and n_rep == 2 and list(page_ids(rep_out)) == ["A1", "C1"] and unknown
+    print("  [%s] PDF asks for 100%% / no fit; test page is 1 page; A1 + C1 reprint keeps their ids; "
+          "an unknown page is refused" % ("PASS" if okp else "FAIL"))
     # no-trim geometry: page c+1 laid with its paper edge on page c's right frame line puts
     # every sheet point at the same place on both pages
     ok4 = True
@@ -961,7 +1136,7 @@ def selftest():
     ok8 = b[0] * b[1] < a[0] * a[1]
     print("  [%s] the button-front vest: %d pages instead of %d (pieces may turn on the paper)" % (
         "PASS" if ok8 else "FAIL", b[0] * b[1], a[0] * a[1]))
-    ok = ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8 and ok9
+    ok = ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8 and ok9 and okp
     print("HEADLESS %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
@@ -1005,6 +1180,24 @@ def write_garment_pdf(G, out_root, paper_kind="letter", pieces=None, cols=None, 
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "reprint":
+        rp = argparse.ArgumentParser(
+            prog="paper.py reprint",
+            description="print only some pages of a pattern PDF again, with their tile ids and "
+                        "registration marks (1 = the cover / test page, 2 = the page map)")
+        rp.add_argument("pdf")
+        rp.add_argument("pages", nargs="+", help="tile ids (A1 B2) or PDF page numbers")
+        rp.add_argument("--out", help="the new PDF (default: <name>_reprint.pdf)")
+        a = rp.parse_args(argv[1:])
+        out = a.out or os.path.splitext(a.pdf)[0] + "_reprint.pdf"
+        try:
+            reprint_pages(a.pdf, a.pages, out)
+        except (OSError, ValueError) as ex:
+            print("REPRINT FAIL: %s" % ex)
+            return 2
+        print("Reprint %s -> %s" % (", ".join(a.pages), out))
+        return 0
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", nargs="+", choices=list(BUILDERS), help="garments (default all)")
     ap.add_argument("--pieces", nargs="+", help="piece IDs to include, e.g. H3 H6 (default all)")

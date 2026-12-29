@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400mm" height="200mm" viewBox="0 0 400 200">
+  <g id="Good"><path d="M 10,10 H 110 V 110 H 10 Z"/></g>
+  <g id="Bow_tie"><path d="M 200,10 L 300,110 L 300,10 L 200,120 Z"/></g>
+</svg>

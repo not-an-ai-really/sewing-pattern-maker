@@ -328,9 +328,11 @@ to check the printer scale without a ruler. `--trim` gives the old cut-the-margi
 `--margin 10` if a printer clips the page edges. The text below describes `--trim`.
 
 `python tools\paper.py` writes one PDF per garment. Print at **100% / Actual size**,
-portrait, single-sided, never "fit to page". Page 1 has the instructions and a 100 mm /
-4″ test square: check it with a ruler before printing the rest. Page 2 is the page map
-and the list of which pages each piece is on. The pattern pages tile in rows A1 B1 C1 …
+portrait, single-sided, never "fit to page". The PDF asks its reader for that too
+(`/PrintScaling /None`), but the test square is the check. Page 1 has the instructions
+and a 100 mm / 4″ test square: check it with a ruler before printing the rest. Page 2 is
+the page map and the list of which pages each piece is on. The pattern pages tile in rows
+A1 B1 C1 …
 then A2 B2 …; cut or fold back each page's right and bottom margins on the frame line,
 lay it over the next page so the frame lines and triangles coincide, tape, then cut the
 pieces out on the solid line. Grid pages with nothing on them are printed too, marked
@@ -346,6 +348,12 @@ only the pieces that differ from your print, its page 1 naming the old pages to 
 Opening a PDF from the app counts as printing it (`paper.py --printed` does the same), and
 the design window marks the pieces that no longer match your print with a dot. Pieces may
 be turned on the paper (the grain arrow turns with them) when that saves pages.
+
+**Reprint one page.** A page lost or damaged after printing need not mean the whole PDF
+again. The app's *Reprint pages* asks for tile ids (A1, B2 ...) or page numbers and writes
+just those pages, with their ids and registration marks unchanged; *Test page* writes only
+page 1's scale check. On the command line: `python tools/paper.py reprint pattern.pdf A1 B2
+[--out replacement.pdf]` (1 = cover, 2 = map). None of these touches `.printed.json`.
 
 **Seam allowance.** The app's Output card (saved with the person as `"pattern": {"sa": mm}`)
 offers the drafted allowances, 6 mm (overlocker), 1 cm, 1.5 cm, 5/8 in, or none (cut on the
@@ -385,8 +393,14 @@ table before its tip is 7 down for every 8 out. Then choose the fabric for a gar
 garments hang in a usual cloth that is our guess.
 
 The app's **Make patterns** page exposes the same choices: paper, trim, printer margin,
-blank pages, pages across, main fabric width, nap and optional SVG/DXF export. **Preview
-fit + fabric** lists the finished measurements and the yardage before anything is written.
+blank pages, pages across, main fabric width, nap and optional SVG/DXF export. Beside each
+finished PDF, **Test page** opens only page 1 (the scale check and the printing
+instructions), and **Reprint pages** makes a PDF of just the tile pages you name (A1, B2 ...
+or page numbers), with their ids and registration marks unchanged, for a page that was
+lost or damaged. Both leave the print baseline alone. The PDFs also ask the reader for
+100% / Actual size and single-page printing instead of its default scaling; the test square
+remains the check that matters. **Preview fit + fabric** lists the finished measurements
+and the yardage before anything is written.
 A multi-garment build reports one garment at a time and **Cancel** stops after the current
 step; the print and instructions buttons appear only after a successful build.
 
@@ -431,9 +445,13 @@ inch rulers along its bottom and left edge.
 The app's **Projector** page walks through the same steps: choose the projector screen, say
 whether it points straight down, lights a cutting mat (calibrate on the mat, below) or is
 tilted (5 tape lengths or 4 corners, plus an optional independent centre check), show the
-yardstick gauge, then show the pieces or the cutting layout. The app shows them **live** (`keystone.LiveModel`, also `keystone.py live
---span .. --w .. --h .. <pieces folder>`): each piece is warped through the calibration as it
-is shown, so nothing is rebuilt after recalibrating. A big piece comes in overlapping parts:
+yardstick gauge, then show the pieces or the cutting layout. Before showing the pieces the
+app checks their `build.json` against the measurements, fit, design, shrinkage and stripe
+settings now chosen: a stale or incomplete folder is rebuilt, and a failed build is not shown
+at all, so an old piece cannot reach the fabric by accident. The app shows them **live**
+(`keystone.LiveModel`, also `keystone.py live --span .. --w .. --h .. <pieces folder>`): each
+piece is warped through the calibration as it is shown, so nothing is rebuilt after
+recalibrating. A big piece comes in overlapping parts:
 Space shows the next one and the light says which way to slide the fabric, with the last
 part's edge dashed; Backspace goes back. The arrows move the pattern 50 mm on the floor
 (Shift: 10 mm; the fabric moves with it, the crosses every 150 mm move with the pattern), R
@@ -449,7 +467,7 @@ projected a mirror image.
 Any viewer that shows a picture full-screen without cropping works: a laptop over HDMI,
 a USB stick in the projector, or screen-casting.
 
-**A pattern you bought (PDF).** The Projector page's **Show a PDF pattern...** (or
+**A pattern you bought (PDF).** The Projector page's **Show a pattern file...** (or
 `python tools\keystone.py live --calib calib.json --w 1920 --h 1080 pattern.pdf --layer "Size 12"
 --pages 1-2`) shows a PDF pattern at true size through the same calibration and with the same
 keys as the pieces: the page's own size (in points) sets the scale, a page bigger than the light
@@ -459,6 +477,25 @@ alone (`python tools\pdfpattern.py layers pattern.pdf` lists them). Use the patt
 or A0 (copy shop) file: a print-at-home file is shown page by page, since its pages overlap by
 margins that differ from one designer to the next. pypdfium2 draws the page and pypdf switches
 the layers; both are permissively licensed, unlike PyMuPDF, so the .exe can be passed on.
+
+**A pattern from another program (SVG or DXF).** The same button opens these too, and the design
+window's **Import SVG or DXF…** puts their pieces on the board, to change, pair, build and print
+like pieces drawn there. A window shows what comes of the file before anything is done with it:
+
+- *How big it is.* Files that say so (mm or inches) are taken at their word. One that does not is
+  not guessed: choose from the sizes the likely answers would give.
+- *Layers.* Tick the ones to use (a size is often one layer) and, where the name does not say it,
+  what a layer holds: cut line, stitching line, notches, grain line, fold or marks.
+- *Seam allowance.* With a cut and a stitching line in the file it is measured, edge by edge. For a
+  piece with one outline, type what its cut line has in it already, or what to add.
+- The notes below the picture list everything that was decided without the file saying so. Read
+  them before cutting. A click on a piece leaves it out.
+
+It reads this app's own exports, Inkscape, Illustrator and FreeSewing SVG, text DXF from CAD
+programs, and the AAMA / ASTM pattern DXF. On the command line `python tools\pattern_io.py
+pattern.dxf --unit in` says what is in a file, and `python tools\keystone.py live --calib
+calib.json --w 1920 --h 1080 pattern.svg --layer "Size 12"` projects it (`--file-unit in` for one
+that does not say how big it is).
 
 **Cutting-mat method.** In the app: aiming "On a cutting mat", then "Calibrate on the mat".
 On the command line: `python tools\keystone.py matcal W H --mat 24x18in --out calib.json`.
@@ -516,7 +553,9 @@ tools/wear.py              can it still be put on after a pull? The notes that s
 tools/sewn.py              what was sewn, what one sees on it, the corrections that follow; tools/sewn_window.py its window
 tools/fit.py               fit styles, 17 corrections, measurement checks, whose numbers they are
 tools/lengths.py           lengths typed and shown in in, cm and mm; the inches beside the steps' mm
-tools/wardrobe.py          renders pieces, cutting layouts, step diagrams, booklets
+tools/wardrobe.py          renders pieces, cutting layouts, step diagrams, booklets;
+                            build.json beside a build says what it was made from, so the
+                            projector can tell a stale one
 tools/paper.py             print-at-home PDFs (Letter, A4, A0, 24/36 in rolls)
 tools/labels.py            where the words go on a piece, projected or printed: never on each other or across a join
 tools/design.py            design options per garment + outline edits ("design" in a person's file)
@@ -544,6 +583,9 @@ tools/provenance.py        THIRD_PARTY_LICENSES.txt from the installed libraries
 tools/compare.py           compare a drafted pattern with a garment you own
 tools/keystone.py          projector: gauge, tile, show, calibrate, apply, verify
 tools/pdfpattern.py        a bought PDF pattern on the projector: its pages at true size, its layers
+tools/pattern_io.py        pattern pieces read from SVG, DXF and AAMA / ASTM files made elsewhere; pattern_io_selftest.py
+tools/import_window.py     the window that asks what such a file does not say, and shows the pieces first
+tests/formats/             small files in the manner of other programs, and what must come of them
 tools/pattern_tool.py      older standalone skirt / waistband / vest generator (not in the .exe)
 tools/rulers.py            the inch-gauge field the 1:1 piece pictures are drawn in
 tools/ui_selftest.py       drives the app window through its SPM_UITEST hook
@@ -554,6 +596,8 @@ tools/same.py              did a change move a line? keeps the patterns of 330 b
 tools/p2_selftest.py       app helper checks: options, fit merge, preview, geometry
 docs/brief.md              the original design brief
 docs/3d_sources.md         where each idea, number and file of the 3D work came from (IMPROVEMENTS_3D.md)
+docs/open_pattern_resources.md
+                            open pattern formats, libraries, 3D projects, motion data and their licences
 docs/mac_read_me_first.txt "Read me first.txt" on the Mac disk image: installing, first open
 build_exe.bat              the Windows .exe          build_mac.sh   the Mac app + .dmg (on a Mac)
 run_selftest.bat           every self-test           run_selftest.sh  the same on a Mac
@@ -586,11 +630,35 @@ centre/second-diagonal check, and that a PNG with no dpi metadata is refused.
 argument, the projector's lengths in any unit, fit-style and correction merging with
 clamping, inline measurement notes, the finished-measurement and yardage preview, frame
 discovery, and the restored start page.
-Last verified: 2026-12-27, 23 garments (20 catalog + 3 muslins), 178 pieces,
-`WARDROBE PASS`, in a clean output folder.
+Last verified: 2026-12-28, 23 garments (20 catalog + 3 muslins), 178 pieces,
+`WARDROBE PASS`, in a clean output folder. The full suite passes, including the
+projector's current-build check, the PDF print settings and the test-page /
+reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **patterns from other programs.** SVG, DXF and AAMA / ASTM files are read as pieces with their cut and
+  stitching lines, notches, folds and grain (item 60, `tools/pattern_io.py`): **Import SVG or DXF…** in the design window,
+  **Show a pattern file...** on the Projector page, `keystone.py live` and `pattern_io.py` on the command line. A file that
+  does not say how big it is asks; a piece that cannot be cut is refused with the reason. Also: a plain line added with
+  **Marks…** no longer stops the PDF, and a fold that does not run along the grain is named as what it is. On a 4K projector
+  the **+** key (heavier lines) took 6 to 9 seconds, long enough for Windows to call the app "not responding"; now about 3.
+- **2026-12-28** — **the next roadmap: free-form editing, pattern interchange, posed 3D and
+  adoption.** `IMPROVEMENTS.md` items 59-63, `IMPROVEMENTS_3D.md` 3D-17 and
+  `docs/open_pattern_resources.md`: draw and split pieces, move darts and slash-and-spread;
+  SVG/DXF/AAMA/PDF/Seamly import and export, multi-size layers, a pattern library and shared
+  projects; sitting and reaching in 3D with a measured range of motion; and the first-run,
+  sharing, signing and accessibility work that would make a friend prefer this app. Links to
+  FreeSewing, Seamly2D, Pattern Projector, GarmentCode, FashionCraft, Muslin, XRTailor,
+  MakeHuman, CMU motion capture and the format specifications, each with a licence note.
+- **2026-12-28** — **the projector and the printer get the pieces that are current.** A build now
+  leaves `build.json` beside its pieces (measurements/fit/design mark, app version, shrinkage,
+  stripe repeat, and the piece files). *Show the pattern pieces* reuses a complete build only
+  when it matches the choices now; otherwise it rebuilds first and shows nothing when that
+  build fails. The Make page's *Print PDF* warns when the PDF was made from an older design,
+  fit or app version. Every PDF now asks its reader for 100% / Actual size (no fit), and two
+  new buttons save paper: *Test page* prints only page 1's scale check, and *Reprint pages*
+  prints just the tile pages named (A1, B2 ...), keeping their ids and registration marks.
 - **2026-12-28** — **outfits on a computer with few cores.** Several changes one after the other (a garment on, off, another one) no longer slow each other down: a picture that is out of date
   is not worked out to its end any more. On two cores taking a jacket off took up to 50 seconds to show, now some 15.
 - **2026-12-28** — **the design window on a small screen.** The names of the pieces no longer lie over each other or run off the edge of the board when there is little room: they move along

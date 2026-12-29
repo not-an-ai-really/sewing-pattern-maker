@@ -338,6 +338,26 @@ class Model:
         self.build(relayout=True)
         return self.freeform["pieces"][-1]["name"]
 
+    def import_pieces(self, docs):
+        """Pieces read from a file (pattern_io) put on the board, as one undo step: all of them, or none (ValueError
+        says which cannot be cut). -> the names they have now."""
+        import freeform
+        used = {pc.name for pc in self.G.pieces} | {p["name"] for p in self.freeform.get("pieces", [])}
+        new, names = self.freeform, []
+        for d in docs:
+            name = freeform._unique(d.get("name") or "PIECE", used)
+            used.add(name)
+            new = freeform.add_piece(new, dict(d, name=name))
+            names.append(name)
+        if not names:
+            return []
+        self._last_error = None
+        self.push()
+        self.freeform = new
+        self.sel = None
+        self.build(relayout=True)
+        return names
+
     def add_freeform_polygon(self, pts, name="PIECE", curve=False, **kw):
         """A polygon drawn on the board (world mm) as a new custom piece.
 

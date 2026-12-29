@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- the way Inkscape writes layers: mm, a view box, a moved layer, a hidden template -->
+<svg width="600mm" height="420mm" viewBox="0 0 600 420" version="1.1" xmlns="http://www.w3.org/2000/svg"
+     xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd">
+  <sodipodi:namedview id="base" inkscape:document-units="mm"/>
+  <defs id="defs1"><linearGradient id="g1"/></defs>
+  <g inkscape:groupmode="layer" id="layer1" inkscape:label="Cut lines" transform="translate(10,20)">
+    <path id="skirt" style="fill:none;stroke:#000000" d="m 10,0 c 60,10 120,10 180,0 l 40,360 H 10 Z"/>
+    <path id="pocket" style="fill:none;stroke:#000000" d="M 300,0 H 420 V 140 H 300 Z"/>
+    <path id="put_away" style="fill:none;stroke:#000000;display:none" d="M 440,0 H 560 V 140 H 440 Z"/>
+  </g>
+  <g inkscape:groupmode="layer" id="layer2" inkscape:label="Sewing line" transform="translate(10,20)">
+    <rect id="pocket_sew" x="310" y="30" width="100" height="100" style="fill:none;stroke:#ff0000"/>
+  </g>
+  <g inkscape:groupmode="layer" id="layer3" inkscape:label="Notches" transform="matrix(1,0,0,1,10,20)">
+    <path d="m 410,80 h 6" style="stroke:#000"/>
+    <path d="m 310,80 h -6" style="stroke:#000"/>
+  </g>
+  <g inkscape:groupmode="layer" id="layer4" inkscape:label="Grain line" transform="translate(10,20)">
+    <path d="M 100,60 V 300"/>
+    <path d="M 360,40 V 120"/>
+  </g>
+  <g inkscape:groupmode="layer" id="layer5" inkscape:label="Text" transform="translate(10,20)">
+    <text x="60" y="180" style="font-size:12px"><tspan x="60" y="180">Skirt front</tspan></text>
+    <text x="330" y="70" style="font-size:10px"><tspan x="330" y="70">Pocket</tspan></text>
+  </g>
+  <g inkscape:groupmode="layer" id="layer6" inkscape:label="Darts" transform="translate(10,20)">
+    <path d="M 90,7.5 L 100,90 L 110,7.5"/>
+  </g>
+  <g inkscape:groupmode="layer" id="layer7" inkscape:label="Old version" style="display:none">
+    <path d="M 0,0 H 500 V 400 H 0 Z"/>
+  </g>
+</svg>

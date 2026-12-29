@@ -92,6 +92,8 @@ split.
 |---|---|
 | `tools/drafting.py` | `Piece` (seam, per-edge allowance, edge names, marks), `Garment` (pieces, steps, checks, `feature()` for optional details) |
 | `tools/garments.py`, `coats.py`, `womens.py`, `muslin.py` | one builder per garment; each reads its switches with `design.opts(m, key)` |
+| `tools/pattern_doc.py`, `tools/freeform.py` | the import/export-neutral piece/garment document; custom pieces, their seam steps and saved operations |
+| `tools/pattern_io.py`, `tools/import_window.py` | SVG / DXF / AAMA files made elsewhere read into such documents; the window that asks what the file does not say |
 | `tools/design.py` | `OPTIONS` per garment; outline edits (`apply_edits`); what follows an edit: `seam_pairs`, `layer_pairs`, `linked_edits`, `_sync_layers`, `attached_seams`, `refit_attached` |
 | `tools/designer.py` | `Model` (no window: options, points, undo, save) and `open_designer` (the tk window) |
 | `tools/preview.py` | flat front / back sketch built from the pieces |
@@ -1618,6 +1620,12 @@ plain and lined, both samples, at 1024 x 768, 1366 x 768 and 1920 x 1080: none o
 
 **Left:** the pieces are laid out in wide rows whatever the shape of the board, so a tall narrow one is two thirds empty and everything on it is small.
 
+# Added 2026-12-28: free-form editing, pattern interchange, posed 3D, and adoption
+
+The aim of this group is not another catalogue garment. It is to make the app a place where a
+pattern can come from anywhere, be changed freely, be proved on a body in motion, and be passed
+to a friend without a manual. `docs/open_pattern_resources.md` has the links and licence notes.
+
 ## 59. Free-form editing: draw and alter, not only choose options
 
 **Priority:** P0, after a small common geometry layer (60). **Missing.** The designer can pull
@@ -1689,3 +1697,208 @@ waistband, set its grain/fold/allowances, pair its seams, add steps, save/reopen
 booklet, PDF, projector pieces and a draped 3D view, all with the normal checks. On a copy of a
 blouse, a bust dart can be moved to the shoulder and back, with undo and no stale-output warning
 on any view. Every operation has a headless test on at least two bodies and one imported piece.
+
+## 60. Pattern formats: import and export in the formats people actually have
+
+**Priority:** P0 for the common geometry layer, SVG/DXF/AAMA and tiled PDF; P1 for Seamly and
+size layers; P2 for cutter/plotter formats. **Missing.** Export is good; import is mostly a
+viewer. `pdfpattern.py` projects PDF pages one by one and only handles vector PDF page size; it
+cannot join a print-at-home tiled PDF or use a Seamly measurement file. A free-form editor needs
+a trustworthy way in and out.
+
+**Started 2026-12-28: SVG, DXF and AAMA files are read as pieces** (`tools/pattern_io.py`, no new library).
+- *What it reads.* SVG: paths with every command (curves stay curves), basic shapes, copies, nested transforms, layers, words; this app's own classes and FreeSewing's. DXF as text, R12 to R2018: lines, polylines with bulges, arcs, ellipses, splines (exact curves up to degree 3), blocks turned and mirrored, `$INSUNITS`; the numbered AAMA / ASTM layers.
+- *Nothing is guessed in silence.* A file that does not say how big it is raises `NeedsScale` with the size each likely answer would give. `Result.words()` lists what every layer became, what was decided without the file saying so, and what was left out. A piece whose outline crosses itself, or that has no room for its allowance, is refused with the reason. Sizes lying in each other are never taken for a cut line and its stitching line.
+- *A cut line stays the file's.* `Piece.give_cut` keeps the cut line as read, corners and all, until the outline, an allowance or the fold is changed; then it is worked out anew.
+- *Loose lines.* CAD drawings are often single lines in no order. `_chain` walks round the outside of whatever meets end to end; lines inside, hanging on a corner or drawn twice do not disturb it.
+- *In the app.* The design window's **Import SVG or DXF…** and the Projector page's **Show a pattern file...** open the same window (`import_window.py`): size, layers and what each holds, what the outlines are, the allowance, and a picture of the pieces; a click leaves one out. `keystone.py live file.svg --layer ... --file-unit in` does it without the app.
+- *Checked against others.* 1200 random paths and transforms agree with svgelements, and six DXF versions written by ezdxf are read as ezdxf reads them, but for two splines: a closed one that ezdxf draws outside its own control points, and a weighted one that it approximates. Both were used in a throwaway folder and are not part of the app. The tests kept here are `tests/formats` (eleven small files in the manner of Inkscape, Illustrator, FreeSewing and CAD programs, our own shapes) and all 23 garments written as SVG, DXF and AAMA and read back: 0.02 mm off at most, folds, notches, words and cuts the same.
+- *Found on the way.* A plain line put on a piece with **Marks…** stopped the PDF and the piece pictures (`KeyError: 'mark'`); any style prints now. A piece on the fold whose grain does not run along the fold was called too large for the fabric; the message says what is wrong. The live viewer's **+** key blocked the app for 6 to 9 s on a 4K screen (PIL's rank filters again, as with the room-light key on 2026-12-12) and Windows closed the window test for it; it uses `_square` now, with the same pixels, in about 3 s. Every other key still takes 1.5 to 2 s there.
+
+**Left:** no real file from FreeSewing, Seamly or a pattern CAD has been tried yet, only files written in their manner; grading and size tables in an AAMA file; `<textPath>` words; pictures in an SVG as a tracing background; everything below without a tick.
+
+**Where.** `export.py` (SVG/DXF/AAMA mappings), `aama.py` (layers, blocks, units), `pdfpattern.py`
+(pypdfium2/pypdf, layers, page sizes), `keystone.live_items`, `wardrobe.Piece`/PNG metadata,
+`people.py` (measurement import/export), `docs/3d_sources.md` (provenance).
+
+**Direction.**
+- [x] **Format library, not one-off parsers.** Put reading/writing behind `pattern_doc` (59).
+  Add `tools/pattern_io.py` and a corpus in `tests/formats/` with expected units, piece counts,
+  bounding boxes, notches, grain and fold lines. Every importer reports what it mapped and what
+  it dropped; nothing silently becomes 100 dpi or 1 unit = 1 mm.
+- [x] **SVG in and out** (still open: a 100 mm calibration square in our own export). Read physical `width`/`height`, `viewBox`, nested transforms, groups
+  and layers, `path` (including Bézier/arc), basic shapes, line styles, text and our `class`/`id`
+  conventions. Preserve our semantic classes (`cut`, `seam`, `notch`, `grain`, `fold`, `mark`)
+  and provide a manual mapping dialog for foreign files. Consider `svgelements` (MIT) instead
+  of a partial parser. Export one piece per file and a layered combined sheet as now, with
+  `1 unit = 1 mm` and an optional 100 mm calibration square.
+- [x] **DXF in and out** (our own reader; no DXF newer than R12 is written). Use `ezdxf` (MIT, after a size/dependency review) or our own small
+  reader for R12-R2018: `$INSUNITS`, blocks/inserts, POLYLINE/LWPOLYLINE/SPLINE/ARC/CIRCLE,
+  TEXT/MTEXT, layers and transforms. Map cut/sew/notch/grain/fold/internal layers both ways.
+  Keep the existing R12 writer for compatibility; add AAMA/ASTM import with the same numbered
+  layers and text fields, and say which fields are unverified.
+- [ ] **PDF: tiled, layered and projector.** Join print-at-home pages with an assisted stitcher:
+  detect the page grid and overlap from repeated content where possible, show the proposed
+  joins, let the user correct columns/rows/overlap, then write one vector PDF and/or one
+  LiveModel item. Keep A0/projector PDFs and size layers as now. Detect a 100 mm/4 in
+  calibration square and warn when its scale disagrees with the page. A raster-only PDF is a
+  tracing background, not an editable pattern; say so.
+- [ ] **Seamly/Valentina and FreeSewing.** Read `.val`/`.sm2d` (XML) and the matching
+  `.vit`/`.vst`/`.smis`/`.smms` measurements, curves included, through our own parser (GPL code
+  stays out). Import FreeSewing SVG with its layers/paths and units; export SVG it can read.
+  Add a CSV measurement mapping (column -> our field, unit, name) for spreadsheets and other
+  apps. Keep person export/import and add a design-only option.
+- [ ] **Size layers and cutters.** Write a layered PDF with one size per optional-content group,
+  and a nested grading sheet, using the same pypdf layer machinery. Add HPGL/PLT for plotters
+  and a cutter-friendly SVG (mm, no text in cut paths, separate cut/score layers, a
+  registration square); leave proprietary Cricut/Silhouette formats alone.
+- [ ] **3D interchange.** Export posed garments as glTF/GLB with skinning/animation and OBJ for
+  static meshes, with scale and axes stated. Import OBJ/PLY only as a body-scan/reference mesh
+  for now, behind the 3D provenance rules.
+
+**Done when.** Our own SVG, DXF and AAMA files round-trip through the importer to the same
+pieces within 0.1 mm (or a documented curve tolerance), units and layers included. A FreeSewing
+SVG, a Seamly pattern+measurement pair, a plain CAD DXF, a multi-size layered PDF and a tiled
+print-at-home PDF each import with their scale and layers correct, or are refused with a reason.
+The importer tests run headlessly in the suite. Projection can use the stitched PDF and the
+imported SVG/DXF without converting them to our drafted garments first.
+
+## 61. Open pattern resources, and a library worth opening every week
+
+**Priority:** P1. **Missing.** The app has no place for patterns that came from elsewhere, and
+its open-source neighbours are not linked. Someone who owns a PDF pattern has to remember where
+it is, which size/layers to use and which pages are printed. The resources worth studying are
+listed in `docs/open_pattern_resources.md`; the app should make them useful without bundling
+them blindly.
+
+**Where.** `pdfpattern.py`, `keystone.live_items`, `app.py` Projector/Make/Help pages,
+`people.py` (portable projects), a new `library.py` and a small JSON index under the app's data
+folder.
+
+**Direction.**
+- [ ] **Pattern library.** Store a bought/imported pattern's file, source URL, designer, licence
+  note, sizes/layers, page range, stitch/calibration settings, fabric notes and tags. Open it
+  straight into the projector, a print/reprint, or the free-form editor. Keep the file where it
+  is or copy it into `Documents\Sewing Patterns\library`, with duplicate detection.
+- [ ] **Open resources in Help.** A curated page of the links in
+  `docs/open_pattern_resources.md`, each opening in the browser and saying what it is for.
+  Offer "Download a sample to test import", never an automatic download. Record the licence of
+  anything the user chooses to keep.
+- [ ] **Seamless projector use.** Remember the chosen layers/pages/stitch for each library
+  pattern. Add "project this pattern" from the library, a phone/tablet remote on the local
+  network (next/back/blank/G/line weight, a one-time code, no internet), and calibration from a
+  photo of a mat/grid (item 13.6) so setup is not the reason a friend gives up.
+- [ ] **Shared projects.** A portable `.spm` bundle: the pattern/design, versions, fit
+  corrections, booklet, PDF/PNG/frames and a preview, with body measurements **left out by
+  default**. A friend opens it, applies the design to their own measurements, and sees what is
+  tested/untested. Include app version and migration rules; never mix prints from two versions.
+- [ ] **A corpus, not a scrape.** Ask permission to include a handful of open sample patterns
+  in the test corpus, with attribution. Do not scrape pattern sites or redistribute files whose
+  licence is unclear.
+
+**Done when.** A pattern downloaded from one of the linked resources can be added to the
+library, have its size layer and stitch chosen, be projected, printed and reopened a week later
+without setting it up again. A friend can open a shared `.spm` on another computer, see no
+measurements, apply it to their own body and build it, with a warning if the app version is
+newer.
+
+## 62. 3D range of motion: fit while moving, not only standing still
+
+**Priority:** P2 until 3D-16 has passed its neutral-muslin gate; then P1. **Missing.** The form
+is a static A-pose and the cloth is settled once. It cannot answer the questions people ask
+when they move: does the armhole pull when I reach, does the seat/rise work when I sit, does
+the knee bind when I climb, does the shirt stay tucked? The detailed 3D plan is 3D-17 in
+`IMPROVEMENTS_3D.md`.
+
+**Where.** `body3d.Form` (sections, mesh, distance grid), `drape.Drape` (placement, collision,
+solver), `pane3d.py` / `view3d.py` (view and GLB), `outfits.py` (layers), `sewn.py` (fit record),
+`docs/3d_sources.md` (provenance and the no-SMPL/no-AMASS decision).
+
+**Direction.** The short version; 3D-17 has the tests and gates.
+- [ ] Build our own articulation: shoulder, elbow, hip, knee and torso joints fitted to the
+  measured form, with smooth skin deformation and the neutral pose unchanged vertex for vertex.
+- [ ] Start with four useful poses: arms forward/up, sitting, a deep knee bend, and a walking
+  stride. Store poses as open JSON joint angles; add a timeline and side-by-side neutral/posed
+  views, not a full animation studio.
+- [ ] Recompute the body collision per pose, move through poses gradually with the cloth
+  settling at each step, and keep the neutral result cached. Add a simple floor/seat collider.
+- [ ] Report what changes: grain/weft stretch, seam strain, room at chest/seat/thigh/knee, and
+  a plain "pulls here" note. Later, sweep a joint until a limit and report the range of motion.
+- [ ] Export posed meshes and animations as GLB/OBJ; import a person's OBJ/PLY body scan as a
+  later option, with landmarks fitted by hand.
+- [ ] Validate against the same person in the same pose, photographed/measured in a sewn
+  muslin. Do not use AMASS/SMPL or MakeHuman code; CMU clips and CC0 assets are options only
+  after the licence review in `docs/open_pattern_resources.md`.
+
+**Done when.** With the same garment and neutral drape, a person can sit and raise both arms
+without cloth entering the body or the solver exploding, and the app shows where the garment
+now pulls. Bone lengths and neutral girths are unchanged, the result is repeatable, and a sewn
+muslin in the same two poses has been compared with the view. Then, and only then, add walking
+or automatic range-of-motion sweeps.
+
+## 63. What makes us and our friends prefer it
+
+**Priority:** P0 for trust and first success, P1 for sharing and convenience, P2 for breadth.
+**Missing.** Features are no longer the only gap. A friend compares the app with a browser tab,
+a polished commercial app and a pattern bought from a designer. Installation warnings, a steep
+setup, English-only text, a stale Mac build and no way to share a project all count against it
+before the drafting is seen.
+
+**Where.** `app.py` (`gui`, Help, Projector, Make), `build_exe.bat`, `build_mac.sh`, the GitHub
+workflows, `people.py`, `folders.py`, `sewn.py`, `docs/brief.md`, and the tests.
+
+**Direction.**
+- [ ] **First success in 15 minutes.** A first-run path with a sample body and a skirt or top
+  muslin: measure (or choose a size), preview, print a test page or calibrate the projector,
+  make the pattern, and record the sew. Keep expert options folded away. Add short videos/GIFs
+  of calibration and of one whole-edge/dart edit, not a long manual.
+- [ ] **Trust on every screen.** A badge: `drafted`, `seam-checked`, `muslin sewn`,
+  `fit recorded`, `3D compared`. The PDF and projector state the same status. Never call an
+  untested option "fits"; keep the current-output and stale-PDF guards.
+- [ ] **A sewing mode.** One step at a time with its diagram, a checkbox, the relevant piece and
+  the machine setting; resume where you stopped, on the computer or printed booklet. Show what
+  changed if a design is rebuilt after printing.
+- [ ] **Friends and families.** Design-only sharing (61), several bodies in one project, family
+  size sets and multi-size layered PDFs, and a "make this for another person" flow that keeps
+  designs but never copies measurements by accident. A phone remote for the projector (61).
+- [ ] **Professional distribution.** Code-sign the Windows exe, add an update check and a
+  release page, restore and test the Mac build, and give a clear first-open path on both. Add
+  a crash/"report a problem" bundle: app version, OS, build.json, log and a redacted person
+  file, with the user choosing what to attach.
+- [ ] **Accessibility and language.** Keyboard-only paths for every core action, visible focus,
+  screen-reader labels, scalable text, and externalized UI strings. Translate the first-run
+  path and the sewing steps before translating every expert option.
+- [ ] **A fabric/project shelf.** Extend saved fabrics with quantity on hand, photo, fibre,
+  width, cost and care; deduct used yardage after a project. Track planned/cutting/sewing/done,
+  link the pattern, fabric, notions, photos and fit record, and keep it all local.
+- [ ] **Measure whether it wins.** A task list for three friends: install, calibrate, print one
+  pattern, project one piece, import a bought PDF, edit a dart, share a design. Time each task,
+  count wrong turns and paper waste, and ask what they would open tomorrow. Fix the top three
+  reasons before adding another garment.
+
+**Done when.** Three friends can install without an OS warning, finish the first-run project,
+and choose this app over the alternatives for the tasks above. They can explain what is
+tested and what is not, share a design without sharing measurements, and use the same project
+on a second computer without stale pieces or PDFs.
+
+## Suggested order
+
+| Order | Work | Why first |
+|---|---|---|
+| 1 | Physical muslins (existing 3D-16) + visible trust badges (63) | Everything else is judged on whether the patterns fit. |
+| 2 | Common geometry document and format test corpus (60), then SVG/DXF/AAMA round-trip | Import, free-form editing, grading and the library all stand on it. |
+| 3 | Move a dart, then custom pieces and slash-and-spread (59) | The highest-value free-form operations, without a full CAD rewrite. |
+| 4 | Tiled-PDF stitching, SVG/DXF import, Seamly measurements (60), then the library (61) | Makes patterns people already own usable, and makes the app a hub. |
+| 5 | First-run path, sharing, signing/updates, sewing mode (63) | Turns a powerful tool into one friends will install and keep. |
+| 6 | Multi-size layered PDFs and family size sets (60, 63) | Broadens use without changing the drafting core. |
+| 7 | Posed 3D: sitting and arms up, then range of motion (62 / 3D-17) | Valuable only after the neutral drape has earned trust. |
+| 8 | Walking, body scans, automatic motion sweeps and phone remote (62, 61) | The expensive, optional layer once the rest is used. |
+
+## 58. Final patterns: the current pieces, and paper only where it is needed
+
+**Done 2026-12-28.** The last check before cloth, projecting and printing, and two ways not to print the whole garment again.
+- **A build says what it was made from.** `wardrobe.write_build_info` writes `build.json` beside the pieces: app version, the garment's stable stamp mark (measurements, fit, design, seam allowance and version, without the name or date), shrinkage, stripe repeat, and the list of piece PNGs. `expected_build_info` / `current_build` compare it with the choices now. The app's *Show the pattern pieces* reuses only a complete build that matches; otherwise it rebuilds with the Make page's nap, width, repeat, uneven and shrink options, and shows nothing when that build fails. Before, a folder left from an older measurement or design was projected as it was, and a changed shrinkage was not noticed at all.
+- **A stable mark.** `wardrobe.stamp_mark` is the part of a stamp that does not change with the date: `#code`, fit style, version and the "from a standard size" note. It is written in the PDF manifest too (`code`, `mark`, `app`). The Make page's *Print PDF* and *Only the changed pieces* ask before opening a PDF whose mark or app version differs from the person now, instead of letting an old print look current. The name is not in it: a PDF made by the command line for the same body is not called stale.
+- **Print at 100%.** `paper.set_print_preferences` sets `/ViewerPreferences << /PrintScaling /None /PickTrayByPDFSize true >>` and `/PageLayout /SinglePage` on every generated PDF and on extracted pages, so a reader that honours it does not default to "Fit". The cover's test square remains the real check.
+- **A test page, and replacement pages.** `paper.cover_page` writes page 1 alone; the Make page has *Test page*. `paper.reprint_pages` reads the tile ids back from the PDF (`page_ids`: A1, B2 ...; the cover and the map are recognised and skipped) and writes only those pages, with their ids and registration marks unchanged; the app's *Reprint pages* dialog and `python tools/paper.py reprint pattern.pdf A1 B2` do the same. Neither changes the print baseline.
+- Tested in `paper.py --selftest` (the reader settings, a one-page test, A1 + C1 reprinted with their ids, an unknown page refused), `safe_output_selftest.py` (a build's identity, a changed measurement/shrink/repeat, a missing piece) and the app's window test (a fresh build reused, 4% shrinkage rebuilt; a test page and one tile printed with the baseline untouched).

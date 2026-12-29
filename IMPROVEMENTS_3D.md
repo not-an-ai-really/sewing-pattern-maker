@@ -5,7 +5,7 @@ working slice runs all the way through (see below). On 2026-12-25 the seam graph
 was given a place in the design screen (items 30-32 of `IMPROVEMENTS.md`), which sets the order of
 what is left here. This is item 29 of `IMPROVEMENTS.md`, kept in
 its own file because it is bigger than the rest of that list put together. Items are numbered
-3D-0 to 3D-16 and use the same headings as the main list (Missing / Where / Direction / Done
+3D-0 to 3D-17 and use the same headings as the main list (Missing / Where / Direction / Done
 when). Run `run_selftest.bat` before every commit, as always.
 
 **What it is.** A 3D view of a garment this app drafted: its pieces sewn together on a dress
@@ -744,6 +744,67 @@ label in the app matches its record.
   fitted to it, instead of the measured form.
 - Fabric prints from your own photo of the fabric; a rendered picture for the booklet cover.
 - Motion such as walking, only if it answers a real question.
+
+## 3D-17. Range of motion: sitting, reaching and a measured limit
+
+**Added 2026-12-28. Gate:** 3D-16 first. Until the neutral drape has been compared with a sewn
+muslin, this is a prototype of the body and the viewer only, not a fit claim. The first two
+poses are the ones that answer a sewing question: **arms forward/up** (armhole, sleeve and
+shirt hem) and **sitting** (seat, rise, crotch and jacket hem). Walking, dancing and a timeline
+of many clips come later, if those two earn their place.
+
+**Missing.** `body3d.Form` is one static mesh in an A-pose, with no joints. `Drape` builds a
+collision grid for that mesh and settles the cloth once. It cannot say whether a garment lets
+somebody reach a shelf, sit down or bend a knee. There is no pose file, no retargeting, no
+posed collision, no pose-specific fit measure and no animation export.
+
+**Where.** `body3d.py` (landmarks, sections, mesh and distance grid), `drape.py` (placement,
+collision, solver, fit colours), `pane3d.py` / `view3d.py` (view, picking, GLB), `outfits.py`
+(layered garments), `sewn.py` (the fit record), `docs/3d_sources.md` (provenance).
+
+**Direction.**
+1. **Our own skeleton, our own skin.** Add joint centres from measurements we already take:
+   shoulder, elbow, wrist, hip, knee, ankle and a few spine/neck points. Keep the neutral
+   A-pose and every neutral girth exactly as they are now; the skeleton only moves the mesh
+   away from it. Use smooth, bounded skin weights (linear blend skinning with a simple
+   corrective smooth at shoulders/hips is enough to start). No SMPL/SMPL-X/STAR, no MakeHuman
+   code, no body-scan dataset.
+2. **A small open pose format.** `poses/*.json`: joint rotations in degrees, the neutral pose,
+   a name and a note about what it tests. Start with `arms_forward`, `arms_up`, `sit`,
+   `knee_bend`, `stride`. Read and write it with the standard library, like `garment3d.json`.
+3. **Posed collision and a stable transition.** Recompute the body distance grid per pose.
+   Move from neutral through a few intermediate poses with small solver steps, settling at
+   each, instead of dropping the cloth onto a seated body. Add a floor and a simple seat box.
+   Keep the neutral result cached and start the preview at a coarser mesh.
+4. **Metrics, not just a picture.** For each pose report: grain/weft stretch where it is
+   highest, seam stretch, room at chest/seat/thigh/knee, and the places the cloth is pressed
+   hardest (a simple contact force). Use the same colours and words as 3D-14, with "neutral" and
+   the pose name beside them. Add a plain sentence: "raising the arm pulls the back armhole".
+5. **Range of motion as a sweep.** Once one pose is trustworthy, turn one joint slowly until a
+   chosen limit (for example 10% cloth stretch or a seam-strain threshold) and report the
+   angle: "arm reaches 112 degrees before the armhole pulls". That is more useful than an
+   animation and is easy to compare with a person in a muslin.
+6. **Motion import, only with permission.** A BVH reader and retargeter to our skeleton, with
+   a mapping UI for the joint names. CMU clips may be used under the permission on their site;
+   keep the source/permission text and the retargeting in a separate script. AMASS/SMPL stay
+   out (licence decision 2026-12-12). MakeHuman assets are CC0 only after checking the exact
+   version; its code is AGPL and stays out.
+7. **Viewer and export.** A pose menu, a slider for the active joint, play/pause for a short
+   sequence, neutral/posed side by side, and the same Inside/room/stretch controls. Export a
+   posed mesh as OBJ and a posed garment + animation as GLB (glTF skinning/animation, with
+   axes/scale and a note that it is a preview). Keep the 2D pieces unchanged.
+8. **Sewn evidence.** Extend `sewn.py` with the pose and a photo/video note. For the top: a
+   person reaches forward and up in the muslin; for trousers: sit and stand. Compare where the
+   cloth pulls with the posed view. A pose is "checked" only after that, one garment at a time.
+
+**Done when.** On the same body and garment, neutral and posed views are repeatable and the
+neutral mesh and girths are unchanged to the last vertex/mm. Bone lengths stay fixed, no cloth
+vertex is inside the body beyond the solver's stated tolerance, and a 60-second sequence does
+not blow up. Sitting and arms-up each settle in the background within about twice the neutral
+drape time on the test PC, and the UI stays responsive. The app names what it does not model
+(muscles, skin sliding, body compression, footwear, a real chair). At least one top and one
+trouser muslin have been compared with a person in the same two poses, and the record says
+what matched and what did not.
 
 ## For every phase
 

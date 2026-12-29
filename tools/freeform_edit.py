@@ -360,9 +360,10 @@ def handles(d):
 
 # ------------------------------------------------------------------ whole-piece operations
 
-def transform_doc(d, fn):
+def transform_doc(d, fn, rigid=False):
     """Apply a point map to a piece and everything drawn on it; curves stay curves where
-    the map can take their controls (an arc becomes a fine line/curve approximation)."""
+    the map can take their controls (an arc becomes a fine line/curve approximation).
+    rigid: moved, turned or mirrored only, so a cut line of its own goes along."""
     d = _d(d)
     point_map = fn
     def fn(p):                                               # noqa: E731 - the name the body below uses
@@ -410,6 +411,8 @@ def transform_doc(d, fn):
                     {"a": pattern_doc.xy(fn(d["grain"]["a"])), "b": pattern_doc.xy(fn(d["grain"]["b"]))})
     if d.get("label_at"):
         out["label_at"] = pattern_doc.xy(fn(d["label_at"]))
+    if rigid and d.get("explicit_cut"):
+        return pattern_doc.give_cut(out, [fn(p) for p in d["cut"]])
     return _d(out)
 
 
@@ -421,7 +424,7 @@ def mirror_doc(d, axis=0, about=None):
         q = np.array(p, float)
         q[axis] = 2 * c - q[axis]
         return q
-    out = transform_doc(d, flip)
+    out = transform_doc(d, flip, rigid=True)
     out["name"] = str(_d(d)["name"]) + " MIRROR"
     return out
 
@@ -430,7 +433,7 @@ def duplicate_doc(d, name=None, dx=20.0, dy=20.0):
     out = copy.deepcopy(_d(d))
     out["name"] = str(name or (_d(d)["name"] + " COPY"))
     out["id"] = str(_d(d)["id"]) + "C"
-    return transform_doc(out, lambda p: np.asarray(p, float) + [dx, dy])
+    return transform_doc(out, lambda p: np.asarray(p, float) + [dx, dy], rigid=True)
 
 
 def spread_doc(d, axis=0, at=0.0, amount=20.0, width=40.0, side=1):

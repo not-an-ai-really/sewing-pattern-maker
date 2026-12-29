@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- the groups, classes, markers and words of a FreeSewing 4 export, around shapes of our own -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:lang="en"
+     xmlns:freesewing="http://freesewing.org/namespaces/freesewing" freesewing="4.0.0" width="400mm" height="330mm" viewBox="0 0 400 330">
+<style type="text/css"><![CDATA[ svg.freesewing path.fabric { stroke: #212121 } .hidden { display: none; } ]]></style>
+<defs id="fs-defs">
+  <marker id="grainlineFrom"><path d="M 0 0 L 12 -4"/></marker>
+  <g id="notch"><circle cy="0" cx="0" r="1.4" class="fill-note"/><circle cy="0" cx="0" r="2.8" class="note"/></g>
+</defs>
+<g id="fs-container">
+<g id="fs-stack-test.front" transform="translate(12, 12)">
+<g id="fs-stack-test.front-part-test.front">
+  <path class="fabric" d="M 0,20 C 30,20 60,10 70,0 L 140,30 L 150,280 L 0,280 z" id="fs-1"/>
+  <path class="fabric sa" d="M 0,10 C 26,10 54,0.5 64.4,-11.4 L 149.6,25.2 L 160.4,290 L 0,290" id="fs-2"/>
+  <path class="note dashed" d="M 20,40 L 60,70" id="fs-3"/>
+  <path class="note" marker-start="url(#cutonfoldFrom)" marker-end="url(#cutonfoldTo)" d="M 0,60 L 15,60 L 15,240 L 0,240" id="fs-4"/>
+  <path class="note" marker-start="url(#grainlineFrom)" marker-end="url(#grainlineTo)" d="M 40,60 L 40,240" id="fs-5" data-text="grainline"/>
+  <use x="70" y="0" xlink:href="#notch" transform="scale(1)"></use>
+  <text class="text-4xl fill-note font-bold" x="80" y="120" data-text-x="80"><tspan>1</tspan></text>
+  <text class="text-lg fill-current font-bold title-name" x="80" y="140"><tspan>Front</tspan></text>
+  <text class="text-sm" x="80" y="160"><tspan>Cut 1 on fold</tspan></text>
+</g>
+</g>
+<g id="fs-stack-test.pocket" transform="translate(200, 12) rotate(90 50 50)">
+<g id="fs-stack-test.pocket-part-test.pocket">
+  <path class="lining" d="M 0,0 L 100,0 L 100,80 L 0,80 z" id="fs-6"/>
+  <path class="lining sa" d="M -10,-10 L 110,-10 L 110,90 L -10,90 z" id="fs-7"/>
+</g>
+</g>
+</g>
+</svg>

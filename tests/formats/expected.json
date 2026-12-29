@@ -1,0 +1,43 @@
+{
+ "about": "What pattern_io.py must make of the files here. Sizes (mm) are worked out by hand from the drawings, not copied from its output. area in cm2.",
+ "cases": [
+  {"file": "inkscape_layers.svg", "pieces": [
+    {"name": "SKIRT FRONT", "size": [220, 360], "cuts": [["self", 1, "single"]], "sa": [0, 0], "lines": 1, "grain": 240},
+    {"name": "POCKET", "size": [120, 140], "area": 168, "sa": [10, 30], "notches": 2, "grain": 80}],
+   "says": ["hidden layers were left out: Old version", "on a layer that is shown was left out: Cut lines", "SKIRT FRONT: one outline"]},
+  {"file": "inkscape_layers.svg", "options": {"allowance": 10}, "pieces": [
+    {"name": "SKIRT FRONT", "size": [220, 360], "sa": [10, 10]}, {"name": "POCKET", "size": [120, 140], "sa": [10, 30]}]},
+  {"file": "inkscape_layers.svg", "options": {"layers": ["Cut lines", "Old version"], "roles": {"Old version": "mark"}}, "pieces": [
+    {"name": "PIECE 1", "size": [220, 360]}, {"name": "PIECE 2", "size": [120, 140]}]},
+  {"file": "inkscape_layers.svg", "options": {"layers": ["Sewing line"], "allowance": 15}, "pieces": [
+    {"name": "PIECE 1", "size": [130, 130], "area": 169, "sa": [15, 15]}]},
+  {"file": "illustrator_points.svg", "needs_scale": {"72 per inch (Illustrator)": [215.9, 152.4]}},
+  {"file": "illustrator_points.svg", "options": {"mm": 0.352777778}, "pieces": [
+    {"name": "PIECE 1", "size": [101.6, 152.4], "area": 154.84}, {"name": "PIECE 2", "size": [88.9, 152.4]}]},
+  {"file": "sizes_in_layers.svg", "options": {"layers": ["Size 12"]}, "pieces": [{"name": "SIZE 12", "size": [215.9, 368.3], "sa": [0, 0]}]},
+  {"file": "sizes_in_layers.svg", "pieces": [{"name": "SIZE 14", "size": [228.6, 381], "sa": [0, 0]}], "says": ["choose one size's layer"]},
+  {"file": "sizes_on_one_layer.svg", "pieces": [{"name": "PIECE 1", "size": [224, 374], "sa": [0, 0]}], "says": ["choose one size's layer"]},
+  {"file": "freesewing_style.svg", "pieces": [
+    {"name": "FRONT", "size": [160.4, 301.4], "cuts": [["self", 1, "fold"]], "sa": [0, 11], "fold": 260, "notches": 1, "grain": 180, "lines": 1},
+    {"name": "POCKET", "size": [100, 120], "area": 120, "cuts": [["lining", 1, "single"]], "sa": [10, 10]}],
+   "says": ["closed along that edge"]},
+  {"file": "crosswise_fold.svg", "pieces": [
+    {"name": "PANEL", "size": [150, 250], "cuts": [["self", 1, "fold"]], "fold": 250, "grain": 150.01},
+    {"name": "YOKE", "size": [250, 100], "cuts": [["self", 1, "fold"]], "fold": 250, "grain": 80}],
+   "says": ["PANEL: the grain line is not quite along the fold", "YOKE: its grain line does not run along its fold"]},
+  {"file": "crossed_outline.svg", "pieces": [{"name": "GOOD", "size": [100, 100], "area": 100}], "refused": {"BOW_TIE": "crosses itself"}},
+  {"file": "picture_only.svg", "error": "nothing drawn"},
+  {"file": "cad_lines_r12.dxf", "needs_scale": {"inches": [254, 254]}},
+  {"file": "cad_lines_r12.dxf", "options": {"mm": 25.4}, "pieces": [
+    {"name": "PIECE 1", "size": [254, 254], "area": 639.62, "lines": 3}], "dropped": ["a line that is drawn twice"]},
+  {"file": "cad_blocks_mm.dxf", "pieces": [
+    {"name": "SLEEVE", "size": [340, 200], "cuts": [["self", 2, "pair"]], "sa": [10, 50], "notches": 1, "grain": 180},
+    {"name": "SLEEVE 2", "size": [200, 340], "cuts": [["self", 2, "pair"]], "sa": [10, 50], "notches": 1, "grain": 180},
+    {"name": "COLLAR", "cuts": [["self", 1, "fold"]], "fold": 200}],
+   "says": ["hidden layers were left out: CONSTRUCTION", "COLLAR: one outline", "COLLAR: no grain line: one was drawn along the fold"]},
+  {"file": "aama_inches.dxf", "pieces": [
+    {"name": "BACK", "size": [254, 406.4], "cuts": [["self", 1, "fold"]], "fold": 355.35, "notches": 1, "grain": 254},
+    {"name": "FLAP", "size": [152.4, 127], "area": 154.84, "cuts": [["interfacing", 4, "pair"]], "sa": [0, 0], "lines": 3}],
+   "says": ["FLAP: an even number to cut is taken as mirrored pairs"]}
+ ]
+}

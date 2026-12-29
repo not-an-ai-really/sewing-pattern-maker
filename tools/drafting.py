@@ -681,8 +681,33 @@ class Piece:
         if best is not None and math.hypot(*(best[2] - best[1])) >= 20.0:
             self.grain = (best[1], best[2])
 
+    given = None              # an imported piece's own cut line: (stitching line, allowances, fold, cut line) as read
+
+    def give_cut(self, cut):
+        """The cut line as a file has it (pattern_io.py), corners and all, instead of the one worked out from the
+        allowances. It counts for as long as the stitching line, the allowances and the fold stay as they are now."""
+        self.given = ([np.array(p, float) for p in self.seam], list(self.sa),
+                      [(np.array(a, float), np.array(b, float)) for a, b in self.fold], [np.array(p, float) for p in cut])
+        self.refresh()
+        return self
+
+    def _given_holds(self):
+        if self.given is None:
+            return False
+        seam, sa, fold, _cut = self.given
+        return (len(seam) == len(self.seam) and len(fold) == len(self.fold) and list(sa) == list(self.sa)
+                and np.allclose(seam, self.seam, atol=1e-6)
+                and (not fold or np.allclose([list(f) for f in fold], [list(f) for f in self.fold], atol=1e-6)))
+
     def transform(self, fn):
         """Apply a rigid point map to everything drawn on the piece."""
+        if self._given_holds():
+            seam, sa, fold, cut = self.given
+            to = [np.asarray(fn(p), float) for p in seam]
+            size = lambda S: np.hypot(*(np.asarray(S) - np.roll(np.asarray(S), 1, axis=0)).T)
+            # (made larger for shrinkage: the allowances stay what they are, so the cut line is worked out anew)
+            self.given = ((to, sa, [(fn(a), fn(b)) for a, b in fold], [np.asarray(fn(p), float) for p in cut])
+                          if np.allclose(size(seam), size(to), atol=1e-6) else None)
         self.seam = [fn(p) for p in self.seam]
         self.notches = [(fn(p), l, d) for p, l, d in self.notches]
         self.lines = [([fn(p) for p in pts], st) for pts, st in self.lines]
@@ -697,7 +722,10 @@ class Piece:
         self.refresh()
 
     def refresh(self):
-        """The cut line anew, from the stitching line and its allowances."""
+        """The cut line anew, from the stitching line and its allowances (or as it was given: give_cut)."""
+        if self._given_holds():
+            self.cutline = [p.copy() for p in self.given[3]]
+            return
         self.cutline = to_fold(offset_outline(self.seam, self.sa, self.edges, self.fold), self.seam, self.fold)
 
     def fingerprint(self):

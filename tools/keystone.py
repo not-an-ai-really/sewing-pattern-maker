@@ -1296,11 +1296,10 @@ def _thicken(frame, ppm, weight):
     steps thicker (about 0.6 mm a step); the pieces' cut edge stays where it is."""
     if weight <= 0:
         return frame
-    v = Image.fromarray((np.asarray(frame, np.float32).mean(axis=2) > 128).astype(np.uint8) * 255)
     k = max(3, int(round(3 * ppm)) | 1)
-    piece = np.asarray(v.filter(ImageFilter.MaxFilter(k)).filter(ImageFilter.MinFilter(k))) > 0
+    piece = _square(_square(np.asarray(frame, np.float32).mean(axis=2) > 128, k, True), k, False)
     kb = max(3, int(round(2.5 * ppm * weight)) | 1)
-    inner = np.asarray(Image.fromarray(piece.astype(np.uint8) * 255).filter(ImageFilter.MinFilter(kb))) > 0
+    inner = _square(piece, kb, False)                # (not PIL's filter: see _square; the + key took 8 s on a 4K screen)
     kw = 2 * weight + 1
     thick = np.asarray(Image.fromarray(np.asarray(frame)).filter(ImageFilter.MinFilter(kw)))
     out = np.array(frame)
@@ -1600,15 +1599,20 @@ def _say_move(v, unit="mm"):
     return ", ".join(parts) or "not at all"
 
 
-def live_items(paths, show=None, pages=None):
+def live_items(paths, show=None, pages=None, scale=None):
     """Piece pictures (paths, folders, wildcards) -> items for LiveModel. A PDF pattern
     (pdfpattern.py, IMPROVEMENTS.md 25) gives one item per page: `pages` ("1-3, 5", or None
-    for all) and `show` (the layer names to show, or None for the file's own choice)."""
+    for all) and `show` (the layer names to show, or None for the file's own choice). An SVG or
+    DXF pattern (pattern_io.py, IMPROVEMENTS.md 60) gives one item per piece; `scale`: mm per
+    unit of the file, for one that does not say."""
     out = []
     for p in _expand_patterns(paths):
         if p.lower().endswith(".pdf"):
             import pdfpattern
             out += pdfpattern.items(p, pdfpattern.parse_pages(pages, len(pdfpattern.page_sizes(p))), show)
+        elif p.lower().endswith((".svg", ".dxf")):
+            import pattern_io
+            out += pattern_io.items(p, mm=scale, layers=show)
         else:
             out.append(load_pattern(p))
     return out
@@ -1993,7 +1997,18 @@ def cmd_live(args):
     if (args.w, args.h) != (w, h):
         print("NOTE: monitor %d is %d x %d but the calibration is for %d x %d: the picture is scaled to "
               "fit (calibrate at %d x %d for the sharpest lines)." % (idx, w, h, args.w, args.h, w, h))
-    model = LiveModel(live_items(args.patterns, show=args.layer, pages=args.pages), quad, args.w, args.h,
+    scale = None
+    if args.file_unit:
+        import pattern_io
+        try:
+            scale = pattern_io.UNITS.get(args.file_unit.lower()) or float(args.file_unit)
+        except ValueError:
+            raise SystemExit("--file-unit is one of %s, or a number of mm" % ", ".join(pattern_io.UNITS))
+    try:
+        items = live_items(args.patterns, show=args.layer, pages=args.pages, scale=scale)
+    except ValueError as ex:
+        raise SystemExit("%s" % ex)
+    model = LiveModel(items, quad, args.w, args.h,
                       margin=args.margin, rulers=not args.no_rulers, unit=args.unit)
     v = Viewer(None, (x, y, w, h), style=args.style, status=print, live=model)
     if args.auto_close:
@@ -2629,6 +2644,15 @@ def cmd_selftest(args):
     thin[10:50, 10:70] = 255
     thin[29:31, 20:60] = 0
     thick = _thicken(thin, 1.0, 2)
+    # the marks' squares grow with the picture and the weight: heavy lines on a 4K picture must not take longer than light ones
+    big4_ = np.zeros((1080, 1920, 3), np.uint8)
+    big4_[100:900, 100:1700] = 255
+    took_ = []
+    for ppm_, w_ in ((1.0, 1), (1.0, 1), (12.0, 1)):
+        t0_ = time.perf_counter()
+        _thicken(big4_, ppm_, w_)
+        took_.append(time.perf_counter() - t0_)
+    checks["the + key takes as long on a sharp picture as on a coarse one (%.2f and %.2f s)" % (took_[1], took_[2])] = took_[2] < 2.5 * took_[1] + 0.1
     wb, wa = np.argwhere(thin.mean(axis=2) > 128), np.argwhere(thick.mean(axis=2) > 128)
     checks["+/- line weight: the marks on a piece get thicker, its cut edge stays put"] = bool(
         (thick[25:35, 40].mean(axis=1) < 128).sum() > 2 and (wb.min(0) == wa.min(0)).all() and (wb.max(0) == wa.max(0)).all())
@@ -2772,11 +2796,13 @@ def main(argv=None):
 
     plv = sub.add_parser("live", help="show pieces live on the projector: warped as shown, moved, "
                                       "turned and mirrored with the keys (no frames to make)")
-    plv.add_argument("patterns", nargs="+", help="pattern PNGs, wildcards or folders, or a PDF pattern")
+    plv.add_argument("patterns", nargs="+", help="pattern PNGs, wildcards or folders, or a PDF, SVG or DXF pattern")
     plv.add_argument("--layer", action="append", default=None,
                      help="a PDF pattern: show this layer (a size); repeat for more (default: as the file has them; "
                           "pdfpattern.py layers FILE lists them)")
     plv.add_argument("--pages", default=None, help="a PDF pattern: the pages to show, e.g. 1-3,5 (default: all)")
+    plv.add_argument("--file-unit", default=None, help="an SVG or DXF that does not say how big it is: how long one of its "
+                                                       "units is (mm, cm, in, pt, px, or a number of mm)")
     calib_args(plv)
     plv.add_argument("--monitor", type=int, default=None)
     plv.add_argument("--margin", type=float, default=15.0)

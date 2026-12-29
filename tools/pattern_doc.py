@@ -17,6 +17,7 @@ A document is plain JSON-safe data: mm, y down, like the app.  A piece carries
     seam (flattened polyline), sa, edges (one per segment)
     path (curves: line / arc / quadratic / cubic segments; optional)
     cut (the cut outline, for a reader that does not want to offset)
+    cut_of (with explicit_cut: `cut` is the file's own cut line, true for this outline only)
     notches, grain, fold, lines, texts, buttons, holes, label_at, info
 
 `path` is the authoritative outline when present; `seam` is its flattening, kept so a
@@ -267,19 +268,18 @@ def self_intersections(pts):
     """[(i, j)] of non-adjacent segments of a closed polyline that cross or touch."""
     P = array(pts)
     n = len(P)
+    if n < 4 or not np.isfinite(P).all():
+        return []
+    A, B = P, np.roll(P, -1, axis=0)
+    long = np.hypot(*(B - A).T) >= 1e-9
+    lo, hi = np.minimum(A, B) - 1e-6, np.maximum(A, B) + 1e-6
     out = []
-    for i in range(n):
-        a, b = P[i], P[(i + 1) % n]
-        if math.hypot(*(b - a)) < 1e-9:
-            continue
-        for j in range(i + 1, n):
-            if j in (i, (i - 1) % n, (i + 1) % n):
-                continue
-            c, d = P[j], P[(j + 1) % n]
-            if math.hypot(*(d - c)) < 1e-9:
-                continue
-            if segments_cross(a, b, c, d):
-                out.append((i, j))
+    for i in np.flatnonzero(long):                # only those whose boxes meet: an imported outline has hundreds of points
+        near = long & np.all((lo <= hi[i]) & (lo[i] <= hi), axis=1)
+        near[:i + 2] = False
+        if i == 0:
+            near[n - 1] = False
+        out += [(int(i), int(j)) for j in np.flatnonzero(near) if segments_cross(A[i], B[i], A[j], B[j])]
     return out
 
 
@@ -352,6 +352,8 @@ def piece_to_doc(pc, id=None):
         d["place"] = pc.freeform_place
     if getattr(pc, "role", None):
         d["role"] = str(pc.role)
+    if pc._given_holds():
+        d.update(explicit_cut=True, cut_of=outline_key(d))
     return d
 
 
@@ -395,6 +397,22 @@ def _norm_seg(seg):
             seg["large"] = int(bool(seg.get("large", 0)))
             seg["sweep"] = int(bool(seg.get("sweep", 0)))
     return seg
+
+
+def outline_key(d):
+    """What a file's own cut line belongs to: a short code of the stitching line, allowances and fold (to 0.01 mm)."""
+    import hashlib
+    h = hashlib.sha1()
+    for a in (d["seam"], d["sa"], [[q["a"], q["b"]] for q in d.get("fold") or []]):
+        h.update((np.round(np.asarray(a, float), 2) + 0.0).tobytes())
+    return h.hexdigest()[:12]
+
+
+def give_cut(d, cut):
+    """The document with a cut line of its own (as a file has it). It holds until the outline is changed."""
+    d = normalize_piece(d)
+    d["cut"], d["explicit_cut"], d["cut_of"] = points(cut), True, outline_key(d)
+    return d
 
 
 def normalize_piece(d):
@@ -481,6 +499,9 @@ def normalize_piece(d):
                      "segments": [_norm_seg(seg) for seg in p.get("segments") or []]}
     if d.get("cut"):
         d["cut"] = points(d["cut"])
+    if d.get("explicit_cut") and (not d.get("cut") or d.get("cut_of") != outline_key(d)):
+        for k in ("explicit_cut", "cut_of", "cut"):          # the outline was changed since: worked out from the allowances again
+            d.pop(k, None)
     return d
 
 
@@ -570,8 +591,8 @@ def piece_from_doc(d, garment="", name=None, id=None, tol=TOL):
         pc.freeform_place = d["place"]
     if d.get("role"):
         pc.role = str(d["role"])
-    if d.get("explicit_cut") and d.get("cut"):
-        pc.cutline = [array(p).reshape(2) for p in d["cut"]]
+    if d.get("explicit_cut"):
+        pc.give_cut(d["cut"])
     return pc
 
 
