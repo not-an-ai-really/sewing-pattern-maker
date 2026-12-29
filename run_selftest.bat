@@ -105,6 +105,9 @@ echo === the sewn garment as an open file ===
 python tools\g3d.py --selftest || goto fail
 echo === what is being sewn, and the fabric on the shelf ===
 python tools\projects.py --selftest || goto fail
+echo === is there a newer version, and a file about a problem ===
+python tools\update.py --selftest || goto fail
+python tools\problem.py --selftest || goto fail
 echo === a phone as the projector's remote control ===
 python tools\remote.py --selftest || goto fail
 echo === the body moves, and the garment with it ===

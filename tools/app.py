@@ -23,6 +23,7 @@ import queue
 import shutil
 import sys
 import threading
+import time
 import traceback
 import types
 
@@ -685,6 +686,7 @@ def gui():
             pass
     seed_people()
     settings = load_settings()
+    fresh = not settings                                      # the very first start: the first steps open by themselves
     dark = {"light": False, "dark": True}.get(os.environ.get("SPM_THEME", ""), system_dark_mode())
     C = PALETTES[dark]
 
@@ -800,6 +802,33 @@ def gui():
         return tk.Label(master, text=text, font=(FD(size, weight) if display else F(size, weight)),
                         fg=colour or C["text"], bg=bg or master.cget("bg"), **kw)
 
+    def keyed(w, do, ring=None):
+        """Something to click, for the keyboard too: Tab reaches it, Enter and Space press it, and it is outlined while it has the focus."""
+        w.configure(takefocus=1, highlightthickness=max(1, int(w.cget("highlightthickness"))), highlightcolor=ring or C["accent"])
+        if not isinstance(w, tk.Frame):
+            w.configure(highlightthickness=2, highlightbackground=w.cget("bg"))
+        for ev in ("<Return>", "<space>"):
+            w.bind(ev, lambda e: (do(), "break")[1])
+        return w
+
+    def follow_focus():
+        """What Tab has reached is scrolled into view."""
+        try:
+            w = root.focus_get()
+        except KeyError:                                      # (the list of a drop-down box is none of ours)
+            return
+        s = w
+        while s is not None and not isinstance(s, Scroll):
+            s = s.master
+        if s is None:
+            return
+        top, high, view, whole = w.winfo_rooty() - s.inner.winfo_rooty(), w.winfo_height(), s.cv.winfo_height(), max(1, s.inner.winfo_height())
+        at = s.cv.canvasy(0)
+        if top < at or top + min(high, view) > at + view:
+            s.cv.yview_moveto(max(0, top - max(0, view - high) // 2) / whole)
+    for ev_ in ("<<NextWindow>>", "<<PrevWindow>>"):
+        root.bind_all(ev_, lambda e: root.after_idle(follow_focus), add="+")
+
     # ================================================================ layout
     side = tk.Frame(root, bg=C["side"], width=S(250))
     side.pack(side="left", fill="y")
@@ -832,7 +861,7 @@ def gui():
            ("help", 0xE897, "Help")]
     navrows = {}
     for key, code, text in NAV:
-        row = tk.Frame(nav, bg=C["side"], cursor="hand2")
+        row = keyed(tk.Frame(nav, bg=C["side"], cursor="hand2", highlightthickness=2, highlightbackground=C["side"]), lambda k=key: show(k))
         row.pack(fill="x", pady=S(2))
         bar_ = tk.Frame(row, bg=C["side"], width=S(4), height=S(22))
         bar_.pack(side="left", padx=(S(4), S(6)))
@@ -868,7 +897,7 @@ def gui():
         for k, (row, bar_, l_) in navrows.items():
             on = k == page.get()
             bgc = C["hover"] if (on or k == hover) else C["side"]
-            row.configure(bg=bgc)
+            row.configure(bg=bgc, highlightbackground=bgc)
             l_.configure(bg=bgc, font=F(13, "bold" if on else "normal"))
             bar_.configure(bg=C["accent"] if on else bgc)
 
@@ -881,11 +910,12 @@ def gui():
             for v, l_ in ls.items():
                 on = var.get() == v
                 l_.configure(bg=C["accent"] if on else C["card"], fg=C["on_accent"] if on else C["text"],
-                             font=F(12, "bold" if on else "normal"))
+                             highlightbackground=C["accent"] if on else C["card"], font=F(12, "bold" if on else "normal"))
         for v, t in options:
             l_ = tk.Label(f, text=t, padx=S(16), pady=S(6), cursor="hand2")
             l_.pack(side="left", padx=(0, 1))
             l_.bind("<Button-1>", lambda e, v=v: var.set(v))
+            keyed(l_, lambda v=v: var.set(v), C["text"])
             ls[v] = l_
         var.trace_add("write", paint)
         paint()
@@ -917,6 +947,7 @@ def gui():
             txt.pack(pady=(0, S(6)))
             for w_ in (fr_, pic, txt):
                 w_.bind("<Button-1>", lambda e, v=v: var.set(v))
+            keyed(fr_, lambda v=v: var.set(v), C["text"])
             tiles[v] = (fr_, [pic, txt])
         var.trace_add("write", paint)
         paint()
@@ -1052,6 +1083,7 @@ def gui():
             wl = lab(txt, "", 10, colour="#d93025", wraplength=S(430), justify="left")
             wl.pack(anchor="w")
             wl.bind("<Button-1>", lambda e, k=k: is_mine(k))
+            keyed(wl, lambda k=k: is_mine(k)).configure(takefocus=0, highlightthickness=1)      # (reached only while there is something to say yes to)
             warn_labels[k] = wl
             u = lab(row, "in", 12, colour=C["sub"], width=3)
             u.pack(side="right", anchor="n", pady=S(4))
@@ -1266,7 +1298,7 @@ def gui():
         for key, wl in warn_labels.items():
             items = bykey.get(key) or []
             wl.configure(text="\n".join([m for _, m in items] + (["Click here if you measured it: it is your own number."] if key in unsure else [])),
-                         fg="#d93025" if any(lv == "error" for lv, _ in items) else "#a15c00", cursor="hand2" if key in unsure else "")
+                         fg="#d93025" if any(lv == "error" for lv, _ in items) else "#a15c00", cursor="hand2" if key in unsure else "", takefocus=1 if key in unsure else 0)
         errors = sum(1 for level, _, _ in issues if level == "error")
         warnings = sum(1 for level, _, _ in issues if level == "warning")
         if errors:
@@ -2258,6 +2290,7 @@ def gui():
         paint_out()
         save_settings(settings)
     head_lbl.bind("<Button-1>", toggle_out)
+    keyed(head_lbl, toggle_out)
     for w_ in opt_rows:
         opt_info[w_] = {k_: v_ for k_, v_ in w_.pack_info().items() if k_ != "in"} \
             if w_.winfo_manager() == "pack" else None
@@ -2754,7 +2787,6 @@ def gui():
 
         def job():
             import tempfile
-            import time
             import fit as fit_mod
             import needs
             import wardrobe as W
@@ -3667,6 +3699,7 @@ def gui():
         lcards[v] = (f, ws)
         for w_ in [f] + ws:
             w_.bind("<Button-1>", lambda e, v=v: (pstyle.set(v), paint_light()))
+        keyed(f, lambda v=v: (pstyle.set(v), paint_light()), C["text"])
     paint_light()
 
     o3, c3 = card(scp.inner)
@@ -4230,6 +4263,12 @@ def gui():
         ("Where are my files?", "Everything is in  %s.  The 'Open my files' button opens it. The app "
          "remembers the last page, units and paper size." % data_dir()),
     ]
+    o, c = card(sch.inner)
+    o.pack(fill="x", pady=(0, S(12)), padx=(0, S(12)))
+    lab(c, "Start here", 15, "bold", display=True).pack(anchor="w")
+    lab(c, "Your first garment, one thing after the other: a body, a design in 3D, the pattern, the scale check, the sewing and how it fitted.", 12, colour=C["sub"], wraplength=S(780),
+        justify="left").pack(anchor="w", pady=(S(4), S(8)))
+    ttk.Button(c, text="Your first garment...", style="Accent.TButton", command=lambda: open_start()).pack(anchor="w")
     for t, d in HELP:
         o, c = card(sch.inner)
         o.pack(fill="x", pady=(0, S(12)), padx=(0, S(12)))
@@ -4238,7 +4277,7 @@ def gui():
     o, c = card(sch.inner)
     o.pack(fill="x", pady=(0, S(12)), padx=(0, S(12)))
     lab(c, "Patterns and tools elsewhere", 15, "bold", display=True).pack(anchor="w")
-    lab(c, "Each opens in your web browser; this app downloads nothing by itself and sends nothing. Look at the licence of a pattern before you pass it on, and note "
+    lab(c, "Each opens in your web browser; this app downloads nothing by itself. Look at the licence of a pattern before you pass it on, and note "
         "it in 'My pattern library...' on the Projector page.", 12, colour=C["sub"], wraplength=S(780), justify="left").pack(anchor="w", pady=(S(4), S(4)))
     import library as library_
     for title_, url_, what_ in library_.ELSEWHERE:
@@ -4248,11 +4287,168 @@ def gui():
         lab(r_, what_, 11, colour=C["sub"], wraplength=S(580), justify="left").pack(side="left", padx=S(12))
     o, c = card(sch.inner)
     o.pack(fill="x", pady=(0, S(12)), padx=(0, S(12)))
+    lab(c, "A newer version, or a problem", 15, "bold", display=True).pack(anchor="w")
+    lab(c, "The app asks GitHub for the number of the newest version, only when you press the button or tick the box. Nothing about you or your patterns goes with it, and nothing is "
+        "downloaded: you get the page of the version in your web browser. A problem report is a file on your computer that you read first and hand over yourself.", 12, colour=C["sub"],
+        wraplength=S(780), justify="left").pack(anchor="w", pady=(S(4), S(8)))
+    r_ = tk.Frame(c, bg=C["card"])
+    r_.pack(fill="x")
+    ttk.Button(r_, text="Look for a newer version", command=lambda: look_for_update()).pack(side="left")
+    ttk.Button(r_, text="Report a problem...", command=lambda: do_problem()).pack(side="left", padx=S(8))
+    news = {"line": lab(c, "", 12, wraplength=S(780), justify="left"), "page": None, "got": [], "busy": False}
+    news["line"].pack(anchor="w", pady=(S(6), 0))
+    news["open"] = ttk.Button(c, text="Open its page", command=lambda: __import__("webbrowser").open(news["page"]))
+    weekly = tk.BooleanVar(value=bool(settings.get("updates")))
+    ttk.Checkbutton(c, text="Look once a week when the app starts", variable=weekly, command=lambda: (settings.update(updates=weekly.get()), save_settings(settings))).pack(anchor="w", pady=(S(6), 0))
+    o, c = card(sch.inner)
+    o.pack(fill="x", pady=(0, S(12)), padx=(0, S(12)))
     lab(c, "Licences", 15, "bold", display=True).pack(anchor="w")
     lab(c, "%s %s is made with Python, Tcl/Tk, numpy, matplotlib, Pillow, sv-ttk, pypdfium2 (PDFium), pypdf and "
         "moderngl. Each keeps its own licence; the button shows them all." % (APP_NAME, APP_VERSION), 12,
         colour=C["sub"], wraplength=S(780), justify="left").pack(anchor="w", pady=(S(4), S(8)))
     ttk.Button(c, text="Show the licences", command=lambda: show_licences()).pack(anchor="w")
+
+    def look_for_update(quiet=False):
+        """Is there a newer version (update.py)? quiet: at the start of the app; only a newer one is spoken of."""
+        import update
+        if news["busy"]:
+            return
+        news["busy"] = True
+        if not quiet:
+            news["line"].configure(text="Looking...")
+
+        def ask():
+            try:
+                news["got"].append((update.latest(), None))
+            except Exception as ex:                           # noqa: BLE001 - said in the window
+                news["got"].append((None, ex))
+
+        def heard():
+            if not news["got"]:
+                root.after(100, heard)
+                return
+            got, ex = news["got"].pop()
+            news["busy"] = False
+            if ex is None:
+                settings["updates_at"] = time.time()
+                save_settings(settings)
+            is_new = got is not None and update.newer(got["version"])
+            if not quiet or is_new:
+                news["line"].configure(text="It could not be looked up: %s" % ex if ex else update.said(got))
+            if is_new:
+                news["page"] = got["page"]
+                news["open"].pack(anchor="w", pady=(S(4), 0), after=news["line"])
+                if quiet:
+                    status.configure(text=update.said(got) + " See Help.")
+            else:
+                news["open"].pack_forget()
+        threading.Thread(target=ask, daemon=True).start()
+        root.after(100, heard)
+
+    def do_problem():
+        """A file about something that went wrong, read by the person before it is saved (problem.py). -> the window"""
+        import problem
+        import update
+        who = person.get()
+        builds = sorted(glob.glob(os.path.join(glob.escape(out_dir(who)), "**", "build.json"), recursive=True), key=os.path.getmtime)
+        screen = "Screen %d x %d, scale %.2f" % (root.winfo_screenwidth(), root.winfo_screenheight(), kdpi)
+        parts = problem.collect(data_dir(), person_path(who), os.path.dirname(builds[-1]) if builds else None, screen)
+        return problem.ProblemWindow(root, dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), parts, problem.people_in(data_dir()),
+                                     lambda: filedialog.asksaveasfilename(parent=root, title="Save the problem report", defaultextension=".zip", initialfile="sewing pattern problem.zip",
+                                                                          filetypes=[("Zip file", "*.zip")]), lambda: __import__("webbrowser").open(update.PROBLEMS))
+
+    def open_start():
+        """The first garment, one thing after the other (start_window.py). -> the window"""
+        import design
+        import projects
+        import start_window
+        if begun["win"] is not None and begun["win"].win.winfo_exists():
+            begun["win"].win.lift()
+            return begun["win"]
+        first = settings.setdefault("first", {})
+        first.setdefault("done", [])
+
+        def mark(key, **more):
+            first.update(more)
+            if key not in first["done"]:
+                first["done"].append(key)
+            save_settings(settings)
+        what = lambda: first.get("garment", "skirt")
+
+        def folder():
+            return os.path.join(out_dir(), *design.folder(load_person(person.get()), what()).split("/"))
+
+        def look(key):
+            first["garment"] = key
+            if open_design(key) is not None:
+                mark("look")
+
+        def make():
+            for k in cards:
+                if chosen[k] != (k == what()):
+                    toggle(k)
+            show("make")
+            do_make()
+
+        def testpage():
+            import paper
+            pdfs = garment_pdfs(person.get(), what())
+            if not pdfs:
+                messagebox.showinfo(APP_NAME, "Make the pattern first: the test page is the first page of it.")
+                return
+            out = os.path.splitext(pdfs[0])[0] + "_testpage.pdf"
+            try:
+                paper.cover_page(pdfs[0], out)
+            except Exception as ex:                           # noqa: BLE001 - said, and in the log
+                log_exception("test page", ex)
+                messagebox.showerror(APP_NAME, "Could not make the test page:\n%s" % ex)
+                return
+            open_path(out)
+
+        def sew():
+            if projects.sheet_of(folder()) is None:
+                messagebox.showinfo(APP_NAME, "Make the pattern first.")
+                return
+            begin_sewing(person.get(), what(), folder())
+
+        def done(key):
+            if key in first["done"]:
+                return True
+            try:
+                if key == "body":
+                    return any(n not in ("Sample woman", "Sample man") for n in list_people())
+                if key == "make":
+                    return projects.sheet_of(folder()) is not None
+                if key == "scale":
+                    return bool(glob.glob(os.path.join(glob.escape(os.path.dirname(mat_calib_path(1, 1))), "mat_*.json")))
+                if key == "sew":
+                    return any(p["garment"] == what() and p["stage"] == "done" for p in projects.Shelf(data_dir()).projects())
+                if key == "fit":
+                    return bool((load_person(person.get()).get("sewn") or {}).get(what()))
+            except Exception:                                 # noqa: BLE001 - asked every second: what cannot be read is not done
+                pass
+            return False
+        steps = [
+            ("body", "Somebody to sew for", "The sample is good for a look round. For something to wear, make a person: choose a standard size now and measure later.",
+             [("Use the sample", lambda: mark("body")), ("New person...", do_new)]),
+            ("look", "Choose something small", "A skirt has few pieces. The top muslin is a plain bodice in cheap cotton that shows how your measurements fit. Look at it in 3D and change what you like.",
+             [("A skirt", lambda: look("skirt")), ("A top muslin", lambda: look("muslin_top"))]),
+            ("make", "Make the pattern", "The pieces, a PDF to print and a booklet with every step. The first time you are asked whether to compare with a garment you own: worth five minutes.",
+             [("Make the pattern", make)]),
+            ("scale", "Check the scale", "Printer: print the test page at 100 % and measure its square. Projector: set it up on the Projector page and measure the gauge. Do not cut before it is right.",
+             [("Open the test page", testpage), ("Set up the projector", lambda: show("project")), ("It measures right", lambda: mark("scale"))]),
+            ("sew", "Cut and sew", "One step at a time in large letters. Close it when you like: it opens where you stopped.", [("Sew it, step by step", sew)]),
+            ("fit", "Say how it fitted", "Click the pictures of what you see on it. The app proposes the correction, and your next pattern has it.", [("How it fitted...", lambda: open_sewn(what()))]),
+        ]
+
+        begun["win"] = start_window.StartWindow(root, dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), steps, done, on_close=lambda: save_settings(settings))
+        w_ = begun["win"].win
+        w_.transient(root)
+        w_.update_idletasks()
+        w_.geometry("+%d+%d" % (max(0, min(root.winfo_rootx() + root.winfo_width() - w_.winfo_reqwidth() // 3, root.winfo_screenwidth() - w_.winfo_reqwidth() - S(20))),
+                                max(0, root.winfo_rooty() + S(20))))
+        return begun["win"]
+    begun = {"win": None}
 
     def show_licences():
         """THIRD_PARTY_LICENSES.txt: the copy inside the app (build_exe.bat / build_mac.sh put
@@ -4352,6 +4548,11 @@ def gui():
     root.update_idletasks()
     dark_titlebar()
     root.after(100, pump)
+    if not os.environ.get("SPM_UITEST"):
+        if fresh:
+            root.after(600, open_start)
+        if settings.get("updates") and time.time() - (settings["updates_at"] if isinstance(settings.get("updates_at"), (int, float)) else 0) > 7 * 86400:
+            root.after(4000, lambda: look_for_update(quiet=True))
     if os.environ.get("SPM_AUTOMAKE"):        # test hook: press "Make my patterns" at start
         root.after(800, do_make)
 
@@ -4644,6 +4845,94 @@ def gui():
                 res_.append(("the menu beside the person: copy, rename, to a file and back, remove (%s)" % bin_, where_ == [
                     "Copy of one", "Copy of one", "Another name", True, False, "Another name (2)", True] and items_ == 13 and "Another name (2)" not in there_ and
                     "Another name" not in list_people() and bin_[-1] == "Another name" and "Another name.json" in bin_ and first_ in list_people()))
+                step_("the keyboard, the first steps, a newer version and a problem")
+                import update as up_
+                def under_(w, out):
+                    out.append(w)
+                    for c_ in w.winfo_children():
+                        under_(c_, out)
+                    return out
+                keys_ = lambda w: str(w.cget("takefocus")) == "1" and w.bind("<Return>") and w.bind("<space>") if w.winfo_class() in ("Frame", "Label", "Canvas") else False
+                click_ = [w for w in under_(root, []) if w.winfo_class() in ("Frame", "Label") and str(w.cget("cursor")) == "hand2" and w.winfo_toplevel() is root]
+                deaf_ = [str(w) for w in click_ if not (keys_(w) or keys_(w.master) or keys_(w.master.master))]
+                show("measure")
+                root.focus_force()
+                went_ = []
+                for k_ in ("make", "help", "measure"):
+                    navrows[k_][0].focus_force()
+                    root.update()
+                    navrows[k_][0].event_generate("<Return>")
+                    root.update()
+                    went_.append(page.get())
+                show("make")
+                root.update()
+                last_ = cards["muslin_pants"][0]
+                last_.focus_force()
+                follow_focus()
+                root.update()
+                y_, sc_ = last_.winfo_rooty(), last_.master
+                while not isinstance(sc_, Scroll):
+                    sc_ = sc_.master
+                seen_ = sc_.cv.winfo_rooty() <= y_ < sc_.cv.winfo_rooty() + sc_.cv.winfo_height()
+                sc_.cv.yview_moveto(0)
+                show("measure")
+                res_.append(("the keyboard: all %d things to click can be reached and pressed (%s), Enter in the list on the left went to %s, what is reached is scrolled into view: %s" % (
+                    len(click_), deaf_ or "none left out", went_, seen_), len(click_) > 25 and not deaf_ and went_ == ["make", "help", "measure"] and seen_))
+                kept_ = json.dumps(settings.get("first"))
+                bw_ = open_start()
+                root.update()
+                at0_ = bw_.now
+                bw_.press("body")
+                at1_ = bw_.now
+                shot_(bw_.win, "start")
+                hidden_ = [k_ for k_, b_ in bw_.boxes.items() if k_ != bw_.now and b_["inner"].winfo_manager()]
+                bw_.press("look", 1)
+                dw_ = designs.get(person.get())
+                opened_g = (dw_ is not None, settings["first"]["garment"], bw_.now)
+                if dw_ is not None and dw_.winfo_exists():
+                    dw_.destroy()
+                    root.update()
+                bw_.press("scale", 2)
+                same_w = open_start() is bw_
+                bw_.close()
+                again_ = open_start()
+                kept2_ = again_.now, sorted(again_.done)
+                again_.close()
+                if kept_ == "null":
+                    settings.pop("first", None)
+                res_.append(("the first steps: from %s to %s, only the step in hand is open, 'A top muslin' opens the design window (%s), and what is done is kept: %s" % (at0_, at1_, opened_g, kept2_),
+                             (at0_, at1_) == ("body", "look") and not hidden_ and opened_g[:2] == (True, "muslin_top") and same_w and kept2_ == ("make", ["body", "look", "scale"])))
+                real_latest_ = up_.latest
+                try:
+                    said_u = []
+                    for answer_ in (dict(version="2099.1.1", page=up_.RELEASES, words=""), None, up_.UpdateError("no internet")):
+                        def stub_(a_=answer_):
+                            if isinstance(a_, Exception):
+                                raise a_
+                            return a_
+                        up_.latest = stub_
+                        look_for_update()
+                        t0_ = time.time()
+                        while news["busy"] and time.time() - t0_ < 5:
+                            root.update()
+                            time.sleep(0.01)
+                        said_u.append((news["line"].cget("text"), bool(news["open"].winfo_manager())))
+                finally:
+                    up_.latest = real_latest_
+                    news["line"].configure(text="")
+                res_.append(("a newer version is said and its page offered, none and no internet are said in words: %s" % said_u,
+                             "2099.1.1" in said_u[0][0] and [s_[1] for s_ in said_u] == [True, False, False] and "No release" in said_u[1][0] and "no internet" in said_u[2][0]))
+                pw_ = do_problem()
+                pw_.text.insert("1.0", "%s: the hem is too long" % person.get())
+                pw_.win.update()
+                shot_(pw_.win, "problem")
+                zip_ = pw_.save(os.path.join(data_dir(), "problem.zip"))
+                import zipfile as zf_
+                with zf_.ZipFile(zip_) as z_:
+                    in_ = {n_: z_.read(n_).decode("utf-8") for n_ in z_.namelist()}
+                pw_.win.destroy()
+                res_.append(("a problem report has %s, without the name and without the measurements" % sorted(in_), "about.txt" in in_ and "body.json" not in in_ and "hem is too long" in in_["what happened.txt"] and
+                             not any(person.get().lower() in t_.lower() for t_ in in_.values())))
                 step_("a design for other people")
                 import design as deso_
                 first_, real_yes_ = person.get(), messagebox.askyesno
@@ -4686,7 +4975,6 @@ def gui():
                 pick["values"] = list_people()
                 step_("measurements and designs from a file")
                 # another program's measurements into the boxes, and out again (60)
-                import time
                 first_, real_yes_ = person.get(), messagebox.askyesno
                 csv_ = os.path.join(data_dir(), "sizes.csv")
                 with open(csv_, "w", encoding="utf-8") as f_:
@@ -5426,7 +5714,6 @@ def gui():
                 shrink.set("")
                 tested.update({k__: "" for k__ in tested})
                 step_("several sizes in one PDF")
-                import time
                 real_open_, shown_ = open_path, []
                 globals()["open_path"] = shown_.append
                 try:
@@ -5461,7 +5748,6 @@ def gui():
             if "outfit" in parts_:
                 step_("outfit page")
                 import tempfile
-                import time
                 import types
 
                 import numpy as np_
@@ -5771,7 +6057,6 @@ def gui():
                              % (items_[0][3] if items_ else "nothing"), ok_pdf))
                 # a print-at-home PDF (60): the dialog offers to join its pages; the sheet is saved and shown as one
                 step_("print-at-home PDF")
-                import time
                 import pdfjoin_selftest as pj_
                 home_ = os.path.join(tempfile.mkdtemp(), "home.pdf")
                 sheet_ = ([([[20, 30], [330, 60], [300, 420], [40, 380], [20, 30]], 1.2), ([[60, 60], [280, 90], [250, 380]], 0.5), ([[30, 200], [320, 250]], 0.5)], (350, 440))
@@ -5809,7 +6094,6 @@ def gui():
                 step_("the pieces shown are the pieces just built")
                 # do_frames reuses a complete build, and rebuilds when the options change:
                 # an old piece must never reach the fabric after a design/measurement edit.
-                import time
                 seen_, real_viewer = {}, ks_.Viewer
 
                 class FakeViewer:
@@ -5951,7 +6235,6 @@ def gui():
             if "3d" in parts_:
                 step_("3D view")
                 # a T-shirt sewn on this person's form in its own process, the page opened; then Cancel
-                import time
                 opened, real_open = [], globals()["open_path"]
                 globals()["open_path"] = opened.append
                 picked_ = dict(chosen)

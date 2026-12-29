@@ -587,6 +587,9 @@ tools/people.py            a person's file: read, merged and written so that no 
 tools/design_window.py     the design window: the board, the garment on the body, the sketch, the panel
 tools/pane3d.py            the garment on the body in a window: drawing, and the way back to the flat piece
 tools/projects.py          what is being sewn and how far it is, the fabric on the shelf; sew_window.py has the windows
+tools/start_window.py      the first garment, one thing after the other: opens by itself the first time, and from Help
+tools/update.py            is there a newer version: asks GitHub's release page only when it is told to, downloads nothing (docs/release.md)
+tools/problem.py           a file about something that went wrong, without names, read before it is saved; nothing is sent
 tools/others_window.py     one person's designs for other people of the list, and their patterns in one go (share.py hands them over)
 tools/remote.py            a phone in the same Wi-Fi as the projector's remote control: a small page, a one-time code
 tools/live.py              the process that drapes it while it is edited
@@ -673,6 +676,10 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **Your first garment, a newer version, a problem, and the keyboard.** The first time the app opens, a small window leads through one garment: a body, a
+  design in 3D, the pattern, the scale check, the sewing, how it fitted; Help opens it again. *Look for a newer version* asks GitHub when you press it (once a week if you tick
+  that) and opens the page; it downloads nothing. *Report a problem* makes a file without names that you read first. Everything on the main window can be reached with Tab and pressed with Enter or
+  Space, and what Tab reaches is scrolled into view (item 63). New: `docs/friends_test.md`, `docs/release.md`.
 - **2026-12-28** — **Make this for other people.** In the menu beside the person: your design for the rest of the family or for friends, tried on each of
   them first, and their patterns made in one go. Only the design goes over, never a measurement, a correction or a note about a fitting (item 63).
 - **2026-12-28** — **Sew it, step by step.** Beside a finished pattern: one step at a time in large letters with its picture, a tick for each, and it opens where

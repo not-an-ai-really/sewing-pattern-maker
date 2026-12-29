@@ -49,6 +49,11 @@ kitchen table hangs that way (3D-12), every 3D view says whether it was ever com
 | Weigh, stretch and bend real swatches of calico, shirting, denim, jersey, rib and fleece, for presets that are not guesses | 3D-12 | swatches and a kitchen scale |
 | Where the shirt's chest pocket belongs | 45 | the user's decision |
 | The Mac version | - | on hold, see below |
+| Three friends try it, and a real phone as the projector's remote | 61, 63, `docs/friends_test.md` | people, a phone |
+| A certificate that signs the .exe; the first release on GitHub | 63, `docs/release.md` | the user (it costs money, and it is public) |
+| Translation; labels for screen readers | 63 | which language; another window toolkit |
+| Sample patterns of other designers | 60 | their permission |
+| Short films of calibrating and of moving a dart; a movement as an animation in the GLB | 62, 63 | nothing: small, not begun |
 | Calibrate the projector from a photo; split `app.gui()` | 13.6, 23 | put off by the user, see below |
 | Sew an armhole without a sleeve (T-shirt's band, blouse's bias tape): how far in the shoulder ends and how long the band is are worked out, not tried | 49 | sewing |
 
@@ -1927,7 +1932,7 @@ before the drafting is seen.
 workflows, `people.py`, `folders.py`, `sewn.py`, `docs/brief.md`, and the tests.
 
 **Direction.**
-- [ ] **First success in 15 minutes.** A first-run path with a sample body and a skirt or top
+- [x] **First success in 15 minutes** (done 2026-12-28: `tools/start_window.py`; the short films are not made, and nobody has timed it yet: `docs/friends_test.md`). A first-run path with a sample body and a skirt or top
   muslin: measure (or choose a size), preview, print a test page or calibrate the projector,
   make the pattern, and record the sew. Keep expert options folded away. Add short videos/GIFs
   of calibration and of one whole-edge/dart edit, not a long manual.
@@ -1941,17 +1946,19 @@ workflows, `people.py`, `folders.py`, `sewn.py`, `docs/brief.md`, and the tests.
 - [x] **Friends and families** (done 2026-12-28: `share.py`, `sizes.py`, `others_window.py`, `remote.py`). Design-only sharing (61), several bodies in one project, family
   size sets and multi-size layered PDFs, and a "make this for another person" flow that keeps
   designs but never copies measurements by accident. A phone remote for the projector (61).
-- [ ] **Professional distribution.** Code-sign the Windows exe, add an update check and a
+- [ ] **Professional distribution** (done 2026-12-28: the update check, the problem file and the text of a release page, `tools/update.py`, `tools/problem.py`, `docs/release.md`;
+  open: a signing certificate, which the owner must buy, the first release, and the Mac). Code-sign the Windows exe, add an update check and a
   release page, restore and test the Mac build, and give a clear first-open path on both. Add
   a crash/"report a problem" bundle: app version, OS, build.json, log and a redacted person
   file, with the user choosing what to attach.
-- [ ] **Accessibility and language.** Keyboard-only paths for every core action, visible focus,
+- [ ] **Accessibility and language** (done 2026-12-28: everything to click in the main window is reached with Tab, pressed with Enter or Space and outlined, and tested to be; open:
+  screen readers, for which Tk 8.6 offers nothing, so it needs another toolkit; translation, when a language is chosen). Keyboard-only paths for every core action, visible focus,
   screen-reader labels, scalable text, and externalized UI strings. Translate the first-run
   path and the sewing steps before translating every expert option.
 - [x] **A fabric/project shelf** (done 2026-12-28: *My sewing...*; the notions stay in the booklet). Extend saved fabrics with quantity on hand, photo, fibre,
   width, cost and care; deduct used yardage after a project. Track planned/cutting/sewing/done,
   link the pattern, fabric, notions, photos and fit record, and keep it all local.
-- [ ] **Measure whether it wins.** A task list for three friends: install, calibrate, print one
+- [ ] **Measure whether it wins** (the list is written, `docs/friends_test.md`; waits for three friends). A task list for three friends: install, calibrate, print one
   pattern, project one piece, import a bought PDF, edit a dart, share a design. Time each task,
   count wrong turns and paper waste, and ask what they would open tomorrow. Fix the top three
   reasons before adding another garment.

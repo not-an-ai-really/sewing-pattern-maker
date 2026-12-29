@@ -286,7 +286,9 @@ class Form:
                 if img:
                     pic = kit.tk.Label(row, image=img, bg=C["card"], cursor="hand2")
                     pic.pack(side="left", padx=S(6), pady=S(6))
-                    pic.bind("<Button-1>", lambda ev, p=path: kit.open_path(p))
+                    pic.configure(takefocus=1, highlightthickness=2, highlightbackground=C["card"], highlightcolor=C["accent"])
+                    for ev in ("<Button-1>", "<Return>", "<space>"):
+                        pic.bind(ev, lambda e, p=path: kit.open_path(p))
             kit.ttk.Button(row, text="Remove", command=lambda n=n: self.remove(n)).pack(side="right", padx=S(8))
             text = kit.tk.Frame(row, bg=C["card"])
             text.pack(side="left", fill="x", expand=True, padx=S(8), pady=S(6))
