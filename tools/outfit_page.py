@@ -461,14 +461,14 @@ class Page:
 
     # ---- to other programs
     def save_glb(self, path=None):
-        """What is shown as a .glb file (opens in 3D Viewer, Blender and others)."""
+        """What is shown as a .glb file (opens in 3D Viewer, Blender and others), or as an .obj."""
         import pane3d
         import view3d
         from tkinter import filedialog, messagebox
         if self.last is None or self.last[0] is None:
             return None
         path = path or filedialog.asksaveasfilename(parent=self.kit.root, title="Save the outfit as a 3D file", initialdir=self.folder() if os.path.isdir(self.folder()) else None,
-                                                    initialfile=(self.name_now() or "outfit") + ".glb", defaultextension=".glb", filetypes=[("3D model", "*.glb")])
+                                                    initialfile=(self.name_now() or "outfit") + ".glb", defaultextension=".glb", filetypes=[("3D model", "*.glb"), ("Wavefront OBJ, for older programs", "*.obj")])
         if not path:
             return None
         whole, items, skin = self.last
@@ -481,7 +481,7 @@ class Page:
                 parts.append((self.names[key], whole["pos"], whole["nor"], t, self.pane.palette[key]))
         parts += [("details %d" % i, V, N, T, rgb) for i, (V, N, T, rgb) in enumerate(view3d.by_colour(items))]
         try:
-            view3d.glb(path, parts)
+            view3d.save(path, parts)
         except OSError as ex:
             messagebox.showerror("Outfit", "Could not save it: %s" % ex)
             return None

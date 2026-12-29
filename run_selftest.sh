@@ -33,6 +33,7 @@ step "print-at-home PDFs joined: pages in their places, the step, the joined she
 step "Seamly and Valentina patterns drafted from measurements" "$PY" tools/seamly.py --selftest
 step "Files for cutting machines and plotters" "$PY" tools/cutter.py --selftest
 step "Several sizes in one PDF, each a layer" "$PY" tools/sizes.py --selftest
+step "3D files of other programs, a body scan as a reference" "$PY" tools/mesh.py --selftest
 step "measurement files of other programs" "$PY" tools/measures.py --selftest
 step "AAMA / ASTM pattern DXF read back" "$PY" tools/aama.py --selftest
 step "provenance: licences of everything bundled, the 3D sources log" "$PY" tools/provenance.py --selftest

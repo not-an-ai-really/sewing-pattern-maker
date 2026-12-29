@@ -88,6 +88,14 @@ def glb(path, parts):
     return path
 
 
+def save(path, parts):
+    """The parts in the format the name asks for: .obj (with its .mtl), .png (a picture) or .glb."""
+    if path.lower().endswith(".obj"):
+        import mesh
+        return mesh.write_obj(path, parts)
+    return (picture if path.lower().endswith(".png") else glb)(path, parts)
+
+
 def read_glb(path):
     """[(name, points in mm, triangles, colour)] of a file glb() wrote: for the tests, from the format's own description."""
     with open(path, "rb") as f:
@@ -131,7 +139,7 @@ def picture(path, parts, w=1400, h=900):
 
 
 def glb_of(path, results):
-    """What drape.drape_garment returned, as a .glb: the first garment (one file, one garment) with its pieces, details and the body."""
+    """What drape.drape_garment returned, as a .glb or .obj: the first garment (one file, one garment) with its pieces, details and the body."""
     import pane3d
     r = results[0]
     V, T, N = r["body"]
@@ -143,11 +151,11 @@ def glb_of(path, results):
         first = np.asarray(C)[np.asarray(t)[:, 0]].round(3)
         for i, rgb in enumerate(np.unique(first, axis=0)):
             parts.append(("details %d" % i, P, D, np.asarray(t)[(first == rgb).all(1)], tuple(rgb)))
-    return glb(path, parts)
+    return save(path, parts)
 
 
 def write(path, results):
-    if path.lower().endswith(".glb"):
+    if path.lower().endswith((".glb", ".obj")):
         return glb_of(path, results)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     data = json.dumps([_scene(r) for r in results]).replace("</", "<\\/")

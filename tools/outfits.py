@@ -552,7 +552,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("garments", nargs="*", help=", ".join(WORN))
     ap.add_argument("--measurements", default=os.path.join(HERE, "..", "models", "mens_sample.json"))
-    ap.add_argument("--out", help="a picture (.png) or a 3D file (.glb) of them worn together")
+    ap.add_argument("--out", help="a picture (.png) or a 3D file (.glb, .obj) of them worn together")
     ap.add_argument("--list", help="the shopping list (.html)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
@@ -586,10 +586,7 @@ def main(argv=None):
         own = np.array([p["name"] for p in whole["panels"]])[whole["piece"][whole["tri"][:, 0]]]
         parts = [("body", skin["pos"], skin["nor"], skin["tri"], pane3d.SKIN_RGB)] + [(g, whole["pos"], whole["nor"], whole["tri"][own == g], colour[g]) for g, _ in worn] + [
             ("details %d" % i, *q) for i, q in enumerate(view3d.by_colour(items))]
-        if a.out.lower().endswith(".glb"):
-            view3d.glb(a.out, parts)
-        else:
-            view3d.picture(a.out, parts)
+        view3d.save(a.out, parts)
         print(a.out)
     return 0
 

@@ -58,12 +58,12 @@ TOOL_MODULES = {
     "wardrobe": "wardrobe", "paper": "paper", "keystone": "keystone",
     "export": "export", "compare": "compare", "pdfpattern": "pdfpattern", "provenance": "provenance",
     "drape": "drape", "pattern_io": "pattern_io", "pdfjoin": "pdfjoin", "seamly": "seamly", "measures": "measures",
-    "cutter": "cutter", "sizes": "sizes",
+    "cutter": "cutter", "sizes": "sizes", "mesh": "mesh",
 }
 
 
 def run_tool(argv):
-    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|pdfjoin|pattern_io|seamly|measures|cutter|sizes|provenance|drape> args... : a
+    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|pdfjoin|pattern_io|seamly|measures|cutter|sizes|mesh|provenance|drape> args... : a
     command-line tool, in-process (pdfpattern --selftest checks the PDF libraries made it into
     the .exe, provenance --bundled the licence texts)."""
     if not argv or argv[0] not in TOOL_MODULES:
@@ -1540,6 +1540,16 @@ def gui():
             msg_m.configure(text="%d measurements filled in from %s. Look them over, then save." % (len(values), os.path.basename(path)))
         return measure_window.MeasureWindow(root, path, put, dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), unit=unit.get())
 
+    def do_scan(path=None):
+        """A body scan (OBJ, PLY) measured beside the person's own numbers: to look at only."""
+        import mesh
+        import scan_window
+        path = path or filedialog.askopenfilename(parent=root, title="A body scan", filetypes=[("Body scan", " ".join("*" + x for x in mesh.EXTENSIONS))])
+        now = person_now() if path else None
+        if not now:
+            return None
+        return scan_window.ScanWindow(root, path, now[0], now[1], dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), unit=unit.get())
+
     def do_measures_out(path=None):
         """This person's measurements for another program."""
         import measures
@@ -1595,7 +1605,8 @@ def gui():
         some = "normal" if os.path.exists(person_path(person.get())) else "disabled"
         for item in (("Rename...", do_rename, some), ("Make a copy...", do_copy, some), ("Remove...", do_remove, some), None,
                      ("Save to a file...", do_export, some), ("Open from a file...", do_import, "normal"), None,
-                     ("Measurements from a file...", do_measures, "normal"), ("Measurements for another program...", do_measures_out, some), None,
+                     ("Measurements from a file...", do_measures, "normal"), ("Measurements for another program...", do_measures_out, some),
+                     ("Compare with a body scan...", do_scan, some), None,
                      ("Designs to a file, without the person...", do_designs_out, some), ("Designs from a file...", do_designs_in, some)):
             if item is None:
                 m_.add_separator()
@@ -4323,7 +4334,7 @@ def gui():
                     person.set(first_)
                     on_person(ask=False)
                 res_.append(("the menu beside the person: copy, rename, to a file and back, remove (%s)" % bin_, where_ == [
-                    "Copy of one", "Copy of one", "Another name", True, False, "Another name (2)", True] and items_ == 11 and "Another name (2)" not in there_ and
+                    "Copy of one", "Copy of one", "Another name", True, False, "Another name (2)", True] and items_ == 12 and "Another name (2)" not in there_ and
                     "Another name" not in list_people() and bin_[-1] == "Another name" and "Another name.json" in bin_ and first_ in list_people()))
                 step_("measurements and designs from a file")
                 # another program's measurements into the boxes, and out again; designs without the person (60)
@@ -4366,6 +4377,25 @@ def gui():
                              "designs to a file and back, put over the person's own only when told to (%s)" % (two_, answers_),
                              two_ == ["38", 880.0, 925.0, 4] and got_["chest"] == 925 and got_["wrist"] == 155 and "chest" not in (load_person(first_).get("_measured") or []) and
                              back_["chest"] == 925 and back_["seat"] == 980 and answers_ == [2, 1]))
+                step_("a body scan")
+                import body3d as b3_
+                import view3d as v3o_
+                who_, m_ = person_now()
+                V_, T_, N_ = b3_.Form(m_).with_head().mesh()
+                was_ = load_person(who_)
+                sc_ = do_scan(v3o_.save(os.path.join(data_dir(), "scan.obj"), [("body", V_, N_, T_, (1, 1, 1))]))
+                shot_(sc_.win, "scan")
+                off_ = [abs(r_[2] - r_[1]) / r_[1] for r_ in sc_.rows if r_[1]]
+                both_ = sc_.save(os.path.join(data_dir(), "both.glb"))
+                n_ = len(v3o_.read_glb(both_))
+                sc_.win.destroy()
+                with open(os.path.join(data_dir(), "bad.ply"), "w") as f_:
+                    f_.write("solid")
+                sc_ = do_scan(f_.name)
+                said_ = sc_.error
+                sc_.win.destroy()
+                res_.append(("a body scan beside the measured numbers (within %.1f %%), both saved as a 3D file; nothing of the person changes; a file that is none is refused (%s)" % (
+                    100 * max(off_), said_), len(off_) == 3 and max(off_) < 0.05 and n_ == 2 and load_person(who_) == was_ and "not a PLY" in said_))
                 # whose numbers these are (36): a click on the note under one says that it is measured
                 put_text(e_, "25 3/8")
                 n0_ = fitmod_shape.unmeasured(read_form()[0])

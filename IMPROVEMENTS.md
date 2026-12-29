@@ -1748,6 +1748,15 @@ a trustworthy way in and out.
   copy, pairs mirrored, grain along the roll; `--length` splits onto mats.
 - *Not tried*: on a real plotter or cutting machine. Which axis runs along the roll differs between makes; X is used, as most do.
 
+**Done 2026-12-28: OBJ files, and a body scan as a reference.**
+- *Out*: every place that saves a 3D file (outfit page, `outfits.py`, `drape.py`) writes `.obj` with its `.mtl` as well as `.glb`: metres, Y up, front
+  to +Z, said in the file's first lines.
+- *In* (`mesh.py`, `scan_window.py`; *Compare with a body scan...* beside the person): OBJ and PLY, text or binary. The unit is the one in which it is a
+  person, up is the longest side, the front is where the toes point; holes are bridged. A tape round chest, waist and hips beside the typed numbers.
+  Nothing is taken over, drafted from it or dressed.
+- *How good the tape is*, on dress forms saved as scans: within 1 mm at one height where the arms hang free, 1 % for the fullest place; "about", up to 5 %,
+  where the arms join the chest. **No real scan has been tried**, nor has an OBJ been opened in Blender or CLO.
+
 **Left:** no real file from FreeSewing or a pattern CAD has been tried yet, only files written in their manner; grading and size tables in an AAMA file; `<textPath>` words; pictures in an SVG as a tracing background; everything below without a tick.
 
 **Where.** `export.py` (SVG/DXF/AAMA mappings), `aama.py` (layers, blocks, units), `pdfpattern.py`
@@ -1785,7 +1794,7 @@ a trustworthy way in and out.
   and a nested grading sheet, using the same pypdf layer machinery. Add HPGL/PLT for plotters
   and a cutter-friendly SVG (mm, no text in cut paths, separate cut/score layers, a
   registration square); leave proprietary Cricut/Silhouette formats alone.
-- [ ] **3D interchange.** Export posed garments as glTF/GLB with skinning/animation and OBJ for
+- [x] **3D interchange** (done 2026-12-28 for what stands still: `tools/mesh.py`; skinning and animation come with the poses, item 62). Export posed garments as glTF/GLB with skinning/animation and OBJ for
   static meshes, with scale and axes stated. Import OBJ/PLY only as a body-scan/reference mesh
   for now, behind the 3D provenance rules.
 

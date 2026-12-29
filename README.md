@@ -606,6 +606,7 @@ tools/keystone.py          projector: gauge, tile, show, calibrate, apply, verif
 tools/pdfpattern.py        a bought PDF pattern on the projector: its pages at true size, its layers
 tools/pdfjoin.py           the pages of a print-at-home PDF joined into one sheet; pdfjoin_selftest.py
 tools/join_window.py       the window that shows how the pages lie, to be corrected
+tools/mesh.py              OBJ files out, a body scan (OBJ, PLY) in as a reference; scan_window.py, mesh_selftest.py
 tools/sizes.py             one garment in several sizes, each a layer of one PDF; sizes_window.py, sizes_selftest.py
 tools/cutter.py            files for cutting machines (SVG) and plotters (HPGL); cutter_selftest.py
 tools/seamly.py            Seamly2D and Valentina patterns drafted from their measurements; seamly_selftest.py
@@ -665,6 +666,9 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **OBJ files, and a body scan to compare with.** A 3D file can be saved as `.obj` too. *Compare with a body scan...* in the menu
+  beside the person reads an OBJ or PLY from a scanning app and shows its chest, waist and hips next to the measured ones; it is a reference only,
+  no pattern is drafted from it (item 60, `tools/mesh.py`).
 - **2026-12-28** — **Several sizes in one PDF, and files for machines.** *Several sizes...* on the Make page draws each piece nested in all the sizes
   you tick, each size a layer, as one sheet or as pages. *Also export* now also writes an SVG with separate cut, score and pen layers for cutting
   machines and an HPGL file for plotters. Our SVG has a 100 mm square to measure (item 60, `tools/sizes.py`, `tools/cutter.py`).
