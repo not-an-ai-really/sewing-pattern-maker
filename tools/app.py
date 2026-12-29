@@ -4750,6 +4750,16 @@ def gui():
                              picked_ == sorted(got_["rounds"][0]["keys"]) and os.path.getsize(yw_.pdf) > 5000))
                 yw_.destroy()
                 # sewing step by step, and the shelf (63)
+                def press_(w, key):
+                    """A key pressed in this window. Tk gives a key to nobody while another program has the keyboard (the other windows of this test do), so it is taken first."""
+                    t0_ = time.time()
+                    while time.time() - t0_ < 5:
+                        w.focus_force()
+                        root.update()
+                        if root.focus_get() is not None and str(root.focus_get()).startswith(str(w)):
+                            break
+                    w.event_generate(key)
+                    root.update()
                 step_("sewing step by step")
                 import projects
                 raw_, m_ = W_.load_measurements(person_path(person.get()))
@@ -4763,8 +4773,7 @@ def gui():
                     sw_.win.update()
                     first_ = sw_.title.cget("text")
                     for _ in range(3):                                         # (what to set up, and two steps)
-                        sw_.win.event_generate("<space>")
-                        root.update()
+                        press_(sw_.win, "<space>")
                     sw_.letters(1)
                     root.update()
                     shot_(sw_.win, "sewing")
@@ -4859,10 +4868,7 @@ def gui():
                 root.focus_force()
                 went_ = []
                 for k_ in ("make", "help", "measure"):
-                    navrows[k_][0].focus_force()
-                    root.update()
-                    navrows[k_][0].event_generate("<Return>")
-                    root.update()
+                    press_(navrows[k_][0], "<Return>")
                     went_.append(page.get())
                 show("make")
                 root.update()
