@@ -44,56 +44,33 @@ def rows(sizes, gap=30.0, shape=1.5):
     return out
 
 
-class ImportWindow:
-    def __init__(self, parent, path, on_ok, look, verb="Import", unit="mm", extra=None):
-        """look: dict(C=colours, S=pixels at this screen's scale, F=font of a size, button=, accent= the ttk styles).
-        extra: (words, on) of one more thing to choose, given back to on_ok."""
+class Working:
+    """A window that works something out in a thread, one thing at a time, and only the last question counts (join_window.py too)."""
+
+    def _setup(self, parent, look, title):
         import tkinter as tk
         from tkinter import ttk
-        self.tk, self.ttk, self.path, self.on_ok, self.verb, self.unit = tk, ttk, path, on_ok, verb, unit
+        self.tk, self.ttk = tk, ttk
         self.C, self.S, self.F = look["C"], look["S"], look["F"]
-        self.D = self.R = None
-        self.error, self.off, self.boxes = "", set(), []
-        self._want = self._busy = None
-        self._n, self._got = 0, None
-        C, S = self.C, self.S
+        self._want = self._busy = self._got = None
         w = self.win = tk.Toplevel(parent)
-        w.title("%s %s" % (verb, os.path.basename(path)))
-        w.configure(bg=C["bg"])
+        w.title(title)
+        w.configure(bg=self.C["bg"])
         w.transient(parent)
         w.bind("<Escape>", lambda e: self.close())
         w.protocol("WM_DELETE_WINDOW", self.close)
-        self.lab(w, os.path.basename(path), 13, "bold").pack(anchor="w", padx=S(14), pady=(S(10), 0))
-        self.head = self.lab(w, "Reading...", 10, colour=C["sub"])
-        self.head.pack(anchor="w", padx=S(14))
-        foot = tk.Frame(w, bg=C["bg"])
-        foot.pack(side="bottom", fill="x", padx=S(14), pady=S(10))
-        self.b_ok = ttk.Button(foot, text=verb, style=look["accent"], command=self.ok, state="disabled")
-        self.b_ok.pack(side="right")
-        ttk.Button(foot, text="Cancel", style=look["button"], command=self.close).pack(side="right", padx=S(8))
-        self.extra = tk.BooleanVar(value=bool(extra and extra[1]))
-        if extra:
-            tk.Checkbutton(foot, text=extra[0], variable=self.extra, bg=C["bg"], fg=C["text"], selectcolor=C["card"],
-                           activebackground=C["bg"], activeforeground=C["text"], font=self.F(10)).pack(side="left")
-        body = tk.Frame(w, bg=C["bg"])
-        body.pack(fill="both", expand=True, padx=S(14), pady=(S(6), 0))
-        self.side = tk.Frame(body, bg=C["bg"], width=S(300))
-        self.side.pack(side="left", fill="y", padx=(0, S(12)))
-        right = tk.Frame(body, bg=C["bg"])
-        right.pack(side="left", fill="both", expand=True)
-        self.notes = tk.Text(right, height=7, wrap="word", bg=C["card"], fg=C["text"], relief="flat", font=self.F(9), padx=S(8), pady=S(6))
-        self.notes.pack(side="bottom", fill="x", pady=(S(8), 0))
-        self.cv = tk.Canvas(right, width=S(520), height=S(320), bg=C["card"], highlightthickness=1, highlightbackground=C["border"])
-        self.cv.pack(fill="both", expand=True)
-        self.cv.bind("<Configure>", lambda e: self.draw())
-        self.cv.bind("<Button-1>", self.click)
-        self.vscale, self.vown, self.vkind, self.vsa = tk.StringVar(), tk.StringVar(), tk.StringVar(value=KINDS[0][1]), tk.StringVar()
-        self.vlayer, self.vrole, self.scales = {}, {}, []
-        self._start(lambda: pattern_io.read(path), self._opened)
-        w.after(30, self._poll)
+
+    def close(self):
+        self.win.destroy()
 
     def lab(self, parent, text, size=10, weight="normal", colour=None, **kw):
         return self.tk.Label(parent, text=text, bg=self.C["bg"], fg=colour or self.C["text"], font=self.F(size, weight), justify="left", anchor="w", **kw)
+
+    def say(self, lines):
+        self.notes.configure(state="normal")
+        self.notes.delete("1.0", "end")
+        self.notes.insert("1.0", "\n".join(lines) or "Everything in the file was understood.")
+        self.notes.configure(state="disabled")
 
     # ---- the work, in a thread; one at a time, and only the last question counts
     def _start(self, job, then):
@@ -126,6 +103,47 @@ class ImportWindow:
                 return self
             time.sleep(0.01)
         raise TimeoutError("the file was not read within %.0f s" % limit)
+
+
+class ImportWindow(Working):
+    def __init__(self, parent, path, on_ok, look, verb="Import", unit="mm", extra=None):
+        """look: dict(C=colours, S=pixels at this screen's scale, F=font of a size, button=, accent= the ttk styles).
+        extra: (words, on) of one more thing to choose, given back to on_ok."""
+        import tkinter as tk
+        from tkinter import ttk
+        self._setup(parent, look, "%s %s" % (verb, os.path.basename(path)))
+        self.path, self.on_ok, self.verb, self.unit = path, on_ok, verb, unit
+        self.D = self.R = None
+        self.error, self.off, self.boxes = "", set(), []
+        C, S, w = self.C, self.S, self.win
+        self.lab(w, os.path.basename(path), 13, "bold").pack(anchor="w", padx=S(14), pady=(S(10), 0))
+        self.head = self.lab(w, "Reading...", 10, colour=C["sub"])
+        self.head.pack(anchor="w", padx=S(14))
+        foot = tk.Frame(w, bg=C["bg"])
+        foot.pack(side="bottom", fill="x", padx=S(14), pady=S(10))
+        self.b_ok = ttk.Button(foot, text=verb, style=look["accent"], command=self.ok, state="disabled")
+        self.b_ok.pack(side="right")
+        ttk.Button(foot, text="Cancel", style=look["button"], command=self.close).pack(side="right", padx=S(8))
+        self.extra = tk.BooleanVar(value=bool(extra and extra[1]))
+        if extra:
+            tk.Checkbutton(foot, text=extra[0], variable=self.extra, bg=C["bg"], fg=C["text"], selectcolor=C["card"],
+                           activebackground=C["bg"], activeforeground=C["text"], font=self.F(10)).pack(side="left")
+        body = tk.Frame(w, bg=C["bg"])
+        body.pack(fill="both", expand=True, padx=S(14), pady=(S(6), 0))
+        self.side = tk.Frame(body, bg=C["bg"], width=S(300))
+        self.side.pack(side="left", fill="y", padx=(0, S(12)))
+        right = tk.Frame(body, bg=C["bg"])
+        right.pack(side="left", fill="both", expand=True)
+        self.notes = tk.Text(right, height=7, wrap="word", bg=C["card"], fg=C["text"], relief="flat", font=self.F(9), padx=S(8), pady=S(6))
+        self.notes.pack(side="bottom", fill="x", pady=(S(8), 0))
+        self.cv = tk.Canvas(right, width=S(520), height=S(320), bg=C["card"], highlightthickness=1, highlightbackground=C["border"])
+        self.cv.pack(fill="both", expand=True)
+        self.cv.bind("<Configure>", lambda e: self.draw())
+        self.cv.bind("<Button-1>", self.click)
+        self.vscale, self.vown, self.vkind, self.vsa = tk.StringVar(), tk.StringVar(), tk.StringVar(value=KINDS[0][1]), tk.StringVar()
+        self.vlayer, self.vrole, self.scales = {}, {}, []
+        self._start(lambda: pattern_io.read(path), self._opened)
+        w.after(30, self._poll)
 
     # ---- the questions
     def _opened(self, D, ex):
@@ -250,12 +268,6 @@ class ImportWindow:
         self.count()
         self.draw()
 
-    def say(self, lines):
-        self.notes.configure(state="normal")
-        self.notes.delete("1.0", "end")
-        self.notes.insert("1.0", "\n".join(lines) or "Everything in the file was understood.")
-        self.notes.configure(state="disabled")
-
     def chosen(self):
         return [d for d in self.R.pieces if d["name"] not in self.off] if self.R else []
 
@@ -315,9 +327,6 @@ class ImportWindow:
             self.off ^= {name}
             self.count()
             self.draw()
-
-    def close(self):
-        self.win.destroy()
 
     def ok(self):
         docs = self.chosen()

@@ -29,6 +29,7 @@ step "common piece document: pieces and garment documents, curves, validation" "
 step "free-form pieces and operations: custom pieces, a moved dart, a blank board" "$PY" tools/freeform.py --selftest
 step "free-form vector edits, split and join, and sewing steps" "$PY" tools/freeform_selftest.py
 step "patterns from other programs: SVG, DXF and AAMA files read, our own read back, broken ones refused" "$PY" tools/pattern_io.py --selftest
+step "print-at-home PDFs joined: pages in their places, the step, the joined sheet, files that cannot be joined" "$PY" tools/pdfjoin.py --selftest
 step "AAMA / ASTM pattern DXF read back" "$PY" tools/aama.py --selftest
 step "provenance: licences of everything bundled, the 3D sources log" "$PY" tools/provenance.py --selftest
 step "3D: every piece of fabric as cut, and the seam graph" "$PY" tools/assemble3d.py --selftest

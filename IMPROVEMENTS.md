@@ -1715,6 +1715,14 @@ a trustworthy way in and out.
 - *Checked against others.* 1200 random paths and transforms agree with svgelements, and six DXF versions written by ezdxf are read as ezdxf reads them, but for two splines: a closed one that ezdxf draws outside its own control points, and a weighted one that it approximates. Both were used in a throwaway folder and are not part of the app. The tests kept here are `tests/formats` (eleven small files in the manner of Inkscape, Illustrator, FreeSewing and CAD programs, our own shapes) and all 23 garments written as SVG, DXF and AAMA and read back: 0.02 mm off at most, folds, notches, words and cuts the same.
 - *Found on the way.* A plain line put on a piece with **Marks…** stopped the PDF and the piece pictures (`KeyError: 'mark'`); any style prints now. A piece on the fold whose grain does not run along the fold was called too large for the fabric; the message says what is wrong. The live viewer's **+** key blocked the app for 6 to 9 s on a 4K screen (PIL's rank filters again, as with the room-light key on 2026-12-12) and Windows closed the window test for it; it uses `_square` now, with the same pixels, in about 3 s. Every other key still takes 1.5 to 2 s there.
 
+**Done 2026-12-28: print-at-home PDFs are joined into one sheet** (`pdfjoin.py`; *Show a pattern file...*, then **Join the pages...**).
+- *How it finds out.* Four things speak for a layout: names such as A1 or 1B written on the pages; the border, the clipping or the edge of the print that is the same on every page; strips that two pages have in common; and the lines, which go on on the next page at a true join. Each line is followed with its slope and counts for or against by how likely it is by chance. Where a program put the whole line on both pages and only clipped it, the same shape on both gives the step to a hundredth of a mm. Rows or columns first, covers, and empty pages left out are tried.
+- *It says how sure it is*: how many lines go on, which pages touch no other, groups of pages that no line holds together, a test square that is not as large as the words beside it say. The pages, the pages in a row, the order, the step and the start can be corrected; a click shows a join large.
+- *The sheet* is one PDF page with the lines and layers as they were (nothing is redrawn), to save for a copy shop or to project. Longer than 5 m it counts in larger units, as PDF asks.
+- *Tests.* `pdfjoin_selftest.py`: a T-shirt and a skirt cut into pages in eleven ways, clipped and with the lines ending at the joins; every page in its place, the step within 0.15 mm (0.07 at worst); the joined sheet drawn beside the one before it was cut; scans; our own two kinds of print PDF; ten kinds of file that must be refused. One file with parts that nothing connects is allowed to come out wrong, if it says that it is not sure.
+- *Found on the way.* `pdfpattern.py` took no notice of a page's own unit (`/UserUnit`), so a bought projector file longer than 5 m would have been shown too small. Corrected and tested.
+- *Not tried:* a real bought pattern.
+
 **Left:** no real file from FreeSewing, Seamly or a pattern CAD has been tried yet, only files written in their manner; grading and size tables in an AAMA file; `<textPath>` words; pictures in an SVG as a tracing background; everything below without a tick.
 
 **Where.** `export.py` (SVG/DXF/AAMA mappings), `aama.py` (layers, blocks, units), `pdfpattern.py`
@@ -1737,7 +1745,7 @@ a trustworthy way in and out.
   TEXT/MTEXT, layers and transforms. Map cut/sew/notch/grain/fold/internal layers both ways.
   Keep the existing R12 writer for compatibility; add AAMA/ASTM import with the same numbered
   layers and text fields, and say which fields are unverified.
-- [ ] **PDF: tiled, layered and projector.** Join print-at-home pages with an assisted stitcher:
+- [x] **PDF: tiled, layered and projector** (done 2026-12-28, `tools/pdfjoin.py`, `tools/join_window.py`; see below). Join print-at-home pages with an assisted stitcher:
   detect the page grid and overlap from repeated content where possible, show the proposed
   joins, let the user correct columns/rows/overlap, then write one vector PDF and/or one
   LiveModel item. Keep A0/projector PDFs and size layers as now. Detect a 100 mm/4 in

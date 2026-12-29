@@ -474,9 +474,17 @@ keys as the pieces: the page's own size (in points) sets the scale, a page bigge
 comes in overlapping parts, and black lines on white become the projector's white on black. Its
 layers (most patterns put each size on one) are listed with checkboxes, so one size can be shown
 alone (`python tools\pdfpattern.py layers pattern.pdf` lists them). Use the pattern's projector
-or A0 (copy shop) file: a print-at-home file is shown page by page, since its pages overlap by
-margins that differ from one designer to the next. pypdfium2 draws the page and pypdf switches
+or A0 (copy shop) file if it has one. pypdfium2 draws the page and pypdf switches
 the layers; both are permissively licensed, unlike PyMuPDF, so the .exe can be passed on.
+
+**A print-at-home PDF (many pages to tape together).** Open it with the same button and press
+**Join the pages...**: the app works out how the pages lie, from the borders and the lines that go on
+from page to page, and shows the sheet with every page's number. Look at the notes (how many lines
+meet, pages that touch no other) and click a join to see it large; if it is wrong, correct the pages,
+how many are in a row, or how much each page adds. Then **Show it** projects the sheet as one
+piece, and **Save as one PDF...** writes it for a copy shop, lines and size layers as they were. On
+the command line: `python tools\pdfjoin.py pattern.pdf --out joined.pdf`, and `keystone.py live
+... pattern.pdf --join`. A scan can be joined and shown, but it has no lines to edit.
 
 **A pattern from another program (SVG or DXF).** The same button opens these too, and the design
 window's **Import SVG or DXF…** puts their pieces on the board, to change, pair, build and print
@@ -583,6 +591,8 @@ tools/provenance.py        THIRD_PARTY_LICENSES.txt from the installed libraries
 tools/compare.py           compare a drafted pattern with a garment you own
 tools/keystone.py          projector: gauge, tile, show, calibrate, apply, verify
 tools/pdfpattern.py        a bought PDF pattern on the projector: its pages at true size, its layers
+tools/pdfjoin.py           the pages of a print-at-home PDF joined into one sheet; pdfjoin_selftest.py
+tools/join_window.py       the window that shows how the pages lie, to be corrected
 tools/pattern_io.py        pattern pieces read from SVG, DXF and AAMA / ASTM files made elsewhere; pattern_io_selftest.py
 tools/import_window.py     the window that asks what such a file does not say, and shows the pieces first
 tests/formats/             small files in the manner of other programs, and what must come of them
@@ -637,6 +647,9 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **print-at-home PDFs joined.** *Show a pattern file...* offers **Join the pages...** for a PDF of Letter or A4
+  pages (item 60, `tools/pdfjoin.py`): it works out how they lie, says how sure it is, and shows or saves one sheet. Also: a PDF
+  longer than 5 m (a page with a unit of its own) was projected too small.
 - **2026-12-28** — the Mac workflow is back on the main line (it was on the `mac-app` branch since 2026-12-03). It still
   runs only for a tag `mac-*` or when started by hand.
 - **2026-12-28** — **patterns from other programs.** SVG, DXF and AAMA / ASTM files are read as pieces with their cut and

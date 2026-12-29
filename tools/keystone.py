@@ -1599,16 +1599,24 @@ def _say_move(v, unit="mm"):
     return ", ".join(parts) or "not at all"
 
 
-def live_items(paths, show=None, pages=None, scale=None):
+def live_items(paths, show=None, pages=None, scale=None, join=False):
     """Piece pictures (paths, folders, wildcards) -> items for LiveModel. A PDF pattern
     (pdfpattern.py, IMPROVEMENTS.md 25) gives one item per page: `pages` ("1-3, 5", or None
-    for all) and `show` (the layer names to show, or None for the file's own choice). An SVG or
+    for all) and `show` (the layer names to show, or None for the file's own choice); join: its
+    pages put together into one sheet. An SVG or
     DXF pattern (pattern_io.py, IMPROVEMENTS.md 60) gives one item per piece; `scale`: mm per
     unit of the file, for one that does not say."""
     out = []
     for p in _expand_patterns(paths):
         if p.lower().endswith(".pdf"):
             import pdfpattern
+            if join:                                 # a print-at-home file: its pages put together (pdfjoin.py, 60)
+                import pdfjoin
+                P = pdfjoin.propose(p)
+                P = P.changed(pages=pages) if pages else P
+                print("\n".join(P.words()))
+                out += pdfjoin.items(P, show)
+                continue
             out += pdfpattern.items(p, pdfpattern.parse_pages(pages, len(pdfpattern.page_sizes(p))), show)
         elif p.lower().endswith((".svg", ".dxf")):
             import pattern_io
@@ -2005,7 +2013,7 @@ def cmd_live(args):
         except ValueError:
             raise SystemExit("--file-unit is one of %s, or a number of mm" % ", ".join(pattern_io.UNITS))
     try:
-        items = live_items(args.patterns, show=args.layer, pages=args.pages, scale=scale)
+        items = live_items(args.patterns, show=args.layer, pages=args.pages, scale=scale, join=args.join)
     except ValueError as ex:
         raise SystemExit("%s" % ex)
     model = LiveModel(items, quad, args.w, args.h,
@@ -2801,6 +2809,7 @@ def main(argv=None):
                      help="a PDF pattern: show this layer (a size); repeat for more (default: as the file has them; "
                           "pdfpattern.py layers FILE lists them)")
     plv.add_argument("--pages", default=None, help="a PDF pattern: the pages to show, e.g. 1-3,5 (default: all)")
+    plv.add_argument("--join", action="store_true", help="a print-at-home PDF: put its pages together into one sheet (pdfjoin.py)")
     plv.add_argument("--file-unit", default=None, help="an SVG or DXF that does not say how big it is: how long one of its "
                                                        "units is (mm, cm, in, pt, px, or a number of mm)")
     calib_args(plv)

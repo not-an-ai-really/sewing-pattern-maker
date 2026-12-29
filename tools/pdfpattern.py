@@ -7,8 +7,8 @@ A PDF page carries its size in points (1/72 in), so it can be drawn at a known n
 pixels per mm and shown by keystone.LiveModel exactly like a drafted piece: warped through
 the calibration, in stops with overlap when it is bigger than the light, moved, turned and
 mirrored with the keys. Use a pattern's projector or A0 ("copy shop") file: a print-at-home
-file's pages overlap by margins that differ from one designer to the next, so they are shown
-page by page, not joined.
+file's pages overlap by margins that differ from one designer to the next: here they are shown
+page by page, and pdfjoin.py joins them.
 
 Layers. Many patterns put each size on its own layer (PDF optional content). layers() lists
 them with their default state; items(..., show=[names]) shows only those: the file's default
@@ -22,7 +22,7 @@ light styles of the viewer recolour it like any frame); thin lines are strengthe
 
     python tools\\pdfpattern.py layers pattern.pdf
     python tools\\pdfpattern.py --selftest
-    python tools\\keystone.py live --calib calib.json --w 1920 --h 1080 pattern.pdf --layers "Size 12"
+    python tools\\keystone.py live --calib calib.json --w 1920 --h 1080 pattern.pdf --layer "Size 12"
 """
 import io
 import os
@@ -100,12 +100,26 @@ def with_layers(path, show):
     return buf.getvalue()
 
 
+def _units(src):
+    """[how many points one unit of each page is]: 1, but for sheets longer than 5 m, which say so with /UserUnit. pdfium
+    takes no notice of it: such a page would be shown too small."""
+    try:
+        out = []
+        for page in _reader(io.BytesIO(src) if isinstance(src, (bytes, bytearray)) else src).pages:
+            u = float(page.get("/UserUnit", 1.0))
+            out.append(u if 0.01 <= u <= 1000 else 1.0)
+        return out
+    except Exception:                                 # noqa: BLE001 - pdfium reads files that pypdf does not
+        return []
+
+
 def page_sizes(path):
     """[(width, height) mm] of each page."""
     import pypdfium2 as pdfium
+    units = _units(path)
     pdf = pdfium.PdfDocument(path)
     try:
-        return [tuple(v * MM_PER_PT for v in pdf[i].get_size()) for i in range(len(pdf))]
+        return [tuple(v * MM_PER_PT * (units[i] if i < len(units) else 1.0) for v in pdf[i].get_size()) for i in range(len(pdf))]
     finally:
         pdf.close()
 
@@ -114,11 +128,13 @@ def render(src, i, px_per_mm=PX_PER_MM, invert=True):
     """Page i (0-based) of a PDF (path or bytes) as an RGB array at px_per_mm, white lines on
     black when invert; and the mm per px it was drawn at (the page's own size / pixels)."""
     import pypdfium2 as pdfium
+    units = _units(src)
+    unit = units[i] if i < len(units) else 1.0
     pdf = pdfium.PdfDocument(src)
     try:
         page = pdf[i]
-        w_pt, h_pt = page.get_size()
-        img = page.render(scale=px_per_mm * MM_PER_PT, fill_color=(255, 255, 255, 255)).to_pil().convert("L")
+        w_pt, h_pt = (v * unit for v in page.get_size())
+        img = page.render(scale=px_per_mm * MM_PER_PT * unit, fill_color=(255, 255, 255, 255)).to_pil().convert("L")
         page.close()
     finally:
         pdf.close()
@@ -252,6 +268,17 @@ def selftest():
     side_x, side_y = (float(np.ptp(X[on])), float(np.ptp(Y[on]))) if on.any() else (0.0, 0.0)
     check(abs(side_x - 100) < 2.5 and abs(side_y - 100) < 2.5,
           "through a tilted projector the square lands %.1f x %.1f mm on the floor" % (side_x, side_y))
+    # a page whose unit is two points (sheets longer than 5 m are written so) is twice as large
+    from pypdf import PdfWriter
+    from pypdf.generic import FloatObject, NameObject
+    w_ = PdfWriter(clone_from=p)
+    w_.pages[0][NameObject("/UserUnit")] = FloatObject(2.0)
+    q = os.path.join(tmp, "large units.pdf")
+    w_.write(q)
+    it = items(q)[0]
+    big = _squares(it[0], it[1])
+    check(abs(page_sizes(q)[0][0] - 800) < 0.02 and len(big) == 3 and all(abs(s - 200) < 1.5 for sq in big for s in sq),
+          "a page that counts in units of 2 points: %.0f mm wide, its squares %s mm" % (page_sizes(q)[0][0], [round(sq[0]) for sq in big]))
     check(parse_pages("1-3, 5", 4) == [0, 1, 2] and parse_pages("", 2) == [0, 1] and parse_pages("2", 3) == [1],
           "page ranges: '1-3, 5' of 4 pages, '' and '2'")
     print("HEADLESS PASS" if ok else "HEADLESS FAIL")

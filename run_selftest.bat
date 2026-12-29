@@ -15,6 +15,7 @@ rem   7a. pattern_doc: the common piece/garment document, curves and validation
 rem   7b. freeform: custom pieces, a moved dart, a whole garment on the blank board
 rem   7c. pattern_io: the files in tests\formats, every garment's own SVG / DXF / AAMA read back, broken files refused,
 rem      imported pieces saved, built, printed and projected
+rem   7d. pdfjoin: sheets cut into pages in eleven ways and joined again
 rem   7b. provenance: every bundled library's licence text, the 3D sources log
 rem   8. safe output: index fit/adjust, shared measurement gate, JPG frames, import order
 rem   9. app helpers: output options, fit merge/clamp, preview, projector geometry, start page
@@ -60,6 +61,8 @@ python tools\freeform.py --selftest || goto fail
 python tools\freeform_selftest.py || goto fail
 echo === patterns from other programs: SVG, DXF and AAMA files read, our own read back, broken ones refused ===
 python tools\pattern_io.py --selftest || goto fail
+echo === print-at-home PDFs joined: pages in their places, the step, the joined sheet, files that cannot be joined ===
+python tools\pdfjoin.py --selftest || goto fail
 echo === AAMA / ASTM pattern DXF read back: layers, notches, grain, folds, quantities ===
 python tools\aama.py --selftest || goto fail
 echo === provenance: licences of everything bundled, the 3D sources log ===

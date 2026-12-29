@@ -57,12 +57,12 @@ MM_PER_IN = 25.4
 TOOL_MODULES = {
     "wardrobe": "wardrobe", "paper": "paper", "keystone": "keystone",
     "export": "export", "compare": "compare", "pdfpattern": "pdfpattern", "provenance": "provenance",
-    "drape": "drape", "pattern_io": "pattern_io",
+    "drape": "drape", "pattern_io": "pattern_io", "pdfjoin": "pdfjoin",
 }
 
 
 def run_tool(argv):
-    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|pattern_io|provenance|drape> args... : a
+    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|pdfjoin|pattern_io|provenance|drape> args... : a
     command-line tool, in-process (pdfpattern --selftest checks the PDF libraries made it into
     the .exe, provenance --bundled the licence texts)."""
     if not argv or argv[0] not in TOOL_MODULES:
@@ -3667,14 +3667,16 @@ def gui():
         return [keystone.layout_item(L, label="%s: cutting layout, %s, %.0f mm long" % (
             GLABEL[key], L["desc"], L["total"])) for L in lays]
 
-    def pdf_dialog(path, on_ok):
+    def pdf_dialog(path, on_ok, on_join=None):
         """A bought PDF pattern (pdfpattern.py, IMPROVEMENTS.md 25): which of its layers (sizes)
-        and pages to show; on_ok(show, pages) with show None when the file has no layers.
+        and pages to show; on_ok(show, pages) with show None when the file has no layers. on_join(show): the same for a
+        print-at-home file whose pages are to be joined (pdfjoin.py).
         Returns the window (tests set .vars / .pages and call .ok())."""
         import pdfpattern
         try:
             found = pdfpattern.layers(path)
-            n = len(pdfpattern.page_sizes(path))
+            sizes = pdfpattern.page_sizes(path)
+            n = len(sizes)
         except Exception as ex:
             messagebox.showerror(APP_NAME, "Cannot read %s:\n%s" % (os.path.basename(path), ex))
             return None
@@ -3683,9 +3685,10 @@ def gui():
         dw.configure(bg=C["bg"])
         dw.transient(root)
         lab(dw, os.path.basename(path), 13, "bold").pack(anchor="w", padx=S(16), pady=(S(14), S(2)))
-        lab(dw, "%d page%s. Use the pattern's projector or A0 (copy shop) file: a print-at-home file is "
-                "shown page by page." % (n, "" if n == 1 else "s"), 10, colour=C["sub"],
-            wraplength=S(460), justify="left").pack(anchor="w", padx=S(16))
+        home = [q for q in sizes if q[0] * q[1] < 330 * 450]                        # Letter, A4, A3: pages to tape together
+        lab(dw, ("%d pages of paper size: a print-at-home file. 'Join the pages' puts them together into one sheet; 'Show it' shows them "
+                 "one by one." if len(home) > 1 else "%d page%s. A pattern's projector or A0 (copy shop) file is the one to use here.")
+            % ((n,) if len(home) > 1 else (n, "" if n == 1 else "s")), 10, colour=C["sub"], wraplength=S(460), justify="left").pack(anchor="w", padx=S(16))
         dw.vars = {}
         if found:
             lab(dw, "Layers to show (a size is usually one layer):", 11).pack(anchor="w", padx=S(16), pady=(S(10), 0))
@@ -3714,8 +3717,17 @@ def gui():
         dw.ok = ok
         br = tk.Frame(dw, bg=C["bg"])
         br.pack(fill="x", padx=S(16), pady=(0, S(14)))
-        ttk.Button(br, text="Show it", style="Accent.TButton", command=ok).pack(side="right")
+        joins = on_join is not None and len(home) > 1
+        ttk.Button(br, text="Show it", style="TButton" if joins else "Accent.TButton", command=ok).pack(side="right")
         ttk.Button(br, text="Cancel", command=dw.destroy).pack(side="right", padx=S(8))
+
+        def join():
+            show = [k for k, v in dw.vars.items() if v.get()] if found else None
+            dw.destroy()
+            return on_join(show)
+        dw.join = join if joins else None
+        if joins:
+            ttk.Button(br, text="Join the pages...", style="Accent.TButton", command=join).pack(side="left")
         return dw
 
     def do_pdf(path=None):
@@ -3745,7 +3757,31 @@ def gui():
             import keystone
             show_live(lambda: keystone.live_items([path], show=show, pages=",".join(str(p + 1) for p in pages)),
                       "the PDF %s" % os.path.basename(path))
-        return pdf_dialog(path, go)
+
+        def join(show):
+            import join_window
+            import pdfjoin
+
+            def save(P):
+                from tkinter import filedialog
+                out = filedialog.asksaveasfilename(
+                    parent=root, title="Save the joined sheet", defaultextension=".pdf", filetypes=[("PDF", "*.pdf")], initialdir=os.path.dirname(path),
+                    initialfile=os.path.splitext(os.path.basename(path))[0] + " joined.pdf")
+                if not out:
+                    return
+                if os.path.abspath(out) == os.path.abspath(path):
+                    messagebox.showerror(APP_NAME, "Choose another name: the pattern you joined stays as it is.")
+                    return
+                try:
+                    pdfjoin.write_pdf(P, out)
+                except Exception as ex:                                            # noqa: BLE001 - a full disk, a file open in a reader
+                    messagebox.showerror(APP_NAME, "The sheet could not be saved:\n%s" % ex)
+                    return
+                plog.configure(text="Saved %s: one page of %.0f x %.0f mm, to project or for a copy shop." % (os.path.basename(out), *P.size()))
+            return join_window.JoinWindow(root, path, dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), unit=unit.get(), show=show, actions=[
+                ("Show it", lambda P: show_live(lambda: pdfjoin.items(P, show), "the PDF %s" % os.path.basename(path)), True),
+                ("Save as one PDF...", save, False)])
+        return pdf_dialog(path, go, join)
 
     for txt, how, cmd in (
             ("Show the yardstick gauge", "Lay a yardstick on the projected bottom ruler and raise or lower the "
@@ -3757,8 +3793,8 @@ def gui():
              "under those, and you see later whether the projector has moved.", do_frames),
             ("Show the cutting layout", "Every piece where it goes on the folded fabric, step by step along "
              "it (Space), so you can chalk the whole layout and cut.", do_layout),
-            ("Show a pattern file...", "A pattern from elsewhere, at true size. A PDF: choose its projector (A0) file, "
-             "the sizes (layers) to show and the pages. An SVG or DXF: its pieces one by one. The same keys as the pieces.", do_pdf)):
+            ("Show a pattern file...", "A pattern from elsewhere, at true size. A PDF: its projector (A0) file, or a print-at-home file "
+             "whose pages are joined here; choose the sizes (layers) to show. An SVG or DXF: its pieces one by one. The same keys as the pieces.", do_pdf)):
         r = tk.Frame(steps, bg=C["card"])
         r.pack(fill="x", pady=S(6))
         ttk.Button(r, text=txt, style="Accent.TButton", command=cmd, width=24).pack(side="left", anchor="n")
@@ -5018,6 +5054,43 @@ def gui():
                 v_.close()
                 res_.append(("a PDF pattern in the app: its two layers listed, one size chosen, shown live (%s)"
                              % (items_[0][3] if items_ else "nothing"), ok_pdf))
+                # a print-at-home PDF (60): the dialog offers to join its pages; the sheet is saved and shown as one
+                step_("print-at-home PDF")
+                import time
+                import pdfjoin_selftest as pj_
+                home_ = os.path.join(tempfile.mkdtemp(), "home.pdf")
+                sheet_ = ([([[20, 30], [330, 60], [300, 420], [40, 380], [20, 30]], 1.2), ([[60, 60], [280, 90], [250, 380]], 0.5), ([[30, 200], [320, 250]], 0.5)], (350, 440))
+                pj_.cut_up(home_, sheet_, covers=1)
+                from tkinter import filedialog as fd_
+                shown_j, real_live, real_ask = [], ks_.Viewer, fd_.asksaveasfilename
+
+                class JoinedViewer:
+                    def __init__(self, files, rect, live=None, **kw):
+                        shown_j.append(live)
+                ks_.Viewer = JoinedViewer
+                try:
+                    dw_ = do_pdf(home_)
+                    jw_ = dw_.join().wait()
+                    lies_ = dict(jw_.P.cells)
+                    jw_.vcols.set("1")
+                    jw_.changed()
+                    jw_.wait()
+                    wrong_ = jw_.P.cols == 1 and "CHECK" in jw_.notes.get("1.0", "end")
+                    jw_.again()
+                    out_j = home_[:-4] + " joined.pdf"
+                    fd_.asksaveasfilename = lambda **kw: out_j
+                    jw_.buttons[1].invoke()
+                    size_ = pdfpattern.page_sizes(out_j)
+                    jw_.buttons[0].invoke()
+                    t0_ = time.time()
+                    while not shown_j and time.time() - t0_ < 30:
+                        root.update()
+                        time.sleep(0.02)
+                finally:
+                    ks_.Viewer, fd_.asksaveasfilename = real_live, real_ask
+                res_.append(("a print-at-home PDF in the app: its 4 pages joined to one sheet of %.0f x %.0f mm, corrected and put back, saved and shown (%s)" % (
+                    *size_[0], shown_j[0].items[0][3] if shown_j else "NOT SHOWN"),
+                    lies_ == {(0, 0): 1, (1, 0): 2, (0, 1): 3, (1, 1): 4} and wrong_ and len(size_) == 1 and bool(shown_j) and "4 pages joined" in shown_j[0].items[0][3]))
                 step_("the pieces shown are the pieces just built")
                 # do_frames reuses a complete build, and rebuilds when the options change:
                 # an old piece must never reach the fabric after a design/measurement edit.
