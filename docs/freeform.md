@@ -14,7 +14,7 @@ tracking and 3D output like any other design change.
 - **Add seam…** — choose two piece/edge pairs. Each becomes a sewing step with the usual
   machine-specific wording and an explicit entry in the seam graph. **Dart…** moves a
   dart to another seam as a saved operation. **Delete** removes a custom piece.
-- **Import SVG or DXF…** — pieces from a file made elsewhere, on this board or a blank one. A
+- **Import a pattern file…** (SVG, DXF, Seamly) — pieces from a file made elsewhere, on this board or a blank one. A
   window asks what the file does not say (its size, what a layer holds, the allowance) and shows
   the pieces first. One import is one step to undo. The edges are named `edge 1`, `edge 2`, ...
   from corner to corner, and **Add seam…** offers them by those names.

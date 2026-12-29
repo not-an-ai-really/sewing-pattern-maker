@@ -50,7 +50,7 @@ rm -rf "dist/$NAME" "dist/$NAME.app"
     --hidden-import labels --hidden-import design --hidden-import designer --hidden-import preview \
     --hidden-import make_assets --hidden-import pipeline --hidden-import output_safety --hidden-import people --hidden-import lengths --hidden-import edges --hidden-import finished --hidden-import version \
     --hidden-import drafting --hidden-import rulers --hidden-import sv_ttk --collect-data sv_ttk \
-    --hidden-import pdfpattern --hidden-import pattern_io --hidden-import import_window --hidden-import pdfjoin --hidden-import join_window --hidden-import pypdf --collect-all pypdfium2 --collect-all pypdfium2_raw \
+    --hidden-import pdfpattern --hidden-import pattern_io --hidden-import import_window --hidden-import pdfjoin --hidden-import join_window --hidden-import seamly --hidden-import measures --hidden-import measure_window --hidden-import pypdf --collect-all pypdfium2 --collect-all pypdfium2_raw \
     --hidden-import aama --hidden-import provenance --hidden-import assemble3d --hidden-import body3d --hidden-import drape --hidden-import view3d --hidden-import live --hidden-import pane3d --hidden-import trim3d --hidden-import parts --hidden-import pockets --hidden-import linings --hidden-import design_window --hidden-import sewn --hidden-import needs --hidden-import folders --hidden-import yards --hidden-import cloth --hidden-import g3d --hidden-import outfits --hidden-import outfit_page --hidden-import diagrams --hidden-import sewn_window --hidden-import moderngl --hidden-import glcontext --add-data "$HERE/THIRD_PARTY_LICENSES.txt:." \
     --add-data "$HERE/assets:assets" \
     --add-data "$HERE/models/womens_sample.json:models" --add-data "$HERE/models/mens_sample.json:models" \

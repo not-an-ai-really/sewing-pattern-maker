@@ -486,8 +486,13 @@ piece, and **Save as one PDF...** writes it for a copy shop, lines and size laye
 the command line: `python tools\pdfjoin.py pattern.pdf --out joined.pdf`, and `keystone.py live
 ... pattern.pdf --join`. A scan can be joined and shown, but it has no lines to edit.
 
+**A Seamly2D or Valentina pattern (.sm2d, .val).** The same button, and **Import a pattern file…** in the design window. Such a
+pattern is drafted from body measurements, so the window asks for them: the file the pattern names is taken when it lies beside
+it; else choose a measurement file, press **From** (the person who is open), and type what is missing. For a table of sizes, type the size
+and the height. On the command line: `python tools\seamly.py trousers.sm2d --measures anna.smis`.
+
 **A pattern from another program (SVG or DXF).** The same button opens these too, and the design
-window's **Import SVG or DXF…** puts their pieces on the board, to change, pair, build and print
+window's **Import a pattern file…** puts their pieces on the board, to change, pair, build and print
 like pieces drawn there. A window shows what comes of the file before anything is done with it:
 
 - *How big it is.* Files that say so (mm or inches) are taken at their word. One that does not is
@@ -593,6 +598,9 @@ tools/keystone.py          projector: gauge, tile, show, calibrate, apply, verif
 tools/pdfpattern.py        a bought PDF pattern on the projector: its pages at true size, its layers
 tools/pdfjoin.py           the pages of a print-at-home PDF joined into one sheet; pdfjoin_selftest.py
 tools/join_window.py       the window that shows how the pages lie, to be corrected
+tools/seamly.py            Seamly2D and Valentina patterns drafted from their measurements; seamly_selftest.py
+tools/measures.py          measurement files of other programs, in and out; measures_selftest.py
+tools/measure_window.py    the window that shows which of a file's measurements goes where
 tools/pattern_io.py        pattern pieces read from SVG, DXF and AAMA / ASTM files made elsewhere; pattern_io_selftest.py
 tools/import_window.py     the window that asks what such a file does not say, and shows the pieces first
 tests/formats/             small files in the manner of other programs, and what must come of them
@@ -647,6 +655,9 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **Seamly and Valentina patterns, and measurement files.** `.sm2d` and `.val` patterns open as pieces, drafted from a
+  measurement file or from the person who is open. The menu beside the person takes measurements from Seamly, Valentina, FreeSewing or a table
+  (CSV) and writes them for these programs, and saves designs without the person (item 60, `tools/seamly.py`, `tools/measures.py`).
 - **2026-12-28** — **print-at-home PDFs joined.** *Show a pattern file...* offers **Join the pages...** for a PDF of Letter or A4
   pages (item 60, `tools/pdfjoin.py`): it works out how they lie, says how sure it is, and shows or saves one sheet. Also: a PDF
   longer than 5 m (a page with a unit of its own) was projected too small.

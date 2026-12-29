@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-import_window.py - the window that opens a pattern file made elsewhere (SVG or DXF, pattern_io.py): how big it is, which
-layers, what the outlines are, and the pieces that come of it, before anything is done with them (IMPROVEMENTS.md, 60).
+import_window.py - the window that opens a pattern file made elsewhere (SVG, DXF, Seamly; pattern_io.py): how big it is, which
+layers, for a Seamly or Valentina pattern the body measurements it is drafted from, what the outlines are, and the pieces that come of it, before anything is done with them (IMPROVEMENTS.md, 60).
 
 The design window uses it to put the pieces on its board, the app's Projector page to show them on the fabric.
 
@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 import time
+from collections import OrderedDict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -106,15 +107,19 @@ class Working:
 
 
 class ImportWindow(Working):
-    def __init__(self, parent, path, on_ok, look, verb="Import", unit="mm", extra=None):
+    def __init__(self, parent, path, on_ok, look, verb="Import", unit="mm", extra=None, person=None):
         """look: dict(C=colours, S=pixels at this screen's scale, F=font of a size, button=, accent= the ttk styles).
-        extra: (words, on) of one more thing to choose, given back to on_ok."""
+        extra: (words, on) of one more thing to choose, given back to on_ok.
+        person: (name, measurements) of whom a pattern drafted from measurements can be drafted for."""
         import tkinter as tk
         from tkinter import ttk
         self._setup(parent, look, "%s %s" % (verb, os.path.basename(path)))
+        self.look = look
         self.path, self.on_ok, self.verb, self.unit = path, on_ok, verb, unit
         self.D = self.R = None
         self.error, self.off, self.boxes = "", set(), []
+        self.person, self.source, self.at, self.typed = person, None, {}, {}          # the measurements: from where, size and height, by hand
+        self.drafted = os.path.splitext(path)[1].lower() in (".val", ".sm2d")
         C, S, w = self.C, self.S, self.win
         self.lab(w, os.path.basename(path), 13, "bold").pack(anchor="w", padx=S(14), pady=(S(10), 0))
         self.head = self.lab(w, "Reading...", 10, colour=C["sub"])
@@ -142,24 +147,128 @@ class ImportWindow(Working):
         self.cv.bind("<Button-1>", self.click)
         self.vscale, self.vown, self.vkind, self.vsa = tk.StringVar(), tk.StringVar(), tk.StringVar(value=KINDS[0][1]), tk.StringVar()
         self.vlayer, self.vrole, self.scales = {}, {}, []
-        self._start(lambda: pattern_io.read(path), self._opened)
+        self._start(self._reading(), self._opened)
         w.after(30, self._poll)
+
+    def _reading(self):
+        path, kw = self.path, dict(source=self.source, at=dict(self.at), more=dict(self.typed)) if self.drafted else {}
+        return lambda: pattern_io.read(path, **kw)
+
+    # ---- a pattern drafted from measurements (seamly.py)
+    def again(self):
+        """Read once more, with other measurements."""
+        self.head.configure(text="Drafting...")
+        self._asked = None
+        self._want = (self._reading(), self._opened)
+
+    def from_file(self, path=None):
+        import measures
+        if path is None:
+            from tkinter import filedialog
+            path = filedialog.askopenfilename(parent=self.win, title="Body measurements", initialdir=os.path.dirname(self.path),
+                                              filetypes=[("Measurements", " ".join("*" + x for x in measures.EXTENSIONS))])
+            if not path:
+                return
+        self.source, self.at, self.typed = path, {}, {}
+        self.again()
+
+    def from_person(self):
+        self.source, self.at, self.typed = dict(self.person[1], _size=self.person[0]), {}, {}
+        self.again()
+
+    def _measures(self, P, missing, source):
+        """The part of the window that says from which measurements the pattern is drafted, and asks for those that are missing."""
+        import measures
+        tk, ttk, S, C, side = self.tk, self.ttk, self.S, self.C, self.side
+        self.lab(side, "Body measurements", 10, "bold").pack(anchor="w")
+        if not P.needs:
+            self.lab(side, "This pattern needs none: every size is in the file.", 9, colour=C["sub"], wraplength=S(300)).pack(anchor="w")
+            return
+        whose = "nothing chosen yet" if source is None else self.person[0] if isinstance(source, dict) and self.person else os.path.basename(str(source))
+        self.lab(side, "It is drafted from %d measurement%s. Taken from: %s." % (len(P.needs), "" if len(P.needs) == 1 else "s", whose), 9, colour=C["sub"], wraplength=S(300)).pack(anchor="w")
+        row = tk.Frame(side, bg=C["bg"])
+        row.pack(fill="x", pady=(S(4), 0))
+        self.b_file = ttk.Button(row, text="From a file...", style=self.look["button"], command=self.from_file)
+        self.b_file.pack(side="left")
+        if self.person:
+            self.b_person = ttk.Button(row, text="From %s" % self.person[0][:18], style=self.look["button"], command=self.from_person)
+            self.b_person.pack(side="left", padx=S(6))
+        self.vat, self.vmore = {}, {}
+
+        def boxes(names, values, value):
+            hold = tk.Frame(side, bg=C["bg"])
+            hold.pack(fill="x", pady=(S(4), 0))
+            for i, (name, words, unit) in enumerate(names):
+                values[name] = tk.StringVar(value=value(name))
+                self.lab(hold, words, 9, wraplength=S(180)).grid(row=i, column=0, sticky="w")
+                e = ttk.Entry(hold, textvariable=values[name], width=8, font=self.F(10))
+                e.grid(row=i, column=1, padx=S(6), pady=1)
+                e.bind("<Return>", lambda ev: self.redraft())
+                self.lab(hold, unit, 9).grid(row=i, column=2, sticky="w")
+        if isinstance(source, str):
+            try:
+                M = measures.read(source, at=self.at)
+            except (measures.MeasureError, OSError):
+                M = None
+            if M is not None and M.dims:
+                boxes([(n, n[:1].upper() + n[1:], self.unit) for n in M.dims], self.vat, lambda n: lengths.show(M.at[n], self.unit))
+        ask = list(OrderedDict.fromkeys(list(missing) + list(self.typed)))
+        if missing and source is not None:
+            self.lab(side, "%d of them %s not there. Type %s:" % (len(missing), "is" if len(missing) == 1 else "are", "it" if len(missing) == 1 else "them"),
+                     9, colour=C.get("warn", "#b3261e"), wraplength=S(300)).pack(anchor="w", pady=(S(4), 0))
+        if ask and (source is not None or self.typed or not self.person):
+            def shown(n):
+                v = self.typed.get(n)
+                return "" if v is None else "%g" % v if measures.is_angle(n) else lengths.show(v, self.unit)
+            boxes([(n, n.replace("_", " ").strip("@ "), "degrees" if measures.is_angle(n) else self.unit) for n in ask[:14]], self.vmore, shown)
+            if len(ask) > 14:
+                self.lab(side, "and %d more: a measurement file is the shorter way" % (len(ask) - 14), 9, colour=C["sub"]).pack(anchor="w")
+        if self.vat or self.vmore:
+            ttk.Button(side, text="Draft it", style=self.look["button"], command=self.redraft).pack(anchor="w", pady=(S(4), 0))
+
+    def redraft(self):
+        """The boxes of measurements read, and the pattern drafted from them."""
+        import measures
+        at, more = {}, {}
+        try:
+            for box, out in ((self.vat, at), (self.vmore, more)):
+                for n, v in box.items():
+                    t = v.get().strip()
+                    if t:
+                        out[n] = float(t.replace(",", ".")) if measures.is_angle(n) else lengths.parse(t, self.unit)
+        except ValueError as ex:
+            self.say(["%s: %s" % (n.replace("_", " "), ex)])
+            return
+        self.at, self.typed = at, more
+        self.again()
 
     # ---- the questions
     def _opened(self, D, ex):
+        for ch in self.side.winfo_children():
+            ch.destroy()
+        self.vlayer, self.vrole = {}, {}
+        needs = getattr(ex, "names", None) if self.drafted else None
         if ex is not None:
-            self.head.configure(text="This file cannot be used.")
+            self.D = self.R = None
+            self.count()
+            self.draw()
+            self.head.configure(text="It is drafted from body measurements." if needs else "This file cannot be used.")
             self.error = str(ex)
-            self.say([self.error])
+            self.say([self.error[:1].upper() + self.error[1:] + "."])
+            if needs:
+                self._measures(ex.pattern, needs, ex.source)
             return
         self.D = D
+        if self.drafted:
+            self._measures(D.pattern, [], D.source)
         tk, ttk, S, C = self.tk, self.ttk, self.S, self.C
         side = self.side
         shown = [s for s in D.shapes if not s.hidden] or D.shapes
         self.scales = [(words, k) for words, k, _w, _h in pattern_io._choices(D, shown)]
         size = {words: "%s x %s %s" % (lengths.show(a, self.unit), lengths.show(b, self.unit), self.unit)
                 for words, _k, a, b in pattern_io._choices(D, shown)}
-        self.lab(side, "How big it is", 10, "bold").pack(anchor="w")
+        if not self.drafted:
+            self.lab(side, "How big it is", 10, "bold").pack(anchor="w")
         self.scale_names = {}
         if D.mm:
             self.scale_names["as the file says"] = None
@@ -168,16 +277,18 @@ class ImportWindow(Working):
         self.scale_names[OWN] = "own"
         self.vscale.set("as the file says" if D.mm else ASK)
         box = ttk.Combobox(side, textvariable=self.vscale, state="readonly", values=list(self.scale_names), width=40, font=self.F(10))
-        box.pack(anchor="w", fill="x")
+        if not self.drafted:
+            box.pack(anchor="w", fill="x")
         box.bind("<<ComboboxSelected>>", lambda e: self.changed())
         self.own = ttk.Entry(side, textvariable=self.vown, width=10, font=self.F(10))
         self.own.bind("<Return>", lambda e: self.changed())
         self.own.bind("<FocusOut>", lambda e: self.changed())
-        self.lab(side, D.scale_words[:1].upper() + D.scale_words[1:] + "." if D.mm else D.why_no_scale, 9, colour=C["sub"] if D.mm else C.get("warn", "#b3261e"),
-                 wraplength=S(300)).pack(anchor="w")
+        if not self.drafted:
+            self.lab(side, D.scale_words[:1].upper() + D.scale_words[1:] + "." if D.mm else D.why_no_scale, 9,
+                     colour=C["sub"] if D.mm else C.get("warn", "#b3261e"), wraplength=S(300)).pack(anchor="w")
         found = D.layers()
         if len(found) > 1 or found[0][0]:
-            self.lab(side, "Layers (a size is often one layer)", 10, "bold").pack(anchor="w", pady=(S(8), 0))
+            self.lab(side, "Its parts" if self.drafted else "Layers (a size is often one layer)", 10, "bold").pack(anchor="w", pady=(S(8), 0))
             box = tk.Frame(side, bg=C["bg"])
             box.pack(fill="x")
             cv = tk.Canvas(box, bg=C["bg"], highlightthickness=0)
@@ -201,9 +312,11 @@ class ImportWindow(Working):
                                font=self.F(9)).pack(side="left")
             inner.update_idletasks()
             cv.configure(width=inner.winfo_reqwidth(), height=inner.winfo_reqheight() * min(len(found), 7) // len(found))
-        self.lab(side, "The outlines", 10, "bold").pack(anchor="w", pady=(S(8), 0))
+        if not self.drafted:
+            self.lab(side, "The outlines", 10, "bold").pack(anchor="w", pady=(S(8), 0))
         box = ttk.Combobox(side, textvariable=self.vkind, state="readonly", values=[t for _k, t in KINDS], width=36, font=self.F(10))
-        box.pack(anchor="w", fill="x")
+        if not self.drafted:
+            box.pack(anchor="w", fill="x")
         box.bind("<<ComboboxSelected>>", lambda e: self.changed())
         row = tk.Frame(side, bg=C["bg"])
         row.pack(fill="x", pady=(S(8), 0))
@@ -213,8 +326,9 @@ class ImportWindow(Working):
         e.bind("<Return>", lambda e: self.changed())
         e.bind("<FocusOut>", lambda e: self.changed())
         self.lab(row, self.unit, 10).pack(side="left")
-        self.lab(side, "Only for a piece with one outline: what its cut line has in it already, or what to add to its stitching line. "
-                       "Empty: not known.", 9, colour=C["sub"], wraplength=S(300)).pack(anchor="w")
+        self.lab(side, "Empty: as the pattern says, edge by edge. A number here is taken for every edge instead." if self.drafted else
+                 "Only for a piece with one outline: what its cut line has in it already, or what to add to its stitching line. "
+                 "Empty: not known.", 9, colour=C["sub"], wraplength=S(300)).pack(anchor="w")
         self.changed()
 
     def options(self):
@@ -315,8 +429,11 @@ class ImportWindow(Working):
                     cv.create_oval(x - 3, y - 3, x + 3, y + 3, fill=C["accent"], outline="")
             x, y = ((np.asarray(a) + q / 2) * k + 12).tolist()
             words = "%s\n%s x %s %s" % (name, lengths.show(q[0], self.unit), lengths.show(q[1], self.unit), self.unit)
-            cv.create_text(x, y, text=words + ("\nleft out" if off else "\ncannot be used" if why else ""), fill=ink, font=self.F(9), justify="center",
-                           width=max(60, q[0] * k))
+            if min(q[0] * k / 70.0, q[1] * k / 48.0) < 1.0:         # no room in it for the words: its name alone, small, under it
+                cv.create_text(x, float((a[1] + q[1]) * k + 12), text=name + (": left out" if off else ": cannot be used" if why else ""), fill=ink, font=self.F(7), anchor="n")
+            else:
+                cv.create_text(x, y, text=words + ("\nleft out" if off else "\ncannot be used" if why else ""), fill=ink, font=self.F(9), justify="center",
+                               width=max(60, q[0] * k))
             if not why:
                 self.boxes.append((name, (np.asarray(a) * k + 12).tolist() + ((np.asarray(a) + q) * k + 12).tolist()))
 

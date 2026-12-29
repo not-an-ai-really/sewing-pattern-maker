@@ -1711,7 +1711,7 @@ a trustworthy way in and out.
 - *Nothing is guessed in silence.* A file that does not say how big it is raises `NeedsScale` with the size each likely answer would give. `Result.words()` lists what every layer became, what was decided without the file saying so, and what was left out. A piece whose outline crosses itself, or that has no room for its allowance, is refused with the reason. Sizes lying in each other are never taken for a cut line and its stitching line.
 - *A cut line stays the file's.* `Piece.give_cut` keeps the cut line as read, corners and all, until the outline, an allowance or the fold is changed; then it is worked out anew.
 - *Loose lines.* CAD drawings are often single lines in no order. `_chain` walks round the outside of whatever meets end to end; lines inside, hanging on a corner or drawn twice do not disturb it.
-- *In the app.* The design window's **Import SVG or DXF…** and the Projector page's **Show a pattern file...** open the same window (`import_window.py`): size, layers and what each holds, what the outlines are, the allowance, and a picture of the pieces; a click leaves one out. `keystone.py live file.svg --layer ... --file-unit in` does it without the app.
+- *In the app.* The design window's **Import a pattern file…** and the Projector page's **Show a pattern file...** open the same window (`import_window.py`): size, layers and what each holds, what the outlines are, the allowance, and a picture of the pieces; a click leaves one out. `keystone.py live file.svg --layer ... --file-unit in` does it without the app.
 - *Checked against others.* 1200 random paths and transforms agree with svgelements, and six DXF versions written by ezdxf are read as ezdxf reads them, but for two splines: a closed one that ezdxf draws outside its own control points, and a weighted one that it approximates. Both were used in a throwaway folder and are not part of the app. The tests kept here are `tests/formats` (eleven small files in the manner of Inkscape, Illustrator, FreeSewing and CAD programs, our own shapes) and all 23 garments written as SVG, DXF and AAMA and read back: 0.02 mm off at most, folds, notches, words and cuts the same.
 - *Found on the way.* A plain line put on a piece with **Marks…** stopped the PDF and the piece pictures (`KeyError: 'mark'`); any style prints now. A piece on the fold whose grain does not run along the fold was called too large for the fabric; the message says what is wrong. The live viewer's **+** key blocked the app for 6 to 9 s on a 4K screen (PIL's rank filters again, as with the room-light key on 2026-12-12) and Windows closed the window test for it; it uses `_square` now, with the same pixels, in about 3 s. Every other key still takes 1.5 to 2 s there.
 
@@ -1723,7 +1723,22 @@ a trustworthy way in and out.
 - *Found on the way.* `pdfpattern.py` took no notice of a page's own unit (`/UserUnit`), so a bought projector file longer than 5 m would have been shown too small. Corrected and tested.
 - *Not tried:* a real bought pattern.
 
-**Left:** no real file from FreeSewing, Seamly or a pattern CAD has been tried yet, only files written in their manner; grading and size tables in an AAMA file; `<textPath>` words; pictures in an SVG as a tracing background; everything below without a tick.
+**Done 2026-12-28: Seamly and Valentina patterns are drafted here, and measurements come from and go to other programs.**
+- *Patterns* (`seamly.py`, `.val` and `.sm2d`). The file holds the drafting, not an outline: all its point, curve, arc and move tools, formulas and
+  variables are gone through again. Each piece keeps its curves, the allowance of every edge, notches, grain line, inside lines, fold and how many to
+  cut. *Import* and *Show a pattern file...* ask for the measurements: the file the pattern names, another one, the person who is open, or typed.
+- *Tried on Seamly's own collection* (46 patterns of format 0.2 to 0.7, from its public test folder; not kept here): 9 are drafts without pieces; of the
+  other 37, 34 give pieces, 159 in all, among them a man's shirt of 17 and a coat of 33. 10 pieces are refused, each with its reason: outlines that cross
+  themselves in the file, formulas broken on purpose, and pieces joined with the tool Union, whose result the file does not hold. The results were
+  looked at, not compared with Seamly's own drawing of them.
+- *Measurements* (`measures.py`, `measure_window.py`; the menu beside the person). In: `.smis`, `.vit`, `.smms`, `.vst` (one person or a table of sizes,
+  old tags too), FreeSewing's JSON, and CSV tables with a column for each person or size, any unit. Names are matched by a list, never by
+  likeness; every one can be given another place. Out: Seamly, Valentina, FreeSewing, CSV.
+- *Designs without the person*: a file of designs alone, with no name, measurement or fit correction in it.
+- *Tests*: `seamly_selftest.py` (32 tools against answers worked out by hand, a skirt in old and new words), `measures_selftest.py`.
+- *Not possible*: SVG that FreeSewing reads. FreeSewing draws patterns from code and opens no SVG; ours opens in Inkscape and any drawing program.
+
+**Left:** no real file from FreeSewing or a pattern CAD has been tried yet, only files written in their manner; grading and size tables in an AAMA file; `<textPath>` words; pictures in an SVG as a tracing background; everything below without a tick.
 
 **Where.** `export.py` (SVG/DXF/AAMA mappings), `aama.py` (layers, blocks, units), `pdfpattern.py`
 (pypdfium2/pypdf, layers, page sizes), `keystone.live_items`, `wardrobe.Piece`/PNG metadata,
@@ -1751,7 +1766,7 @@ a trustworthy way in and out.
   LiveModel item. Keep A0/projector PDFs and size layers as now. Detect a 100 mm/4 in
   calibration square and warn when its scale disagrees with the page. A raster-only PDF is a
   tracing background, not an editable pattern; say so.
-- [ ] **Seamly/Valentina and FreeSewing.** Read `.val`/`.sm2d` (XML) and the matching
+- [x] **Seamly/Valentina and FreeSewing** (done 2026-12-28: `tools/seamly.py`, `tools/measures.py`; see below). Read `.val`/`.sm2d` (XML) and the matching
   `.vit`/`.vst`/`.smis`/`.smms` measurements, curves included, through our own parser (GPL code
   stays out). Import FreeSewing SVG with its layers/paths and units; export SVG it can read.
   Add a CSV measurement mapping (column -> our field, unit, name) for spreadsheets and other

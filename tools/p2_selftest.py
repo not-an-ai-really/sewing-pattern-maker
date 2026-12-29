@@ -218,7 +218,7 @@ def the_app():
 
     check("the exe can run every command-line tool (pdfpattern: its selftest checks the PDF libraries are in it; "
           "provenance --bundled: the licence texts are; drape --selftest: the 3D view works in it)",
-          set(app.TOOL_MODULES) == {"wardrobe", "paper", "keystone", "export", "compare", "pdfpattern", "pdfjoin", "pattern_io", "provenance",
+          set(app.TOOL_MODULES) == {"wardrobe", "paper", "keystone", "export", "compare", "pdfpattern", "pdfjoin", "pattern_io", "seamly", "measures", "provenance",
                                    "drape"},
           str(app.TOOL_MODULES))
 

@@ -1599,13 +1599,14 @@ def _say_move(v, unit="mm"):
     return ", ".join(parts) or "not at all"
 
 
-def live_items(paths, show=None, pages=None, scale=None, join=False):
+def live_items(paths, show=None, pages=None, scale=None, join=False, measures=None):
     """Piece pictures (paths, folders, wildcards) -> items for LiveModel. A PDF pattern
     (pdfpattern.py, IMPROVEMENTS.md 25) gives one item per page: `pages` ("1-3, 5", or None
     for all) and `show` (the layer names to show, or None for the file's own choice); join: its
     pages put together into one sheet. An SVG or
     DXF pattern (pattern_io.py, IMPROVEMENTS.md 60) gives one item per piece; `scale`: mm per
-    unit of the file, for one that does not say."""
+    unit of the file, for one that does not say. A Seamly or Valentina pattern is drafted from `measures`, a
+    measurement file, or from the one it names (seamly.py)."""
     out = []
     for p in _expand_patterns(paths):
         if p.lower().endswith(".pdf"):
@@ -1618,9 +1619,9 @@ def live_items(paths, show=None, pages=None, scale=None, join=False):
                 out += pdfjoin.items(P, show)
                 continue
             out += pdfpattern.items(p, pdfpattern.parse_pages(pages, len(pdfpattern.page_sizes(p))), show)
-        elif p.lower().endswith((".svg", ".dxf")):
+        elif p.lower().endswith((".svg", ".dxf", ".val", ".sm2d")):
             import pattern_io
-            out += pattern_io.items(p, mm=scale, layers=show)
+            out += pattern_io.items(p, mm=scale, layers=show, measures=measures)
         else:
             out.append(load_pattern(p))
     return out

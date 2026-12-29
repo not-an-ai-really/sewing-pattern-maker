@@ -13,6 +13,7 @@ What it reads
     DXF     text DXF of any version: LINE, POLYLINE, LWPOLYLINE, ARC, CIRCLE, ELLIPSE, SPLINE, POINT, TEXT,
             MTEXT, blocks and inserts, $INSUNITS; this app's own layers, and the numbered layers of the
             AAMA / ASTM D6673 pattern DXF
+    VAL, SM2D   patterns of Valentina and Seamly2D, drafted from body measurements (seamly.py)
 
 The result is a list of pattern_doc pieces (mm, y down) and a report of what each line in the file became and
 what was left out. Nothing is guessed in silence: a file that does not say how big it is raises NeedsScale with
@@ -37,7 +38,7 @@ import numpy as np  # noqa: E402
 
 import pattern_doc  # noqa: E402
 
-EXTENSIONS = (".svg", ".dxf")
+EXTENSIONS = (".svg", ".dxf", ".val", ".sm2d")          # the last two are drafted from measurements (seamly.py)
 MAX_BYTES = 60 * 1024 * 1024
 MAX_SHAPES = 150000         # lines and marks in one drawing, copies of a block or symbol counted each time
 MAX_COPIES = 20000          # of these, copies within copies: a small file can ask for millions
@@ -92,6 +93,8 @@ class Drawing:
         self.dropped = Counter()
         self.scopes = OrderedDict()         # scope -> the name its group or block has
         self.fabric = {}                    # scope -> fabric, where the file says it
+        self.cuts = {}                      # scope -> [(fabric, how many, how)], where the file says it
+        self.refused, self.told = [], []    # pieces the reader itself could not make (name, why, []), and what else to say
 
     def put(self, s, depth=0):
         self.copies += depth > 1
@@ -879,13 +882,17 @@ def read_dxf(path):
     return D
 
 
-def read(path):
-    """The drawing in an SVG or DXF file, before it is made into pieces."""
+def read(path, **kw):
+    """The drawing in an SVG or DXF file, before it is made into pieces. A Seamly or Valentina pattern is drafted for it:
+    kw are the measurements, as seamly.read takes them."""
     ext = os.path.splitext(path)[1].lower()
     if ext not in EXTENSIONS:
-        raise FormatError("%s files cannot be read as pieces; use SVG or DXF" % (ext or "such"))
+        raise FormatError("%s files cannot be read as pieces; use SVG, DXF, or a Seamly or Valentina pattern" % (ext or "such"))
     if os.path.getsize(path) > MAX_BYTES:
         raise FormatError("the file is larger than %d MB" % (MAX_BYTES // 1024 // 1024))
+    if ext in (".val", ".sm2d"):
+        import seamly
+        return seamly.read(path, **kw)
     try:
         D = read_svg(path) if ext == ".svg" else read_dxf(path)
     except RecursionError:
@@ -1251,7 +1258,7 @@ def build(D, mm=None, layers=None, roles=None, lines="auto", allowance=None):
     seen = {s.layer for s in D.shapes if not s.hidden}               # (what is hidden on a layer that is shown stays so)
     shapes = [copy.copy(s) for s in D.shapes if (s.layer in layers if layers is not None else True)
               and (not s.hidden or (layers is not None and s.layer not in seen))]
-    if not shapes:
+    if not shapes and not D.refused:
         raise FormatError("none of the chosen layers has anything on it")
     if mm is not None:
         if not (math.isfinite(float(mm)) and 1e-6 < float(mm) < 1e6):
@@ -1262,6 +1269,9 @@ def build(D, mm=None, layers=None, roles=None, lines="auto", allowance=None):
     if allowance is not None and not 0 <= float(allowance) <= MAX_ALLOWANCE:
         raise FormatError("the allowance has to be between 0 and %.0f mm" % MAX_ALLOWANCE)
     R = Result(D)
+    R.refused += D.refused
+    for t in D.told:
+        R.note(t)
     if mm is not None:
         R.scale_words = "1 unit is %g mm, as you said" % float(mm)
     hid = {s.layer for s in D.shapes if s.hidden and (layers is None or s.layer in layers)}
@@ -1437,6 +1447,7 @@ def _scope(R, D, scope, group, k, lines, allowance):
 
 def _piece(R, D, top, marks, name, k, lines, allowance, scope):
     from drafting import signed_area
+    own = getattr(top, "sa", None) if allowance is None else None      # an allowance for each of its segments (seamly.py)
     known = "seam" if lines == "seam" or (lines == "auto" and top.is_ == "seam") else "cut"
     cut, sew = (top, top.sew) if known == "cut" else (None, top)
     texts = [s for s in marks if s.kind == "text"]
@@ -1492,7 +1503,7 @@ def _piece(R, D, top, marks, name, k, lines, allowance, scope):
 
     # ---- the fold
     folds = [s for s in marks if s.is_ == "fold" and s.kind == "path"]
-    cuts = cuts or _said_cut([s.text for s in texts])
+    cuts = cuts or D.cuts.get(scope) or _said_cut([s.text for s in texts])
     on_fold = bool(folds) or any(c[2] == "fold" for c in cuts or [])
     C = cut.pts if cut is not None else None
     S = sew.pts if sew is not None else None
@@ -1547,7 +1558,7 @@ def _piece(R, D, top, marks, name, k, lines, allowance, scope):
         C = C[::-1]
     if S is not None:
         curved = any(q[0] == "C" for q in sew.segs)
-        if not curved:
+        if not curved and own is None:
             S = simple(S)
             if fold is not None:
                 got = on_edge(S, *fold)
@@ -1559,7 +1570,11 @@ def _piece(R, D, top, marks, name, k, lines, allowance, scope):
                 return
         else:
             sa = [float(allowance or 0.0)] * len(S)
-            if not allowance:
+            if own is not None:
+                for n, a in enumerate(sew.first):
+                    for i in range(a, sew.first[n + 1] if n + 1 < len(sew.first) else len(S)):
+                        sa[i] = float(own[n])
+            elif not allowance:
                 R.note("a stitching line only, and no allowance was given: it has none", name)
             for i in fold_ids:
                 sa[i] = 0.0
@@ -1761,9 +1776,9 @@ def _piece(R, D, top, marks, name, k, lines, allowance, scope):
     R.places.append([float(v) for v in -shift])
 
 
-def load(path, **kw):
-    """read() and build() in one."""
-    return build(read(path), **kw)
+def load(path, measures=None, **kw):
+    """read() and build() in one. measures: the file a Seamly or Valentina pattern is drafted from, if not the one it names."""
+    return build(read(path, **({"source": measures} if measures else {})), **kw)
 
 
 # ------------------------------------------------------------------ on the projector

@@ -57,12 +57,12 @@ MM_PER_IN = 25.4
 TOOL_MODULES = {
     "wardrobe": "wardrobe", "paper": "paper", "keystone": "keystone",
     "export": "export", "compare": "compare", "pdfpattern": "pdfpattern", "provenance": "provenance",
-    "drape": "drape", "pattern_io": "pattern_io", "pdfjoin": "pdfjoin",
+    "drape": "drape", "pattern_io": "pattern_io", "pdfjoin": "pdfjoin", "seamly": "seamly", "measures": "measures",
 }
 
 
 def run_tool(argv):
-    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|pdfjoin|pattern_io|provenance|drape> args... : a
+    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|pdfjoin|pattern_io|seamly|measures|provenance|drape> args... : a
     command-line tool, in-process (pdfpattern --selftest checks the PDF libraries made it into
     the .exe, provenance --bundled the licence texts)."""
     if not argv or argv[0] not in TOOL_MODULES:
@@ -1516,12 +1516,86 @@ def gui():
             switch_to(name)
             show("measure")
 
+    def do_measures(path=None):
+        """Measurements of another program (Seamly, Valentina, FreeSewing, a table) into the boxes of this person: nothing is saved yet."""
+        import measures
+        import measure_window
+        path = path or filedialog.askopenfilename(parent=root, title="Measurements from a file", filetypes=[
+            ("Measurements", " ".join("*" + x for x in measures.EXTENSIONS)), ("Seamly2D, Valentina", "*.smis *.vit *.smms *.vst"), ("Table", "*.csv *.tsv *.txt")])
+        if not path:
+            return None
+        who = person.get()
+
+        def put(values):
+            if person.get() != who:
+                return
+            show("measure")
+            for k, mm in values.items():
+                if k in entries:
+                    put_text(entries[k][0], boxes[k].put(mm, unit.get()))
+                    put_text(entries2[k], boxes2[k].put(None, unit.get()))
+                    current["measured"].add(k)
+            validate_form()
+            msg_m.configure(text="%d measurements filled in from %s. Look them over, then save." % (len(values), os.path.basename(path)))
+        return measure_window.MeasureWindow(root, path, put, dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), unit=unit.get())
+
+    def do_measures_out(path=None):
+        """This person's measurements for another program."""
+        import measures
+        who = person.get()
+        if not may_leave():
+            return
+        path = path or filedialog.asksaveasfilename(
+            parent=root, title="Measurements of %s for another program" % who, initialfile=who + ".smis", defaultextension=".smis",
+            filetypes=[("Seamly2D measurements", "*.smis"), ("Valentina measurements", "*.vit"), ("FreeSewing measurements", "*.json"), ("Table", "*.csv")])
+        if path:
+            try:
+                n = measures.write(path, fitmod_shape.numeric(load_person(who)), unit.get())
+                msg_m.configure(text="%d measurements written to %s." % (n, os.path.basename(path)))
+            except (OSError, ValueError) as ex:
+                messagebox.showerror(APP_NAME, "Could not save them: %s" % ex)
+
+    def do_designs_out(path=None):
+        """This person's designs without anything about the person."""
+        who = person.get()
+        if not may_leave():
+            return
+        path = path or filedialog.asksaveasfilename(parent=root, title="The designs of %s, without measurements" % who, initialfile="designs" + people.DESIGNS_TYPE,
+                                                    defaultextension=people.DESIGNS_TYPE, filetypes=[("Designs", "*" + people.DESIGNS_TYPE)])
+        if path:
+            try:
+                people.export_designs(data_dir(), who, path)
+            except (OSError, ValueError) as ex:
+                messagebox.showerror(APP_NAME, "Could not save them: %s" % ex)
+
+    def do_designs_in(path=None):
+        """Designs from such a file for this person; the person's own of the same garments only when they say so."""
+        who = person.get()
+        path = path or filedialog.askopenfilename(parent=root, title="Designs for %s" % who, filetypes=[("Designs", "*" + people.DESIGNS_TYPE), ("All", "*.json")])
+        if not path or not may_leave():
+            return
+        try:
+            new = people.read_designs(path)
+            data = load_person(who)
+            has = [g for g in new if (data.get("design") or {}).get(g)]
+            if has and not messagebox.askyesno(APP_NAME, "%s already has a design of: %s. Put the one from the file in its place? The present one "
+                                                         "stays under Earlier versions." % (who, ", ".join(GLABEL.get(g, g) for g in has))):
+                new = {g: d for g, d in new.items() if g not in has}
+            for g, d in new.items():
+                people.update(person_path(who), "design", dict(data, design={g: d}), g)
+        except (OSError, ValueError) as ex:
+            messagebox.showerror(APP_NAME, "Could not open them: %s" % ex)
+        else:
+            switch_to(who)
+
     def person_menu():
         """The menu, not shown yet (on Windows an open menu holds the program until it is closed)."""
         m_ = tk.Menu(root, tearoff=0, font=F(11))
         some = "normal" if os.path.exists(person_path(person.get())) else "disabled"
         for item in (("Rename...", do_rename, some), ("Make a copy...", do_copy, some), ("Remove...", do_remove, some), None,
-                     ("Save to a file...", do_export, some), ("Open from a file...", do_import, "normal")):
+                     ("Save to a file...", do_export, some), ("Open from a file...", do_import, "normal"), None,
+                     ("Measurements from a file...", do_measures, "normal"), ("Measurements for another program...", do_measures_out, some), None,
+                     ("Designs to a file, without the person...", do_designs_out, some), ("Designs from a file...", do_designs_in, some)):
             if item is None:
                 m_.add_separator()
             else:
@@ -3730,14 +3804,22 @@ def gui():
             ttk.Button(br, text="Join the pages...", style="Accent.TButton", command=join).pack(side="left")
         return dw
 
+    def person_now():
+        """(name, measurements) of whoever is open, for a pattern that is drafted from measurements; None when there are none."""
+        try:
+            m = fitmod_shape.numeric(load_person(person.get()))
+        except (OSError, ValueError):
+            return None
+        return (person.get(), m) if m else None
+
     def do_pdf(path=None):
         """Show a pattern file live, like the pieces: a PDF page by page (keystone.live_items), the pieces of an
         SVG or DXF one by one (pattern_io.py, with the window that asks how big it is and which layers)."""
         if path is None:
             from tkinter import filedialog
             path = filedialog.askopenfilename(
-                parent=root, title="A pattern file", filetypes=[("Patterns", "*.pdf *.svg *.dxf"), ("PDF pattern", "*.pdf"),
-                                                                ("Pattern pieces", "*.svg *.dxf")],
+                parent=root, title="A pattern file", filetypes=[("Patterns", "*.pdf *.svg *.dxf *.sm2d *.val"), ("PDF pattern", "*.pdf"),
+                                                                ("Pattern pieces", "*.svg *.dxf"), ("Seamly2D, Valentina", "*.sm2d *.val")],
                 initialdir=settings.get("pdf_dir") or os.path.expanduser("~"))
             if not path:
                 return None
@@ -3751,7 +3833,7 @@ def gui():
                 names = {d["name"] for d in docs}
                 show_live(lambda: pattern_io.items(R, only=names), os.path.basename(path))
             return import_window.ImportWindow(root, path, show_pieces, dict(
-                C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), verb="Show", unit=unit.get())
+                C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), verb="Show", unit=unit.get(), person=person_now())
 
         def go(show, pages):
             import keystone
@@ -3794,7 +3876,7 @@ def gui():
             ("Show the cutting layout", "Every piece where it goes on the folded fabric, step by step along "
              "it (Space), so you can chalk the whole layout and cut.", do_layout),
             ("Show a pattern file...", "A pattern from elsewhere, at true size. A PDF: its projector (A0) file, or a print-at-home file "
-             "whose pages are joined here; choose the sizes (layers) to show. An SVG or DXF: its pieces one by one. The same keys as the pieces.", do_pdf)):
+             "whose pages are joined here; choose the sizes (layers) to show. An SVG, DXF or Seamly pattern: its pieces one by one. The same keys as the pieces.", do_pdf)):
         r = tk.Frame(steps, bg=C["card"])
         r.pack(fill="x", pady=S(6))
         ttk.Button(r, text=txt, style="Accent.TButton", command=cmd, width=24).pack(side="left", anchor="n")
@@ -4227,8 +4309,49 @@ def gui():
                     person.set(first_)
                     on_person(ask=False)
                 res_.append(("the menu beside the person: copy, rename, to a file and back, remove (%s)" % bin_, where_ == [
-                    "Copy of one", "Copy of one", "Another name", True, False, "Another name (2)", True] and items_ == 5 and "Another name (2)" not in there_ and
+                    "Copy of one", "Copy of one", "Another name", True, False, "Another name (2)", True] and items_ == 11 and "Another name (2)" not in there_ and
                     "Another name" not in list_people() and bin_[-1] == "Another name" and "Another name.json" in bin_ and first_ in list_people()))
+                step_("measurements and designs from a file")
+                # another program's measurements into the boxes, and out again; designs without the person (60)
+                first_, real_yes_ = person.get(), messagebox.askyesno
+                csv_ = os.path.join(data_dir(), "sizes.csv")
+                with open(csv_, "w", encoding="utf-8") as f_:
+                    f_.write("Size;38;40\nChest;88;92,5\nWaist;70;74\nHips;94;98\nWrist;15;15,5\nEar;6;6\n")
+                try:
+                    do_copy("Copy for files")
+                    mw_ = do_measures(csv_)
+                    two_ = [mw_.vcolumn.get(), mw_.values().get("chest")]
+                    mw_.vcolumn.set("40")
+                    mw_.read()
+                    two_ += [mw_.values().get("chest"), len(mw_.values())]
+                    mw_.ok()
+                    got_ = read_form()[0]
+                    do_save(quiet=True)
+                    smis_ = os.path.join(data_dir(), "copy.smis")
+                    do_measures_out(smis_)
+                    import measures as ms_
+                    back_ = ms_.person(ms_.read(smis_))[0]
+                    d_ = load_person("Copy for files")
+                    people.update(person_path("Copy for files"), "design", dict(d_, design={"tee": {"probe": 1}}), "tee")
+                    on_person(ask=False)
+                    des_ = os.path.join(data_dir(), "shared" + people.DESIGNS_TYPE)
+                    do_designs_out(des_)
+                    people.update(person_path("Copy for files"), "design", dict(d_, design={"tee": {"probe": 2}}), "tee")
+                    answers_ = []
+                    for yes_ in (False, True):
+                        messagebox.askyesno = lambda *a_, **k_: yes_
+                        do_designs_in(des_)
+                        answers_.append(((load_person("Copy for files").get("design") or {}).get("tee") or {}).get("probe"))
+                finally:
+                    messagebox.askyesno = real_yes_
+                    person.set(first_)
+                    on_person(ask=False)
+                    os.remove(person_path("Copy for files"))
+                    switch_to(first_)
+                res_.append(("measurements from a table of another program: the column chosen, filled in, saved, and written for Seamly (%s); "
+                             "designs to a file and back, put over the person's own only when told to (%s)" % (two_, answers_),
+                             two_ == ["38", 880.0, 925.0, 4] and got_["chest"] == 925 and got_["wrist"] == 155 and "chest" not in (load_person(first_).get("_measured") or []) and
+                             back_["chest"] == 925 and back_["seat"] == 980 and answers_ == [2, 1]))
                 # whose numbers these are (36): a click on the note under one says that it is measured
                 put_text(e_, "25 3/8")
                 n0_ = fitmod_shape.unmeasured(read_form()[0])
@@ -5169,6 +5292,27 @@ def gui():
                 shown_ = [q_[3] for q_ in seen_["live"].items] if ok_svg else []
                 res_.append(("a pattern from another program: its size is asked for when it does not say; a piece clicked is left out "
                              "(%s), the other one shown live (%s)" % (words_, shown_), asks_ and ok_svg and words_ == "Show 1 piece" and shown_ == ["mm: PIECE 1"]))
+                step_("a pattern drafted from measurements")
+                import seamly_selftest as sl_
+                sm_ = sl_.put(td_, "skirt.sm2d", sl_.skirt("0.6.8", "new"))
+                iw_ = do_pdf(sm_).wait()
+                asked_ = [str(iw_.b_ok.cget("state")), iw_.D is None, len(iw_.vmore)]
+                iw_.from_person()
+                iw_.wait()
+                mine_ = person_now()[1]
+                wide_ = [d_["seam"] for d_ in iw_.chosen()]
+                wide_ = max(p_[0] for p_ in wide_[0]) - min(p_[0] for p_ in wide_[0]) if wide_ else 0
+                iw_.from_file(sl_.put(td_, "part.smis", '<vit><unit>cm</unit><body-measurements><m name="hip_circ" value="100"/></body-measurements></vit>'))
+                iw_.wait()
+                asked_ += [list(iw_.vmore), iw_.D is None]
+                iw_.vmore["waist_circ"].set(format_length(720.0, unit.get()))
+                iw_.redraft()
+                iw_.wait()
+                got_ = len(iw_.chosen())
+                iw_.close()
+                res_.append(("a Seamly pattern in the app: it asks for its measurements, is drafted for the person who is open (%.0f mm wide), and from a file "
+                             "with one of them typed (%s)" % (wide_, asked_), asked_ == ["disabled", True, 0, ["waist_circ"], True] and got_ == 1 and
+                             abs(wide_ - (mine_["seat"] / 4 + mine_["seat"] / 100 + 60)) < 0.2))
             if "3d" in parts_:
                 step_("3D view")
                 # a T-shirt sewn on this person's form in its own process, the page opened; then Cancel

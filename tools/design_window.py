@@ -1613,7 +1613,7 @@ class Panel(Part):
             side="left", padx=S(4))
         ffrow8 = tk.Frame(side, bg=C["card"])
         ffrow8.pack(fill="x", pady=(S(4), 0), **pad)
-        ttk.Button(ffrow8, text="Import SVG or DXF…", style="Design.TButton", command=self.free_import).pack(
+        ttk.Button(ffrow8, text="Import a pattern file…", style="Design.TButton", command=self.free_import).pack(
             side="left")
         self.L(side, "A pull", True).pack(fill="x", pady=(S(10), S(2)), **pad)
         wrow = tk.Frame(side, bg=C["card"])
@@ -2452,7 +2452,7 @@ class Panel(Part):
         if path is None:
             from tkinter import filedialog
             path = filedialog.askopenfilename(
-                parent=w.win, title="A pattern file", filetypes=[("Pattern pieces", "*.svg *.dxf")],
+                parent=w.win, title="A pattern file", filetypes=[("Pattern pieces", "*.svg *.dxf *.sm2d *.val")],
                 initialdir=w.prefs.get("import_dir") or os.path.expanduser("~"))
             if not path:
                 return None
@@ -2474,7 +2474,9 @@ class Panel(Part):
                 len(names), "" if len(names) == 1 else "s", os.path.basename(path), "it" if len(names) == 1 else "them"))
         look = dict(C=self.C, S=self.S, F=lambda size, weight="normal": (UIF, size, weight),
                     button="Design.TButton", accent="Design.Accent.TButton")
-        return import_window.ImportWindow(w.win, path, put, look, unit=w.unit, extra=None if M.key == "custom" else (
+        import fit
+        who = os.path.splitext(os.path.basename(getattr(w, "path", "") or "this person"))[0]
+        return import_window.ImportWindow(w.win, path, put, look, unit=w.unit, person=(who, fit.numeric(M.raw)), extra=None if M.key == "custom" else (
             "on a blank board, not with the %s" % w.titles[M.key].lower(), True))
 
     # ---- the details that can be switched
