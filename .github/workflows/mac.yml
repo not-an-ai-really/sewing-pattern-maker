@@ -1,0 +1,95 @@
+# The Mac app, built on GitHub's Macs: one for Apple silicon, one for Intel (a Mac app can't
+# be built on Windows). Each runs every self-test from the source on a Mac, builds the app
+# with build_mac.sh, tests the built app (its PDF libraries, its window), takes screenshots
+# of the window, and keeps the .dmg as the run's artifact (Actions > the run > Artifacts).
+#
+# Starts when a tag beginning with "mac-" is pushed:
+#     git tag mac-2026-11-29 && git push origin mac-2026-11-29
+# or by hand (Actions > Mac app > Run workflow) once this file is on the default branch.
+# Mac minutes count ten times on a private repository's free allowance, so it never runs
+# on an ordinary push.
+name: Mac app
+
+on:
+  push:
+    tags: ["mac-*"]
+  workflow_dispatch:
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            kind: AppleSilicon
+          - runner: macos-15-intel
+            kind: Intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Python 3.12 from python.org (its Tk is the one the window needs)
+        run: |
+          curl -sSfLo "$RUNNER_TEMP/python.pkg" https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg
+          sudo installer -pkg "$RUNNER_TEMP/python.pkg" -target /
+          PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3
+          "$PY" -c "import sys, tkinter; print(sys.version, 'Tk', tkinter.TkVersion)"
+          echo "PYTHON=$PY" >> "$GITHUB_ENV"
+
+      - name: Build the app and the disk image
+        run: bash build_mac.sh
+
+      - name: Keep the disk image (hand it on only when the whole run is green)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SewingPatternMaker-Mac-${{ matrix.kind }}
+          path: dist/SewingPatternMaker-Mac-${{ matrix.kind }}.dmg
+          if-no-files-found: error
+
+      - name: Every self-test, from the source, on a Mac
+        run: PYTHON="$PWD/build/mac-venv/bin/python" bash run_selftest.sh
+
+      - name: The built app - its window, and the screens it finds
+        run: |
+          APP="$PWD/dist/Sewing Pattern Maker.app/Contents/MacOS/Sewing Pattern Maker"
+          build/mac-venv/bin/python tools/ui_selftest.py --app "$APP"
+          build/mac-venv/bin/python -c "import sys; sys.path.insert(0, 'tools'); import keystone; print('screens:', keystone.list_monitors())"
+
+      - name: How long the built app takes to open, the first time and after
+        run: |
+          APP="$PWD/dist/Sewing Pattern Maker.app/Contents/MacOS/Sewing Pattern Maker"
+          H="$RUNNER_TEMP/home"
+          mkdir -p "$H/Documents/Sewing Patterns/people"
+          cp models/mens_sample.json "$H/Documents/Sewing Patterns/people/Sample man.json"
+          echo '{"person": "Sample man", "unit": "in"}' > "$H/Documents/Sewing Patterns/settings.json"
+          for n in 1 2 3; do
+            s=$(date +%s)
+            HOME="$H" SPM_PAGE=measure SPM_UITEST=1 "$APP" | grep UITEST
+            echo "start $n: window open, tested and closed in $(( $(date +%s) - s )) s"
+          done
+
+      - name: Screenshots of the built app
+        continue-on-error: true
+        run: |
+          APP="$PWD/dist/Sewing Pattern Maker.app/Contents/MacOS/Sewing Pattern Maker"
+          mkdir -p build/shots
+          H="$RUNNER_TEMP/home"
+          for shot in measure:light make:light project:light measure:dark make:dark; do
+            page="${shot%%:*}"; theme="${shot#*:}"
+            HOME="$H" SPM_PAGE="$page" SPM_THEME="$theme" SPM_TOPMOST=1 "$APP" &
+            pid=$!
+            sleep 20
+            screencapture -x "build/shots/${page}_${theme}.png" || true
+            kill "$pid" || true
+            wait "$pid" || true
+          done
+          ls -la build/shots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.kind }}
+          path: build/shots/
+          if-no-files-found: ignore

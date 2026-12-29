@@ -36,8 +36,8 @@ to that person's folder under `Documents\Sewing Patterns`, a source checkout to 
 
 ### For friends with a Mac
 
-The Windows app is the main product. The Mac packaging is kept on the separate **`mac-app`**
-branch so the main line stays Windows-only. On that branch, pushing a tag that starts with `mac-`
+The Windows app is the main product, and an ordinary push builds and tests only that. Pushing a
+tag that starts with `mac-`
 (`git tag mac-2026-11-29 && git push origin mac-2026-11-29`) runs the **Mac app** workflow
 (`.github/workflows/mac.yml`) and builds **`SewingPatternMaker-Mac-AppleSilicon.dmg`** (M1 and
 newer) and **`SewingPatternMaker-Mac-Intel.dmg`**. Each one has run every self-test on a Mac and
@@ -603,7 +603,7 @@ build_exe.bat              the Windows .exe          build_mac.sh   the Mac app 
 run_selftest.bat           every self-test           run_selftest.sh  the same on a Mac
 requirements.txt           the library versions the app is built and tested with
 .github/workflows/windows.yml  every push/PR: self-tests, the .exe, and a smoke test
-.github/workflows/mac.yml  Mac app CI, on the separate mac-app branch
+.github/workflows/mac.yml  the Mac app: only for a tag mac-*, or started by hand
 out/                       everything generated (safe to delete and rebuild)
 ```
 
@@ -637,6 +637,8 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — the Mac workflow is back on the main line (it was on the `mac-app` branch since 2026-12-03). It still
+  runs only for a tag `mac-*` or when started by hand.
 - **2026-12-28** — **patterns from other programs.** SVG, DXF and AAMA / ASTM files are read as pieces with their cut and
   stitching lines, notches, folds and grain (item 60, `tools/pattern_io.py`): **Import SVG or DXF…** in the design window,
   **Show a pattern file...** on the Projector page, `keystone.py live` and `pattern_io.py` on the command line. A file that
@@ -914,7 +916,7 @@ reprinted-page checks.
   diagnostics, and has `--help` / `--version`. The Mac workflow moved to the `mac-app` branch;
   the main line has a Windows workflow.
 
-- **2026-11-29** — a Mac version (now on the `mac-app` branch): `build_mac.sh` makes
+- **2026-11-29** — a Mac version: `build_mac.sh` makes
   `Sewing Pattern Maker.app` and a disk image, and a GitHub workflow builds it for Apple
   silicon and Intel and runs every self-test on a Mac. The app opens files with Finder, uses
   the Mac's fonts, text size, light/dark setting and Cmd keys, scrolls with a trackpad, draws

@@ -79,8 +79,8 @@ and SVG/DXF; opening a PDF no longer silently updates the print baseline; `app.p
 `--version` work; `--width` errors are friendly; roll `--printed`, stale per-piece SVG exports
 and empty `--only` are fixed. `keystone.py` takes an independent `--check` centre or a sixth
 `d24` tape length, and refuses a pattern PNG with no dpi metadata. The main line is Windows:
-`.github/workflows/windows.yml` runs the suite and builds the .exe; the Mac workflow is on the
-`mac-app` branch.
+`.github/workflows/windows.yml` runs the suite and builds the .exe; the Mac workflow (`mac.yml`)
+runs only for a tag `mac-*` or by hand.
 
 Still to do: the physical fit testing above (the biggest remaining risk), and splitting
 `app.gui()` into page classes (item 23). The new one-build pipeline is the place to start that
