@@ -287,10 +287,14 @@ def trial_for(data, other, garment):
     import needs
     import wardrobe
     new = hand_over(data, other, [garment])
+    lack = needs.missing(new, garment)
+    if lack:
+        said = needs.names(lack)
+        return ["not measured yet: %s" % (said if isinstance(said, str) else ", ".join(said))]
     try:
         fit.validate_measurements(new, "mm", women=wardrobe.has_womens([garment]) or None, needed=needs.needed(new, [garment]))
     except fit.MeasurementError as ex:
-        return [" ".join(str(q) for q in fit.report(ex.issues)[:2])]
+        return [" ".join(str(q)[len("ERROR: "):] for q in fit.report(ex.issues) if str(q).startswith("ERROR: ")) or "the measurements cannot be right"]
     try:
         G = _draft(garment, (new.get("design") or {}).get(garment) or {}, new)
     except Exception as ex:                                        # noqa: BLE001 - said, not hidden

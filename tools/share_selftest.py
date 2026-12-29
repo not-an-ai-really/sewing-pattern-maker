@@ -133,8 +133,9 @@ def run():
         check(new["design"]["tee"] == a["design"]["tee"] and rest == {k: v for k, v in b.items() if k != "design"} and "design" not in b, "a design goes over to another person: their measurements, fit and corrections stay, and nothing else comes")
         new["design"]["tee"].clear()
         check(a["design"]["tee"], "and it is a copy")
-        check(share.trial_for(a, b, "tee") == [] and "neck" in " ".join(share.trial_for(a, {k: v for k, v in b.items() if k not in ("chest", "waist_body", "neck", "seat")}, "shirt")).lower(),
-              "it is drafted for them first; without their neck and chest a shirt says what is missing")
+        check(share.trial_for(a, b, "tee") == [] and share.trial_for(a, {k: v for k, v in b.items() if k != "neck"}, "shirt")[0].startswith("not measured yet: ") and
+              "ERROR" not in str(share.trial_for(a, dict(b, chest=300.0), "shirt")) and share.trial_for(a, dict(b, chest=300.0), "shirt"),
+              "it is drafted for them first; without their neck a shirt says so (%s), and a chest of 30 cm is refused" % share.trial_for(a, {k: v for k, v in b.items() if k != "neck"}, "shirt")[0])
         design.store(a, "tee", {}, [], freeform=freeform.add_piece(freeform.empty(), freeform.new_piece("PATCH", [[0, 0], [60, 0], [60, 60], [0, 60]])))
         check(share.drawn(a, "tee") == 1 and share.drawn(b, "tee") == 0, "pieces drawn by hand are counted")
     print("SHARED PROJECT %s (%d checks)" % ("PASS" if ok else "FAIL", n))
