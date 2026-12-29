@@ -1511,8 +1511,8 @@ class Drape:
         """Where the points of a flat collar are when it lies on the garment. n: straight out of the body, for each point."""
         return (X[laid[1]] * laid[2][:, :, None]).sum(1) + off * n[laid[0]]
 
-    def _stage(self, X, V, h, seconds, gravity, drag, tag, sew=None, tick=None, rest_at=None, dt=1 / 900.0, held=None, laid=None):
-        """seconds of cloth time. tick(tag, how far, X) every 30 steps; rest_at: stop once nine tenths
+    def _stage(self, X, V, h, seconds, gravity, drag, tag, sew=None, tick=None, rest_at=None, dt=1 / 900.0, held=None, laid=None, move=None):
+        """seconds of cloth time. move(how far): the body turns its joints before every step (poses.py) and says how its skin went. tick(tag, how far, X) every 30 steps; rest_at: stop once nine tenths
         of the cloth moves slower than this (mm/s). held: points held down, for a collar not to turn up; laid: see _laid."""
         w, spr, bend, over = 1.0 / h["mass"], h["spr"], h["bend"], h["over"]
         pins = h.get("pins", ())
@@ -1522,6 +1522,7 @@ class Drape:
         plates, gain = h.get("plates"), min(1.0, max(gravity, 0.05))      # (cloth relieved of its weight would stand off stiffer than it is)
         for s in range(steps):
             P = X.copy()
+            drift = move((s + 1) / steps) if move is not None else None
             V[:, 1] -= 9.81 * gravity * dt
             if held is not None:
                 V[held, 1] -= 9.81 * self.HELD * dt
@@ -1545,6 +1546,8 @@ class Drape:
                 nh, ph = n[hit], np.minimum(pen[hit], 0.004)
                 X[hit] += ph[:, None] * nh
                 mv = X[hit] - P[hit]
+                if drift is not None:                       # (cloth on an arm that rises goes with it)
+                    mv = mv - drift(X[hit] * 1000) * 1e-3
                 tan = mv - (mv * nh).sum(1)[:, None] * nh
                 L = np.linalg.norm(tan, axis=1)
                 hold = 0.35 * ph if grip is None else 0.35 * ph * grip[hit]
@@ -1829,8 +1832,8 @@ def _painted(D, names):
 
 
 def drape_garment(job):
-    """(garment, measurements file) -> what the viewer needs. Runs in its own process."""
-    key, path, label = job
+    """(garment, measurements file, whose[, pose of poses.py]) -> what the viewer needs. Runs in its own process."""
+    key, path, label, pose = (*job, None)[:4]
     import wardrobe as W
     raw, m = W.load_measurements(path)
     form = Form(m)
@@ -1840,15 +1843,21 @@ def drape_garment(job):
         raw = dict(raw, adjust_garment={key: own})
         label += ", " + ", ".join("%s %+.0f mm" % (k.replace("_", " "), v) for k, v in own.items())
     G = W.build_garment(key, raw, m)
-    D = Drape(G, form).run()
+    D, said, down = Drape(G, form).run(), None, np.zeros(3)
+    if pose and pose != "stand":
+        import poses
+        stands, D = D, poses.move(D, pose)
+        said, down = " ".join(poses.report(stands, D)[0]) + " " + poses.GUIDE, np.array([0.0, D.form.drop(), 0.0])
+    low = lambda t: t and (t[0] - down, *t[1:])              # (in a pose the hips stay where they are: the feet go on the floor)
     names = [p.name for p in G.pieces]                       # (one colour a piece, the design window's: a left and a right front alike)
     of = np.array([names.index(p.inst.piece.name) for p in D.panels])
     paint, inner, left = _painted(D, names)
     import sewn
     # (the body drawn is the one it hangs on: D.form is pressed in by a waistband, and has a head in a hood)
-    return dict(trust=sewn.checked(raw, key), key=key, title=G.title, who=label, pos=D.drawn(D.pos, D.normals()), tri=D.tri, normal=D.normals(), flat=D.flat, piece=of[D.piece],
-                pieces=[n.title() for n in names], paint=paint, inside=inner, stretch=D.stretch, gap=D.gap,
-                seams=D.seam_lines(), body=D.form.mesh(), problems=D.problems(), seconds=D.seconds, speed=D.speed,
+    return dict(trust=said or sewn.checked(raw, key), key=key, title=G.title + (": " + poses.POSES[pose][0].lower() if said else ""), who=label,
+                pos=D.drawn(D.pos, D.normals()) - down, tri=D.tri, normal=D.normals(), flat=D.flat, piece=of[D.piece],
+                pieces=[n.title() for n in names], paint=low(paint), inside=low(inner), stretch=D.stretch, gap=D.gap,
+                seams=D.seam_lines(), body=low(D.form.mesh()), problems=poses.problems(D) if said else D.problems(), seconds=D.seconds, speed=D.speed,
                 open=float(D.open_seams.max()), knit=D.rec["fabric"] in ("knit", "fleece"),
                 belt=D.belted and D.belted[2:], levels=D.form.levels, left_out=left)
 
@@ -1893,6 +1902,8 @@ def main(argv=None):
                     "of: " + ", ".join(RECIPES))
     ap.add_argument("--measurements", default=W.default_measurements())
     ap.add_argument("--name", help="whose measurements they are (shown in the view)")
+    ap.add_argument("--pose", action="append", default=[], metavar="POSE", help="on a body in this pose too, shown after the standing one (poses.py: arms_forward, "
+                    "arms_up, sit, knee_bend, stride); may be given more than once. A .glb or .obj holds one garment: the last")
     ap.add_argument("--out", default=os.path.join(PROJECT, "out", "3d", "preview.html"))
     ap.add_argument("--talk", metavar="FOLDER", help="(for the app) write status.json there after each garment; "
                     "stop when a file called stop appears in it")
@@ -1905,7 +1916,12 @@ def main(argv=None):
     for g in a.garments or ["tee"]:
         key, _, f = g.partition("@")
         path = f or a.measurements
-        jobs.append((key, path, a.name or os.path.splitext(os.path.basename(path))[0].replace("_", " ")))
+        jobs += [(key, path, a.name or os.path.splitext(os.path.basename(path))[0].replace("_", " "), p) for p in [None] + a.pose]
+    if a.pose:
+        import poses
+        for p in a.pose:
+            if p not in poses.POSES:
+                raise SystemExit("there is no pose %r; there are: %s" % (p, ", ".join(poses.POSES)))
 
     def tell(**kw):
         if a.talk:
@@ -1937,7 +1953,7 @@ def main(argv=None):
     good = [r for r in res if not r.get("error")]
     if good:
         import view3d
-        print(view3d.write(a.out, good))
+        print(view3d.write(a.out, good[-1:] if a.pose and a.out.lower().endswith((".glb", ".obj")) else good))
     tell(done=len(jobs), total=len(jobs), lines=lines, shown=[r["key"] for r in good],
          errors={r["key"]: r["error"] for r in res if r.get("error")})
     return 0 if good else 1

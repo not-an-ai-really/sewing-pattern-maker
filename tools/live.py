@@ -8,10 +8,11 @@ A process of its own drapes what the window shows:
     from where it is (Drape.reshape, settle): an answer within half a second;
   * once nothing has been asked for IDLE seconds it is draped from scratch in the background, and
     that replaces the quick answer;
-  * a newer request stops what is being draped.
+  * a newer request stops what is being draped;
+  * in another pose (poses.py) it is hung standing first, then the body moves and the cloth goes along; pictures come as it goes.
 
     w = Worker(m)                   m: the person's measurements in mm
-    w.show(key, cfg)                cfg: the person's data with the design to show
+    w.show(key, cfg, pose)          cfg: the person's data with the design to show; pose: a key of poses.POSES
     for got in w.poll(): ...        dicts, in order (see `scene`, `moved`, `failed`)
     w.close()
 
@@ -80,9 +81,13 @@ def moved(D, who, state, X=None):
         pos = X * 1000 if loose else X[D.weld] * 1000
         nor = D.normals(loose=pos) if loose else D.normals(X * 1000)
         D._strain(pos)
-    out = dict(what="moved", id=who, state=state, pos=f4(D.drawn(pos, nor)), nor=f4(nor), flat=f4(D.flat), stretch=f4(D.stretch))
+    bent = hasattr(D, "stands")                             # in a pose: the hips stayed, the feet are to be on the floor
+    down = np.array([0.0, D.form.drop() if bent else 0.0, 0.0])
+    out = dict(what="moved", id=who, state=state, bent=bent, pos=f4(D.drawn(pos, nor) - down), nor=f4(nor), flat=f4(D.flat), stretch=f4(D.stretch))
     if state == "settled":
-        out.update(gap=f4(D.gap), problems=D.problems(), out=f4(D.form.distance(pos)[1]))      # (out: away from the body, for outfits)
+        if bent:
+            import poses
+        out.update(gap=f4(D.gap), problems=poses.problems(D) if bent else D.problems(), out=f4(D.form.distance(pos)[1]))      # (out: away from the body, for outfits)
     return out
 
 
@@ -103,6 +108,7 @@ class Draper:
         self.form = Form(m)
         self.D, self.asked, self.settled, self.sent = None, None, True, None
         self.kept = collections.OrderedDict()
+        self.Q, self.bent = None, collections.OrderedDict()   # (pose, the garment in it); {(design, pose): (the garment, what is said of it)}
 
     def body(self, form=None):
         """The body to draw: the plain form, or the one a waistband presses in (Form.pressed)."""
@@ -112,6 +118,17 @@ class Draper:
         (V, T, N), (A, B, C) = form.drawn
         return dict(what="body", pos=f4(V), tri=T.astype(np.int32), nor=f4(N), bare=(f4(A), B.astype(np.int32), f4(C)),
                     height=float(V[:, 1].max()), levels=self.form.levels)
+
+    def _posed(self, form, seen=None):
+        """The body of a drape in a pose, with its feet on the floor. seen: the standing one's skin, for a quick picture on the way."""
+        if seen is None:
+            V, T, N = form.mesh()
+        else:
+            (V, N), T = form.skin(seen[0], seen[2]), seen[1]
+        V = V - [0.0, form.drop(), 0.0]
+        self.sent = form
+        b = dict(what="body", pos=f4(V), tri=T.astype(np.int32), nor=f4(N), height=float(V[:, 1].max()), levels=self.form.levels)
+        return b
 
     def _tick(self, who=None, D=None, every=0.2):
         """What a drape calls as it goes: gives up when a newer request waits, and sends a picture of
@@ -131,31 +148,80 @@ class Draper:
         if D.form is not self.sent:
             self.send(self.body(D.form))
 
-    def _whole(self, who, G, show):
-        """Drape from scratch; show: send pictures on the way."""
+    def _whole(self, who, G, show, quiet=False):
+        """Drape from scratch; show: send pictures on the way. quiet: not even the last one."""
         from drape import Drape
         D = Drape(G, self.form)
-        self._worn_on(D)
+        if not quiet:
+            self._worn_on(D)
         if show:
             self.send(scene(D, who, "sewing", D.start * 1e-3))
         D.run(tick=self._tick(who, D if show else None))
         self.D, self.settled = D, True
+        if quiet:
+            return
         self.send(scene(D, who, "settled"))
         D.ready(self.waiting)
 
+    def _bend(self, who, name, pose, show=True):
+        """The garment that hangs, in a pose. show: with pictures on the way."""
+        import poses
+        from drape import Stopped
+        D, last = self.D, [time.time()]
+        if (name, pose) in self.bent:
+            Q, said = self.bent[name, pose]
+            self.bent.move_to_end((name, pose))
+        else:
+            if D.form.drawn is None:
+                D.form.drawn = D.form.mesh(), D.form.mesh(bare=True)
+            skin = D.form.drawn[0]
+
+            def tick(tag, far, X, T):
+                if self.waiting():
+                    raise Stopped()
+                if show and time.time() - last[0] > 0.2:
+                    last[0] = time.time()
+                    self.send(self._posed(T.form, skin))
+                    self.send(moved(T, who, tag, X))
+            Q = poses.move(D, pose, tick=tick)
+            said = poses.report(D, Q)[0]
+            self.bent[name, pose] = Q, said
+            while len(self.bent) > KEEP:
+                self.bent.popitem(last=False)
+        self.Q = pose, Q
+        self.send(self._posed(Q.form))
+        self.send(scene(Q, who, "settled"))
+        self.send(dict(what="said", id=who, pose=pose, words=said, guide=poses.GUIDE))
+
     def show(self, req):
-        """One request: (id, key, cfg)."""
+        """One request: (id, key, cfg, pose)."""
         import wardrobe as W
         from drape import DrapeError, Stopped
-        who, key, cfg = req
+        who, key, cfg, pose = req
         self.asked = req
-        name = _design_of(key, cfg)
+        name, stands = _design_of(key, cfg), pose == "stand"
+        if stands:
+            self.Q = None
         try:
+            if not stands and (name, pose) in self.bent and name in self.kept:
+                self.D, self.settled = self.kept[name], True
+                return self._bend(who, name, pose)
+            if not stands and name not in self.kept and self.Q is not None and self.Q[0] == pose and self.Q[1].G.key == key:
+                try:                                          # an edit while it is in a pose: the cloth follows there
+                    Q = self.Q[1].twin().reshape(W.build_garment(key, cfg, self.m))
+                    self.Q, self.settled = (pose, Q), False
+                    for t in (0.05, 0.12, 0.35):
+                        self.send(moved(Q.settle(t, tick=self._tick() if t > 0.05 else None, rest_at=8.0), who, "settling"))
+                    return
+                except DrapeError:
+                    self.Q = None
             if name in self.kept:                             # seen before: at once
                 self.D, self.settled = self.kept[name], True
                 self.kept.move_to_end(name)
                 self._worn_on(self.D)
                 self.send(scene(self.D, who, "settled"))
+                if not stands:
+                    self._bend(who, name, pose)
                 return
             G = W.build_garment(key, cfg, self.m)
             if self.D is not None and self.D.G.key == key:
@@ -173,6 +239,8 @@ class Draper:
                 self.send(dict(what="busy", id=who))
             self._whole(who, G, not again)
             self._keep(name)
+            if not stands:
+                self._bend(who, name, pose)
         except Stopped:
             self.settled = False
         except (DrapeError, ValueError) as ex:
@@ -188,13 +256,19 @@ class Draper:
         """Nothing new for a while: the last garment asked for, from scratch."""
         import wardrobe as W
         from drape import DrapeError, Stopped
-        who, key, cfg = self.asked
-        quick = self.D
+        who, key, cfg, pose = self.asked
+        quick, name = self.D, _design_of(key, cfg)
         try:
-            self._whole(who, W.build_garment(key, cfg, self.m), False)
-            self._keep(_design_of(key, cfg))
+            if name in self.kept:                             # (stopped while it moved: it hangs already)
+                self.D = self.kept[name]
+            else:
+                self._whole(who, W.build_garment(key, cfg, self.m), False, quiet=pose != "stand")
+                self._keep(name)
+            if pose != "stand":
+                self._bend(who, name, pose, show=False)
+            self.settled = True
         except Stopped:
-            self.D = quick
+            self.D, self.settled = self.kept.get(name, quick), False
         except (DrapeError, ValueError):
             self.D, self.settled = quick, True                # the quick answer stays
 
@@ -258,10 +332,10 @@ class Worker:
             if x == "stop":
                 return
 
-    def show(self, key, cfg):
+    def show(self, key, cfg, pose="stand"):
         """Ask for a garment; anything asked before is dropped. Returns the request's number."""
         self.id += 1
-        self._out.put((self.id, key, json.loads(json.dumps(cfg, default=str))))
+        self._out.put((self.id, key, json.loads(json.dumps(cfg, default=str)), pose))
         return self.id
 
     def poll(self):
@@ -341,6 +415,22 @@ def selftest():
         got, t = until(lambda g: g.get("id") == n and g.get("state") == "settled", 90)
         s2 = next((g for g in got if g.get("state") == "settled"), None)
         check(s2 is not None and s2["what"] == "scene", "left alone it is draped from scratch and that replaces it (%.0f s)" % t)
+        # the body moves: pictures on the way, what it says of it, an edit there, and back to standing
+        n = w.show("tee", design_with(20.0), "arms_up")
+        got, t = until(lambda g: g.get("id") == n and g["what"] in ("said", "failed"), 120)
+        way = [g for g in got if g["what"] == "body"]
+        end = next((g for g in got if g["what"] == "scene" and g.get("bent")), None)
+        said = next((g for g in got if g["what"] == "said"), {"words": []})["words"]
+        check(len(way) > 5 and way[0]["height"] + 200 < way[-1]["height"] and end is not None and end["state"] == "settled" and any("rises" in q for q in said),
+              "the arms go up and the T-shirt goes along, in %d pictures (%.0f s): %s" % (len(way), t, " ".join(said)))
+        n = w.show("tee", design_with(30.0), "arms_up")
+        got, t = until(lambda g: g.get("id") == n and g["what"] == "moved", 20)
+        q = next((g for g in got if g["what"] == "moved" and g["id"] == n), None)
+        check(q is not None and q["bent"] and end is not None and 1 < np.linalg.norm(q["pos"] - end["pos"], axis=1).max() < 80 and t < 4.0, "an edit while the arms are up: the cloth follows there (%.1f s)" % t)
+        n = w.show("tee", design_with(20.0))
+        got, t = until(lambda g: g.get("id") == n and g.get("state") == "settled", 60)
+        q = next((g for g in got if g["what"] == "scene" and g["id"] == n), None)
+        check(q is not None and not q["bent"] and np.array_equal(q["pos"], s2["pos"]) and any(g["what"] == "body" and "bare" in g for g in got), "and standing again it hangs as before (%.1f s)" % t)
         # two requests at once: only the newest is answered to the end
         w.show("vest", design_with(0, "vest"))
         n = w.show("tee", design_with(0))

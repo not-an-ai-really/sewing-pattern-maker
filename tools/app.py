@@ -3996,7 +3996,8 @@ def gui():
          "chosen garments on a dress form with your measurements and "
          "opens them in your web browser, to turn round and to see where they are loose or stretched: with collars, hoods, cuffs, "
          "waistbands, pockets, buttons and zips on them; 'Inside' shows facings and linings. It is a "
-         "preview: a sewn muslin still decides. "
+         "preview: a sewn muslin still decides. In 'Design a garment', the Pose button under the body lets it raise its arms, reach, sit, "
+         "bend its knees or walk, and says what the garment does. "
          "Long builds show "
          "one garment at a time and a Cancel button. Say what your machine can do beside the fabric "
          "fields (overlocker, coverstitch, one-step or four-step buttonholes) and the steps name one "
@@ -4696,6 +4697,21 @@ def gui():
                              "%s, one step to undo" % (took_, pane_.r.name, got_, moved_),
                              got_ == ("edge", True) and set(moved_) == {"FRONT", "BACK"} and min(moved_.values()) > 4 and
                              max(moved_.values()) - min(moved_.values()) < 1.0 and n_ == 1 and not M_.edits and M_.notes == []))
+                # the body moves and the garment with it (IMPROVEMENTS.md 62): chosen in the menu, said in words, and back
+                step_("design window: a pose")
+                t0_, stood_ = time_.time(), pane_.body["height"]
+                until_ = lambda ok_, s_: [root.update() or time_.sleep(0.01) for _ in iter(lambda: time_.time() - t0_ < s_ and not ok_() and not w_.body.failed, False)]
+                until_(lambda: pane_.cloth is not None and pane_.cloth.state == "settled", 60)
+                pane_.pose_menu.invoke(2)
+                chip_ = pane_.chips["pose", "Pose"].cget("text")
+                until_(lambda: w_.body.told, 90)
+                bent_ = pane_.cloth.bent, w_.body.pose, w_.body.told, pane_.body["height"]
+                shot_(dw, "pose")
+                pane_.pose_menu.invoke(0)
+                t0_ = time_.time()
+                until_(lambda: pane_.cloth.state == "settled" and not pane_.cloth.bent, 60)
+                res_.append(("the design window: '%s' from the Pose button: %s" % (chip_, bent_[2][:90]), bent_[0] and bent_[1] == "arms_up" and chip_ == "Arms up" and "hem rises" in bent_[2] and "A guide only" in bent_[2]
+                             and bent_[3] > stood_ + 200 and not pane_.cloth.bent and pane_.body["height"] == stood_ and not w_.body.told and pane_.chips["pose", "Pose"].cget("text") == "Pose"))
                 # whole edges on the flat pieces (IMPROVEMENTS.md 46): one lights up under the mouse in both views, all of it is pulled
                 step_("design window: whole edges")
                 b_ = w_.board

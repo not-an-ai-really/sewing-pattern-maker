@@ -28,7 +28,7 @@ PROJECT = os.path.abspath(os.path.join(HERE, ".."))
 LICENCE_FILE = "THIRD_PARTY_LICENSES.txt"
 LOG = os.path.join(PROJECT, "docs", "3d_sources.md")
 # the modules the 3D provenance log covers (IMPROVEMENTS_3D.md); the ones that exist are checked
-THREE_D_MODULES = ("aama", "assemble3d", "body3d", "view3d", "drape", "live", "pane3d", "trim3d", "cloth", "g3d")
+THREE_D_MODULES = ("aama", "assemble3d", "body3d", "view3d", "drape", "live", "pane3d", "trim3d", "cloth", "g3d", "poses")
 # also bundled when present: the build tool whose bootloader starts the .exe
 OPTIONAL = ("pyinstaller",)
 

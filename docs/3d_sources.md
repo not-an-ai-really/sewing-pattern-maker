@@ -6,7 +6,7 @@ commit that brings in an outside idea, library, number or file adds its line her
 commit.
 
 `python tools/provenance.py --selftest` (part of `run_selftest.bat`) reads the imports of every
-3D module that exists (`aama`, `assemble3d`, `body3d`, `view3d`, `drape`, `live`, `pane3d`, `trim3d`, `cloth`, `g3d`) and fails if one is
+3D module that exists (`aama`, `assemble3d`, `body3d`, `view3d`, `drape`, `live`, `pane3d`, `trim3d`, `cloth`, `g3d`, `poses`) and fails if one is
 not named below, or imports a library that has no line in the Libraries table. The licence texts
 of everything the app bundles are collected from the installed packages by
 `tools/provenance.py --write THIRD_PARTY_LICENSES.txt`, which the build scripts run; the file
@@ -32,6 +32,7 @@ ships inside the .exe and the Mac app and opens from the Help page. After PyInst
 | `tools/pane3d.py` | item 30 | The view in the window: camera, shading (the web page's own), a z-buffer in numpy, the place under the mouse read from a second picture whose colours are places on the flat piece, a grid of cells to find a triangle. Written from scratch. | 2026-12-25 |
 | `tools/cloth.py` | 3D-12 | What a cloth weighs, how far it stretches and how stiff it is, from three tests at the kitchen table. The stiffness test is Peirce's (below); the stretch test is our own. No value from another program. | 2026-12-27 |
 | `tools/g3d.py` | 3D-4 | The sewn garment as an open JSON file. The format is our own; no other program's was looked at. Standard library `json` and `hashlib`. | 2026-12-27 |
+| `tools/poses.py` | 3D-17 | The form cut at shoulder, elbow, hip and knee into stiff parts that turn. Joints from the form's own sections; the poses and the limits of the joints are our own round numbers. No SMPL, MakeHuman, motion clip or other program was used or looked at. | 2026-12-28 |
 | `tools/trim3d.py` | item 30, 32 | Pockets, flaps, buttons and zips painted on the cloth from the drafts' own marks, and those put on by hand (`tools/parts.py`, our own drafting). | 2026-12-25 |
 
 Our own geometry, added 2026-12-26: a firm band pressing the form in and leaning it (`body3d.Form.pressed`), the bust height

@@ -996,7 +996,10 @@ class Body(Part):
                 for ev in ("<Button-1>", "<Return>", "<space>"):
                     chip.bind(ev, lambda e, v=pane3d.MODES[text]: p.set_mode(v))
         self.order()
+        self.pose, self.told = "stand", ""
         if live:
+            import poses
+            p.add_poses({k: v[0] for k, v in poses.POSES.items()}, self.take_pose)
             try:
                 import live as live_
                 self.worker = live_.Worker(self.M.m)
@@ -1004,6 +1007,12 @@ class Body(Part):
                 self._after = w.win.after(30, self.poll)
             except Exception as ex:                          # noqa: BLE001 - the window works without it
                 p.say("No 3D view: %s" % ex, warn=True)
+
+    def take_pose(self, key):
+        """The body moves, and the garment with it (poses.py)."""
+        self.pose, self.told = key, ""
+        self.ask()
+        self.refresh()
 
     def order(self):
         """One colour a piece, in the order of the pieces."""
@@ -1032,14 +1041,14 @@ class Body(Part):
             return
         cfg = self.M.live_cfg()
         now = (self.M.key, repr((self.M.options, [e for e in self.M.edits if not design.is_mark(e)], self.M.link,
-                                 self.M.freeform, cfg.get("adjust_garment"), cfg.get("fit"), cfg.get("adjust"))))
+                                 self.M.freeform, cfg.get("adjust_garment"), cfg.get("fit"), cfg.get("adjust"))), self.pose)
         if now != self.asked:
             if self.asked is None or self.asked[0] != now[0]:
                 self.pane.clear()
                 self.order()
                 self.pane.say("Sewing…")
-            self.asked = now
-            self.id = self.worker.show(self.M.key, cfg)
+            self.asked, self.told = now, ""
+            self.id = self.worker.show(self.M.key, cfg, self.pose)
 
     def poll(self):
         if not self.w.win.winfo_exists():
@@ -1050,6 +1059,10 @@ class Body(Part):
                 self.pane.set_body(s)
                 if self.pane.cloth is None:
                     self.pane.say("Sewing…")
+            elif s["what"] == "said":                         # what the pose does to the garment
+                if s["id"] == getattr(self, "id", 0):
+                    self.told = " ".join(s["words"]) + " " + s["guide"]
+                    self.refresh()
             elif s["what"] == "busy":
                 self.pane.say("Sewing it anew…")
             elif s["what"] == "failed":
@@ -1065,7 +1078,7 @@ class Body(Part):
                 first = self.pane.cloth is None
                 self.pane.show(s)
                 state = s["state"]
-                self.pane.say({"sewing": "Sewing…", "hanging": "Hanging…", "settling": "Settling…"}.get(state, ""))
+                self.pane.say({"sewing": "Sewing…", "hanging": "Hanging…", "settling": "Settling…", "moving": "Moving…"}.get(state, ""))
                 if state == "settled" and s.get("problems"):
                     self.pane.say("Check: " + "; ".join(s["problems"]) + ".", warn=True)
                 self.refresh()
@@ -1081,7 +1094,7 @@ class Body(Part):
             import trim3d
             self.trim, self.trim_of = trim3d.Trim(self.M.G), self.M.G
         import sewn
-        self.pane.trust = sewn.checked(self.M.raw, self.M.key)
+        self.pane.trust = self.told or sewn.checked(self.M.raw, self.M.key)
         c = self.pane.cloth
         if c is not None and self.trim is not None:           # pockets are painted on, linings and facings can be seen under Inside
             c.alias = {n: s for n, s, _ in self.trim.inner}

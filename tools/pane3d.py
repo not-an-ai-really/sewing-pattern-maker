@@ -30,6 +30,7 @@ SKIN_RGB = (0.80, 0.76, 0.71)
 KNOB_OFF = 45.0            # mm: a knob stands off the cloth, so it shows even where the cloth beside it is a little nearer
 VIEWS = {"Front": (0.0, 0.05), "Side": (math.pi / 2, 0.05), "Back": (math.pi, 0.05)}
 MODES = {"Pieces": "fabric", "Inside": "inside", "Room": "gap", "Stretch": "stretch"}
+PULLS = 0.14                                               # in a pose, the stretch drawn as "pulls hard" (poses.HARD); no percentage is said there
 PALE = (0.90, 0.90, 0.92)                                  # the cloth while what lies behind it is shown
 
 
@@ -91,6 +92,7 @@ class Cloth:
         self.key, self.title, self.panels, self.left_out = s["key"], s["title"], s["panels"], s["left_out"]
         self.alias = {}                                       # {lining or facing: the piece it lies behind, in the same coordinates}
         self.tri, self.piece, self.seams, self.knit, self.belt = s["tri"], s["piece"], s["seams"], s["knit"], s["belt"]
+        self.bent = bool(s.get("bent"))                       # on a body in a pose (poses.py)
         self._tris = [np.where(self.piece[self.tri[:, 0]] == k)[0] for k in range(len(self.panels))]
         self.gap, self.problems = None, []
         self.move(s)
@@ -648,6 +650,21 @@ class Pane:
             w.bind(ev, lambda e: do())
         self.chips[(group, text)] = w
 
+    def add_poses(self, names, choose):
+        """A button that lists the poses: names {key: words}, choose(key)."""
+        self._gap()
+        self._chip("pose", "Pose", lambda: None)
+        chip, var = self.chips["pose", "Pose"], self.tk.StringVar(master=self.frame, value="stand")
+        menu = self.pose_menu = self.tk.Menu(chip, tearoff=False, font=(self.font, 9))
+
+        def picked():
+            chip.configure(text="Pose" if var.get() == "stand" else names[var.get()])
+            choose(var.get())
+        for k, words in names.items():
+            menu.add_radiobutton(label=words, value=k, variable=var, command=picked)
+        for ev in ("<Button-1>", "<Return>", "<space>"):
+            chip.bind(ev, lambda e: menu.tk_popup(chip.winfo_rootx(), chip.winfo_rooty() - menu.winfo_reqheight()))
+
     def _gap(self):
         self.tk.Frame(self.bar, bg=self.C["border"], width=1).pack(side="left", fill="y", padx=self.S(6), pady=self.S(6))
 
@@ -741,7 +758,7 @@ class Pane:
         elif self.mode == "gap":
             rgb = ramp(np.clip(c.gap / 60.0, 0, 1), ROOM)
         else:
-            rgb = ramp(np.clip(c.stretch / (0.20 if c.knit else 0.03), 0, 1), TIGHT)
+            rgb = ramp(np.clip(c.stretch / ((0.20 if c.knit else 0.03) if not c.bent else PULLS * (2.5 if c.knit else 1.0)), 0, 1), TIGHT)
         if self.mode in ("gap", "stretch") and c.state != "settled":      # its numbers are still changing
             rgb = 0.45 * rgb + 0.55 * 0.72
         tri, seams = c.tri, c.seams
@@ -846,7 +863,7 @@ class Pane:
             y = words(S(12), y, anchor="sw", text="Not shown: " + ", ".join(left) + ".", width=max(80, w - S(24)), fill=C["sub"], font=(self.font, 9))[1] - S(6)
         if c is not None and self.mode in ("gap", "stretch"):
             stops, ends = (ROOM, ("touching", "60 mm of room")) if self.mode == "gap" else (
-                TIGHT, ("relaxed", "20% stretched" if c.knit else "3% stretched"))
+                TIGHT, ("relaxed", "pulls hard" if c.bent else "20% stretched" if c.knit else "3% stretched"))
             n, bw = 24, S(170)
             col = ramp(np.linspace(0, 1, n), stops)
             cv.create_rectangle(S(8), y - S(32), S(16) + bw, y + S(2), fill=C["board"], width=0, tags="over")

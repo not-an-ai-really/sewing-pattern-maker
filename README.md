@@ -595,6 +595,7 @@ tools/stress.py            random design work on every garment (a long round: st
 tools/assemble3d.py        every piece of fabric as cut, and the graph of what is sewn to what
 tools/body3d.py            the dress form from the measurements
 tools/drape.py             the pieces meshed, sewn and hung on the form ("See in 3D")
+tools/poses.py             the body moves, and the garment with it: arms up, sitting ...; what pulls, how far a hem rises
 tools/view3d.py            the 3D page for the web browser
 tools/preview.py           flat front / back sketch of the garment, built from the pieces
 tools/export.py            SVG + DXF vector pieces (and the files of cutter.py)
@@ -669,6 +670,10 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **The body moves.** Under the body in the design window, *Pose* lets it reach forward, raise its arms, sit, bend its knees or
+  walk; the garment goes along, and a line says what it does ("The hem rises 105 mm", "The back pulls a little, most near the seat"). An edit made
+  meanwhile shows in that pose. `drape.py tee --pose arms_up` puts it in the 3D page or a `.glb`/`.obj`; `poses.py jeans --pose sit --reach` says how far a
+  movement goes before it pulls hard. A guide only: this body does not give, and nobody has compared it with a sewn garment (item 62, `tools/poses.py`).
 - **2026-12-28** — **How far a pattern is tested, on every screen.** The garment's card, the booklet, the PDF's first page and the projector's line
   say the same: whether its seams were checked, whether it or its muslin was sewn, whether it fitted, and whether the pattern has changed since
   (item 63, `tools/trust.py`). The long lines at the top of a PDF's first page no longer run into the sketch.

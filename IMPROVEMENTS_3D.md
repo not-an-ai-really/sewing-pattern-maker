@@ -747,7 +747,20 @@ label in the app matches its record.
 
 ## 3D-17. Range of motion: sitting, reaching and a measured limit
 
-**Added 2026-12-28. Gate:** 3D-16 first. Until the neutral drape has been compared with a sewn
+**Built 2026-12-28** (`tools/poses.py`; the user dropped the wait for 3D-16 that day). What there is:
+- The form is cut at shoulder, elbow, hip and knee into stiff parts. Standing it is the old form (skin within 0.3 mm for 99 % of it, 1.8 mm at one place);
+  girths and bones are the same in every pose. Five poses, and pose files (`poses.write`, `poses.read`).
+- The hung cloth goes along while the joints turn (1.1 s of cloth time), then rests: 17-40 s a pose, against 8-12 s standing, with ten running at once. The same movement
+  twice gives the same cloth to the last digit. Tried on ten garments, on the two sample bodies; nothing blew up.
+- The words compare with standing: which piece pulls (the tightest twentieth of its cloth, 4 % "a little", 14 % "hard", a knit 2.5 times that), the seam nearest, and how far hems,
+  sleeves and trouser legs move. **No percentage is said, on purpose:** the same seated trousers gave 9 to 16 % for the back depending on friction, on how long
+  a step is worked at and on how far the waist may slip. About a dozen points at the centre back of a waist stretch by 70-140 % when the body sits, because the waist hangs
+  on them there; that is no property of the pattern.
+- A dress with its skirt between seated thighs is pressed up to 24 mm into them. A drape is only called wrong when more than 2 % of the cloth is over 5 mm inside.
+- **Not modelled:** flesh, skin that slides, shoulder blades, a bent back, shoes, a chair, cloth on cloth of the same garment. **Not built:** a seat, a timeline, an animation
+  in a GLB, motion import. **Not tried:** a sequence of 60 s, a person in a sewn garment in the same pose.
+
+**Added 2026-12-28. The gate then:** 3D-16 first. Until the neutral drape has been compared with a sewn
 muslin, this is a prototype of the body and the viewer only, not a fit claim. The first two
 poses are the ones that answer a sewing question: **arms forward/up** (armhole, sleeve and
 shirt hem) and **sitting** (seat, rise, crotch and jacket hem). Walking, dancing and a timeline

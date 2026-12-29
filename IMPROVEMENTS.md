@@ -1879,6 +1879,9 @@ newer.
 
 ## 62. 3D range of motion: fit while moving, not only standing still
 
+**Done 2026-12-28, but for the sewn comparison and a moving file.** The user dropped the wait for a sewn muslin on 2026-12-28; everything the app says of
+a pose carries "a guide only". What was built and measured is in `IMPROVEMENTS_3D.md`, 3D-17.
+
 **Priority:** P2 until 3D-16 has passed its neutral-muslin gate; then P1. **Missing.** The form
 is a static A-pose and the cloth is settled once. It cannot answer the questions people ask
 when they move: does the armhole pull when I reach, does the seat/rise work when I sit, does
@@ -1890,17 +1893,17 @@ solver), `pane3d.py` / `view3d.py` (view and GLB), `outfits.py` (layers), `sewn.
 `docs/3d_sources.md` (provenance and the no-SMPL/no-AMASS decision).
 
 **Direction.** The short version; 3D-17 has the tests and gates.
-- [ ] Build our own articulation: shoulder, elbow, hip, knee and torso joints fitted to the
+- [x] (`tools/poses.py`; the back does not bend) Build our own articulation: shoulder, elbow, hip, knee and torso joints fitted to the
   measured form, with smooth skin deformation and the neutral pose unchanged vertex for vertex.
-- [ ] Start with four useful poses: arms forward/up, sitting, a deep knee bend, and a walking
+- [x] (five poses and pose files; standing and posed one after the other on the 3D page, no timeline) Start with four useful poses: arms forward/up, sitting, a deep knee bend, and a walking
   stride. Store poses as open JSON joint angles; add a timeline and side-by-side neutral/posed
   views, not a full animation studio.
-- [ ] Recompute the body collision per pose, move through poses gradually with the cloth
+- [x] (no seat to sit on) Recompute the body collision per pose, move through poses gradually with the cloth
   settling at each step, and keep the neutral result cached. Add a simple floor/seat collider.
-- [ ] Report what changes: grain/weft stretch, seam strain, room at chest/seat/thigh/knee, and
+- [x] (which piece pulls and where, how far hems, sleeves and legs move; `--reach` is the sweep) Report what changes: grain/weft stretch, seam strain, room at chest/seat/thigh/knee, and
   a plain "pulls here" note. Later, sweep a joint until a limit and report the range of motion.
-- [ ] Export posed meshes and animations as GLB/OBJ; import a person's OBJ/PLY body scan as a
-  later option, with landmarks fitted by hand.
+- [x] Export posed meshes as GLB/OBJ (`drape.py --pose`, `poses.py --out`); a person's body scan can be compared with (item 60).
+- [ ] The movement itself in a GLB, as an animation.
 - [ ] Validate against the same person in the same pose, photographed/measured in a sewn
   muslin. Do not use AMASS/SMPL or MakeHuman code; CMU clips and CC0 assets are options only
   after the licence review in `docs/open_pattern_resources.md`.
