@@ -50,37 +50,53 @@ def by_colour(items):
     return out
 
 
-def glb(path, parts):
+def glb(path, parts, film=None):
     """parts: [(name, points in mm, directions, triangles, colour)] as one binary glTF 2.0 file: metres, Y up, the front to +Z. It opens in 3D Viewer,
-    Blender and anything else that reads the open format (3D-9). Only the points that are used are written."""
+    Blender and anything else that reads the open format (3D-9). Only the points that are used are written.
+    film: (seconds, [[(points, directions) of each part] of each moment after the first]): the parts are the first moment, each later one is a shape (a morph target)
+    they are blended to, and an animation called "movement" plays them. A program that plays no animations shows the first moment."""
     blob, views, acc, meshes, nodes, mats = bytearray(), [], [], [], [], []
 
     def put(a, kind, target, comp, **more):
         while len(blob) % 4:
             blob.append(0)
         raw = np.ascontiguousarray(a).astype(kind).tobytes()
-        views.append(dict(buffer=0, byteOffset=len(blob), byteLength=len(raw), target=target))
+        views.append(dict(buffer=0, byteOffset=len(blob), byteLength=len(raw), **({"target": target} if target else {})))
         blob.extend(raw)
         acc.append(dict(bufferView=len(views) - 1, componentType=comp, count=len(a), **more))
         return len(acc) - 1
-    for name, V, N, T, rgb in parts:
+
+    def points(V, N, used):
+        N = np.asarray(N, float)[used]
+        L = np.linalg.norm(N, axis=1)
+        return np.asarray(V, float)[used].astype(np.float32) / np.float32(1000.0), np.where(L[:, None] > 1e-9, N / np.maximum(L, 1e-9)[:, None], (0.0, 1.0, 0.0)).astype(np.float32)
+    span = lambda a: dict(min=[float(v) for v in a.min(0)], max=[float(v) for v in a.max(0)])
+    for k, (name, V, N, T, rgb) in enumerate(parts):
         used, T = np.unique(np.asarray(T), return_inverse=True)
         if not len(used):
             continue
-        V = np.asarray(V, float)[used].astype(np.float32) / np.float32(1000.0)
-        N = np.asarray(N, float)[used]
-        L = np.linalg.norm(N, axis=1)
-        N = np.where(L[:, None] > 1e-9, N / np.maximum(L, 1e-9)[:, None], (0.0, 1.0, 0.0))
+        V, N = points(V, N, used)
         lin = [round(float(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4), 4) for v in np.clip(np.asarray(rgb, float), 0, 1)]      # (glTF wants linear light)
         mats.append(dict(name=name, doubleSided=True, pbrMetallicRoughness=dict(baseColorFactor=lin + [1.0], metallicFactor=0.0, roughnessFactor=0.9)))
-        prim = dict(attributes=dict(POSITION=put(V, "<f4", 34962, 5126, type="VEC3", min=[float(v) for v in V.min(0)], max=[float(v) for v in V.max(0)]),
+        prim = dict(attributes=dict(POSITION=put(V, "<f4", 34962, 5126, type="VEC3", **span(V)),
                                     NORMAL=put(N, "<f4", 34962, 5126, type="VEC3")), indices=put(T.reshape(-1), "<u4", 34963, 5125, type="SCALAR"), material=len(mats) - 1)
         meshes.append(dict(name=name, primitives=[prim]))
+        if film:
+            later = [[a - b for a, b in zip(points(*moment[k], used), (V, N))] for moment in film[1]]
+            prim["targets"] = [dict(POSITION=put(dV, "<f4", 34962, 5126, type="VEC3", **span(dV)), NORMAL=put(dN, "<f4", 34962, 5126, type="VEC3")) for dV, dN in later]
+            meshes[-1].update(weights=[0.0] * len(later), extras=dict(targetNames=["%.2f s" % t for t in film[0][1:]]))
         nodes.append(dict(name=name, mesh=len(meshes) - 1))
+    more = {}
+    if film and nodes:
+        t = np.asarray(film[0], np.float32).reshape(-1, 1)
+        at = put(t, "<f4", None, 5126, type="SCALAR", **span(t))
+        on = put(np.eye(len(t), dtype=np.float32)[:, 1:].reshape(-1, 1), "<f4", None, 5126, type="SCALAR")       # (at each moment its own shape alone, between two of them a mix)
+        more = dict(animations=[dict(name="movement", samplers=[dict(input=at, output=on, interpolation="LINEAR")],
+                                     channels=[dict(sampler=0, target=dict(node=n, path="weights")) for n in range(len(nodes))])])
     while len(blob) % 4:
         blob.append(0)
     head = json.dumps(dict(asset=dict(version="2.0", generator="Sewing Pattern Maker"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))], nodes=nodes, meshes=meshes,
-                           materials=mats, accessors=acc, bufferViews=views, buffers=[dict(byteLength=len(blob))]), separators=(",", ":")).encode("utf-8")
+                           materials=mats, accessors=acc, bufferViews=views, buffers=[dict(byteLength=len(blob))], **more), separators=(",", ":")).encode("utf-8")
     head += b" " * (-len(head) % 4)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "wb") as f:
@@ -96,8 +112,8 @@ def save(path, parts):
     return (picture if path.lower().endswith(".png") else glb)(path, parts)
 
 
-def read_glb(path):
-    """[(name, points in mm, triangles, colour)] of a file glb() wrote: for the tests, from the format's own description."""
+def read_glb(path, at=None):
+    """[(name, points in mm, triangles, colour)] of a file glb() wrote: for the tests, from the format's own description. at: seconds into its movement."""
     with open(path, "rb") as f:
         raw = f.read()
     magic, version, size = struct.unpack("<4sII", raw[:12])
@@ -112,10 +128,16 @@ def read_glb(path):
         v = d["bufferViews"][a["bufferView"]]
         t, w = {5126: "<f4", 5125: "<u4"}[a["componentType"]], {"VEC3": 3, "SCALAR": 1}[a["type"]]
         return np.frombuffer(data, t, a["count"] * w, v["byteOffset"]).reshape(-1, w)
-    out = []
+    out, mix = [], None
+    if at is not None:
+        s = d["animations"][0]["samplers"][0]
+        t = get(s["input"])[:, 0]
+        w = get(s["output"]).reshape(len(t), -1)
+        mix = [np.interp(at, t, w[:, i]) for i in range(w.shape[1])]
     for node in d["nodes"]:
         p = d["meshes"][node["mesh"]]["primitives"][0]
-        out.append((node["name"], get(p["attributes"]["POSITION"]) * 1000.0, get(p["indices"]).reshape(-1, 3), d["materials"][p["material"]]["pbrMetallicRoughness"]["baseColorFactor"][:3]))
+        V = get(p["attributes"]["POSITION"]) + (0.0 if mix is None else sum(k * get(q["POSITION"]) for k, q in zip(mix, p["targets"])))
+        out.append((node["name"], V * 1000.0, get(p["indices"]).reshape(-1, 3), d["materials"][p["material"]]["pbrMetallicRoughness"]["baseColorFactor"][:3]))
     return out
 
 

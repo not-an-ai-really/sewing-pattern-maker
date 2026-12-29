@@ -19,6 +19,7 @@ Not modelled: muscles and flesh that give way, skin that slides, shoulder blades
 that lies on other cloth of the same garment. It was not compared with anybody who moved in a sewn garment.
 
     python tools\\poses.py tee --pose arms_up [--measurements FILE] [--reach]
+    python tools\\poses.py tee --pose arms_up --film --out up.glb       the movement itself, played by Blender and by 3D viewers in the browser
     python tools\\poses.py --selftest
 """
 import argparse
@@ -523,12 +524,15 @@ def main(argv=None):
     ap.add_argument("--measurements", default=None)
     ap.add_argument("--reach", action="store_true", help="how far the movement goes before a piece pulls hard")
     ap.add_argument("--out", default=None, help="a picture (.png) or 3D file (.glb, .obj) of it")
+    ap.add_argument("--film", action="store_true", help="the way there too, as an animation in the .glb")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
     import wardrobe as W
     from drape import Drape
+    if a.film and not (a.out or "").lower().endswith(".glb"):
+        raise SystemExit("--film needs --out with a name that ends in .glb")
     try:
         pose = read(a.pose)[2] if a.pose.lower().endswith(".json") else joints(a.pose)
     except PoseError as ex:
@@ -541,6 +545,12 @@ def main(argv=None):
         t, (joint, angle), piece = reach(D, a.pose)
         print("%s: %s" % (a.pose, "the %s pulls hard from %.0f degrees at the %s" % (piece.lower(), angle, joint.replace("arm_forward", "shoulder").replace("arm_out", "shoulder").replace("_", " "))
                           if piece else "all the way without pulling hard"))
+        return 0
+    if a.film:
+        import view3d
+        Q, parts, way = film(D, pose)
+        print("\n".join(report(D, Q)[0] + problems(Q)))
+        print("%s: %.1f s, %d moments, %.1f MB" % (view3d.glb(a.out, parts, way), way[0][-1], len(way[0]), os.path.getsize(a.out) / 1e6))
         return 0
     Q = move(D, pose)
     print("\n".join(report(D, Q)[0] + problems(Q)))
@@ -559,6 +569,39 @@ def parts_of(Q):
     P, names = Q.drawn(Q.pos, nor) - down, [p.name for p in Q.G.pieces]
     of = np.array([names.index(p.inst.piece.name) for p in Q.panels])[Q.piece][Q.tri[:, 0]]
     return [("body", V - down, N, T, pane3d.SKIN_RGB)] + [(n, P, nor, Q.tri[of == i], pane3d.PALETTE[i % len(pane3d.PALETTE)]) for i, n in enumerate(names) if (of == i).any()]
+
+
+def film(D, pose, tick=None):
+    """The movement itself: (the drape at its end, its first moment as parts_of has it, (seconds, [[(points, directions)] of each later moment])), for view3d.glb.
+    The skin is the standing one taken along (Posed.skin), so that every moment has the same points; in the fold of a joint it is not the true one."""
+    import pane3d
+    skin, stages, took = D.form.mesh(), [MOVE, REST * 0.6] + [REST * 0.4] * 4, []
+
+    def shot(t, T, X):
+        body = T.form if isinstance(T.form, Posed) else None
+        V, N = body.skin(skin[0], skin[2]) if body else (skin[0], skin[2])
+        nor, down = T.normals(X), np.array([0.0, body.drop() if body else 0.0, 0.0])
+        took.append((t, [(V - down, N), (T.drawn(X[T.weld], nor) - down, nor)]))
+    shot(0.0, D, D.welded)
+    seen = [0, 0.0, "moving"]                                   # which stage, how far in it
+
+    def look(tag, far, X, T):
+        if tag != seen[2] or far <= seen[1]:
+            seen[0] += 1
+        seen[1:] = far, tag
+        t = sum(stages[:seen[0]]) + far * stages[min(seen[0], len(stages) - 1)]
+        if t - took[-1][0] >= (0.05 if tag == "moving" else 0.15) and t > took[-1][0]:
+            shot(t, T, X * 1000)
+        if tick is not None:
+            tick(tag, far, X, T)
+    Q = move(D, pose, tick=look)
+    shot(max(sum(stages[:seen[0] + 1]), took[-1][0] + 0.05), Q, Q.welded)
+    names = [p.name for p in Q.G.pieces]
+    of = np.array([names.index(p.inst.piece.name) for p in Q.panels])[Q.piece][Q.tri[:, 0]]
+    worn = [(i, n) for i, n in enumerate(names) if (of == i).any()]
+    first = took[0][1]
+    parts = [("body", *first[0], skin[1], pane3d.SKIN_RGB)] + [(n, *first[1], Q.tri[of == i], pane3d.PALETTE[i % len(pane3d.PALETTE)]) for i, n in worn]
+    return Q, parts, ([t for t, _ in took], [[body] + [cloth] * len(worn) for _, (body, cloth) in took[1:]])
 
 
 def _tape(P, s, part, at, axis, away=1.0):
@@ -588,13 +631,28 @@ def _try(job):
     D = Drape(W.build_garment(key, raw, m), Form(m)).run()
     was, out = D.pos.copy(), {}
     again = poses[-1] == poses[0] and len(poses) > 1          # (the same one twice)
-    first = move(D, poses[0]).pos if again else None
+    first, played = None, None
+    if again:                                                  # (the first time with every moment kept: looking on must not change what comes out)
+        import tempfile
+
+        import view3d
+        Q, parts, way = film(D, poses[0])
+        first = Q.pos
+        with tempfile.TemporaryDirectory() as t:
+            p = view3d.glb(os.path.join(t, "film.glb"), parts, way)
+            size, ends = os.path.getsize(p), [view3d.read_glb(p, at) for at in (0.0, way[0][3], (way[0][3] + way[0][4]) / 2, way[0][4], way[0][-1])]
+        far = lambda a, b: float(max(np.abs(x[1] - y[1]).max() for x, y in zip(a, b)))
+        stood = {n: np.unique(np.asarray(T)) for n, _V, _N, T, _c in parts}
+        off = max([np.abs(ends[0][k][1] - parts[k][1][stood[parts[k][0]]]).max() for k in range(len(parts))] +
+                  [np.abs(ends[4][k][1] - way[1][-1][k][0][stood[parts[k][0]]]).max() for k in range(len(parts))])
+        mid = max(np.abs(b[1] - (a[1] + c[1]) / 2).max() for a, b, c in zip(*ends[1:4]))
+        played = dict(moments=len(way[0]), seconds=way[0][-1], rising=bool((np.diff(way[0]) > 0).all()), size=size, off=float(off), mid=float(mid), moved=far(ends[0], ends[4]))
     for k in poses[1:] if again else poses:
         Q = move(D, k)
         words, n = report(D, Q)
         out[k] = dict(words=words, wrong=problems(Q), numbers=n, seconds=Q.seconds, same=bool((D.pos == was).all()), finite=bool(np.isfinite(Q.pos).all()),
                       twice=float(np.abs(first - Q.pos).max()) if again and k == poses[0] else 0.0)
-    return key, D.seconds, out
+    return key, D.seconds, dict(out, film=played) if again else out
 
 
 def selftest():
@@ -668,6 +726,10 @@ def selftest():
                 fh.write("[1, 2]")
             check(name == "A step" and note == "the hem" and J == joints("stride") and "pose file" in why(lambda: read(p)), "a pose is written to a file and read back; another file is refused")
         got = {k: (sec, out) for k, sec, out in (g.result() for g in garments)}
+    F = got["tee"][1].pop("film")
+    check(F["moments"] > 12 and F["rising"] and F["off"] < 0.01 and F["mid"] < 0.01 and F["moved"] > 200 and F["size"] < 15e6,
+          "the movement in a .glb: %d moments in %.1f s, the first as it stands and the last as it ends (within %.4f mm), half way between two of them for the time between (%.1f MB)" % (
+              F["moments"], F["seconds"], F["off"], F["size"] / 1e6))
     everything = [(g, k, r) for g, (_s, out) in got.items() for k, r in out.items()]
     check(all(r["finite"] and r["same"] and not r["wrong"] for _g, _k, r in everything), "the cloth goes along and comes to rest, and the standing garment stays as it was %s" % ([
         (g, k, r["wrong"]) for g, k, r in everything if r["wrong"]] or ""))

@@ -14,7 +14,7 @@ libraries installed on the computer don't end up in it, and it stops if the buil
 library that `THIRD_PARTY_LICENSES.txt` doesn't cover. Send that file (email,
 USB stick, Google Drive). They double-click it; Windows may say "Windows protected your PC"
 because the exe isn't code-signed: **More info → Run anyway** (once). The first start
-takes ~10 s while it unpacks. The window has a sidebar (Measurements, Fit and corrections,
+takes ~10 s while it unpacks, and a small window, *Your first garment*, leads through one piece from the body to the sewing (Help opens it again). The window has a sidebar (Measurements, Fit and corrections,
 Make patterns, Projector, Help) and follows the Windows light/dark setting. Measurements come
 in three sections (upper body, waist and hips, lengths), each with a numbered diagram of where
 to measure; the form checks ranges and ratios as you type. Garments are picked by clicking
@@ -676,6 +676,8 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **The movement itself in a 3D file.** `python tools\poses.py tee --pose arms_up --film --out up.glb` keeps the way into the pose as an animation, for Blender and
+  other programs that play one (item 62).
 - **2026-12-28** — **Your first garment, a newer version, a problem, and the keyboard.** The first time the app opens, a small window leads through one garment: a body, a
   design in 3D, the pattern, the scale check, the sewing, how it fitted; Help opens it again. *Look for a newer version* asks GitHub when you press it (once a week if you tick
   that) and opens the page; it downloads nothing. *Report a problem* makes a file without names that you read first. Everything on the main window can be reached with Tab and pressed with Enter or

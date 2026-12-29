@@ -53,7 +53,7 @@ kitchen table hangs that way (3D-12), every 3D view says whether it was ever com
 | A certificate that signs the .exe; the first release on GitHub | 63, `docs/release.md` | the user (it costs money, and it is public) |
 | Translation; labels for screen readers | 63 | which language; another window toolkit |
 | Sample patterns of other designers | 60 | their permission |
-| Short films of calibrating and of moving a dart; a movement as an animation in the GLB | 62, 63 | nothing: small, not begun |
+| Short films of calibrating and of moving a dart | 63 | a projector to film; not begun |
 | Calibrate the projector from a photo; split `app.gui()` | 13.6, 23 | put off by the user, see below |
 | Sew an armhole without a sleeve (T-shirt's band, blouse's bias tape): how far in the shoulder ends and how long the band is are worked out, not tried | 49 | sewing |
 
@@ -1909,7 +1909,7 @@ solver), `pane3d.py` / `view3d.py` (view and GLB), `outfits.py` (layers), `sewn.
 - [x] (which piece pulls and where, how far hems, sleeves and legs move; `--reach` is the sweep) Report what changes: grain/weft stretch, seam strain, room at chest/seat/thigh/knee, and
   a plain "pulls here" note. Later, sweep a joint until a limit and report the range of motion.
 - [x] Export posed meshes as GLB/OBJ (`drape.py --pose`, `poses.py --out`); a person's body scan can be compared with (item 60).
-- [ ] The movement itself in a GLB, as an animation.
+- [x] The movement itself in a GLB, as an animation (done 2026-12-28: `poses.py --film`, `view3d.glb(film=)`; opened and played in Blender 5.1: each piece as large and in the same place as in our own reading at four moments).
 - [ ] Validate against the same person in the same pose, photographed/measured in a sewn
   muslin. Do not use AMASS/SMPL or MakeHuman code; CMU clips and CC0 assets are options only
   after the licence review in `docs/open_pattern_resources.md`.
@@ -1969,6 +1969,9 @@ tested and what is not, share a design without sharing measurements, and use the
 on a second computer without stale pieces or PDFs.
 
 ## Suggested order
+
+**As of 2026-12-28:** 2 to 8 are done as far as they can be at the computer. What is left is 1, the sewing, and what waits for people, money or a decision: the table
+"What is still open" at the top. The next useful thing is a sewn top muslin, not another feature.
 
 | Order | Work | Why first |
 |---|---|---|
