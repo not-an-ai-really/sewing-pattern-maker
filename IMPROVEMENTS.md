@@ -1935,10 +1935,10 @@ workflows, `people.py`, `folders.py`, `sewn.py`, `docs/brief.md`, and the tests.
   `fit recorded`, `3D compared`. The garment's card, the booklet, the PDF's first page, the projector's line and a shared
   project say the same words ("Seams checked on paper. Not sewn yet: sew the top muslin first."). Never call an
   untested option "fits"; keep the current-output and stale-PDF guards.
-- [ ] **A sewing mode.** One step at a time with its diagram, a checkbox, the relevant piece and
+- [x] **A sewing mode** (done 2026-12-28: `tools/projects.py`, `tools/sew_window.py`; every build leaves `sewing.json`). One step at a time with its diagram, a checkbox, the relevant piece and
   the machine setting; resume where you stopped, on the computer or printed booklet. Show what
   changed if a design is rebuilt after printing.
-- [ ] **Friends and families.** Design-only sharing (61), several bodies in one project, family
+- [x] **Friends and families** (done 2026-12-28: `share.py`, `sizes.py`, `others_window.py`, `remote.py`). Design-only sharing (61), several bodies in one project, family
   size sets and multi-size layered PDFs, and a "make this for another person" flow that keeps
   designs but never copies measurements by accident. A phone remote for the projector (61).
 - [ ] **Professional distribution.** Code-sign the Windows exe, add an update check and a
@@ -1948,7 +1948,7 @@ workflows, `people.py`, `folders.py`, `sewn.py`, `docs/brief.md`, and the tests.
 - [ ] **Accessibility and language.** Keyboard-only paths for every core action, visible focus,
   screen-reader labels, scalable text, and externalized UI strings. Translate the first-run
   path and the sewing steps before translating every expert option.
-- [ ] **A fabric/project shelf.** Extend saved fabrics with quantity on hand, photo, fibre,
+- [x] **A fabric/project shelf** (done 2026-12-28: *My sewing...*; the notions stay in the booklet). Extend saved fabrics with quantity on hand, photo, fibre,
   width, cost and care; deduct used yardage after a project. Track planned/cutting/sewing/done,
   link the pattern, fabric, notions, photos and fit record, and keep it all local.
 - [ ] **Measure whether it wins.** A task list for three friends: install, calibrate, print one

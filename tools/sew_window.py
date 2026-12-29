@@ -23,6 +23,8 @@ class _Window:
         from tkinter import ttk
         self.tk, self.ttk, self.look = tk, ttk, look
         self.C, self.S, self.F = C, S, _ = look["C"], look["S"], look["F"]
+        dark = sum(int(C["bg"][k:k + 2], 16) for k in (1, 3, 5)) < 384
+        self.red = "#ff8a80" if dark else "#b3261e"
         w = self.win = tk.Toplevel(parent)
         w.title(title)
         w.configure(bg=C["bg"])
@@ -84,7 +86,7 @@ class SewWindow(_Window):
             ttk.Button(foot, text="The whole booklet", style=look["button"], command=lambda: booklet(self.p)).pack(side="left", padx=S(8))
         for words, d in (("A \u2212", -1), ("A +", 1)):
             ttk.Button(foot, text=words, width=4, style=look["button"], command=lambda d=d: self.letters(d)).pack(side="left", padx=(0, S(4)))
-        self.note = self.lab(w, "", 11, colour=C.get("warn", "#b3261e"), wraplength=S(1120))
+        self.note = self.lab(w, "", 11, colour=self.red, wraplength=S(1120))
         body = tk.Frame(w, bg=C["bg"])
         body.pack(fill="both", expand=True, padx=S(20))
         self.body = body
@@ -267,7 +269,7 @@ class ShelfWindow(_Window):
         self.fill()
 
     def say(self, words, warn=False):
-        self.msg.configure(text=words, fg=self.C.get("warn", "#b3261e") if warn else self.C["sub"])
+        self.msg.configure(text=words, fg=self.red if warn else self.C["sub"])
 
     def _try(self, fn, *a, **kw):
         """Something with the shelf; why it did not go is said below."""
@@ -317,10 +319,10 @@ class ShelfWindow(_Window):
         ttk.Entry(r, textvariable=self.cut, width=6).pack(side="left", padx=(S(8), S(4)))
         self.lab(r, "%s of" % self.big).pack(side="left")
         self.which = tk.StringVar()
-        self.b_which = ttk.Combobox(r, textvariable=self.which, state="readonly", width=20)
+        self.b_which = ttk.Combobox(r, textvariable=self.which, state="readonly", width=16)
         self.b_which.pack(side="left", padx=S(6))
-        self.b_cut = ttk.Button(r, text="Off the shelf", style=self.look["button"], command=self.take)
-        self.b_cut.pack(side="left")
+        self.b_cut = ttk.Button(side, text="Take it off the shelf", style=self.look["button"], command=self.take)
+        self.b_cut.pack(anchor="w", pady=(S(4), 0))
         self.lab(side, "Notes").pack(anchor="w", pady=(S(10), 0))
         self.notes = tk.Text(side, height=4, wrap="word", bg=C["card"], fg=C["text"], insertbackground=C["text"], relief="flat", font=self.F(10), padx=S(6), pady=S(4))
         self.notes.pack(fill="both", expand=True, pady=(0, S(8)))

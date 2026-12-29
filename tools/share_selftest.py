@@ -123,6 +123,20 @@ def run():
         N = share.read(bent(lambda d: d["garments"]["tee"].update(design={"current": "a", "versions": {"a": {"options": {"sleeves": 7, "x": []}, "edits": [{"piece": 3}, None, "x"], "freeform": {"pieces": [1], "ops": "x"}}}},
                                                                  tried=dict(sewn="9", fitted="yes"))))
         check(isinstance(N.trial("tee", ben), list) and N.garments["tee"]["tried"]["sewn"] == 0, "a design with nonsense in it breaks nothing (%s)" % (N.trial("tee", ben) or "it is drafted without the nonsense"))
+        # one person's design for another of the list: the design and nothing else
+        a = dict(fit.standard_body("men", "L", 1780.0), fit={"all": "slim"}, adjust={"chest_ease": 30}, sewn={"tee": [{"date": "2026-01-01"}]}, cloth={"tee": {"name": "mine"}})
+        design.store(a, "tee", {"sleeves": "long"}, [])
+        a["adjust_garment"] = {"tee": {"chest_ease": 40}}
+        b = dict(fit.standard_body("men", "S", 1700.0), adjust={"chest_ease": -5})
+        new = share.hand_over(a, b, ["tee"])
+        rest = {k: v for k, v in new.items() if k != "design"}
+        check(new["design"]["tee"] == a["design"]["tee"] and rest == {k: v for k, v in b.items() if k != "design"} and "design" not in b, "a design goes over to another person: their measurements, fit and corrections stay, and nothing else comes")
+        new["design"]["tee"].clear()
+        check(a["design"]["tee"], "and it is a copy")
+        check(share.trial_for(a, b, "tee") == [] and "neck" in " ".join(share.trial_for(a, {k: v for k, v in b.items() if k not in ("chest", "waist_body", "neck", "seat")}, "shirt")).lower(),
+              "it is drafted for them first; without their neck and chest a shirt says what is missing")
+        design.store(a, "tee", {}, [], freeform=freeform.add_piece(freeform.empty(), freeform.new_piece("PATCH", [[0, 0], [60, 0], [60, 60], [0, 60]])))
+        check(share.drawn(a, "tee") == 1 and share.drawn(b, "tee") == 0, "pieces drawn by hand are counted")
     print("SHARED PROJECT %s (%d checks)" % ("PASS" if ok else "FAIL", n))
     return 0 if ok else 1
 

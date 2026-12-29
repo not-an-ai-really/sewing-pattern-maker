@@ -262,6 +262,42 @@ class Project:
         return out
 
 
+def hand_over(data, other, garments):
+    """A copy of another person's data with these designs of the first person in it, and nothing else of theirs."""
+    out = json.loads(json.dumps(other))
+    for g in garments:
+        d = json.loads(json.dumps((data.get("design") or {}).get(g) or {}))
+        if d:
+            out.setdefault("design", {})[g] = d
+        else:
+            (out.get("design") or {}).pop(g, None)
+    return out
+
+
+def drawn(data, garment):
+    """How many pieces of a design were drawn by hand (they do not follow anybody's measurements)."""
+    d = ((data.get("design") or {}).get(garment) or {})
+    kept = [v.get("freeform") for v in [d, *(v for v in (d.get("versions") or {}).values() if isinstance(v, dict))] if isinstance(v, dict) and v.get("freeform")]
+    return max([len(f.get("pieces") or []) for f in kept if isinstance(f, dict)] or [0])
+
+
+def trial_for(data, other, garment):
+    """One person's design drafted from another's measurements. -> what does not work out, in words"""
+    import fit
+    import needs
+    import wardrobe
+    new = hand_over(data, other, [garment])
+    try:
+        fit.validate_measurements(new, "mm", women=wardrobe.has_womens([garment]) or None, needed=needs.needed(new, [garment]))
+    except fit.MeasurementError as ex:
+        return [" ".join(str(q) for q in fit.report(ex.issues)[:2])]
+    try:
+        G = _draft(garment, (new.get("design") or {}).get(garment) or {}, new)
+    except Exception as ex:                                        # noqa: BLE001 - said, not hidden
+        return ["it cannot be drafted: %s" % (str(ex)[:200] or type(ex).__name__)]
+    return ["%s does not match" % c for c in trust.failed(G)]
+
+
 def read(path):
     return Project(path)
 

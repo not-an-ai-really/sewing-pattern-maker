@@ -587,6 +587,7 @@ tools/people.py            a person's file: read, merged and written so that no 
 tools/design_window.py     the design window: the board, the garment on the body, the sketch, the panel
 tools/pane3d.py            the garment on the body in a window: drawing, and the way back to the flat piece
 tools/projects.py          what is being sewn and how far it is, the fabric on the shelf; sew_window.py has the windows
+tools/others_window.py     one person's designs for other people of the list, and their patterns in one go (share.py hands them over)
 tools/remote.py            a phone in the same Wi-Fi as the projector's remote control: a small page, a one-time code
 tools/live.py              the process that drapes it while it is edited
 tools/trim3d.py            pockets, buttons and zips as they show on the cloth
@@ -672,6 +673,8 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **Make this for other people.** In the menu beside the person: your design for the rest of the family or for friends, tried on each of
+  them first, and their patterns made in one go. Only the design goes over, never a measurement, a correction or a note about a fitting (item 63).
 - **2026-12-28** — **Sew it, step by step.** Beside a finished pattern: one step at a time in large letters with its picture, a tick for each, and it opens where
   you stopped. Made again with another design, the steps that say something else are marked. *My sewing...* lists what you sew and how far it is, and the fabric on
   your shelf: how much, how wide, care, cost, a photo; what you cut goes off it (item 63, `tools/projects.py`). Every build now has a `sewing.json` beside its booklet.

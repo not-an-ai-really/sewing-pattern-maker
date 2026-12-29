@@ -1582,6 +1582,87 @@ def gui():
         return share_window.ShareWindow(root, dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), who, load_person(who), GLABEL, lambda g: garment_pdfs(who, g),
                                         lambda path, said: status.configure(text="Saved %s: %s." % (os.path.basename(path), "; ".join(said))))
 
+    def do_others():
+        """This person's designs for other people of the list, and their patterns (others_window.py). -> the window"""
+        import others_window
+        import share
+        who = person.get()
+        if not may_leave():
+            return None
+        data = load_person(who)
+        mine = [g for g in (data.get("design") or {}) if g in GLABEL or g == "custom"]
+        some = selected()
+        offered = [(g, g in some or not some) for g in mine] + [(g, True) for g in some if g not in mine]
+        if not offered:
+            messagebox.showinfo(APP_NAME, "Click a garment on the Make page first, or design one.")
+            return None
+        others = {}
+        for n in list_people():
+            if n != who:
+                try:
+                    others[n] = load_person(n)
+                except Exception as ex:                       # noqa: BLE001 - one damaged file must not hide the others
+                    log_exception("reading " + n, ex)
+
+        def take(todo):
+            for n, keys in todo.items():
+                try:
+                    new = share.hand_over(data, load_person(n), keys)
+                    for g in keys:
+                        people.update(person_path(n), "design", new, g)
+                except (OSError, ValueError) as ex:
+                    messagebox.showerror(APP_NAME, "Could not take it over for %s: %s" % (n, ex))
+                    return False
+            status.configure(text="Taken over for %s. Each sews a muslin first: a design that fits one body is untested on another." % ", ".join(todo))
+            return True
+        return others_window.OthersWindow(root, dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), who, data, dict(GLABEL, custom="Your own garment"), offered, others,
+                                          take, lambda todo: take(todo) and make_for(todo))
+
+    def make_for(todo):
+        """The patterns of several people, one after the other: {name: [garments]}."""
+        opts = option_values()
+        if opts is None:
+            return
+        show("make")
+        for w_ in results.winfo_children():
+            w_.destroy()
+        del logbuf[:]
+        made = {}
+
+        def job():
+            import fit as fit_mod
+            import pipeline
+            import wardrobe as W
+            for n, keys in todo.items():
+                print("\n=== %s: %s" % (n, ", ".join(GLABEL.get(k, k) for k in keys)))
+                try:
+                    raw, m = W.load_measurements(person_path(n))
+                    made[n] = bool(pipeline.build_many(keys, raw, m, out_dir(n), dict(
+                        name=n, nap=opts["nap"], width=W.parse_width(opts["width"]) if opts["width"] else None, repeat=opts["repeat"], uneven=opts["uneven"], shrink=opts["shrink"],
+                        paper_kind=opts["paper"], trim=opts["trim"], margin=opts["margin"], blanks=opts["blanks"], cols=opts["cols"], unit=opts["unit"],
+                        export_formats=("svg", "dxf", "cut", "aama", "g3d") if opts["export"] else ()), log=lambda s: print(s)))
+                except (fit_mod.MeasurementError, ValueError, OSError) as ex:
+                    made[n] = False
+                    print("  not made: %s" % ex)
+            return all(made.values())
+
+        def done(ok):
+            status.configure(text="")
+            outer, body = card(results, pad=16)
+            outer.pack(fill="x", pady=(S(8), 0))
+            top = tk.Frame(body, bg=C["card"])
+            top.pack(fill="x")
+            lab(top, "\u2713  The patterns are ready" if ok else "Not all of them were made: see Details", 14, "bold", colour=C["accent"] if ok else "#d93025", display=True).pack(side="left")
+            ttk.Button(top, text="Details", command=show_log).pack(side="right")
+            for n, keys in todo.items():
+                r = tk.Frame(body, bg=C["card"])
+                r.pack(fill="x", pady=(S(8), 0))
+                lab(r, "%s: %s" % (n, ", ".join(GLABEL.get(k, k) for k in keys) if made.get(n) else "not made"), 12, "bold").pack(side="left")
+                if made.get(n):
+                    ttk.Button(r, text="Open folder", command=lambda n=n: open_path(out_dir(n))).pack(side="right")
+        if work(job, done):
+            status.configure(text="Making the patterns of %s..." % ", ".join(todo))
+
     def do_shared(path=None):
         """A project somebody shared: what is in it, and its designs for the person that is open. -> the window"""
         import share
@@ -1611,7 +1692,7 @@ def gui():
                      ("Save to a file...", do_export, some), ("Open from a file...", do_import, "normal"), None,
                      ("Measurements from a file...", do_measures, "normal"), ("Measurements for another program...", do_measures_out, some),
                      ("Compare with a body scan...", do_scan, some), None,
-                     ("Share designs with a friend...", do_share, some), ("Open a shared project...", do_shared, some)):
+                     ("Make this for other people...", do_others, some), ("Share designs with a friend...", do_share, some), ("Open a shared project...", do_shared, some)):
             if item is None:
                 m_.add_separator()
             else:
@@ -4510,7 +4591,7 @@ def gui():
                 why_f = hw_.msg.cget("text")
                 hw_.win.update()
                 shot_(hw_.win, "shelf")
-                low_ = [k_ for k_, b_ in hw_.buttons.items() if b_.winfo_rooty() + b_.winfo_height() > hw_.win.winfo_rooty() + hw_.win.winfo_height()]
+                low_ = [k_ for k_, b_ in dict(hw_.buttons, cut=hw_.b_cut).items() if b_.winfo_width() < b_.winfo_reqwidth() or b_.winfo_rooty() + b_.winfo_height() > hw_.win.winfo_rooty() + hw_.win.winfo_height()]
                 hw_.act("remove")
                 res_.append(("the T-shirt sewn step by step: from '%s', closed after two of %d steps, opened again at step %d; all done it is %s and asks how it fits (%d); of 2 on the shelf %.1f are left, %s" % (
                     first_, n_, again_[0], stage_, len(asked_), left_f, why_f), first_ == "Before you sew" and seen_s and again_ == (3, 2) and stage_ == "done" and len(asked_) == 1 and
@@ -4561,8 +4642,48 @@ def gui():
                     person.set(first_)
                     on_person(ask=False)
                 res_.append(("the menu beside the person: copy, rename, to a file and back, remove (%s)" % bin_, where_ == [
-                    "Copy of one", "Copy of one", "Another name", True, False, "Another name (2)", True] and items_ == 12 and "Another name (2)" not in there_ and
+                    "Copy of one", "Copy of one", "Another name", True, False, "Another name (2)", True] and items_ == 13 and "Another name (2)" not in there_ and
                     "Another name" not in list_people() and bin_[-1] == "Another name" and "Another name.json" in bin_ and first_ in list_people()))
+                step_("a design for other people")
+                import design as deso_
+                first_, real_yes_ = person.get(), messagebox.askyesno
+                messagebox.askyesno = lambda *a_, **k_: False
+                try:
+                    do_copy("Somebody else")
+                    b4_ = load_person("Somebody else")
+                    person.set(first_)
+                    on_person(ask=False)
+                    d_ = load_person(first_)
+                    kept_design = json.loads(json.dumps(d_.get("design") or {}))
+                    deso_.store(d_, "tee", {"sleeves": "long"}, [])
+                    people.update(person_path(first_), "design", d_, "tee")
+                    xw_ = do_others()
+                    for g_, v_ in xw_.garments.items():
+                        v_.set(g_ == "tee")
+                    xw_.ask()
+                    xw_.wait()
+                    shot_(xw_.win, "others")
+                    said_o = xw_.words["Somebody else"].cget("text")
+                    xw_.go(True)
+                    import time as time_o
+                    t0_ = time_o.time()
+                    while busy["on"] and time_o.time() - t0_ < 90:
+                        root.update()
+                        time_o.sleep(0.01)
+                    root.update()
+                    a4_ = load_person("Somebody else")
+                    same_o = {k_: v_ for k_, v_ in a4_.items() if k_ != "design"} == {k_: v_ for k_, v_ in b4_.items() if k_ != "design"}
+                    made_o = [os.path.exists(os.path.join(out_dir("Somebody else"), *deso_.folder(a4_, "tee").split("/"), f_)) for f_ in ("tee.html", "sewing.json", "build.json")]
+                    d_["design"] = kept_design
+                    people.update(person_path(first_), "design", d_, "tee")
+                finally:
+                    messagebox.askyesno = real_yes_
+                    person.set(first_)
+                    on_person(ask=False)
+                res_.append(("a design taken over for another person and their pattern made: %s; their other data is as before: %s; files %s" % (said_o, same_o, made_o),
+                             "It works out" in said_o and same_o and all(made_o) and deso_.for_garment(a4_, "tee")["options"].get("sleeves") == "long"))
+                os.remove(person_path("Somebody else"))
+                pick["values"] = list_people()
                 step_("measurements and designs from a file")
                 # another program's measurements into the boxes, and out again (60)
                 import time
