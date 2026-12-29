@@ -484,24 +484,35 @@ class Model:
         import freeform
         return self.edit_freeform(freeform.duplicate_piece, name, new_name=new_name)
 
-    def slash_spread(self, name, axis=0, at=0.0, amount=20.0, width=40.0, side=1):
+    def slash_spread(self, name, axis=0, at=0.0, amount=20.0, width=40.0, side=1, line=None):
         import freeform
         return self.edit_freeform(freeform.slash_spread, name, axis=axis, at=at, amount=amount,
-                                  width=width, side=side)
+                                  width=width, side=side, line=line)
 
-    def lengthen_shorten(self, name, at=0.0, amount=20.0, axis=1, width=30.0, side=1):
+    def hinge_spread(self, name, line, amount=20.0):
+        """Tried on the piece as it is now, so that what cannot be is refused and not only noted."""
+        import freeform
+        import freeform_edit
+        import pattern_doc
+        freeform_edit.hinge_doc(pattern_doc.piece_to_doc(self.piece(name)), line[0], line[1], amount)
+        return self.edit_freeform(freeform.hinge_spread, name, line, amount=amount)
+
+    def lengthen_shorten(self, name, at=0.0, amount=20.0, axis=1, width=30.0, side=1, line=None):
         import freeform
         return self.edit_freeform(freeform.lengthen_shorten, name, at=at, amount=amount,
-                                  axis=axis, width=width, side=side)
+                                  axis=axis, width=width, side=side, line=line)
 
     def flare_piece(self, name, edge, amount=40.0, gather=False):
         import freeform
         return self.edit_freeform(freeform.gather if gather else freeform.flare,
                                   name, edge, amount=amount)
 
-    def split_freeform_piece(self, name, normal=(1.0, 0.0), at=0.0, names=None):
+    def split_freeform_piece(self, name, normal=(1.0, 0.0), at=0.0, names=None, line=None):
         import freeform
-        return self.edit_freeform(freeform.split_piece, name, normal=normal, at=at, names=names)
+        import freeform_edit
+        import pattern_doc
+        freeform_edit.split_doc(pattern_doc.piece_to_doc(self.piece(name)), normal, at, names, line)     # (refused here, not only noted)
+        return self.edit_freeform(freeform.split_piece, name, normal=normal, at=at, names=names, line=line)
 
     def join_freeform_pieces(self, a_piece, a_edge, b_piece, b_edge):
         import freeform

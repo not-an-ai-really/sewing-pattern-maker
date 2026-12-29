@@ -42,7 +42,7 @@ import freeform_edit  # noqa: E402
 # Operations applied to the saved piece documents as they are made (the document is the
 # result), and operations replayed on the drafted garment each time it is built.
 DOC_OPS = ("edit_piece", "mirror_piece", "duplicate_piece")
-RUN_OPS = ("slash_spread", "lengthen_shorten", "flare", "gather", "split_piece", "join_pieces")
+RUN_OPS = ("slash_spread", "hinge_spread", "lengthen_shorten", "flare", "gather", "split_piece", "join_pieces")
 KINDS = ("move_dart",) + DOC_OPS + RUN_OPS
 
 
@@ -565,17 +565,41 @@ def _run_op(ff, op):
     return add_op(ff, op)
 
 
-def slash_spread(ff, piece_name, axis=0, at=0.0, amount=20.0, width=40.0, side=1):
-    """A saved slash-and-spread on a piece (replayed when the garment is built)."""
+def _line_of(line):
+    """A cut line as it is saved: two places of the piece, mm."""
+    a, b = ([float(v) for v in p] for p in line)
+    if len(a) != 2 or len(b) != 2 or not all(math.isfinite(v) for v in a + b) or math.dist(a, b) < 1.0:
+        raise ValueError("the cut line needs two places that are apart")
+    return [a, b]
+
+
+def across_line(line):
+    """{normal, at} of a drawn line, its normal to the right, or down for a line that lies more across."""
+    (ax, ay), (bx, by) = _line_of(line)
+    n = np.array([-(by - ay), bx - ax]) / math.dist((ax, ay), (bx, by))
+    n = n * (1 if (n[0] if abs(n[0]) >= abs(n[1]) else n[1]) > 0 else -1)
+    return dict(normal=[float(v) for v in n], at=float(n @ [ax, ay]))
+
+
+def slash_spread(ff, piece_name, axis=0, at=0.0, amount=20.0, width=40.0, side=1, line=None):
+    """A saved slash-and-spread on a piece (replayed when the garment is built). line: two places on the cut, at any angle,
+    instead of axis and at."""
     return _run_op(ff, {"op": "slash_spread", "piece": str(piece_name), "axis": int(axis),
                         "at": float(at), "amount": float(amount), "width": float(width),
-                        "side": int(side)})
+                        "side": int(side), **(across_line(line) if line is not None else {})})
 
 
-def lengthen_shorten(ff, piece_name, at=0.0, amount=20.0, axis=1, width=30.0, side=1):
+def hinge_spread(ff, piece_name, line, amount=20.0):
+    """A saved cut from line[0], where it opens by `amount`, to line[1], the hinge."""
+    if not amount > 0:
+        raise ValueError("the cut has to open by more than 0 mm; to take width out, use a dart")
+    return _run_op(ff, {"op": "hinge_spread", "piece": str(piece_name), "line": _line_of(line), "amount": float(amount)})
+
+
+def lengthen_shorten(ff, piece_name, at=0.0, amount=20.0, axis=1, width=30.0, side=1, line=None):
     return _run_op(ff, {"op": "lengthen_shorten", "piece": str(piece_name), "axis": int(axis),
                         "at": float(at), "amount": float(amount), "width": float(width),
-                        "side": int(side)})
+                        "side": int(side), **(across_line(line) if line is not None else {})})
 
 
 def flare(ff, piece_name, edge, amount=40.0):
@@ -588,9 +612,10 @@ def gather(ff, piece_name, edge, amount=40.0):
                         "amount": float(amount)})
 
 
-def split_piece(ff, piece_name, normal=(1.0, 0.0), at=0.0, names=None):
+def split_piece(ff, piece_name, normal=(1.0, 0.0), at=0.0, names=None, line=None):
     return _run_op(ff, {"op": "split_piece", "piece": str(piece_name),
                         "normal": [float(normal[0]), float(normal[1])], "at": float(at),
+                        **(dict(across_line(line), line=_line_of(line)) if line is not None else {}),
                         **({"names": [str(names[0]), str(names[1])]} if names else {})})
 
 
@@ -773,21 +798,25 @@ def _apply_run_op(G, op, names):
     try:
         if kind == "slash_spread":
             new = freeform_edit.spread_doc(d, op.get("axis", 0), op.get("at", 0.0), op.get("amount", 0.0),
-                                           op.get("width", 40.0), op.get("side", 1))
+                                           op.get("width", 40.0), op.get("side", 1), op.get("normal"))
             what = "Slash and spread"
+        elif kind == "hinge_spread":
+            new = freeform_edit.hinge_doc(d, *op.get("line"), op.get("amount", 0.0))
+            what = "Opened from a hinge"
         elif kind == "lengthen_shorten":
             new = freeform_edit.lengthen_doc(d, op.get("at", 0.0), op.get("amount", 0.0),
-                                             op.get("axis", 1), op.get("width", 30.0), op.get("side", 1))
+                                             op.get("axis", 1), op.get("width", 30.0), op.get("side", 1), op.get("normal"))
             what = "Lengthen/shorten"
         elif kind in ("flare", "gather"):
             new = freeform_edit.flare_doc(d, op.get("edge", ""), op.get("amount", 0.0),
                                           mode="gather" if kind == "gather" else "flare")
             what = "Gathers" if kind == "gather" else "Flare"
         elif kind == "split_piece":
+            said = []
             a, b = freeform_edit.split_doc(d, op.get("normal", (1.0, 0.0)), op.get("at", 0.0),
-                                           op.get("names"))
+                                           op.get("names"), op.get("line"), said, next_letter(G))
             made = _new_runtime_pieces(G, pc, [a, b])
-            return ["%s is split into %s." % (pc.ref, " and ".join(q.ref for q in made))]
+            return ["%s is split into %s." % (pc.ref, " and ".join(q.ref for q in made))] + ["%s: %s." % (pc.ref, t) for t in said]
         else:
             return []
     except (KeyError, TypeError, ValueError) as ex:
@@ -924,6 +953,74 @@ def _default_seam_body(pa, ea, pb, eb, m, extra=None):
     return " ".join(words)
 
 
+def _edge_notches(pc, edge):
+    """The notches on an edge of a piece: [(where along it, 0..1, the notch's number)]."""
+    P = np.asarray(pc.seam, float)
+    Q = np.roll(P, -1, axis=0)
+    L = np.hypot(*(Q - P).T)
+    on = np.array([e == edge for e in pc.edges])
+    n = len(P)
+    first = next((i for i in range(n) if on[i] and not on[i - 1]), 0)
+    order = [(first + k) % n for k in range(n)]
+    start, s = {}, 0.0
+    for i in order:
+        if on[i]:
+            start[i] = s
+            s += L[i]
+    out = []
+    for k, (p, _letter, _double) in enumerate(pc.notches):
+        t = np.clip(((np.asarray(p, float) - P) * (Q - P)).sum(1) / np.maximum(L * L, 1e-12), 0, 1)
+        far = np.hypot(*(P + (Q - P) * t[:, None] - p).T)
+        i = int(np.argmin(np.where(on, far, far + 1e-6)))
+        if on[i] and far[i] < 15.0 and s > 0:
+            out.append((float((start[i] + t[i] * L[i]) / s), k))
+    return sorted(out)
+
+
+def next_letter(G):
+    """The first letter no notch of the garment has yet, or None."""
+    used = {str(q[1]) for pc in G.pieces for q in pc.notches if q[1]}
+    return next((c for c in "ABCDEFGHJKLMNPQRSTUVWXYZ" if c not in used), None)
+
+
+def _pair_notches(G, pa, ea, pb, eb):
+    """Notches without letters on two edges that are sewn together get the same letters when they lie at the same places, so that the
+    sheet, the step and the 3D view say which belongs to which. Returns the letters given."""
+    na, nb = _edge_notches(pa, ea), _edge_notches(pb, eb)
+    if pa is pb or not na or len(na) != len(nb) or any(pc.notches[k][1] for pc, q in ((pa, na), (pb, nb)) for _t, k in q):
+        return []
+    ways = [(max(abs(a[0] - (1 - b[0] if back else b[0])) for a, b in zip(na, nb[::-1] if back else nb)), nb[::-1] if back else nb) for back in (True, False)]
+    off, order = min(ways, key=lambda w: w[0])
+    if off > 0.03:
+        return []
+    given = []
+    for (_t, i), (_u, j) in zip(na, order):
+        letter = next_letter(G)
+        if letter is None:
+            break
+        for pc, k in ((pa, i), (pb, j)):
+            pc.notches[k] = (pc.notches[k][0], letter, pc.notches[k][2])
+        given.append(letter)
+    return given
+
+
+def _tell_seam(G, st, pa, ea, pb, eb, s):
+    """What a seam's own fields say to the 3D view, and what they name that is not there. Returns notes."""
+    notes, role = [], (s or {}).get("role")
+    if role in ("shell", "lining"):
+        from assemble3d import layer_of
+        if all(any(layer_of(c[0]) == role for c in pc.cuts) for pc in (pa, pb)):
+            G.seam3d(pa, ea, pb, eb, mode="layer", layer=role, step=st["n"])
+        else:
+            notes.append("The seam %s to %s is in the %s layer, but %s is not cut in it." % (
+                pa.ref, pb.ref, role, " and ".join(pc.ref for pc in (pa, pb) if not any(layer_of(c[0]) == role for c in pc.cuts))))
+    for letter in (s or {}).get("match") or []:
+        gone = [pc.ref + " " + e for pc, e in ((pa, ea), (pb, eb)) if letter not in [pc.notches[k][1] for _t, k in _edge_notches(pc, e)]]
+        if gone:
+            notes.append("Notch %s is to be matched, but there is none on %s." % (letter, " or ".join(gone)))
+    return notes
+
+
 def add_steps(G, ff, m, names=None):
     """The custom pieces' steps: their darts, their seams, their hems, and any the user wrote.
     Returns notes. The garment's own steps keep their order; these are appended."""
@@ -932,6 +1029,7 @@ def add_steps(G, ff, m, names=None):
     customs = [pc for pc in G.pieces if getattr(pc, "custom", False)]
     auto = ff.get("auto_steps", True) is not False
     complete = ff.get("steps_complete", False) is True
+    real = not isinstance(G, _CaptureSteps)      # (letters given here can be others next time: they do not go into saved words)
     if auto:
         darted = [pc for pc in customs if dart_lines(pc)]
         if darted:
@@ -952,8 +1050,11 @@ def add_steps(G, ff, m, names=None):
                 notes.append("A custom seam was left out: %s has no %r or %s has no %r." %
                              (pa.ref, a["edge"], pb.ref, b["edge"]))
                 continue
-            body = s.get("body") or [_default_seam_body(pa, a["edge"], pb, b["edge"], m, s)]
+            said = dict(s, match=list(s.get("match") or []) + (_pair_notches(G, pa, a["edge"], pb, b["edge"]) if real else []))
+            body = s.get("body") or [_default_seam_body(pa, a["edge"], pb, b["edge"], m, said)]
             G.step(s.get("title") or "Seam", body, sew=[[(pa, a["edge"]), (pb, b["edge"])]], show=[pa, pb])
+            if real:
+                notes += _tell_seam(G, G.steps[-1], pa, a["edge"], pb, b["edge"], said)
     if auto:
         hemmed = [pc for pc in customs if "hem" in pc.edges]
         if hemmed:
@@ -974,11 +1075,16 @@ def add_steps(G, ff, m, names=None):
                 groups.append(mem)
         show = [pc for pc in (_find(G, n, names) for n in st.get("show", [])) if pc is not None]
         body = list(st.get("body") or [])
-        if not body and len(groups) == 1 and len(groups[0]) == 2:
-            (pa, ea), (pb, eb) = groups[0]
-            seam = next((s for s in ff["seams"] if [s["a"], s["b"]] == st["sew"][0]), None)
-            body = [_default_seam_body(pa, ea, pb, eb, m, seam)]
+        pairs = [(*grp[0], *grp[1], dict(next((s for s in ff["seams"] if [s["a"], s["b"]] == named), {}))) for grp, named in zip(groups, st.get("sew", []))
+                 if len(grp) == 2 and len(groups) == len(st.get("sew", []))]
+        given = [c for pa, ea, pb, eb, _s in pairs for c in _pair_notches(G, pa, ea, pb, eb)] if real else []
+        if not body and len(groups) == 1 and pairs:
+            body = [_default_seam_body(*pairs[0][:4], m, pairs[0][4])]
+        if given:
+            body.append("Match the %s notch%s before you sew." % (", ".join(given), "es" if len(given) != 1 else ""))
         G.step(st.get("title") or "Sew", body, sew=groups, show=show)
+        for pa, ea, pb, eb, seam in pairs if real else ():
+            notes += _tell_seam(G, G.steps[-1], pa, ea, pb, eb, seam)
     return notes
 
 

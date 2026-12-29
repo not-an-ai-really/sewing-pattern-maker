@@ -4637,6 +4637,8 @@ def gui():
                 step_("design window: import")
                 # a DXF or SVG put on a blank board (IMPROVEMENTS.md 60), taken off again with Undo
                 import tempfile as tf_
+                import math as math_
+                import numpy as np_
                 f_ = os.path.join(tf_.mkdtemp(), "bag.svg")
                 with open(f_, "w") as fh_:
                     fh_.write('<svg xmlns="http://www.w3.org/2000/svg" width="400mm" height="300mm" viewBox="0 0 400 300"><g id="Cut">'
@@ -4650,6 +4652,66 @@ def gui():
                 di_.update_idletasks()
                 Mi_ = di_.model
                 in_ = [(pc_.name, sorted(set(pc_.sa))) for pc_ in Mi_.G.pieces]
+                # a cut drawn on the piece with two clicks: opened from a hinge, then the piece split along a slanted line (59)
+                bi_ = di_.window.board
+                bi_.fit()
+
+                def cut_(dw_, *ends_, how_="draw"):
+                    off_ = Mi_.pos["BAG"]
+                    getattr(dw_, how_)()
+                    for p_ in ends_:
+                        x_, y_ = bi_.flat([p_], off_)
+                        for kind_ in ("<Motion>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                            bi_.cv.event_generate(kind_, x=int(round(x_)), y=int(round(y_)))
+                            root.update()
+                S_ = np_.asarray(Mi_.piece("BAG").seam)
+                (l_, t_), (r_, b_e) = S_.min(axis=0), S_.max(axis=0)
+                # a curved line clicked on the piece; a corner put at an exact place
+                dw_ = di_.window.panel.free_marks()
+                dw_.kind.set("internal line")
+                dw_.curved.set(True)
+                cut_(dw_, (l_ + 20, t_ + 40), ((l_ + r_) / 2, t_ + 70), (r_ - 20, t_ + 40), how_="click")
+                bi_.finish_polygon()
+                dw_.ok()
+                bi_.start_point_edit("BAG")
+                bi_.point_sel = 0
+                di_.window.panel.refresh()
+                was_ = bi_.point_place()
+                di_.window.panel.vdx.set(di_.window.number(was_[0] - 7.5))
+                di_.window.panel.typed()
+                bag_ = Mi_.piece("BAG")
+                res_.append(("a curved line clicked on a piece (%s), and a corner typed to its place (%.1f, was %.1f)" % (
+                    [len(q_[0]) for q_ in bag_.lines], bi_.point_place()[0], was_[0]),
+                    len(bag_.lines) == 1 and len(bag_.lines[0][0]) > 20 and abs(bi_.point_place()[0] - was_[0] + 7.5) < 0.1))
+                bi_.stop_point_edit()
+                Mi_.step()
+                Mi_.step()
+                wide0_ = r_ - l_
+                dw_ = di_.window.panel.free_ops()
+                dw_.op.set("Open from a hinge")
+                dw_.paint()
+                dw_.ok()
+                refused_ = [c_.cget("text") for c_ in dw_.winfo_children() if isinstance(c_, tk.Label)][-1]
+                cut_(dw_, ((l_ + r_) / 2, b_e), ((l_ + r_) / 2, t_))
+                line_ = dw_.chosen["line"]
+                root.update()
+                shot_(dw_, "operation")
+                shot_(di_, "cut line")
+                dw_.amount.set(di_.window.number(30))
+                dw_.ok()
+                S_ = np_.asarray(Mi_.piece("BAG").seam)
+                opened_ = max(math_.dist(p_, q_) for p_ in S_[S_[:, 1] > b_e - 15] for q_ in S_[S_[:, 1] > b_e - 15]) - wide0_
+                Mi_.step()
+                dw_ = di_.window.panel.free_ops()
+                dw_.op.set("Split piece")
+                dw_.paint()
+                cut_(dw_, (l_ + 0.3 * wide0_, b_e + 8), (l_ + 0.6 * wide0_, t_ - 8))
+                dw_.ok()
+                halves_ = [pc_.name for pc_ in Mi_.G.pieces]
+                Mi_.step()
+                res_.append(("a cut drawn on the piece: without a line it is refused (%s); opened from a hinge the lower edge grows by %.0f mm; a slanted line splits it (%s)" % (
+                    refused_, opened_, halves_), "draw the cut line" in refused_ and line_ is not None and line_[0] == "BAG" and 25 < opened_ < 32 and
+                    halves_ == ["BAG A", "BAG B", "PIECE 2"] and [pc_.name for pc_ in Mi_.G.pieces] == ["BAG", "PIECE 2"]))
                 Mi_.step()
                 res_.append(("the design window imports two pieces on a blank board, 10 mm of allowance in them; Undo takes both off (%s)" % in_,
                              Mi_.key == "custom" and in_ == [("BAG", [10.0]), ("PIECE 2", [10.0])] and not Mi_.G.pieces))

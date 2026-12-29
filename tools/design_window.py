@@ -71,9 +71,12 @@ class Board(Part):
         self.reins = None                                   # (its piece, line, where the mouse took hold): the edge that is pulled
         self.spot = None                                    # (piece, place) pointed at on the body
         self.grip = None                                    # what is pulled of the selected pocket: a corner, its knob (designer.grips)
-        self.poly = None                                    # free-form: the polygon being drawn, world mm
+        self.poly = self.poly_done = self.poly_most = None  # free-form: the polygon being drawn, world mm
         self.poly_cursor = None
         self.poly_curve = False
+        self.line = None                                    # free-form: the places clicked of a cut line, world mm
+        self.line_done = self.line_cursor = None
+        self.cut = None                                     # (piece, from, to, does it hinge at its end): the cut line that is chosen
         self.edit_points = None                         # free-form: piece whose anchors are being edited
         self.point_sel = None
         self.point_drag = None
@@ -93,7 +96,7 @@ class Board(Part):
         cv.bind("<Configure>", lambda e: self.redraw())
         cv.bind("<f>", lambda e: self.fit())
         cv.bind("<Return>", lambda e: self.finish_polygon())
-        cv.bind("<Escape>", lambda e: self.cancel_polygon() if self.poly is not None else self.stop_point_edit())
+        cv.bind("<Escape>", lambda e: self.cancel_polygon() if self.poly is not None else self.end_line() if self.line is not None else self.stop_point_edit())
         cv.bind("<Delete>", lambda e: self.delete_point())
         cv.bind("<a>", lambda e: self.add_point_at_cursor())
         cv.bind("<A>", lambda e: self.add_point_at_cursor())
@@ -120,31 +123,41 @@ class Board(Part):
         if self.SX(x0) < 0 or self.SY(y0) < 0 or self.SX(x1) > self.cv.winfo_width() or self.SY(y1) > self.cv.winfo_height():
             self.fit()
 
-    def start_polygon(self, curve=False):
+    def start_polygon(self, curve=False, done=None, most=None, words=None):
         """Draw a new piece: click its corners, Enter closes it, Escape leaves it.
 
         curve: the corners become a smooth closed Bézier outline; its handles can then be
-        pulled with Edit points."""
+        pulled with Edit points. done: not a piece but places for something else: done(the places, world mm), or done(None)
+        when it is given up; most: it is ready after this many clicks."""
         self.poly, self.poly_cursor, self.poly_curve = [], None, bool(curve)
+        self.poly_done, self.poly_most = done, most
         self.drag = self.pan = self.hold = None
         self.cv.focus_set()
         self.w.status("Draw a %spiece: click each corner, Enter when it is closed, Escape to stop. "
-                      "Alt leaves the 10 mm grid." % ("curved " if curve else ""))
+                      "Alt leaves the 10 mm grid." % ("curved " if curve else "") if words is None else words)
         self.redraw()
 
     def cancel_polygon(self):
         if self.poly is None:
             return
+        done, self.poly_done = self.poly_done, None
         self.poly = self.poly_cursor = None
         self.poly_curve = False
         self.w.status("Drawing stopped.")
         self.redraw()
+        if done is not None:
+            done(None)
 
     def finish_polygon(self):
         if self.poly is None:
             return
         pts, self.poly, self.poly_cursor = self.poly, None, None
         curve, self.poly_curve = self.poly_curve, False
+        done, self.poly_done = self.poly_done, None
+        if done is not None:
+            self.redraw()
+            done(pts or None)
+            return
         if len(pts) < 3:
             self.w.status("A piece needs at least three corners.", warn=True)
             self.redraw()
@@ -157,6 +170,49 @@ class Board(Part):
             return
         self.w.all_new()
         self.w.status("%s: a custom piece. Pull its edges, and give it seams with Add a seam." % name)
+
+    # ---- a cut line across a piece
+    def start_line(self, done, words):
+        """Two clicks on a piece; then done(its name, from, to) in its own mm, or done(None) when it is given up."""
+        self.poly = None
+        self.line, self.line_done, self.line_words, self.line_cursor = [], done, words, None
+        self.drag = self.pan = self.hold = None
+        self.cv.focus_set()
+        self.w.status(words)
+        self.redraw()
+
+    def end_line(self, *got):
+        done, self.line, self.line_done, self.line_cursor = self.line_done, None, None, None
+        self.redraw()
+        if done is not None:
+            done(*(got or (None,)))
+
+    def line_point(self, wx, wy, alt=False):
+        """The place for an end of the line: a point of an outline when one is near, else just there."""
+        q, how = self._snap_world(wx, wy, alt, True)
+        return q if how.startswith("snapped") else np.array([wx, wy], float)
+
+    def take_line(self):
+        """The two clicks are there: the piece they cross, and the line from outline to outline."""
+        import freeform_edit
+        a, b = self.line
+        best = None
+        for pc in self.M.G.pieces:
+            off = np.asarray(self.M.pos[pc.name], float)
+            try:
+                p, q = freeform_edit.across(pc.seam, a - off, b - off)
+            except ValueError:
+                continue
+            u = (b - a) / max(math.hypot(*(b - a)), 1e-9)
+            over = min((b - a) @ u, (q + off - a) @ u) - max(0.0, (p + off - a) @ u)       # (how much of the line is in this piece)
+            if best is None or over > best[0]:
+                best = (over, pc.name, p, q)
+        if best is None:
+            self.line = []
+            self.w.status("That line crosses no piece. " + self.line_words, warn=True)
+            self.redraw()
+            return
+        self.end_line(*best[1:])
 
     # ---- point and Bézier-handle editing on the board
     def start_point_edit(self, name):
@@ -173,6 +229,7 @@ class Board(Part):
         if self.edit_points is None:
             return
         self.edit_points = self.point_sel = self.point_drag = self.handle_drag = None
+        self.w.panel.refresh()
         self.w.status("Point editing finished.")
         self.redraw()
 
@@ -194,6 +251,15 @@ class Board(Part):
             return None
         off = self.M.pos.get(name, (0.0, 0.0))
         return np.asarray(A[int(index)], float) + off
+
+    def point_place(self):
+        """Where the selected corner is, in its piece's own mm, or None."""
+        doc = self._edit_doc() if self.point_sel is not None else None
+        if doc is None:
+            return None
+        import freeform_edit
+        A = freeform_edit.anchors(doc)
+        return [float(v) for v in A[self.point_sel]] if 0 <= self.point_sel < len(A) else None
 
     def _anchor_at(self, x, y):
         """(anchor index, distance px) of the nearest anchor of the edited piece."""
@@ -271,8 +337,8 @@ class Board(Part):
         self.w.update()
         self.w.status("Point deleted. Undo puts it back.")
 
-    def _snap_world(self, wx, wy, alt=False):
-        """The clicked point, snapped to nearby anchors/edges or to the 10 mm grid."""
+    def _snap_world(self, wx, wy, alt=False, edges=False):
+        """The clicked point, snapped to nearby anchors, with `edges` to an outline or a fold, or else to the 10 mm grid."""
         if alt:
             return np.array([wx, wy]), ""
         best = None
@@ -285,6 +351,19 @@ class Board(Part):
                     best = (d, q, "point")
         if best is not None:
             return best[1], "snapped to a point"
+        if edges:
+            p, near = np.array([wx, wy], float), max(6, self.S(6)) / self.z
+            for pc in self.M.G.pieces:
+                A = np.asarray(pc.seam, float) + self.M.pos.get(pc.name, (0, 0))
+                D = np.roll(A, -1, axis=0) - A
+                t = np.clip(((p - A) * D).sum(1) / np.maximum((D * D).sum(1), 1e-12), 0, 1)
+                Q = A + D * t[:, None]
+                far = np.hypot(*(Q - p).T)
+                k = int(np.argmin(far))
+                if far[k] <= near:
+                    near, best = far[k], Q[k]
+            if best is not None:
+                return best, "snapped to an edge"
         step = 10.0
         q = np.array([round(wx / step) * step, round(wy / step) * step])
         return q, "10 mm grid"
@@ -469,16 +548,35 @@ class Board(Part):
         self.show_spot()
         self.show_ghost()
         self.show_point_edit()
+        self.show_cut()
         if self.poly is not None:
             pts = list(self.poly) + ([self.poly_cursor] if self.poly_cursor is not None else [])
             if len(pts) >= 2:
                 cv.create_line(self.flat(pts, (0.0, 0.0)), fill=C["accent"], width=2)
-            if len(self.poly) >= 3:
+            if len(self.poly) >= 3 and self.poly_done is None:
                 cv.create_line(self.flat([self.poly[-1], self.poly[0]], (0.0, 0.0)),
                                fill=C["accent"], width=2, dash=(4, 3))
             for p in self.poly:
                 x_, y_ = SX(p[0]), SY(p[1])
                 cv.create_oval(x_ - 3, y_ - 3, x_ + 3, y_ + 3, fill=C["accent"], outline="")
+
+    def show_cut(self):
+        """The cut line that is being drawn, or the one that is chosen: a dot where it hinges, a gap mark where it opens."""
+        cv, C = self.cv, self.C
+        pts, hinge = None, False
+        if self.line is not None:
+            pts = list(self.line) + ([self.line_cursor] if self.line_cursor is not None else [])
+        elif self.cut is not None and self.cut[0] in self.M.pos:
+            off = np.asarray(self.M.pos[self.cut[0]], float)
+            pts, hinge = [np.asarray(self.cut[1]) + off, np.asarray(self.cut[2]) + off], self.cut[3]
+        if not pts:
+            return
+        if len(pts) > 1:
+            cv.create_line(self.flat(pts, (0.0, 0.0)), fill=C["accent"], width=2, dash=(6, 3))
+        r = max(4, self.S(4))
+        for i, p in enumerate(pts):
+            x, y = self.SX(p[0]), self.SY(p[1])
+            cv.create_oval(x - r, y - r, x + r, y + r, outline=C["accent"], width=2, fill=C["accent"] if hinge and i == 1 else C["board"])
 
     def show_point_edit(self):
         """The anchors and Bézier handles of the custom piece being edited."""
@@ -622,10 +720,15 @@ class Board(Part):
     def on_move(self, e):
         M, wx, wy = self.M, self.WX(e.x), self.WY(e.y)
         if self.poly is not None:
-            q, how = self._snap_world(wx, wy, bool(e.state & ALT))
+            q, how = self._snap_world(wx, wy, bool(e.state & ALT), True)
             self.poly_cursor = q
-            self.w.status("Click the next corner (%d so far); Enter closes the piece, Escape stops. %s" %
-                          (len(self.poly), how))
+            if self.poly_done is None:
+                self.w.status("Click the next corner (%d so far); Enter closes the piece, Escape stops. %s" %
+                              (len(self.poly), how))
+            self.redraw()
+            return
+        if self.line is not None:
+            self.line_cursor = self.line_point(wx, wy, bool(e.state & ALT))
             self.redraw()
             return
         if self.edit_points is not None:
@@ -696,10 +799,22 @@ class Board(Part):
         self.cv.focus_set()
         M, wx, wy = self.M, self.WX(e.x), self.WY(e.y)
         if self.poly is not None:
-            q, _how = self._snap_world(wx, wy, bool(e.state & ALT))
+            q, _how = self._snap_world(wx, wy, bool(e.state & ALT), True)
             self.poly.append(q)
             self.poly_cursor = None
+            if self.poly_most is not None and len(self.poly) >= self.poly_most:
+                self.finish_polygon()
+                return
             self.redraw()
+            return
+        if self.line is not None:
+            q = self.line_point(wx, wy, bool(e.state & ALT))
+            if not self.line or math.hypot(*(q - self.line[0])) * self.z > 6:
+                self.line.append(q)
+            if len(self.line) == 2:
+                self.take_line()
+            else:
+                self.redraw()
             return
         if self.edit_points is not None:
             h = self._handle_at(e.x, e.y)
@@ -714,9 +829,11 @@ class Board(Part):
                 self.point_sel = a[1]
                 self.M.push()
                 self.point_drag = (self.edit_points, a[1])
+                self.w.panel.refresh()
                 self.redraw()
                 return
             self.point_sel = None
+            self.w.panel.refresh()
             self.redraw()
             return
         self.w.grabbed()
@@ -829,7 +946,7 @@ class Board(Part):
         self.w.update(pulling=True)
 
     def on_release(self, e):
-        if self.poly is not None:
+        if self.poly is not None or self.line is not None:
             return
         self.w.now()
         if self.point_drag is not None or self.handle_drag is not None:
@@ -1841,109 +1958,188 @@ class Panel(Part):
         self._pick_custom("Duplicate a custom piece", lambda name: self.M.duplicate_freeform_piece(name))
 
     def free_ops(self):
-        """Slash-and-spread, lengthen/shorten, flare/gathers, split, join."""
+        """Slash and spread, opening from a hinge, lengthen/shorten, flare/gathers, split, join."""
         names = [pc.name for pc in self.M.G.pieces]
         if not names:
-            return
-        dw = self.tk.Toplevel(self.w.win)
+            return None
+        tk, ttk, S, C, w, board = self.tk, self.ttk, self.S, self.C, self.w, self.w.board
+        LINE, HINGE = ("Slash and spread", "Open from a hinge", "Lengthen / shorten", "Split piece"), "Open from a hinge"
+        ops = ["Open from a hinge", "Slash and spread", "Lengthen / shorten", "Add flare", "Add gathers", "Split piece", "Join two pieces"]
+        dw = tk.Toplevel(w.win)
         dw.title("Pattern operation")
-        dw.configure(bg=self.C["card"])
-        dw.transient(self.w.win)
-        op = self.tk.StringVar(value="Slash and spread")
-        ops = ["Slash and spread", "Lengthen / shorten", "Add flare", "Add gathers", "Split piece", "Join two pieces"]
-        self.L(dw, "What to do").pack(anchor="w", padx=self.S(14), pady=(self.S(12), self.S(2)))
-        ob = self.ttk.Combobox(dw, textvariable=op, state="readonly", width=30, values=ops)
-        ob.pack(padx=self.S(14))
-        self.L(dw, "Piece").pack(anchor="w", padx=self.S(14), pady=(self.S(8), self.S(2)))
-        pv = self.tk.StringVar()
-        box = self.ttk.Combobox(dw, textvariable=pv, state="readonly", width=30, values=names)
-        box.current(0)
-        box.pack(padx=self.S(14))
-        row = self.tk.Frame(dw, bg=self.C["card"])
-        row.pack(fill="x", padx=self.S(14), pady=(self.S(8), 0))
-        self.L(row, "axis").pack(side="left")
-        av = self.tk.StringVar(value="x")
-        self.ttk.Combobox(row, textvariable=av, state="readonly", width=4, values=["x", "y"]).pack(side="left", padx=self.S(4))
-        self.L(row, "at").pack(side="left")
-        atv = self.tk.StringVar(value="0")
-        self.ttk.Entry(row, textvariable=atv, width=7).pack(side="left", padx=self.S(4))
-        self.L(row, "amount").pack(side="left")
-        amv = self.tk.StringVar(value=self.w.number(20))
-        self.ttk.Entry(row, textvariable=amv, width=7).pack(side="left", padx=self.S(4))
-        row2 = self.tk.Frame(dw, bg=self.C["card"])
-        row2.pack(fill="x", padx=self.S(14), pady=(self.S(4), 0))
-        self.L(row2, "width").pack(side="left")
-        wv = self.tk.StringVar(value=self.w.number(40))
-        self.ttk.Entry(row2, textvariable=wv, width=7).pack(side="left", padx=self.S(4))
-        self.L(row2, "edge").pack(side="left")
-        ev = self.tk.StringVar()
-        eb = self.ttk.Combobox(row2, textvariable=ev, width=12)
-        eb.pack(side="left", padx=self.S(4))
-        self.L(row2, "second piece").pack(side="left")
-        b2v = self.tk.StringVar()
-        b2 = self.ttk.Combobox(row2, textvariable=b2v, state="readonly", width=12)
-        b2.pack(side="left", padx=self.S(4))
-        self.L(row2, "its edge").pack(side="left")
-        b2e = self.tk.StringVar()
-        b2eb = self.ttk.Combobox(row2, textvariable=b2e, width=12)
-        b2eb.pack(side="left", padx=self.S(4))
+        dw.configure(bg=C["card"])
+        dw.transient(w.win)
+
+        def row(top=6):
+            f = tk.Frame(dw, bg=C["card"])
+            f.pack(fill="x", padx=S(14), pady=(S(top), 0))
+            return f
+        r = row(12)
+        self.L(r, "What to do", width=12).pack(side="left")
+        op = tk.StringVar(value="Slash and spread")
+        ob = ttk.Combobox(r, textvariable=op, state="readonly", width=30, values=ops)
+        ob.pack(side="left")
+        r = row()
+        self.L(r, "Piece", width=12).pack(side="left")
+        pv = tk.StringVar(value=names[0])
+        box = ttk.Combobox(r, textvariable=pv, state="readonly", width=30, values=names)
+        box.pack(side="left")
+        r_line = row()
+        self.L(r_line, "Cut line", width=12).pack(side="left")
+        b_line = ttk.Button(r_line, text="Draw it on the piece...", style="Design.TButton")
+        b_line.pack(side="left")
+        r_at = row()
+        self.L(r_at, "or straight", width=12).pack(side="left")
+        av = tk.StringVar(value="down")
+        a_box = ttk.Combobox(r_at, textvariable=av, state="readonly", width=7, values=["down", "across"])
+        a_box.pack(side="left")
+        self.L(r_at, "at").pack(side="left", padx=(S(8), S(4)))
+        atv = tk.StringVar(value="0")
+        ttk.Entry(r_at, textvariable=atv, width=7).pack(side="left")
+        self.L(r_at, w.unit, colour=C["sub"]).pack(side="left", padx=S(4))
+        r_am = row()
+        self.L(r_am, "How much", width=12).pack(side="left")
+        amv = tk.StringVar(value=w.number(20))
+        ttk.Entry(r_am, textvariable=amv, width=7).pack(side="left")
+        l_wide = self.L(r_am, "eased over")
+        wv = tk.StringVar(value=w.number(40))
+        e_wide = ttk.Entry(r_am, textvariable=wv, width=7)
+        self.L(r_am, w.unit, colour=C["sub"]).pack(side="right")
+        r_edge = row()
+        self.L(r_edge, "Edge", width=12).pack(side="left")
+        ev = tk.StringVar()
+        eb = ttk.Combobox(r_edge, textvariable=ev, width=14)
+        eb.pack(side="left")
+        r_b = row()
+        self.L(r_b, "Second piece", width=12).pack(side="left")
+        b2v = tk.StringVar()
+        b2 = ttk.Combobox(r_b, textvariable=b2v, state="readonly", width=16)
+        b2.pack(side="left")
+        self.L(r_b, "its edge").pack(side="left", padx=S(4))
+        b2e = tk.StringVar()
+        b2eb = ttk.Combobox(r_b, textvariable=b2e, width=12)
+        b2eb.pack(side="left")
+        help_ = self.L(dw, "", colour=C["sub"], wraplength=S(420))
+        help_.pack(anchor="w", padx=S(14), pady=(S(8), 0))
+        foot = row(8)
+        foot.pack_configure(pady=S(12))
+        chosen = dict(line=None)
+        WORDS = {HINGE: "The piece is cut along the line and opens where you click first; it hangs together where you click second, and no other seam changes its length. "
+                        "The side without the fold turns.",
+                 "Slash and spread": "What lies beyond the line moves away from it, eased in over the width given.",
+                 "Lengthen / shorten": "What lies beyond the line moves; a number below 0 shortens.",
+                 "Add flare": "The edge gets wider, the far side of the piece stays.", "Add gathers": "The edge gets longer, to be gathered.",
+                 "Split piece": "Two pieces, each with an allowance at the new seam and a notch in its middle. Marks stay with the side they are on. "
+                                "The new seam needs a step: Add seam.",
+                 "Join two pieces": "The two edges must be as long as each other. The marks of both pieces stay."}
+
+        def edges_of(name):
+            pc = self.M.piece(name)
+            return sorted({q for q in pc.edges if q}) if pc is not None else []
 
         def fill(*_):
-            pc = self.M.piece(pv.get())
-            vals = sorted({e for e in pc.edges if e}) if pc is not None else []
+            vals = edges_of(pv.get())
             eb.configure(values=vals)
-            if vals:
+            if vals and ev.get() not in vals:
                 ev.set("hem" if "hem" in vals else "waist" if "waist" in vals else vals[0])
             others = [n for n in names if n != pv.get()]
             b2.configure(values=others)
-            if others:
+            if others and b2v.get() not in others:
                 b2v.set(others[0])
-                fill_b2()
+            fill_b2()
+
         def fill_b2(*_):
-            pc = self.M.piece(b2v.get())
-            vals = sorted({e for e in pc.edges if e}) if pc is not None else []
+            vals = edges_of(b2v.get())
             b2eb.configure(values=vals)
-            if vals:
+            if vals and b2e.get() not in vals:
                 b2e.set(vals[0])
-        box.bind("<<ComboboxSelected>>", fill)
-        b2.bind("<<ComboboxSelected>>", fill_b2)
-        fill()
-        self.L(dw, "Enter the position on the chosen axis, amount and width in %s. "
-               "Split and join remove internal marks and can change seams. Check the result before cutting." % self.w.unit,
-               colour=self.C["sub"], wraplength=self.S(420)).pack(anchor="w", padx=self.S(14), pady=(self.S(8), 0))
-        row3 = self.tk.Frame(dw, bg=self.C["card"])
-        row3.pack(fill="x", padx=self.S(14), pady=self.S(12))
+
+        def paint(*_):
+            """Only the rows this operation uses, and the line as it is chosen."""
+            which, line = op.get(), chosen["line"]
+            if line is not None and line[0] != pv.get():
+                chosen["line"] = line = None
+            for f, on in ((r_line, which in LINE), (r_at, which in LINE and which != HINGE and line is None), (r_am, which not in ("Split piece", "Join two pieces")),
+                          (r_edge, which in ("Add flare", "Add gathers", "Join two pieces")), (r_b, which == "Join two pieces")):
+                f.pack_forget()
+                if on:
+                    f.pack(fill="x", padx=S(14), pady=(S(6), 0), before=help_)
+            for q in (l_wide, e_wide):
+                q.pack_forget()
+                if which in ("Slash and spread", "Lengthen / shorten"):
+                    q.pack(side="left", padx=(S(8), 0))
+            b_line.configure(text="Draw it on the piece..." if line is None else "%s %s long; draw another..." % (w.number(math.dist(line[1], line[2])), w.unit))
+            help_.configure(text=WORDS[which])
+            board.cut = None if line is None or which not in LINE else (line[0], line[1], line[2], which == HINGE)
+            board.redraw()
+
+        def draw():
+            dw.withdraw()
+
+            def got(name, a=None, b=None):
+                if not dw.winfo_exists():
+                    return
+                if name is not None:
+                    pv.set(name)
+                    fill()
+                    chosen["line"] = (name, [float(v) for v in a], [float(v) for v in b])
+                paint()
+                dw.deiconify()
+                dw.lift()
+            board.start_line(got, "Cut line: click where the cut opens, then where it hinges. Escape stops." if op.get() == HINGE else
+                             "Cut line: click on both sides of the piece. Escape stops.")
+
+        def close():
+            board.cut = None
+            if board.line is not None:
+                board.line_done = None
+                board.end_line()
+            dw.destroy()
+            board.redraw()
 
         def ok():
             name, which = pv.get(), op.get()
-            axis = 0 if av.get() == "x" else 1
+            line = None if chosen["line"] is None or which not in LINE else [chosen["line"][1], chosen["line"][2]]
+            axis = 0 if av.get() == "down" else 1
             try:
-                at = self.w.read(atv.get(), 0.0)
-                amount = self.w.read(amv.get(), 20.0)
-                width = self.w.read(wv.get(), 40.0)
-                if which == "Slash and spread":
-                    self.M.slash_spread(name, axis=axis, at=at, amount=amount, width=width)
+                at, amount, width = w.read(atv.get(), 0.0), w.read(amv.get(), 20.0), w.read(wv.get(), 40.0)
+                if which == HINGE:
+                    if line is None:
+                        raise ValueError("draw the cut line on the piece first")
+                    self.M.hinge_spread(name, line, amount=amount)
+                elif which == "Slash and spread":
+                    self.M.slash_spread(name, axis=axis, at=at, amount=amount, width=width, line=line)
                 elif which == "Lengthen / shorten":
-                    self.M.lengthen_shorten(name, at=at, amount=amount, axis=axis, width=width)
+                    self.M.lengthen_shorten(name, at=at, amount=amount, axis=axis, width=width, line=line)
                 elif which == "Add flare":
                     self.M.flare_piece(name, ev.get(), amount=amount)
                 elif which == "Add gathers":
                     self.M.flare_piece(name, ev.get(), amount=amount, gather=True)
                 elif which == "Split piece":
-                    self.M.split_freeform_piece(name, normal=(1.0, 0.0) if axis == 0 else (0.0, 1.0), at=at)
+                    self.M.split_freeform_piece(name, normal=(1.0, 0.0) if axis == 0 else (0.0, 1.0), at=at, line=line)
                 elif which == "Join two pieces":
                     if not b2v.get() or b2v.get() == name:
-                        self.w.status("Choose two different pieces to join.", warn=True)
-                        return
+                        raise ValueError("choose two different pieces to join")
                     self.M.join_freeform_pieces(name, ev.get(), b2v.get(), b2e.get())
             except (TypeError, ValueError) as ex:
-                self.w.status("Not done: %s" % ex, warn=True)
+                help_.configure(text="Not done: %s." % ex)
+                w.status("Not done: %s" % ex, warn=True)
                 return
-            dw.destroy()
-            self.w.all_new()
-            self.w.status("%s: the operation is saved with the design; Undo puts it back." % which)
-        self.ttk.Button(row3, text="Do it", style="Design.Accent.TButton", command=ok).pack(side="right")
-        self.ttk.Button(row3, text="Cancel", style="Design.TButton", command=dw.destroy).pack(side="right", padx=self.S(6))
+            close()
+            w.all_new()
+            w.status("%s: the operation is saved with the design; Undo puts it back." % which)
+        b_line.configure(command=draw)
+        box.bind("<<ComboboxSelected>>", lambda e: (fill(), paint()))
+        ob.bind("<<ComboboxSelected>>", paint)
+        b2.bind("<<ComboboxSelected>>", fill_b2)
+        dw.protocol("WM_DELETE_WINDOW", close)
+        dw.bind("<Escape>", lambda e: close())
+        ttk.Button(foot, text="Do it", style="Design.Accent.TButton", command=ok).pack(side="right")
+        ttk.Button(foot, text="Cancel", style="Design.TButton", command=close).pack(side="right", padx=S(6))
+        fill()
+        paint()
+        dw.op, dw.amount, dw.piece, dw.chosen, dw.draw, dw.ok, dw.paint, dw.close = op, amv, pv, chosen, draw, ok, paint, close       # (for the app's own test)
+        return dw
 
     def free_marks(self):
         """Add a notch, button, buttonhole, text or an internal line to a custom piece."""
@@ -1982,6 +2178,11 @@ class Panel(Part):
         lv = self.tk.StringVar(value="0,0; %s,0" % self.w.number(100))
         self.L(row2, "line: x,y; x,y").pack(side="left", padx=(self.S(8), 0))
         self.ttk.Entry(row2, textvariable=lv, width=20).pack(side="left", padx=self.S(4))
+        curved = self.tk.BooleanVar(value=False)
+        row4 = self.tk.Frame(dw, bg=self.C["card"])
+        row4.pack(fill="x", padx=self.S(14), pady=(self.S(8), 0))
+        self.ttk.Button(row4, text="Click it on the piece...", style="Design.TButton", command=lambda: click()).pack(side="left")
+        self.ttk.Checkbutton(row4, text="a curved line", variable=curved, style="Design.TCheckbutton").pack(side="left", padx=self.S(8))
         self.L(dw, "Coordinates are in %s from the piece's original top-left corner." % self.w.unit,
                colour=self.C["sub"], wraplength=self.S(380)).pack(anchor="w", padx=self.S(14), pady=self.S(6))
         row3 = self.tk.Frame(dw, bg=self.C["card"])
@@ -1994,6 +2195,30 @@ class Panel(Part):
                 out.append([self.w.read(x, 0.0), self.w.read(y, 0.0)])
             return out
 
+        def click():
+            """The places are clicked on the board: one, or for a line as many as it needs and then Enter."""
+            line, board = kv.get() == "internal line", self.w.board
+            dw.withdraw()
+
+            def got(pts):
+                if not dw.winfo_exists():
+                    return
+                if pts:
+                    on = board.piece_at(*pts[0])
+                    if on is not None and on[0].name in names:
+                        pv.set(on[0].name)
+                    off = self.M.pos.get(pv.get(), (0.0, 0.0))
+                    pts = [[float(p[0] - off[0]), float(p[1] - off[1])] for p in pts]
+                    if line:
+                        lv.set("; ".join("%s,%s" % (self.w.number(x), self.w.number(y)) for x, y in pts))
+                    else:
+                        xv.set(self.w.number(pts[0][0]))
+                        yv.set(self.w.number(pts[0][1]))
+                dw.deiconify()
+                dw.lift()
+            board.start_polygon(done=got, most=None if line else 1, words="Click the places of the line, then Enter; Escape stops. Alt leaves the 10 mm grid." if line else
+                                "Click where the %s goes; Escape stops. Alt leaves the 10 mm grid." % kv.get())
+
         def ok():
             name, kind = pv.get(), kv.get()
             try:
@@ -2003,7 +2228,8 @@ class Panel(Part):
                     self.M.edit_freeform(freeform.add_notch, name, [x, y],
                                          letter=tv.get().strip() or None)
                 elif kind == "internal line":
-                    self.M.edit_freeform(freeform.add_internal_line, name, points(), style="mark")
+                    import freeform_edit
+                    self.M.edit_freeform(freeform.add_internal_line, name, freeform_edit.smooth_line(points()) if curved.get() else points(), style="mark")
                 elif kind == "text":
                     self.M.edit_freeform(freeform.add_text, name, [x, y], tv.get() or "TEXT", size=size)
                 elif kind in ("button", "buttonhole"):
@@ -2016,6 +2242,8 @@ class Panel(Part):
             self.w.all_new()
         self.ttk.Button(row3, text="Add", style="Design.Accent.TButton", command=ok).pack(side="right")
         self.ttk.Button(row3, text="Cancel", style="Design.TButton", command=dw.destroy).pack(side="right", padx=self.S(6))
+        dw.kind, dw.curved, dw.line, dw.click, dw.ok = kv, curved, lv, click, ok       # (for the app's own test)
+        return dw
 
     def free_sa(self):
         """The allowance of every edge of a custom piece, in the person's units."""
@@ -2596,8 +2824,23 @@ class Panel(Part):
         w.all_new()
 
     # ---- the selected point and the notes
+    def point_typed(self):
+        """The exact place of the corner that is selected with Edit points, in the piece's own mm."""
+        w, b = self.w, self.w.board
+        was = b.point_place()
+        try:
+            to = [w.read(v.get(), q) for v, q in zip((self.vdx, self.vdy), was)]
+            if max(abs(p - q) for p, q in zip(to, was)) > 0.005:
+                self.M.freeform_point(b.edit_points, "move_anchor", b.point_sel, xy=to)
+        except ValueError as ex:
+            w.update()
+            return w.status("Not moved: %s." % ex, warn=True)
+        w.update()
+
     def typed(self, *_):
         M, w = self.M, self.w
+        if w.board.point_place() is not None:
+            return self.point_typed()
         if M.sel is None:
             return
         e = M.edits[M.sel]
@@ -2709,6 +2952,13 @@ class Panel(Part):
             self.vdx.set("")
             self.vdy.set("")
             self.rlab.configure(text=w.length(self.vr.get()))
+        at = w.board.point_place()
+        if at is not None:
+            self.lx.configure(text="at  x")
+            self.selinfo.configure(text="corner %d of %s, from the piece's own zero point" % (w.board.point_sel + 1, w.board.edit_points))
+            for wdg, v, q in ((self.edx, self.vdx, at[0]), (self.edy, self.vdy, at[1])):
+                wdg.state(["!disabled"])
+                v.set(w.number(q))
         if on and k != getattr(self, "_seen", None):           # (another one was selected: its numbers are in sight)
             self.see(self.brow)
         self._seen = k if on else None

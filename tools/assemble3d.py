@@ -1200,6 +1200,7 @@ class SeamGraph:
         self.all_copies_pairs = set()
         self.partial_pairs = {}
         self.skip_pairs = set()
+        self.only_layer = {}               # (step, the two edges): the one layer that step sews
         for h in hints:
             kw = h["kw"]
             mode = kw.get("mode")
@@ -1235,6 +1236,9 @@ class SeamGraph:
             if mode == "all_copies":
                 if h["b"] is not None:
                     self.all_copies_pairs.add(tuple(sorted(((id(h["a"]), h["ea"]), (id(h["b"]), h["eb"])))))
+                continue
+            if mode == "layer":
+                self.only_layer[(kw["step"], tuple(sorted(((id(h["a"]), h["ea"]), (id(h["b"]), h["eb"])))))] = kw["layer"]
                 continue
             if mode == "stretch":
                 if h["b"] is not None:
@@ -1346,6 +1350,9 @@ class SeamGraph:
                              force_stretch=False):
         ins = self.instances
         step = st["n"] if st is not None else None
+        only = self.only_layer.get((step, tuple(sorted(((id(A), ea), (id(B), eb))))))
+        if only is not None:
+            ins = [i for i in ins if i.layer == only]
         uA = units_by_slot(A, ea, ins) if unitsA is None else unitsA
         uB = units_by_slot(B, eb, ins) if unitsB is None else unitsB
         key = tuple(sorted(((id(A), ea), (id(B), eb))))

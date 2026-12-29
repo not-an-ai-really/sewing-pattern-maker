@@ -885,7 +885,8 @@ class Garment:
         'slot_copies' (copies in one slot, e.g. outer hood to lining), 'self_copies' (mirror
         copies along an edge), 'self_seam' (one edge of each copy to its mirror), 'all_copies'
         (every layer copy to the same partner),
-        'skip' (ignore that step group), 'ratio'/'ease'/'attached'; with b omitted:
+        'skip' (ignore that step group), 'layer' (step=n, layer='shell'/'lining': that step sews only the copies of
+        this layer), 'ratio'/'ease'/'attached'; with b omitted:
         role=..., place=host_piece, or mode='closed'/'within_runs'/'self_seam'. Hints are
         read only by assemble3d and never change the 2D draft."""
         self.seam_hints.append(dict(a=a, ea=ea, b=b, eb=eb, kw=dict(kw)))

@@ -1628,10 +1628,10 @@ to a friend without a manual. `docs/open_pattern_resources.md` has the links and
 
 ## 59. Free-form editing: draw and alter, not only choose options
 
-**Priority:** P0, after a small common geometry layer (60). **Missing.** The designer can pull
-edges, corners, marks and sewn-on parts, and can switch the options a builder offers, but it
-cannot make a new piece, move a dart, slash and spread, or split a piece. That is the biggest
-remaining difference from Seamly2D/Valentina and from the newer browser CAD tools. An imported
+**Priority:** P0, after a small common geometry layer (60). **Done 2026-12-28** (as far as the list below says). The designer could pull
+edges, corners, marks and sewn-on parts, and could switch the options a builder offers, but it
+could not make a new piece, move a dart, slash and spread, or split a piece. That was the biggest
+difference from Seamly2D/Valentina and from the newer browser CAD tools. An imported
 piece must also be editable, or import/export is only a viewer.
 
 **Started 2026-12-28.** `docs/freeform.md` describes the data and the window. `tools/pattern_doc.py` is the common piece/garment document: cut and
@@ -1654,8 +1654,26 @@ and corner points, mirror/duplicate, per-edge allowances, notches and marks, sla
 lengthen/shorten, flare/gather, split/join, and steps that can be edited and reordered.
 `python tools/freeform_selftest.py` checks vector edits, both sample bodies, fold-aware
 splits and joins, and seams after step edits. It uses converted pattern documents.
-Still open are hinged spread, arbitrary cut angles in the window, preserving internal marks
-through split/join, notch and layer handling in 3D, and real imports with item 60.
+
+**The rest, 2026-12-28.**
+- *Cuts drawn on the piece.* **Ops...** has "Draw it on the piece...": two clicks, and the line runs from outline to outline at any
+  angle. Slash and spread, opening from a hinge, lengthen/shorten and split use it.
+- *Open from a hinge* (`freeform_edit.hinge_doc`, op `hinge_spread`): the cut opens where the first click was and hangs together at the
+  second. Only the opened edge gets longer; every other seam keeps its length, to 0.2 mm on both sample bodies. The side with the fold
+  (else the one with the grain) stays. A cut through the fold or a dart is refused with that reason.
+- *Marks stay* through split and join. Lines over the cut are cut too, the grain arrow is moved into each half, and both halves get a
+  notch with a new letter, off the middle so that it shows which end is which. What cannot be kept (a dart or a buttonhole under the
+  cut) is said in the design's notes. Curves stay curves now; before, a split made them many short lines.
+- *Notches and layers in 3D.* The seam graph met notches with the same letter already. Now notches without letters that lie at the same
+  places (within 3 %) get one, on the sheet, in the step and in 3D; a seam marked shell or lining is sewn in that layer only; a letter
+  that is to be matched but is on one edge only is said.
+- *On the board:* clicks snap to edges and folds too; the selected corner's place can be typed; marks and internal lines, straight or
+  curved, can be clicked on the piece.
+- *A mistake found:* a point added on a curve always went to the curve's middle, wherever the click was.
+- Checks: `freeform_selftest.py` (9 tests; two bodies and an imported piece), and three steps of the window test.
+
+Not done: matching two *stretches* of an edge (whole named edges only), and a dart that a cut goes through. No garment made this way has
+been sewn.
 
 **Where.** `drafting.Piece` (`seam`, per-edge allowances, notches, grain, folds, marks), `design.py`
 (the saved edits, `apply_edits`, `seam_pairs`, `linked_edits`), `edges.py`, `designer.Model`,
@@ -1671,23 +1689,23 @@ through split/join, notch and layer handling in 3D, and real imports with item 6
 - [x] **A custom-piece path.** Let a design hold pieces that no builder made. Store them as data
   in the person's design/version, with their own ids, so undo, stamps, versions, print and 3D all
   see them. A custom piece must carry fabric, cut count, grain, fold, notches and a name.
-- [ ] **Drawing tools on the board.** New piece from polygon/curve; add/delete/move point; corner
+- [x] **Drawing tools on the board.** New piece from polygon/curve; add/delete/move point; corner
   and smooth point; line/Bézier handle; close outline; mirror/duplicate; set grain and fold; set
   per-edge seam allowance; add notch, button/buttonhole, text and a straight or curved internal
   line. Snap to grid, existing points, edges, folds and the 10 mm/1 in rulers; type exact mm.
-- [ ] **Pattern-making operations.** Move/rotate a dart (close it where it is, open it at the
+- [x] **Pattern-making operations.** Move/rotate a dart (close it where it is, open it at the
   chosen seam); slash-and-spread with the hinge point and amount shown; lengthen/shorten along
   any drawn line; add flare/gathers along an edge; split a piece along a line and join two pieces
   along a seam. Each becomes a saved, undoable operation, not a destructive bitmap.
 - [ ] **Seam/assembly editor.** For custom and imported pieces, choose two edges or stretches,
   set direction, match points/notches, layer/facing/lining role, and the order of sewing. Suggest
-  likely partners by length and shape, but require a click. This is what lets the 3D seam graph,
+  likely partners by length and shape, but require a click. (All but stretches of an edge.) This is what lets the 3D seam graph,
   the booklet steps, the checks and the cut list understand a new piece.
-- [ ] **Steps and checks.** Generate a default step for each seam/hem/dart with the existing
+- [x] **Steps and checks.** Generate a default step for each seam/hem/dart with the existing
   machine-specific wording; let the user edit or reorder it and keep those edits with the design.
   Refuse an open outline, a self-intersection, a seam with no partner and a piece with no fabric,
   with the same plain reasons the designer gives now.
-- [ ] **Interchange first, then polish.** Start with one operation (move a dart), then one custom
+- [x] **Interchange first, then polish.** Start with one operation (move a dart), then one custom
   piece, then slash-and-spread. Keep the existing option-based builders unchanged for standard
   garments; a user can always convert a standard piece to a custom one, with a note that it will
   no longer follow builder updates.

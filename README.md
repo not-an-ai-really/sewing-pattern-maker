@@ -666,6 +666,10 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **Cuts drawn on the piece.** In the design window, *Ops...* lets you draw a cut at any angle with two clicks: open it from a hinge,
+  spread it, lengthen there, or split the piece. Marks, notches and curves stay through a split or join, and the new seam gets its own notch.
+  A corner's place can be typed, and marks can be clicked on the piece. A point added on a curve now goes where you click, not to the
+  curve's middle (item 59, `docs/freeform.md`).
 - **2026-12-28** — **OBJ files, and a body scan to compare with.** A 3D file can be saved as `.obj` too. *Compare with a body scan...* in the menu
   beside the person reads an OBJ or PLY from a scanning app and shows its chest, waist and hips next to the measured ones; it is a reference only,
   no pattern is drafted from it (item 60, `tools/mesh.py`).
