@@ -17,6 +17,7 @@ rem   7c. pattern_io: the files in tests\formats, every garment's own SVG / DXF 
 rem      imported pieces saved, built, printed and projected
 rem   7d. pdfjoin: sheets cut into pages in eleven ways and joined again
 rem   7e. seamly, measures: patterns drafted from measurements, measurement files of other programs
+rem   7f. cutter, sizes: files for cutting machines and plotters, several sizes in one PDF
 rem   7b. provenance: every bundled library's licence text, the 3D sources log
 rem   8. safe output: index fit/adjust, shared measurement gate, JPG frames, import order
 rem   9. app helpers: output options, fit merge/clamp, preview, projector geometry, start page
@@ -66,6 +67,8 @@ echo === print-at-home PDFs joined: pages in their places, the step, the joined 
 python tools\pdfjoin.py --selftest || goto fail
 python tools\seamly.py --selftest || goto fail
 python tools\measures.py --selftest || goto fail
+python tools\cutter.py --selftest || goto fail
+python tools\sizes.py --selftest || goto fail
 echo === AAMA / ASTM pattern DXF read back: layers, notches, grain, folds, quantities ===
 python tools\aama.py --selftest || goto fail
 echo === provenance: licences of everything bundled, the 3D sources log ===

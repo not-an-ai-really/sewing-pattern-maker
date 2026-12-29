@@ -14,6 +14,9 @@ Output, per garment, in out\\wardrobe\\<garment>\\export\\:
                            GRAIN, TEXT. Units mm. Opens in Inkscape, LibreCAD, QCAD, AutoCAD and
                            laser / plotter / cutting-machine software.
     pieces\\<piece>.svg     one piece per file (for a cutting machine, or to edit one piece)
+                           Below the pieces a square of 100 mm (layer CHECK) to measure.
+    <garment>_cut.svg      (--format cut) for a cutting machine, and <garment>.plt (HPGL) for a plotter:
+                           whole pieces, cut and score lines on layers of their own (cutter.py)
     <garment>_aama.dxf     (--format aama) the apparel pattern DXF that pattern CAD and 3D garment
                            programs import: cut and sew lines, notches, grain, folds as mirror
                            lines and each piece's name and quantity on the AAMA / ASTM layers
@@ -164,12 +167,21 @@ def _svg_doc(w, h, body, title):
             % (w, h, w, h, html.escape(title), body))
 
 
+def svg_square(x, y):
+    """A square of 100 mm on a layer of its own: programs disagree about the size of a file, a ruler does not.
+    pattern_io.py measures it when the file comes back."""
+    return ('<g id="check-100mm" inkscape:groupmode="layer" inkscape:label="CHECK">\n'
+            '<rect x="%.3f" y="%.3f" width="100" height="100" fill="none" stroke="#000" stroke-width="0.4"/>\n'
+            '<text x="%.3f" y="%.3f" font-size="7" font-family="sans-serif" text-anchor="middle">100 x 100 mm</text>\n</g>'
+            % (x, y, x + 50, y + 52))
+
+
 def write_svg(G, path, width=SHEET_W):
     placed, sw, sh = nest(G.pieces, width)
     M = 10.0
-    body = "\n".join(svg_piece_group(pc, dx + M, dy + M) for pc, dx, dy in placed)
+    body = "\n".join([svg_piece_group(pc, dx + M, dy + M) for pc, dx, dy in placed] + [svg_square(M, sh + 2 * M)])
     with open(path, "w", encoding="utf-8") as f:
-        f.write(_svg_doc(sw + 2 * M, sh + 2 * M, body, "%s — 1:1, mm%s" % (
+        f.write(_svg_doc(sw + 2 * M, sh + 3 * M + 100.0, body, "%s — 1:1, mm%s" % (
             G.title, (" — " + G.stamp) if getattr(G, "stamp", None) else "")))
     return placed, M
 
@@ -277,7 +289,7 @@ def export_garment(G, outdir, formats=("svg", "dxf")):
     os.makedirs(os.path.join(outdir, "pieces"), exist_ok=True)
     # a design can remove pieces: do not leave their old SVGs beside the new ones
     for fn in os.listdir(outdir):
-        if fn in (G.key + ".svg", G.key + ".dxf", G.key + "_aama.dxf", G.key + "_garment3d.json"):
+        if fn in (G.key + ".svg", G.key + ".dxf", G.key + ".plt", G.key + "_cut.svg", G.key + "_aama.dxf", G.key + "_garment3d.json"):
             os.remove(os.path.join(outdir, fn))
     pdir = os.path.join(outdir, "pieces")
     for fn in os.listdir(pdir):
@@ -294,6 +306,9 @@ def export_garment(G, outdir, formats=("svg", "dxf")):
         p = os.path.join(outdir, G.key + ".dxf")
         write_dxf(G, p)
         files.append(p)
+    if "cut" in formats:
+        import cutter
+        files += cutter.write(G, outdir)
     if "aama" in formats:
         import aama
         p = os.path.join(outdir, G.key + "_aama.dxf")
@@ -374,7 +389,13 @@ def selftest():
     ok1 = abs(float(root.get("width")[:-2]) - vb[2]) < 1e-6 and abs(float(root.get("height")[:-2]) - vb[3]) < 1e-6
     worst = 0.0
     boxes = {}
+    sq = root.find("s:g[@id='check-100mm']/s:rect", ns)
+    okq = sq is not None and sq.get("width") == sq.get("height") == "100" and float(sq.get("y")) + 100 < vb[3]
+    print("  [%s] a square of 100 mm below the pieces, to measure" % ("PASS" if okq else "FAIL"))
+    ok = ok and okq
     for g in root.findall("s:g", ns):
+        if g.get("id") == "check-100mm":
+            continue
         d = g.find("s:path[@class='cut']", ns).get("d")
         pts = np.array([[float(a) for a in seg.strip().split()] for seg in d[1:-1].replace("M", "").split("L")])
         pc = next(p for p in G.pieces if p.id == g.get("id"))
@@ -413,8 +434,8 @@ def main(argv=None):
     import fit
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", nargs="+", choices=list(BUILDERS), help="garments (default all)")
-    ap.add_argument("--format", nargs="+", choices=["svg", "dxf", "aama", "g3d"], default=["svg", "dxf"],
-                    help="aama: the apparel pattern DXF for pattern CAD and 3D programs (aama.py); g3d: the sewn garment "
+    ap.add_argument("--format", nargs="+", choices=["svg", "dxf", "cut", "aama", "g3d"], default=["svg", "dxf"],
+                    help="cut: SVG for a cutting machine and HPGL for a plotter (cutter.py); aama: the apparel pattern DXF for pattern CAD and 3D programs (aama.py); g3d: the sewn garment "
                          "as an open JSON file, with the measurements in it (g3d.py, docs/garment3d_format.md)")
     ap.add_argument("--measurements", default=W.default_measurements())
     ap.add_argument("--out", default=W.default_out())

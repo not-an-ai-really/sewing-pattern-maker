@@ -341,6 +341,14 @@ pieces out on the solid line. Grid pages with nothing on them are printed too, m
 garment, about 60–70 for the lined coats; `--paper a4` for A4. Other paper choices are
 `a0`, `roll36` (one 36 in wide sheet for a plotter or copy shop) and `roll24`.
 
+**Several sizes in one PDF.** *Several sizes...* on the Make page, or `python tools\sizes.py tee --kind men --sizes S M L XL`
+(`--paper a4` for pages to stick together). Each size is drafted from the table of average bodies in the design of the person
+who is open; every piece is nested in all sizes and each size is a layer, so that you show and print only the ones you want.
+
+**A cutting machine or plotter.** *Also export* writes `<garment>_cut.svg` (cut, notch, score and pen lines on layers of their own,
+pieces opened out whole) and `<garment>.plt` (HPGL). `python tools\cutter.py tee --fabric self --width 1400` lays out every copy
+to cut straight from the fabric; `--width 600 --length 900` splits it onto mats. Measure the 100 mm square first.
+
 **Reprint only what changed.** Next to every PDF, `<garment>_<paper>.manifest.json` records a
 fingerprint of each piece and the pages it is on. The first build counts as printed
 (`.printed.json`); after a change, the build also writes `<garment>_<paper>_changed.pdf` with
@@ -589,7 +597,7 @@ tools/body3d.py            the dress form from the measurements
 tools/drape.py             the pieces meshed, sewn and hung on the form ("See in 3D")
 tools/view3d.py            the 3D page for the web browser
 tools/preview.py           flat front / back sketch of the garment, built from the pieces
-tools/export.py            SVG + DXF vector pieces
+tools/export.py            SVG + DXF vector pieces (and the files of cutter.py)
 tools/g3d.py               the sewn garment as an open JSON file (docs/garment3d_format.md)
 tools/aama.py              the apparel pattern DXF (AAMA / ASTM layers) for pattern CAD and 3D programs
 tools/provenance.py        THIRD_PARTY_LICENSES.txt from the installed libraries; checks the 3D sources log
@@ -598,6 +606,8 @@ tools/keystone.py          projector: gauge, tile, show, calibrate, apply, verif
 tools/pdfpattern.py        a bought PDF pattern on the projector: its pages at true size, its layers
 tools/pdfjoin.py           the pages of a print-at-home PDF joined into one sheet; pdfjoin_selftest.py
 tools/join_window.py       the window that shows how the pages lie, to be corrected
+tools/sizes.py             one garment in several sizes, each a layer of one PDF; sizes_window.py, sizes_selftest.py
+tools/cutter.py            files for cutting machines (SVG) and plotters (HPGL); cutter_selftest.py
 tools/seamly.py            Seamly2D and Valentina patterns drafted from their measurements; seamly_selftest.py
 tools/measures.py          measurement files of other programs, in and out; measures_selftest.py
 tools/measure_window.py    the window that shows which of a file's measurements goes where
@@ -655,6 +665,9 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **Several sizes in one PDF, and files for machines.** *Several sizes...* on the Make page draws each piece nested in all the sizes
+  you tick, each size a layer, as one sheet or as pages. *Also export* now also writes an SVG with separate cut, score and pen layers for cutting
+  machines and an HPGL file for plotters. Our SVG has a 100 mm square to measure (item 60, `tools/sizes.py`, `tools/cutter.py`).
 - **2026-12-28** — **Seamly and Valentina patterns, and measurement files.** `.sm2d` and `.val` patterns open as pieces, drafted from a
   measurement file or from the person who is open. The menu beside the person takes measurements from Seamly, Valentina, FreeSewing or a table
   (CSV) and writes them for these programs, and saves designs without the person (item 60, `tools/seamly.py`, `tools/measures.py`).

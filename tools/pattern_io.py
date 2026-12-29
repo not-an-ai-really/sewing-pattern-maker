@@ -89,6 +89,7 @@ class Drawing:
         self.mm = None                      # mm per unit, or None when the file does not say
         self.scale_words = ""
         self.why_no_scale = ""
+        self.square = None                  # what the 100 mm square of this app's files measures, in the drawing's units
         self.maker = ""                     # "this app", "FreeSewing", "AAMA / ASTM" or ""
         self.dropped = Counter()
         self.scopes = OrderedDict()         # scope -> the name its group or block has
@@ -458,6 +459,17 @@ def read_svg(path):
         cls = (e.get("class") or "").split()
         hidden = hidden or style(e, "display") == "none" or style(e, "visibility") == "hidden" or bool(gone & set(cls))
         t = _mul(t, _svg_transform(e.get("transform")))
+        if g == "g" and (e.get("id") or "").startswith("check-100mm"):          # (export.svg_square, cutter.py: not a piece)
+            for c in e:
+                shapes = _svg_shape("rect", c.get) if tag(c) == "rect" else svg_path(c.get("d") or "") if tag(c) == "path" else []
+                if shapes:
+                    a, segs, _shut = shapes[0]
+                    pts = np.array([a] + [s[-1] for s in segs])
+                    at_ = _mul(t, _svg_transform(c.get("transform")))
+                    pts = np.array([_ap(at_, p) for p in pts])
+                    D.square = float(max(np.ptp(pts[:, 0]), np.ptp(pts[:, 1])))
+                    break
+            return
         if g in ("g", "svg", "a", "switch"):
             name = e.get(INK + "label") or e.get("id") or ""
             if e is not root and g == "svg":
@@ -1272,6 +1284,9 @@ def build(D, mm=None, layers=None, roles=None, lines="auto", allowance=None):
     R.refused += D.refused
     for t in D.told:
         R.note(t)
+    if D.square and abs(D.square * k - 100.0) > 0.5:
+        R.note("CHECK THE SIZE: the square of 100 mm in this file comes out at %.1f mm, so another program has rescaled it. "
+               "1 unit is %.6g mm by that square" % (D.square * k, 100.0 / D.square))
     if mm is not None:
         R.scale_words = "1 unit is %g mm, as you said" % float(mm)
     hid = {s.layer for s in D.shapes if s.hidden and (layers is None or s.layer in layers)}

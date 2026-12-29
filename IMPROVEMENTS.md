@@ -1738,6 +1738,16 @@ a trustworthy way in and out.
 - *Tests*: `seamly_selftest.py` (32 tools against answers worked out by hand, a skirt in old and new words), `measures_selftest.py`.
 - *Not possible*: SVG that FreeSewing reads. FreeSewing draws patterns from code and opens no SVG; ours opens in Inkscape and any drawing program.
 
+**Done 2026-12-28: several sizes in one PDF, and files for machines.**
+- *Sizes* (`sizes.py`, `sizes_window.py`; *Several sizes...* on the Make page). Each size is drafted from its own body in the table of sizes, never
+  scaled, in the design and fit style of the open person. Every piece lies nested in all sizes (fold on fold, else by the middle); "Size M" is a
+  layer, its stitching line another one that starts hidden. One sheet, or A4/Letter pages with a cover and a map. On the command line people can
+  take the place of sizes. The app's own page joiner puts the A4 pages together by itself, which the self-test uses.
+- *Machines* (`cutter.py`; made with *Also export*). `<garment>_cut.svg`: cut, notch, score, pen and check layers, letters as outlines, no text, dashes
+  or transforms. `<garment>.plt`: the same as HPGL, a pen for each layer, cut last. Pieces on the fold are opened out whole. `--fabric` gives every
+  copy, pairs mirrored, grain along the roll; `--length` splits onto mats.
+- *Not tried*: on a real plotter or cutting machine. Which axis runs along the roll differs between makes; X is used, as most do.
+
 **Left:** no real file from FreeSewing or a pattern CAD has been tried yet, only files written in their manner; grading and size tables in an AAMA file; `<textPath>` words; pictures in an SVG as a tracing background; everything below without a tick.
 
 **Where.** `export.py` (SVG/DXF/AAMA mappings), `aama.py` (layers, blocks, units), `pdfpattern.py`
@@ -1749,7 +1759,7 @@ a trustworthy way in and out.
   Add `tools/pattern_io.py` and a corpus in `tests/formats/` with expected units, piece counts,
   bounding boxes, notches, grain and fold lines. Every importer reports what it mapped and what
   it dropped; nothing silently becomes 100 dpi or 1 unit = 1 mm.
-- [x] **SVG in and out** (still open: a 100 mm calibration square in our own export). Read physical `width`/`height`, `viewBox`, nested transforms, groups
+- [x] **SVG in and out** (the 100 mm square since 2026-12-28; the importer measures it and says when another program rescaled the file). Read physical `width`/`height`, `viewBox`, nested transforms, groups
   and layers, `path` (including Bézier/arc), basic shapes, line styles, text and our `class`/`id`
   conventions. Preserve our semantic classes (`cut`, `seam`, `notch`, `grain`, `fold`, `mark`)
   and provide a manual mapping dialog for foreign files. Consider `svgelements` (MIT) instead
@@ -1771,7 +1781,7 @@ a trustworthy way in and out.
   stays out). Import FreeSewing SVG with its layers/paths and units; export SVG it can read.
   Add a CSV measurement mapping (column -> our field, unit, name) for spreadsheets and other
   apps. Keep person export/import and add a design-only option.
-- [ ] **Size layers and cutters.** Write a layered PDF with one size per optional-content group,
+- [x] **Size layers and cutters** (done 2026-12-28: `tools/sizes.py`, `tools/cutter.py`; see below). Write a layered PDF with one size per optional-content group,
   and a nested grading sheet, using the same pypdf layer machinery. Add HPGL/PLT for plotters
   and a cutter-friendly SVG (mm, no text in cut paths, separate cut/score layers, a
   registration square); leave proprietary Cricut/Silhouette formats alone.

@@ -141,7 +141,7 @@ def shelf_pack(pieces, sheet_w, max_h=20000.0, turns=(0,), order="area", ways=No
     rows, cols = int(sheet_w // W.RES) + W.GAP, int(max_h // W.RES)
     occ = np.zeros((rows, cols), np.float32)          # row = across the sheet, col = down it
     placed, end, ways = [], 0, {} if ways is None else ways       # end: below it nothing is taken, so no piece goes further down than that
-    for pc0 in sorted(pieces, key=ORDERS[order]):
+    for pc0 in sorted(pieces, key=order if callable(order) else ORDERS[order]):
         best = None
         for k in turns:
             if (id(pc0), k) not in ways:

@@ -3,7 +3,7 @@
 A garment as it is cut and sewn, for a program that wants to sew it in 3D: every piece of fabric with its stitching line, which stretch of which edge is sewn
 to which, where each piece goes on the body, the body's measurements, and the cloth. The format is our own. Anybody may read and write it.
 
-`python tools\export.py --only shirt --format g3d` writes `shirt_garment3d.json`; the app writes it with *Also export SVG + DXF*. **It holds the measurements of the
+`python tools\export.py --only shirt --format g3d` writes `shirt_garment3d.json`; the app writes it with *Also export SVG, DXF and HPGL*. **It holds the measurements of the
 person it is made for, and not their name.** Think of that before you pass it on.
 
 The file is JSON in plain ASCII. Lengths are millimetres, stiffness is newtons per metre. On a flat piece x goes right and **y goes down**.

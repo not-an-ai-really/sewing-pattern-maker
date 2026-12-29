@@ -58,11 +58,12 @@ TOOL_MODULES = {
     "wardrobe": "wardrobe", "paper": "paper", "keystone": "keystone",
     "export": "export", "compare": "compare", "pdfpattern": "pdfpattern", "provenance": "provenance",
     "drape": "drape", "pattern_io": "pattern_io", "pdfjoin": "pdfjoin", "seamly": "seamly", "measures": "measures",
+    "cutter": "cutter", "sizes": "sizes",
 }
 
 
 def run_tool(argv):
-    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|pdfjoin|pattern_io|seamly|measures|provenance|drape> args... : a
+    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|pdfjoin|pattern_io|seamly|measures|cutter|sizes|provenance|drape> args... : a
     command-line tool, in-process (pdfpattern --selftest checks the PDF libraries made it into
     the .exe, provenance --bundled the licence texts)."""
     if not argv or argv[0] not in TOOL_MODULES:
@@ -1970,8 +1971,9 @@ def gui():
         colour=C["sub"]).pack(side="left", padx=(S(8), 0))
     r3 = tk.Frame(copt, bg=C["card"])
     r3.pack(fill="x", pady=(S(6), 0))
-    ttk.Checkbutton(r3, text="Also export SVG + DXF (editing, plotter, cutting machine, pattern CAD or 3D)",
+    ttk.Checkbutton(r3, text="Also export SVG, DXF and HPGL (editing, plotter, cutting machine, pattern CAD or 3D)",
                     variable=export_vec).pack(side="left")
+    ttk.Button(r3, text="Several sizes...", command=lambda: do_sizes()).pack(side="right")
 
     def paint_adv(*_):
         settings["advanced"] = adv.get()
@@ -2416,7 +2418,7 @@ def gui():
                     repeat=opts["repeat"], uneven=opts["uneven"], shrink=opts["shrink"],
                     paper_kind=paper_kind, trim=trim_flag, margin=opts["margin"],
                     blanks=opts["blanks"], cols=opts["cols"], unit=opts["unit"],
-                    export_formats=("svg", "dxf", "aama", "g3d") if opts["export"] else ()),
+                    export_formats=("svg", "dxf", "cut", "aama", "g3d") if opts["export"] else ()),
                 begun=lambda n, k: q.put(("progress", (n, total, ("Built " if k else "Building ") + GLABEL[k or keys[0]]))),
                 cancelled=cancel_ev.is_set, log=lambda s: print(s))
             if made and worn:
@@ -2599,6 +2601,18 @@ def gui():
             cancel_btn.pack(side="right", padx=S(4))
         else:
             busy["cancel"] = None
+
+    def do_sizes():
+        """One garment in several sizes of the table, each a layer of one PDF (sizes.py)."""
+        import sizes_window
+        import wardrobe
+        who = person.get()
+        like = (who, load_person(who)) if who and os.path.exists(person_path(who)) else None
+        keys = selected() + [k for k, _, _, _ in ALL_GARMENTS if not chosen[k]]
+        return sizes_window.SizesWindow(root, keys, GLABEL, dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), unit.get(), work,
+                                        os.path.join(out_dir(who), "sizes") if who else os.path.join(data_dir(), "sizes"), like=like,
+                                        women=wardrobe.has_womens(keys[:1]) or bool(like and has_bust_block(like[1])), letter=paper.get() == "letter",
+                                        on_done=open_path)
 
     def do_3d():
         """The selected garments sewn on a dress form of this person (drape.py), in a process
@@ -4901,6 +4915,39 @@ def gui():
                 nap.set(False)
                 shrink.set("")
                 tested.update({k__: "" for k__ in tested})
+                step_("several sizes in one PDF")
+                import time
+                real_open_, shown_ = open_path, []
+                globals()["open_path"] = shown_.append
+                try:
+                    sw_ = do_sizes()
+                    sw_.vkey.set(GLABEL["tee"])
+                    sw_.vkind.set("men")
+                    sw_.table()
+                    ticked_ = [n_ for n_, v_ in sw_.vsize.items() if v_.get()]
+                    for v_ in sw_.vsize.values():
+                        v_.set(False)
+                    sw_.make()
+                    none_ = sw_.note.cget("text")
+                    sw_.vsize["M"].set(True)
+                    sw_.vsize["XL"].set(True)
+                    sw_.vpaper.set("One large sheet (copy shop, projector)")
+                    sw_.make()
+                    till_ = time.time() + 60
+                    while busy["on"] and time.time() < till_:
+                        root.update()
+                        time.sleep(0.02)
+                    root.update()
+                    shot_(sw_.win, "sizes")
+                    import pdfpattern as pp_
+                    lay_ = [n_ for n_, on_ in pp_.layers(sw_.path) if on_] if sw_.path else []
+                    said_ = sw_.note.cget("text")
+                    sw_.win.destroy()
+                finally:
+                    globals()["open_path"] = real_open_
+                res_.append(("several sizes in one PDF: none chosen is refused (%s); two make a layer each (%s) and the file opens (%s)" % (none_, lay_, said_),
+                             ticked_ == ["M", "L", "XL", "XXL"] and none_ == "Choose at least one size." and lay_ == ["Size M", "Size XL"]
+                             and [os.path.basename(p_) for p_ in shown_] == ["tee_M-XL_sheet.pdf"]))
             if "outfit" in parts_:
                 step_("outfit page")
                 import tempfile
@@ -5352,10 +5399,11 @@ def gui():
                     chosen.update(picked_)
         except Exception as ex:
             res_.append(("no error: %r" % ex, False))
+        out_ = sys.__stdout__ or sys.stdout             # (while a job runs, sys.stdout is the app's own log)
         for name_, ok_ in res_:
-            print("  [%s] %s" % ("PASS" if ok_ else "FAIL", name_))
-        print("UITEST %s" % ("PASS" if all(ok_ for _, ok_ in res_) else "FAIL"))
-        sys.stdout.flush()
+            print("  [%s] %s" % ("PASS" if ok_ else "FAIL", name_), file=out_)
+        print("UITEST %s" % ("PASS" if all(ok_ for _, ok_ in res_) else "FAIL"), file=out_)
+        out_.flush()
         step_("closing")
         root.destroy()
     if os.environ.get("SPM_UITEST"):
