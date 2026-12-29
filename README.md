@@ -586,6 +586,7 @@ tools/finished.py          the finished measurements after the pieces were chang
 tools/people.py            a person's file: read, merged and written so that no window undoes another's work
 tools/design_window.py     the design window: the board, the garment on the body, the sketch, the panel
 tools/pane3d.py            the garment on the body in a window: drawing, and the way back to the flat piece
+tools/projects.py          what is being sewn and how far it is, the fabric on the shelf; sew_window.py has the windows
 tools/remote.py            a phone in the same Wi-Fi as the projector's remote control: a small page, a one-time code
 tools/live.py              the process that drapes it while it is edited
 tools/trim3d.py            pockets, buttons and zips as they show on the cloth
@@ -671,6 +672,9 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **Sew it, step by step.** Beside a finished pattern: one step at a time in large letters with its picture, a tick for each, and it opens where
+  you stopped. Made again with another design, the steps that say something else are marked. *My sewing...* lists what you sew and how far it is, and the fabric on
+  your shelf: how much, how wide, care, cost, a photo; what you cut goes off it (item 63, `tools/projects.py`). Every build now has a `sewing.json` beside its booklet.
 - **2026-12-28** — **A seam along a part of an edge.** *Add seam...* in the design window has *from* and *to* for pieces you drew or imported, lights both
   edges up on the board, and *As long as the other* fits the longer one (item 59).
 - **2026-12-28** — **Your phone as the projector's remote control.** Tick *Phone as remote control* on the Projector page, open the address it shows

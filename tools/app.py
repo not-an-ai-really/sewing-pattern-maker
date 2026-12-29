@@ -846,6 +846,7 @@ def gui():
             w_.bind("<Leave>", lambda e: paint_nav())
     foot = tk.Frame(side, bg=C["side"])
     foot.pack(side="bottom", fill="x", padx=S(16), pady=S(16))
+    ttk.Button(foot, text="My sewing...", command=lambda: open_shelf()).pack(fill="x", pady=(0, S(6)))
     ttk.Button(foot, text="Open my files", command=lambda: open_path(data_dir())).pack(fill="x")
 
     pages = {}
@@ -2611,6 +2612,8 @@ def gui():
                 if os.path.exists(html):
                     ttk.Button(r, text="Sewing instructions",
                                command=lambda p=html: open_path(p)).pack(side="right", padx=S(8))
+                    ttk.Button(r, text="Sew it, step by step",
+                               command=lambda d=kdir, k=k, w=who: begin_sewing(w, k, d)).pack(side="right", padx=S(8))
                 if opts["export"]:
                     ex = os.path.join(kdir, "export")
                     if os.path.isdir(ex):
@@ -2861,6 +2864,52 @@ def gui():
             paint(k)
         show("make")
         status.configure(text="%s: selected" % GLABEL[key].split(": ")[-1].capitalize())
+
+    def sew_on(p):
+        """Sew a project (projects.py) step by step, from where it was left. -> the window, or None."""
+        import projects
+        import sew_window
+
+        def finished(p_):
+            if messagebox.askyesno(APP_NAME, "All the steps are done. Well sewn!\n\nDo you want to note how it fits? What you see on it corrects the next one.", parent=root):
+                sewn_of(p_)
+        try:
+            return sew_window.SewWindow(root, projects.Shelf(data_dir()), p["id"], dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), sewn=finished, booklet=booklet_of)
+        except projects.ShelfError as ex:
+            messagebox.showinfo(APP_NAME, "This cannot be sewn step by step: %s." % ex)
+            return None
+
+    def booklet_of(p):
+        path = os.path.join(p["folder"], "%s.html" % p["garment"])
+        if os.path.exists(path):
+            open_path(path)
+        else:
+            messagebox.showinfo(APP_NAME, "Its booklet is not there any more. Make the pattern again.")
+
+    def sewn_of(p):
+        """"I sewed this" for a project: of the person it is for."""
+        if p["who"] != person.get():
+            if p["who"] not in list_people() or not may_leave():
+                return None
+            switch_to(p["who"])
+        return open_sewn(p["garment"])
+
+    def begin_sewing(who, key, folder):
+        """The pattern in this folder, step by step: a new project, or the one that is open."""
+        import projects
+        try:
+            p = projects.Shelf(data_dir()).start(who, key, folder, stage="cutting")
+        except (OSError, projects.ShelfError) as ex:
+            messagebox.showerror(APP_NAME, "The list of what you sew cannot be used: %s." % ex)
+            return None
+        return sew_on(p)
+
+    def open_shelf():
+        """What is being sewn and the fabric there is (sew_window.py). -> the window"""
+        import projects
+        import sew_window
+        return sew_window.ShelfWindow(root, projects.Shelf(data_dir()), dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), unit=unit.get(), sew=sew_on,
+                                      booklet=booklet_of, folder=lambda p: open_path(p["folder"]), sewn=sewn_of)
 
     def open_sewn(key):
         """What was made of a garment and how it fits (sewn_window.py). -> the window, or None."""
@@ -4074,6 +4123,10 @@ def gui():
          "bottom, B2 over both. The small grey X marks across each join must run straight. Tape, then cut "
          "out the pieces on the heavy solid line. No label is printed across a join: every word is "
          "whole on one page."),
+        ("Sew it, step by step", "Press 'Sew it, step by step' beside a finished pattern: one step at a time in large letters, with its picture. Space or Enter: done, next; the arrows "
+         "look ahead and back; + and - change the size of the letters. It opens where you stopped, also tomorrow. Make the pattern again with another design, and the steps that say "
+         "something else now are marked. 'My sewing...' on the left lists what you are sewing and how far it is, with notes, and keeps the fabric on your shelf: how much there is, "
+         "its width, fibre, care, cost and a photo. What you cut for a project goes off the shelf. All of it stays on this computer."),
         ("Your phone as the remote control", "Tick 'Phone as remote control' at the bottom of the Projector page. It shows an address and a code of six digits: open "
          "the address in the phone's browser (the phone must be in the same Wi-Fi) and type the code. The phone then has the projector's keys as buttons: next, back, light off, move, turn, "
          "mirror, line weight. The first time Windows asks whether the app may be reached: allow it for private networks. It is off until you tick it and ends with the "
@@ -4414,6 +4467,55 @@ def gui():
                 res_.append(("ten yards of muslin: %s" % yw_.said.cget("text")[:150], len(got_["rounds"]) == 3 and got_["rounds"][0]["fits"] and
                              picked_ == sorted(got_["rounds"][0]["keys"]) and os.path.getsize(yw_.pdf) > 5000))
                 yw_.destroy()
+                # sewing step by step, and the shelf (63)
+                step_("sewing step by step")
+                import projects
+                raw_, m_ = W_.load_measurements(person_path(person.get()))
+                G_ = W_.build_garment("tee", raw_, m_, name=person.get())
+                W_.write_staged(G_, out_dir(), log=lambda s_: None)
+                sw_ = begin_sewing(person.get(), "tee", os.path.join(out_dir(), "tee"))
+                n_ = len(sw_.steps) - 1
+                asked_, real_yes_ = [], messagebox.askyesno
+                messagebox.askyesno = lambda *a_, **k_: asked_.append(a_[1]) and False
+                try:
+                    sw_.win.update()
+                    first_ = sw_.title.cget("text")
+                    for _ in range(3):                                         # (what to set up, and two steps)
+                        sw_.win.event_generate("<space>")
+                        root.update()
+                    sw_.letters(1)
+                    root.update()
+                    shot_(sw_.win, "sewing")
+                    seen_s = sw_.photo is not None and sw_.pic.winfo_ismapped() and sw_.pic.winfo_rooty() + sw_.pic.winfo_height() <= sw_.b_next.winfo_rooty()
+                    sw_.close()
+                    sw_ = begin_sewing(person.get(), "tee", os.path.join(out_dir(), "tee"))
+                    again_ = sw_.k, len(projects.state(sw_.p, sw_.data)["done"])
+                    for _ in range(n_):
+                        sw_.done()
+                    stage_ = sw_.p["stage"]
+                    sw_.close()
+                finally:
+                    messagebox.askyesno = real_yes_
+                hw_ = open_shelf()
+                hw_.pick_fabric(None)
+                for k_, t_ in (("name", "Grey jersey"), ("have", "2"), ("width", "60" if unit.get() == "in" else "150")):
+                    hw_.words[k_].set(t_)
+                hw_.keep_fabric()
+                hw_.which.set("Grey jersey")
+                hw_.cut.set("1.5")
+                hw_.take()
+                left_f = hw_.flist[0]["have"] / hw_.per
+                hw_.cut.set("9")
+                hw_.take()
+                why_f = hw_.msg.cget("text")
+                hw_.win.update()
+                shot_(hw_.win, "shelf")
+                low_ = [k_ for k_, b_ in hw_.buttons.items() if b_.winfo_rooty() + b_.winfo_height() > hw_.win.winfo_rooty() + hw_.win.winfo_height()]
+                hw_.act("remove")
+                res_.append(("the T-shirt sewn step by step: from '%s', closed after two of %d steps, opened again at step %d; all done it is %s and asks how it fits (%d); of 2 on the shelf %.1f are left, %s" % (
+                    first_, n_, again_[0], stage_, len(asked_), left_f, why_f), first_ == "Before you sew" and seen_s and again_ == (3, 2) and stage_ == "done" and len(asked_) == 1 and
+                    abs(left_f - 0.5) < 0.01 and "there is only" in why_f and not low_ and not hw_.plist))
+                hw_.close()
                 res_.append(("every garment has a name of its own in the lists", len(set(GLABEL.values())) == len(GLABEL) and
                              all(garment_of(t_) == k_ and FIT_TARGET_KEY[t_] == k_ for k_, t_ in GLABEL.items())))
                 # the numbers on the form are those in the pictures (45)

@@ -1884,6 +1884,8 @@ def write_garment(G, gdir, nap=False, width=None, stripes=None, uneven=False, st
         for st in G.steps:
             steps_png[st["n"]] = draw_step(G, st, os.path.join(sdir, "step_%02d.png" % st["n"]))
     out = write_booklet(G, gdir, layouts, steps_png, piece_files, G.body)
+    import projects
+    projects.write_sheet(gdir, projects.sheet(G, steps_png, layouts, gdir, lengths.in_inches if getattr(G, "unit", None) == "in" else str))      # (for sewing step by step)
     log("  booklet %s" % out)
     write_build_info(G, gdir, stripes=stripes, uneven=uneven)
     summary = "%g" % yards(layouts[0]["total"]) if layouts else "-"

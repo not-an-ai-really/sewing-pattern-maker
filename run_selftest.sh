@@ -53,6 +53,7 @@ step "a person's file: several windows saving in turn, the versions kept from be
 step "how far a length of muslin goes" "$PY" tools/yards.py --selftest
 step "a fabric tested at the kitchen table, in the 3D view" "$PY" tools/cloth.py --selftest
 step "the sewn garment as an open file" "$PY" tools/g3d.py --selftest
+step "what is being sewn, and the fabric on the shelf" "$PY" tools/projects.py --selftest
 step "a phone as the projector's remote control" "$PY" tools/remote.py --selftest
 step "the body moves, and the garment with it" "$PY" tools/poses.py --selftest
 step "outfits" "$PY" tools/outfits.py --selftest
