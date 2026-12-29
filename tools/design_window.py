@@ -2672,9 +2672,10 @@ class Panel(Part):
         self.gbox.set(w.titles["custom"])
         self.on_garment()
 
-    def free_import(self, path=None):
+    def free_import(self, path=None, kept=None):
         """Pieces from a pattern file made elsewhere (pattern_io.py): the window that asks how big it is and what is in
-        it (import_window.py), then the pieces on this board or on one of their own. Returns that window."""
+        it (import_window.py), then the pieces on this board or on one of their own. kept: how it was set up before (library.py).
+        Returns that window."""
         import import_window
         w, M = self.w, self.M
         if path is None:
@@ -2704,7 +2705,7 @@ class Panel(Part):
                     button="Design.TButton", accent="Design.Accent.TButton")
         import fit
         who = os.path.splitext(os.path.basename(getattr(w, "path", "") or "this person"))[0]
-        return import_window.ImportWindow(w.win, path, put, look, unit=w.unit, person=(who, fit.numeric(M.raw)), extra=None if M.key == "custom" else (
+        return import_window.ImportWindow(w.win, path, put, look, unit=w.unit, kept=kept, person=(who, fit.numeric(M.raw)), extra=None if M.key == "custom" else (
             "on a blank board, not with the %s" % w.titles[M.key].lower(), True))
 
     # ---- the details that can be switched

@@ -253,42 +253,11 @@ def export_person(base, name, path):
         json.dump({"format": FORMAT, "version": 1, "name": name, "person": read(file_of(base, name))}, f, indent=2)
 
 
-DESIGNS = "Sewing Pattern Maker designs"
-DESIGNS_TYPE = ".sewing-designs.json"
-
-
-def export_designs(base, name, path):
-    """A person's designs of garments and nothing about the person: no measurement, no name, no correction for how clothes fit them.
-    -> the garments in it"""
-    design = {g: d for g, d in (read(file_of(base, name)).get("design") or {}).items() if d}
-    if not design:
-        raise ValueError("%s has no design of their own yet" % name)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump({"format": DESIGNS, "version": 1, "design": design}, f, indent=2)
-    return sorted(design)
-
-
-def read_designs(path):
-    """{garment: design} from such a file; ValueError with the reason when it is none."""
-    if os.path.getsize(path) > MAX_IMPORT:
-        raise ValueError("that is no file of designs: it is too large")
-    try:
-        got = read(path)
-    except (ValueError, RecursionError) as ex:
-        raise ValueError("that is no file of designs (%s)" % str(ex)[:120])
-    if got.get("format") != DESIGNS:
-        raise ValueError("that is no file of designs")
-    if got.get("version") != 1:
-        raise ValueError("it was made by a newer version of the app")
-    design = got.get("design")
-    if not isinstance(design, dict) or not design or not all(isinstance(g, str) and isinstance(d, dict) for g, d in design.items()):
-        raise ValueError("its designs are not as the app writes them")
-    return design
-
-
 def import_person(path):
     """(name, data) from such a file, or from a plain person file. Only what the app itself writes is taken over; ValueError with the reason
     when it is no such file."""
+    if path.lower().endswith(".spm"):
+        raise ValueError("it holds designs, not a person: use \"Open a shared project...\"")
     if os.path.getsize(path) > MAX_IMPORT:
         raise ValueError("that is no person file: it is too large")
     try:
@@ -296,8 +265,6 @@ def import_person(path):
     except (ValueError, RecursionError) as ex:
         raise ValueError("that is no person file (%s)" % str(ex)[:120])
     name = os.path.basename(path)
-    if got.get("format") == DESIGNS:
-        raise ValueError("it holds designs, not a person: use \"Designs from a file...\"")
     name = name[:-len(EXPORT_TYPE)] if name.lower().endswith(EXPORT_TYPE) else os.path.splitext(name)[0]
     if got.get("format") == FORMAT:
         if got.get("version") != 1:
@@ -432,20 +399,6 @@ def selftest():
         check(read(file_of(app, "Eve")) == full and not earlier(file_of(app, "Eve")), "a copy has the measurements, corrections and designs")
         out = os.path.join(home, "Eve" + EXPORT_TYPE)
         export_person(app, "Eve", out)
-        shared = os.path.join(home, "shared" + DESIGNS_TYPE)
-        write(file_of(app, "Des"), dict(full, design={"tee": {"len": 20}, "skirt": {}}))
-        gs = export_designs(app, "Des", shared)
-        with open(shared, encoding="utf-8") as f:
-            text = f.read()
-        refused = []
-        for job in (lambda: import_person(shared), lambda: read_designs(out)):
-            try:
-                job()
-            except ValueError as ex:
-                refused.append(str(ex))
-        check(gs == ["tee"] and read_designs(shared) == {"tee": {"len": 20}} and "Des" not in text and not any('"%s"' % k in text for k in MEASURES) and len(refused) == 2,
-              "designs alone in a file: no name and no measurement in it, and it is not taken for a person")
-        os.remove(file_of(app, "Des"))
         name, got = import_person(out)
         check((name, got) == ("Eve", full) and free_name(app, name) == "Eve (2)" and import_person(file_of(app, "Eve")) == ("Eve", full),
               "to a file and back, the same; the name gets a number where it is taken")

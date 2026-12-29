@@ -975,6 +975,28 @@ def propose(path, show=None):
     return P
 
 
+def saved(P):
+    """The plan as plain data, to be kept (library.py)."""
+    return dict(cells=[[int(c), int(r), int(p)] for (c, r), p in sorted(P.cells.items())], step=[float(v) for v in P.step], start=[float(v) for v in P.start],
+                order=list(P.order) if P.order else None)
+
+
+def restore(path, kept, show=None):
+    """The plan that saved() kept, on the same file. JoinError when its pages are others now."""
+    L = Look(path, show)
+    try:
+        cells = {(int(c), int(r)): int(p) for c, r, p in kept["cells"]}
+        step, start = [float(v) for v in kept["step"]], [float(v) for v in kept["start"]]
+        order = (str(kept["order"][0]), int(kept["order"][1]), str(kept["order"][2])) if kept.get("order") else None
+    except (KeyError, TypeError, ValueError, IndexError):
+        raise JoinError("how it was joined cannot be read; join it again")
+    if not cells or any(p not in L.pages for p in cells.values()) or len(step) != 2 or len(start) != 2:
+        raise JoinError("this file has other pages than when it was joined; join it again")
+    P = Plan(L, cells, step, start, "by hand", order).changed(step=step, start=start)
+    P.how = "as you joined them before"
+    return P
+
+
 # ------------------------------------------------------------------ is it the right size?
 
 SAID = re.compile(r"(\d+(?:[.,]\d+)?|\d+\s*/\s*\d+)\s*(cm|mm|in\b|inch(?:es)?|\"|\u201d|\u2033)", re.I)

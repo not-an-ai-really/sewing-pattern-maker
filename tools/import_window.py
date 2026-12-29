@@ -7,6 +7,7 @@ The design window uses it to put the pieces on its board, the app's Projector pa
 
     win = ImportWindow(parent, path, on_ok, look, verb="Import", unit="cm")
     on_ok(result, pieces, extra)    result: pattern_io.Result; pieces: the documents of those left in
+    win.done                        after ok: how it was set up, as library.py keeps it; kept=: such a setup to begin with
 
 Reading and working out the pieces happen in a thread: a large file does not stop the window. Tests: win.wait().
 """
@@ -107,7 +108,7 @@ class Working:
 
 
 class ImportWindow(Working):
-    def __init__(self, parent, path, on_ok, look, verb="Import", unit="mm", extra=None, person=None):
+    def __init__(self, parent, path, on_ok, look, verb="Import", unit="mm", extra=None, person=None, kept=None):
         """look: dict(C=colours, S=pixels at this screen's scale, F=font of a size, button=, accent= the ttk styles).
         extra: (words, on) of one more thing to choose, given back to on_ok.
         person: (name, measurements) of whom a pattern drafted from measurements can be drafted for."""
@@ -120,6 +121,11 @@ class ImportWindow(Working):
         self.error, self.off, self.boxes = "", set(), []
         self.person, self.source, self.at, self.typed = person, None, {}, {}          # the measurements: from where, size and height, by hand
         self.drafted = os.path.splitext(path)[1].lower() in (".val", ".sm2d")
+        self.done, self.kept = None, kept if kept and kept.get("kind") == "pieces" else None
+        if self.kept and self.drafted:
+            was = self.kept.get("source")
+            self.source = dict(person[1], _size=person[0]) if was == "person" and person else was if was != "person" else None
+            self.at, self.typed = dict(self.kept.get("at") or {}), dict(self.kept.get("typed") or {})
         C, S, w = self.C, self.S, self.win
         self.lab(w, os.path.basename(path), 13, "bold").pack(anchor="w", padx=S(14), pady=(S(10), 0))
         self.head = self.lab(w, "Reading...", 10, colour=C["sub"])
@@ -329,7 +335,32 @@ class ImportWindow(Working):
         self.lab(side, "Empty: as the pattern says, edge by edge. A number here is taken for every edge instead." if self.drafted else
                  "Only for a piece with one outline: what its cut line has in it already, or what to add to its stitching line. "
                  "Empty: not known.", 9, colour=C["sub"], wraplength=S(300)).pack(anchor="w")
+        if self.kept:
+            self._put_back(self.kept)
+            self.kept = None
         self.changed()
+
+    def _put_back(self, kept):
+        """The choices of the last time."""
+        o = kept.get("options") or {}
+        if o.get("mm") is not None:
+            same = next((t for t, k in self.scale_names.items() if isinstance(k, float) and abs(k - o["mm"]) < 1e-9), None)
+            self.vscale.set(same or OWN)
+            self.vown.set("" if same else repr(float(o["mm"])))
+        for name, v in self.vlayer.items():
+            if o.get("layers") is not None:
+                v.set(name in o["layers"])
+            self.vrole[name].set(dict(ROLES).get((o.get("roles") or {}).get(name, ""), ROLES[0][1]))
+        self.vkind.set(dict(KINDS).get(o.get("lines"), KINDS[0][1]))
+        self.vsa.set("" if o.get("allowance") is None else lengths.show(o["allowance"], self.unit))
+        self.off = set(kept.get("off") or ())
+
+    def setup(self):
+        """How it is set up now, as plain data. A person's measurements are not in it: only that they were used."""
+        out = dict(kind="pieces", options=self.options(), off=sorted(self.off))
+        if self.drafted:
+            out.update(source="person" if isinstance(self.source, dict) else self.source, at=dict(self.at), typed=dict(self.typed))
+        return out
 
     def options(self):
         """What is chosen, as pattern_io.build takes it. ValueError in words when a box cannot be read."""
@@ -449,6 +480,6 @@ class ImportWindow(Working):
         docs = self.chosen()
         if not docs or self._want is not None or self._busy is not None:
             return
-        R, extra = self.R, self.extra.get()
+        R, extra, self.done = self.R, self.extra.get(), self.setup()
         self.win.destroy()
         self.on_ok(R, docs, extra)

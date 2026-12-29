@@ -607,6 +607,9 @@ tools/pdfpattern.py        a bought PDF pattern on the projector: its pages at t
 tools/pdfjoin.py           the pages of a print-at-home PDF joined into one sheet; pdfjoin_selftest.py
 tools/join_window.py       the window that shows how the pages lie, to be corrected
 tools/mesh.py              OBJ files out, a body scan (OBJ, PLY) in as a reference; scan_window.py, mesh_selftest.py
+tools/library.py           patterns from elsewhere, each as it was set up; library_window.py, library_selftest.py
+tools/share.py             designs for a friend in one .spm file, without the person; share_window.py, share_selftest.py
+tools/trust.py             what is known of a pattern: drafted, seams checked, muslin sewn, fits
 tools/sizes.py             one garment in several sizes, each a layer of one PDF; sizes_window.py, sizes_selftest.py
 tools/cutter.py            files for cutting machines (SVG) and plotters (HPGL); cutter_selftest.py
 tools/seamly.py            Seamly2D and Valentina patterns drafted from their measurements; seamly_selftest.py
@@ -666,6 +669,11 @@ reprinted-page checks.
 
 ## Change log
 
+- **2026-12-28** — **A pattern library, and designs to share.** Every pattern file you show is kept in *My pattern library...* on the Projector
+  page with the sizes, pages, joins or scale you chose: one click and it is on the fabric again. It has room for the designer, the source, the
+  licence, the fabric and tags. *Share designs with a friend...* in the menu beside the person writes one `.spm` file without your measurements, name
+  or fit corrections; *Open a shared project...* drafts it for whoever is open. Help links to free patterns and tools
+  (item 61, `tools/library.py`, `tools/share.py`).
 - **2026-12-28** — **Cuts drawn on the piece.** In the design window, *Ops...* lets you draw a cut at any angle with two clicks: open it from a hinge,
   spread it, lengthen there, or split the piece. Marks, notches and curves stay through a split or join, and the new seam gets its own notch.
   A corner's place can be typed, and marks can be clicked on the piece. A point added on a curve now goes where you click, not to the
@@ -678,7 +686,7 @@ reprinted-page checks.
   machines and an HPGL file for plotters. Our SVG has a 100 mm square to measure (item 60, `tools/sizes.py`, `tools/cutter.py`).
 - **2026-12-28** — **Seamly and Valentina patterns, and measurement files.** `.sm2d` and `.val` patterns open as pieces, drafted from a
   measurement file or from the person who is open. The menu beside the person takes measurements from Seamly, Valentina, FreeSewing or a table
-  (CSV) and writes them for these programs, and saves designs without the person (item 60, `tools/seamly.py`, `tools/measures.py`).
+  (CSV) and writes them for these programs (item 60, `tools/seamly.py`, `tools/measures.py`).
 - **2026-12-28** — **print-at-home PDFs joined.** *Show a pattern file...* offers **Join the pages...** for a PDF of Letter or A4
   pages (item 60, `tools/pdfjoin.py`): it works out how they lie, says how sure it is, and shows or saves one sheet. Also: a PDF
   longer than 5 m (a page with a unit of its own) was projected too small.

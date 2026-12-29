@@ -58,12 +58,12 @@ TOOL_MODULES = {
     "wardrobe": "wardrobe", "paper": "paper", "keystone": "keystone",
     "export": "export", "compare": "compare", "pdfpattern": "pdfpattern", "provenance": "provenance",
     "drape": "drape", "pattern_io": "pattern_io", "pdfjoin": "pdfjoin", "seamly": "seamly", "measures": "measures",
-    "cutter": "cutter", "sizes": "sizes", "mesh": "mesh",
+    "cutter": "cutter", "sizes": "sizes", "mesh": "mesh", "library": "library", "share": "share",
 }
 
 
 def run_tool(argv):
-    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|pdfjoin|pattern_io|seamly|measures|cutter|sizes|mesh|provenance|drape> args... : a
+    """--tool <wardrobe|paper|keystone|export|compare|pdfpattern|pdfjoin|pattern_io|seamly|measures|cutter|sizes|mesh|library|share|provenance|drape> args... : a
     command-line tool, in-process (pdfpattern --selftest checks the PDF libraries made it into
     the .exe, provenance --bundled the licence texts)."""
     if not argv or argv[0] not in TOOL_MODULES:
@@ -1566,38 +1566,41 @@ def gui():
             except (OSError, ValueError) as ex:
                 messagebox.showerror(APP_NAME, "Could not save them: %s" % ex)
 
-    def do_designs_out(path=None):
-        """This person's designs without anything about the person."""
+    def garment_pdfs(who, key):
+        """The PDFs made for a person of a garment's design as it is chosen, without test and replacement pages."""
+        import design
+        folder = os.path.join(out_dir(who), *design.folder(load_person(who), key).split("/"), "print")
+        return [p for p in sorted(glob.glob(os.path.join(folder, "%s_*.pdf" % key))) if not any(q in os.path.basename(p) for q in ("_testpage", "_changed", "_reprint"))]
+
+    def do_share():
+        """This person's designs in one file for a friend, without anything about the person (share.py). -> the window"""
+        import share_window
         who = person.get()
         if not may_leave():
-            return
-        path = path or filedialog.asksaveasfilename(parent=root, title="The designs of %s, without measurements" % who, initialfile="designs" + people.DESIGNS_TYPE,
-                                                    defaultextension=people.DESIGNS_TYPE, filetypes=[("Designs", "*" + people.DESIGNS_TYPE)])
-        if path:
-            try:
-                people.export_designs(data_dir(), who, path)
-            except (OSError, ValueError) as ex:
-                messagebox.showerror(APP_NAME, "Could not save them: %s" % ex)
+            return None
+        return share_window.ShareWindow(root, dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), who, load_person(who), GLABEL, lambda g: garment_pdfs(who, g),
+                                        lambda path, said: status.configure(text="Saved %s: %s." % (os.path.basename(path), "; ".join(said))))
 
-    def do_designs_in(path=None):
-        """Designs from such a file for this person; the person's own of the same garments only when they say so."""
+    def do_shared(path=None):
+        """A project somebody shared: what is in it, and its designs for the person that is open. -> the window"""
+        import share
+        import share_window
         who = person.get()
-        path = path or filedialog.askopenfilename(parent=root, title="Designs for %s" % who, filetypes=[("Designs", "*" + people.DESIGNS_TYPE), ("All", "*.json")])
+        path = path or filedialog.askopenfilename(parent=root, title="A shared project", filetypes=[("Shared project", "*" + share.TYPE)])
         if not path or not may_leave():
-            return
-        try:
-            new = people.read_designs(path)
-            data = load_person(who)
-            has = [g for g in new if (data.get("design") or {}).get(g)]
-            if has and not messagebox.askyesno(APP_NAME, "%s already has a design of: %s. Put the one from the file in its place? The present one "
-                                                         "stays under Earlier versions." % (who, ", ".join(GLABEL.get(g, g) for g in has))):
-                new = {g: d for g, d in new.items() if g not in has}
-            for g, d in new.items():
-                people.update(person_path(who), "design", dict(data, design={g: d}), g)
-        except (OSError, ValueError) as ex:
-            messagebox.showerror(APP_NAME, "Could not open them: %s" % ex)
-        else:
+            return None
+
+        def take(P, keys):
+            try:
+                new = P.into(load_person(who), keys)
+                for g in keys:
+                    people.update(person_path(who), "design", new, g)
+            except (OSError, ValueError) as ex:
+                messagebox.showerror(APP_NAME, "Could not take it over: %s" % ex)
+                return
             switch_to(who)
+            status.configure(text="%s: %s for %s. Look at it with 'Design a garment...', then sew a muslin." % (P.title, ", ".join(GLABEL.get(g, g) for g in keys), who))
+        return share_window.OpenWindow(root, dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), path, who, load_person(who), GLABEL, take)
 
     def person_menu():
         """The menu, not shown yet (on Windows an open menu holds the program until it is closed)."""
@@ -1607,7 +1610,7 @@ def gui():
                      ("Save to a file...", do_export, some), ("Open from a file...", do_import, "normal"), None,
                      ("Measurements from a file...", do_measures, "normal"), ("Measurements for another program...", do_measures_out, some),
                      ("Compare with a body scan...", do_scan, some), None,
-                     ("Designs to a file, without the person...", do_designs_out, some), ("Designs from a file...", do_designs_in, some)):
+                     ("Share designs with a friend...", do_share, some), ("Open a shared project...", do_shared, some)):
             if item is None:
                 m_.add_separator()
             else:
@@ -3766,10 +3769,10 @@ def gui():
         return [keystone.layout_item(L, label="%s: cutting layout, %s, %.0f mm long" % (
             GLABEL[key], L["desc"], L["total"])) for L in lays]
 
-    def pdf_dialog(path, on_ok, on_join=None):
+    def pdf_dialog(path, on_ok, on_join=None, kept=None):
         """A bought PDF pattern (pdfpattern.py, IMPROVEMENTS.md 25): which of its layers (sizes)
         and pages to show; on_ok(show, pages) with show None when the file has no layers. on_join(show): the same for a
-        print-at-home file whose pages are to be joined (pdfjoin.py).
+        print-at-home file whose pages are to be joined (pdfjoin.py). kept: how it was set up the last time (library.py).
         Returns the window (tests set .vars / .pages and call .ok())."""
         import pdfpattern
         try:
@@ -3794,14 +3797,14 @@ def gui():
             box = tk.Frame(dw, bg=C["bg"])
             box.pack(fill="x", padx=S(28))
             for name, on in found:
-                dw.vars[name] = tk.BooleanVar(value=on)
+                dw.vars[name] = tk.BooleanVar(value=on if (kept or {}).get("show") is None else name in kept["show"])
                 ttk.Checkbutton(box, text=name, variable=dw.vars[name]).pack(anchor="w")
         else:
             lab(dw, "This file has no layers: it is shown as it is.", 11).pack(anchor="w", padx=S(16), pady=(S(10), 0))
         pr = tk.Frame(dw, bg=C["bg"])
         pr.pack(fill="x", padx=S(16), pady=S(10))
         lab(pr, "Pages", 11).pack(side="left")
-        dw.pages = tk.StringVar(value="all")
+        dw.pages = tk.StringVar(value=(kept or {}).get("pages") or "all")
         ttk.Entry(pr, textvariable=dw.pages, width=14, font=F(11)).pack(side="left", padx=S(8))
         lab(pr, "all, or e.g. 1-3, 5", 10, colour=C["sub"]).pack(side="left")
 
@@ -3837,9 +3840,35 @@ def gui():
             return None
         return (person.get(), m) if m else None
 
-    def do_pdf(path=None):
+    def note_pattern(path, setup):
+        """A pattern file that was shown goes into the library's list with its setup (library.py); the file stays where it is."""
+        import library
+        try:
+            L = library.Library(data_dir())
+            L.change(L.add(path)[0]["id"], setup=setup, used=True)
+        except (OSError, ValueError) as ex:                       # (the pattern is shown all the same)
+            log_exception("the pattern library", ex)
+
+    def open_library():
+        """The patterns from elsewhere, each as it was set up (library_window.py). -> the window"""
+        import webbrowser
+
+        import library
+        import library_window
+
+        def board(path, kept):
+            win = open_design()
+            return win.window.panel.free_import(path, kept) if win is not None else None
+        return library_window.LibraryWindow(
+            root, library.Library(data_dir()), dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), unit=unit.get(),
+            show=lambda path, setup, title: show_live(lambda: library.items(path, setup, person_now()), title), setup=do_pdf, board=board, open_file=open_path,
+            open_web=webbrowser.open)
+
+    def do_pdf(path=None, kept=None, done=None):
         """Show a pattern file live, like the pieces: a PDF page by page (keystone.live_items), the pieces of an
-        SVG or DXF one by one (pattern_io.py, with the window that asks how big it is and which layers)."""
+        SVG or DXF one by one (pattern_io.py, with the window that asks how big it is and which layers).
+        kept: how it was set up the last time; done(setup): how it is now (without: the library's list keeps it)."""
+        done = done or (lambda setup: note_pattern(path, setup))
         if path is None:
             from tkinter import filedialog
             path = filedialog.askopenfilename(
@@ -3856,18 +3885,28 @@ def gui():
             def show_pieces(R, docs, _extra):
                 import pattern_io
                 names = {d["name"] for d in docs}
+                done(iw.done)
                 show_live(lambda: pattern_io.items(R, only=names), os.path.basename(path))
-            return import_window.ImportWindow(root, path, show_pieces, dict(
-                C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), verb="Show", unit=unit.get(), person=person_now())
+            iw = import_window.ImportWindow(root, path, show_pieces, dict(
+                C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), verb="Show", unit=unit.get(), person=person_now(), kept=kept)
+            return iw
 
         def go(show, pages):
             import keystone
+            import library
+            import pdfpattern
+            done(library.pdf_setup(show, pages, len(pdfpattern.page_sizes(path))))
             show_live(lambda: keystone.live_items([path], show=show, pages=",".join(str(p + 1) for p in pages)),
                       "the PDF %s" % os.path.basename(path))
 
         def join(show):
             import join_window
+            import library
             import pdfjoin
+
+            def show_joined(P):
+                done(library.join_setup(P, show))
+                show_live(lambda: pdfjoin.items(P, show), "the PDF %s" % os.path.basename(path))
 
             def save(P):
                 from tkinter import filedialog
@@ -3884,11 +3923,11 @@ def gui():
                 except Exception as ex:                                            # noqa: BLE001 - a full disk, a file open in a reader
                     messagebox.showerror(APP_NAME, "The sheet could not be saved:\n%s" % ex)
                     return
+                done(library.join_setup(P, show))
                 plog.configure(text="Saved %s: one page of %.0f x %.0f mm, to project or for a copy shop." % (os.path.basename(out), *P.size()))
-            return join_window.JoinWindow(root, path, dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), unit=unit.get(), show=show, actions=[
-                ("Show it", lambda P: show_live(lambda: pdfjoin.items(P, show), "the PDF %s" % os.path.basename(path)), True),
-                ("Save as one PDF...", save, False)])
-        return pdf_dialog(path, go, join)
+            return join_window.JoinWindow(root, path, dict(C=C, S=S, F=F, button="TButton", accent="Accent.TButton"), unit=unit.get(), show=show, kept=(kept or {}).get("plan"), actions=[
+                ("Show it", show_joined, True), ("Save as one PDF...", save, False)])
+        return pdf_dialog(path, go, join, kept)
 
     for txt, how, cmd in (
             ("Show the yardstick gauge", "Lay a yardstick on the projected bottom ruler and raise or lower the "
@@ -3901,7 +3940,9 @@ def gui():
             ("Show the cutting layout", "Every piece where it goes on the folded fabric, step by step along "
              "it (Space), so you can chalk the whole layout and cut.", do_layout),
             ("Show a pattern file...", "A pattern from elsewhere, at true size. A PDF: its projector (A0) file, or a print-at-home file "
-             "whose pages are joined here; choose the sizes (layers) to show. An SVG, DXF or Seamly pattern: its pieces one by one. The same keys as the pieces.", do_pdf)):
+             "whose pages are joined here; choose the sizes (layers) to show. An SVG, DXF or Seamly pattern: its pieces one by one. The same keys as the pieces.", do_pdf),
+            ("My pattern library...", "The pattern files you have shown, each with the sizes, pages and scale you chose: pick one and it is on the fabric again. "
+             "Note who made it, where it is from and what its licence allows.", open_library)):
         r = tk.Frame(steps, bg=C["card"])
         r.pack(fill="x", pady=S(6))
         ttk.Button(r, text=txt, style="Accent.TButton", command=cmd, width=24).pack(side="left", anchor="n")
@@ -3992,6 +4033,17 @@ def gui():
         o.pack(fill="x", pady=(0, S(12)), padx=(0, S(12)))
         lab(c, t, 15, "bold", display=True).pack(anchor="w")
         lab(c, d, 12, colour=C["sub"], wraplength=S(780), justify="left").pack(anchor="w", pady=(S(4), 0))
+    o, c = card(sch.inner)
+    o.pack(fill="x", pady=(0, S(12)), padx=(0, S(12)))
+    lab(c, "Patterns and tools elsewhere", 15, "bold", display=True).pack(anchor="w")
+    lab(c, "Each opens in your web browser; this app downloads nothing by itself and sends nothing. Look at the licence of a pattern before you pass it on, and note "
+        "it in 'My pattern library...' on the Projector page.", 12, colour=C["sub"], wraplength=S(780), justify="left").pack(anchor="w", pady=(S(4), S(4)))
+    import library as library_
+    for title_, url_, what_ in library_.ELSEWHERE:
+        r_ = tk.Frame(c, bg=C["card"])
+        r_.pack(fill="x", pady=(S(4), 0))
+        ttk.Button(r_, text=title_, width=22, command=lambda u=url_: __import__("webbrowser").open(u)).pack(side="left", anchor="n")
+        lab(r_, what_, 11, colour=C["sub"], wraplength=S(580), justify="left").pack(side="left", padx=S(12))
     o, c = card(sch.inner)
     o.pack(fill="x", pady=(0, S(12)), padx=(0, S(12)))
     lab(c, "Licences", 15, "bold", display=True).pack(anchor="w")
@@ -4337,7 +4389,8 @@ def gui():
                     "Copy of one", "Copy of one", "Another name", True, False, "Another name (2)", True] and items_ == 12 and "Another name (2)" not in there_ and
                     "Another name" not in list_people() and bin_[-1] == "Another name" and "Another name.json" in bin_ and first_ in list_people()))
                 step_("measurements and designs from a file")
-                # another program's measurements into the boxes, and out again; designs without the person (60)
+                # another program's measurements into the boxes, and out again (60)
+                import time
                 first_, real_yes_ = person.get(), messagebox.askyesno
                 csv_ = os.path.join(data_dir(), "sizes.csv")
                 with open(csv_, "w", encoding="utf-8") as f_:
@@ -4357,16 +4410,36 @@ def gui():
                     import measures as ms_
                     back_ = ms_.person(ms_.read(smis_))[0]
                     d_ = load_person("Copy for files")
-                    people.update(person_path("Copy for files"), "design", dict(d_, design={"tee": {"probe": 1}}), "tee")
+                    # designs for a friend in one file, and such a file opened (61)
+                    import design as des_
+                    sleeves_ = lambda: des_.for_garment(load_person("Copy for files"), "tee")["options"].get("sleeves")
+                    d_["design"] = {}
+                    des_.store(d_, "tee", {"sleeves": "long"}, [], version="long ones")
+                    people.update(person_path("Copy for files"), "design", d_, "tee")
                     on_person(ask=False)
-                    des_ = os.path.join(data_dir(), "shared" + people.DESIGNS_TYPE)
-                    do_designs_out(des_)
-                    people.update(person_path("Copy for files"), "design", dict(d_, design={"tee": {"probe": 2}}), "tee")
-                    answers_ = []
-                    for yes_ in (False, True):
-                        messagebox.askyesno = lambda *a_, **k_: yes_
-                        do_designs_in(des_)
-                        answers_.append(((load_person("Copy for files").get("design") or {}).get("tee") or {}).get("probe"))
+                    spm_ = os.path.join(data_dir(), "shared.spm")
+                    sw_ = do_share()
+                    sw_.vtitle.set("Long tee")
+                    shot_(sw_.win, "share")
+                    sw_.save(spm_)
+                    t0_ = time.time()
+                    while sw_.win.winfo_exists() and time.time() - t0_ < 60:
+                        root.update()
+                        time.sleep(0.01)
+                    d_["design"] = {}
+                    des_.store(d_, "tee", {}, [])
+                    people.update(person_path("Copy for files"), "design", d_, "tee")
+                    on_person(ask=False)
+                    ow_ = do_shared(spm_).wait()
+                    shot_(ow_.win, "shared")
+                    answers_ = [list(sw_.vars), ow_.P.title, ow_.trouble, sleeves_()]
+                    ow_.ok()
+                    answers_ += [sleeves_()]
+                    with open(spm_, "wb") as f_:
+                        f_.write(b"PK nothing")
+                    ow_ = do_shared(spm_).wait()
+                    answers_ += [ow_.P is None and str(ow_.b_ok.cget("state")) == "disabled" and len(ow_.sub.cget("text")) > 12]
+                    ow_.close()
                 finally:
                     messagebox.askyesno = real_yes_
                     person.set(first_)
@@ -4374,9 +4447,10 @@ def gui():
                     os.remove(person_path("Copy for files"))
                     switch_to(first_)
                 res_.append(("measurements from a table of another program: the column chosen, filled in, saved, and written for Seamly (%s); "
-                             "designs to a file and back, put over the person's own only when told to (%s)" % (two_, answers_),
+                             "a design shared in a .spm file, opened again and used only when told to, a damaged file refused (%s)" % (two_, answers_),
                              two_ == ["38", 880.0, 925.0, 4] and got_["chest"] == 925 and got_["wrist"] == 155 and "chest" not in (load_person(first_).get("_measured") or []) and
-                             back_["chest"] == 925 and back_["seat"] == 980 and answers_ == [2, 1]))
+                             back_["chest"] == 925 and back_["seat"] == 980 and
+                             answers_[:3] == [["tee"], "Long tee", {"tee": []}] and answers_[3] != "long" and answers_[4:] == ["long", True]))
                 step_("a body scan")
                 import body3d as b3_
                 import view3d as v3o_
@@ -4652,6 +4726,11 @@ def gui():
                 di_.update_idletasks()
                 Mi_ = di_.model
                 in_ = [(pc_.name, sorted(set(pc_.sa))) for pc_ in Mi_.G.pieces]
+                left_as_ = dict(iw_.done, off=["BAG"])                  # (as the library keeps it: 61)
+                iw_ = di_.window.panel.free_import(f_, left_as_).wait()
+                again_ = (iw_.done is None and iw_.setup() == left_as_ and len(iw_.chosen()) == 1)
+                iw_.close()
+                res_.append(("a pattern opened again as it was set up: allowance and the piece left out", again_))
                 # a cut drawn on the piece with two clicks: opened from a hinge, then the piece split along a slanted line (59)
                 bi_ = di_.window.board
                 bi_.fit()
@@ -5452,6 +5531,49 @@ def gui():
                 res_.append(("a Seamly pattern in the app: it asks for its measurements, is drafted for the person who is open (%.0f mm wide), and from a file "
                              "with one of them typed (%s)" % (wide_, asked_), asked_ == ["disabled", True, 0, ["waist_circ"], True] and got_ == 1 and
                              abs(wide_ - (mine_["seat"] / 4 + mine_["seat"] / 100 + 60)) < 0.2))
+                step_("the pattern library")
+                # everything shown so far is in it (61), each as it was set up; one click and it is on the fabric again
+                lw_ = open_library()
+                lw_.win.update()
+                by_ = {q_["title"]: q_ for q_ in lw_.shown}
+                kinds_ = {k_: (q_.get("setup") or {}).get("kind") for k_, q_ in by_.items()}
+                lw_.pick(by_["home"]["id"])
+                lw_.words["licence"].set("for my own use only")
+                lw_.words["source"].set("example.com/home")
+                lw_.words["tags"].set("summer, knit")
+                lw_.keep()
+                shot_(lw_.win, "library")
+                cut_off_ = lw_.hidden()
+                lib_ = [str(lw_.buttons[k_].cget("state")) for k_ in ("show", "board", "open_web", "find")]
+                seen_.clear()
+                ks_.Viewer = FakeViewer
+                try:
+                    lw_.act("show")
+                    until_idle_()
+                    lib_ += [seen_["live"].items[0][3] if seen_.get("live") else "NOT SHOWN"]
+                    lw_.vfind.set("knit")
+                    lib_ += [[q_["title"] for q_ in lw_.shown]]
+                    lw_.vfind.set("")
+                    lw_.pick(by_["mm"]["id"])
+                    seen_.clear()
+                    lw_.act("show")
+                    until_idle_()
+                    lib_ += [[q_[3] for q_ in seen_["live"].items] if seen_.get("live") else "NOT SHOWN"]
+                finally:
+                    ks_.Viewer = real_viewer
+                left_as_ = {"kind": "pdf", "show": ["Size 12"], "pages": "1"}
+                dw_ = pdf_dialog(pdf_, lambda *a_: None, kept=left_as_)
+                lib_ += [{k_: v_.get() for k_, v_ in dw_.vars.items()}, dw_.pages.get()]
+                dw_.destroy()
+                lw_.add(pdf_)
+                lib_ += [str(lw_.buttons["show"].cget("state")), len(lw_.shown) - len(by_)]
+                os.remove(os.path.join(td_, "mm.svg"))
+                lw_.pick(by_["mm"]["id"])
+                lib_ += [str(lw_.buttons["show"].cget("state")), str(lw_.buttons["find"].cget("state")), "NOT THERE" in lw_.facts.cget("text")]
+                lw_.close()
+                res_.append(("the pattern library: what was shown is in it as it was set up (%s), shown again with one click, found by a tag, a file that is gone is said (%s); every button is in sight (%s)" % (
+                    kinds_, lib_, cut_off_ or "yes"), not cut_off_ and kinds_ == {"home": "join", "mm": "pieces"} and lib_[:4] == ["normal", "disabled", "normal", "disabled"] and "4 pages joined" in lib_[4] and
+                    lib_[5:] == [["home"], ["mm: PIECE 1"], {"Size 10": False, "Size 12": True}, "1", "normal", 1, "disabled", "normal", True]))
             if "3d" in parts_:
                 step_("3D view")
                 # a T-shirt sewn on this person's form in its own process, the page opened; then Cancel

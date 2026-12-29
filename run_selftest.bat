@@ -19,6 +19,7 @@ rem   7d. pdfjoin: sheets cut into pages in eleven ways and joined again
 rem   7e. seamly, measures: patterns drafted from measurements, measurement files of other programs
 rem   7f. cutter, sizes: files for cutting machines and plotters, several sizes in one PDF
 rem   7g. mesh: OBJ files, and a body scan as a reference
+rem   7h. library, share, trust: patterns from elsewhere as they were set up, a design for a friend, what is known of a pattern
 rem   7b. provenance: every bundled library's licence text, the 3D sources log
 rem   8. safe output: index fit/adjust, shared measurement gate, JPG frames, import order
 rem   9. app helpers: output options, fit merge/clamp, preview, projector geometry, start page
@@ -71,6 +72,10 @@ python tools\measures.py --selftest || goto fail
 python tools\cutter.py --selftest || goto fail
 python tools\sizes.py --selftest || goto fail
 python tools\mesh.py --selftest || goto fail
+echo === the pattern library, shared projects, and what is known of a pattern ===
+python tools\library.py --selftest || goto fail
+python tools\share.py --selftest || goto fail
+python tools\trust.py --selftest || goto fail
 echo === AAMA / ASTM pattern DXF read back: layers, notches, grain, folds, quantities ===
 python tools\aama.py --selftest || goto fail
 echo === provenance: licences of everything bundled, the 3D sources log ===

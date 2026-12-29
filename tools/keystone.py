@@ -2014,7 +2014,7 @@ def cmd_live(args):
         except ValueError:
             raise SystemExit("--file-unit is one of %s, or a number of mm" % ", ".join(pattern_io.UNITS))
     try:
-        items = live_items(args.patterns, show=args.layer, pages=args.pages, scale=scale, join=args.join)
+        items = live_items(args.patterns, show=args.layer, pages=args.pages, scale=scale, join=args.join, measures=args.measures)
     except ValueError as ex:
         raise SystemExit("%s" % ex)
     model = LiveModel(items, quad, args.w, args.h,
@@ -2813,6 +2813,8 @@ def main(argv=None):
     plv.add_argument("--join", action="store_true", help="a print-at-home PDF: put its pages together into one sheet (pdfjoin.py)")
     plv.add_argument("--file-unit", default=None, help="an SVG or DXF that does not say how big it is: how long one of its "
                                                        "units is (mm, cm, in, pt, px, or a number of mm)")
+    plv.add_argument("--measures", default=None, help="a Seamly or Valentina pattern: the measurement file it is drafted from "
+                                                      "(default: the one it names)")
     calib_args(plv)
     plv.add_argument("--monitor", type=int, default=None)
     plv.add_argument("--margin", type=float, default=15.0)

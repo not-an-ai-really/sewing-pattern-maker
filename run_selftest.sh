@@ -34,6 +34,9 @@ step "Seamly and Valentina patterns drafted from measurements" "$PY" tools/seaml
 step "Files for cutting machines and plotters" "$PY" tools/cutter.py --selftest
 step "Several sizes in one PDF, each a layer" "$PY" tools/sizes.py --selftest
 step "3D files of other programs, a body scan as a reference" "$PY" tools/mesh.py --selftest
+step "the pattern library: each pattern as it was set up" "$PY" tools/library.py --selftest
+step "shared projects: a design without the person" "$PY" tools/share.py --selftest
+step "what is known of a pattern, and what is not" "$PY" tools/trust.py --selftest
 step "measurement files of other programs" "$PY" tools/measures.py --selftest
 step "AAMA / ASTM pattern DXF read back" "$PY" tools/aama.py --selftest
 step "provenance: licences of everything bundled, the 3D sources log" "$PY" tools/provenance.py --selftest

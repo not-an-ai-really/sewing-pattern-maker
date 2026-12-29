@@ -1752,7 +1752,7 @@ a trustworthy way in and out.
 - *Measurements* (`measures.py`, `measure_window.py`; the menu beside the person). In: `.smis`, `.vit`, `.smms`, `.vst` (one person or a table of sizes,
   old tags too), FreeSewing's JSON, and CSV tables with a column for each person or size, any unit. Names are matched by a list, never by
   likeness; every one can be given another place. Out: Seamly, Valentina, FreeSewing, CSV.
-- *Designs without the person*: a file of designs alone, with no name, measurement or fit correction in it.
+- *Designs without the person*: now a shared project (`.spm`, item 61), with no name, measurement or fit correction in it.
 - *Tests*: `seamly_selftest.py` (32 tools against answers worked out by hand, a skirt in old and new words), `measures_selftest.py`.
 - *Not possible*: SVG that FreeSewing reads. FreeSewing draws patterns from code and opens no SVG; ours opens in Inkscape and any drawing program.
 
@@ -1836,25 +1836,40 @@ them blindly.
 folder.
 
 **Direction.**
-- [ ] **Pattern library.** Store a bought/imported pattern's file, source URL, designer, licence
+- [x] **Pattern library.** Store a bought/imported pattern's file, source URL, designer, licence
   note, sizes/layers, page range, stitch/calibration settings, fabric notes and tags. Open it
   straight into the projector, a print/reprint, or the free-form editor. Keep the file where it
   is or copy it into `Documents\Sewing Patterns\library`, with duplicate detection.
-- [ ] **Open resources in Help.** A curated page of the links in
+- [x] **Open resources in Help.** A curated page of the links in
   `docs/open_pattern_resources.md`, each opening in the browser and saying what it is for.
-  Offer "Download a sample to test import", never an automatic download. Record the licence of
-  anything the user chooses to keep.
+  Record the licence of anything the user chooses to keep. (Not done: "Download a sample to test
+  import". The app downloads nothing; the links lead to the places that have some.)
 - [ ] **Seamless projector use.** Remember the chosen layers/pages/stitch for each library
-  pattern. Add "project this pattern" from the library, a phone/tablet remote on the local
-  network (next/back/blank/G/line weight, a one-time code, no internet), and calibration from a
-  photo of a mat/grid (item 13.6) so setup is not the reason a friend gives up.
-- [ ] **Shared projects.** A portable `.spm` bundle: the pattern/design, versions, fit
-  corrections, booklet, PDF/PNG/frames and a preview, with body measurements **left out by
-  default**. A friend opens it, applies the design to their own measurements, and sees what is
-  tested/untested. Include app version and migration rules; never mix prints from two versions.
+  pattern, and "project this pattern" from the library: *done*. *Open:* a phone/tablet remote on
+  the local network (next/back/blank/G/line weight, a one-time code, no internet), and calibration
+  from a photo of a mat/grid (item 13.6, on hold).
+- [x] **Shared projects.** A portable `.spm` bundle: the pattern/design, versions, a preview and,
+  when asked for, the PDFs, with body measurements left out. A friend opens it, applies the design
+  to their own measurements, and sees what is tested/untested. App version and migration rules are
+  in it. (Fit corrections, photos and fitting notes are left out too: they describe a body.)
 - [ ] **A corpus, not a scrape.** Ask permission to include a handful of open sample patterns
   in the test corpus, with attribution. Do not scrape pattern sites or redistribute files whose
-  licence is unclear.
+  licence is unclear. *Waits for somebody to ask; until then `tests/formats` holds our own shapes.*
+
+**Done 2026-12-28: the library and shared projects.**
+- *My pattern library...* on the Projector page (`tools/library.py`, `tools/library_window.py`). Every pattern file that is
+  shown is in it by itself, with its layers and pages, how its pages were joined, or its scale, roles, allowance and the pieces
+  left out. One click shows it again in the same way. A Seamly pattern is drafted for whoever is open. The same file under
+  another name is one entry. A file that is gone or is another one than before is said, and set up again.
+- The list is `library\library.json` in the app's folder. One that cannot be read is put aside, never written over.
+- *Share designs with a friend...* and *Open a shared project...* in the menu beside the person (`tools/share.py`,
+  `tools/share_window.py`). They take the place of the file of designs of item 60, which was never in a release. A project is drafted for the
+  person who is open before it is offered, and what does not work out for them is said. Patterns from the library are never put in.
+- Reading a project trusts nothing: sizes are limited, nothing is unpacked by a name the file gives, damaged files and
+  files of a newer kind are refused in words.
+- `tools/trust.py` says what is known of a pattern (drafted, seams checked, muslin sewn, fits); shared projects use it, the
+  app's own pages not yet (63).
+- Not tried: a friend's computer, and a real bought pattern.
 
 **Done when.** A pattern downloaded from one of the linked resources can be added to the
 library, have its size layer and stitch chosen, be projected, printed and reopened a week later

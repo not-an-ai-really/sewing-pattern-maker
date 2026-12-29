@@ -6,8 +6,9 @@ It shows the sheet as pdfjoin.propose() thinks the pages lie, every page with it
 how many are in a row, how they are counted and how much each one adds can be corrected; the picture follows. A click on the
 picture shows that place large, to see whether the lines meet.
 
-    win = JoinWindow(parent, path, look, unit="cm", show=None, actions=[("Show it", fn, True), ("Save as one PDF...", fn, False)])
+    win = JoinWindow(parent, path, look, unit="cm", show=None, kept=None, actions=[("Show it", fn, True), ("Save as one PDF...", fn, False)])
     fn(plan)      a pdfjoin.Plan; True: the window closes first
+    kept          how it was joined before (pdfjoin.saved): the window begins with that
 
 Tests: win.wait().
 """
@@ -27,7 +28,7 @@ COUNTED = (("rows", "row by row"), ("columns", "column by column"))
 
 
 class JoinWindow(Working):
-    def __init__(self, parent, path, look, unit="mm", show=None, actions=()):
+    def __init__(self, parent, path, look, unit="mm", show=None, actions=(), kept=None):
         import tkinter as tk
         from tkinter import ttk
         self._setup(parent, look, "Join the pages of %s" % os.path.basename(path))
@@ -87,11 +88,14 @@ class JoinWindow(Working):
         field("Each page adds", self.vsx, self.vsy, words="From one join to the next: the size of the printed border, or of the page without the strip that is glued under.")
         field("Starting at", self.vkx, self.vky, words="How far the join is from the left and the top edge of the paper.", between=",")
         ttk.Button(side, text="Work it out again", style=look["button"], command=self.again).pack(anchor="w", pady=(S(12), 0))
-        self._start(lambda: pdfjoin.propose(path, show), self._proposed)
+        self.kept, self.show = kept, show
+        self._start((lambda: pdfjoin.restore(path, kept, show)) if kept else (lambda: pdfjoin.propose(path, show)), self._proposed)
         w.after(30, self._poll)
 
     # ---- the answer, and what is put right
     def _proposed(self, P, ex):
+        if ex is not None and self.kept:                               # (the file is another one now: worked out anew)
+            return self.again()
         if ex is not None:
             self.error = str(ex)
             self.head.configure(text="These pages cannot be joined.")
@@ -113,6 +117,11 @@ class JoinWindow(Working):
         return tuple(v.get().strip() for v in (self.vpages, self.vcols, self.vby, self.vsx, self.vsy, self.vkx, self.vky))
 
     def again(self):
+        if self.kept:                                                  # what the window began with is not what the pages say
+            self.kept = None
+            self.head.configure(text="Looking at the pages...")
+            self._want = (lambda: pdfjoin.propose(self.path, self.show), self._proposed)
+            return
         if self.P is not None or self.error:
             self._show(self.first, None, fill=True) if getattr(self, "first", None) else None
 
@@ -151,7 +160,7 @@ class JoinWindow(Working):
             self.P, self._scale = P, None
             words = P.words(self.unit)
             self.head.configure(text=words[0])
-            self.say((["This is worked out from the lines on the pages. Look at the joins before you cut."] if P.sure or P.how == "by hand" else
+            self.say((["This is worked out from the lines on the pages. Look at the joins before you cut."] if P.sure or P.how in ("by hand", "as you joined them before") else
                       ["This may be wrong: look at the joins, and correct the numbers on the left."]) + words[1:])
             if fill:
                 self._fill()
